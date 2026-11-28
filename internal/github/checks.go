@@ -26,8 +26,10 @@ type CheckRun struct {
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
-	HTMLURL    string `json:"html_url"`
-	App        AppRef `json:"app"`
+	// CompletedAt is GitHub's completed_at timestamp, empty while the run has not finished.
+	CompletedAt string `json:"completed_at"`
+	HTMLURL     string `json:"html_url"`
+	App         AppRef `json:"app"`
 }
 
 type CommitStatus struct {

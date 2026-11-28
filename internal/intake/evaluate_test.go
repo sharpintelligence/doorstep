@@ -17,6 +17,15 @@ func done(id int64, name, conclusion string) github.CheckRun {
 	return run(id, name, "completed", conclusion)
 }
 
+// finished is check run "ci" as GitHub reports it once finished (a conclusion and completed_at), under the
+// given status. GitHub has returned exactly this with status in_progress for a job whose workflow
+// run had completed, and never corrected it.
+func finished(status, conclusion string) github.CheckRun {
+	r := run(1, "ci", status, conclusion)
+	r.CompletedAt = "2026-11-24T18:32:33Z"
+	return r
+}
+
 func status(context, state string) github.CommitStatus {
 	return github.CommitStatus{Context: context, State: state}
 }
@@ -39,6 +48,10 @@ func TestEvaluateCheckRunConclusions(t *testing.T) {
 		{run: run(1, "ci", "requested", ""), want: core.ChecksPending, wantDetail: "requested"},
 		{run: run(1, "ci", "pending", ""), want: core.ChecksPending, wantDetail: "pending"},
 		{run: run(1, "ci", "in_progress", "success"), want: core.ChecksPending, wantDetail: "in_progress"},
+		{run: finished("in_progress", "success"), want: core.ChecksSuccess, wantDetail: "success (GitHub still reports status in_progress)"},
+		{run: finished("queued", "failure"), want: core.ChecksFailure, wantDetail: "failure (GitHub still reports status queued)"},
+		{run: finished("in_progress", ""), want: core.ChecksPending, wantDetail: "in_progress"},
+		{run: finished("completed", "success"), want: core.ChecksSuccess, wantDetail: "success"},
 		{run: done(1, "ci", "success"), want: core.ChecksSuccess, wantDetail: "success"},
 		{run: done(1, "ci", "neutral"), want: core.ChecksSuccess, wantDetail: "neutral"},
 		{run: done(1, "ci", "skipped"), want: core.ChecksSuccess, wantDetail: "skipped"},
@@ -52,7 +65,7 @@ func TestEvaluateCheckRunConclusions(t *testing.T) {
 		{run: done(1, "ci", ""), want: core.ChecksFailure, wantDetail: "no conclusion"},
 	}
 	for _, tt := range tests {
-		t.Run(tt.run.Status+"/"+tt.run.Conclusion, func(t *testing.T) {
+		t.Run(tt.run.Status+"/"+tt.run.Conclusion+"/"+tt.run.CompletedAt, func(t *testing.T) {
 			t.Parallel()
 			for _, required := range [][]string{nil, {"ci"}} {
 				state, checks := intake.Evaluate(required, intake.Snapshot{CheckRuns: []github.CheckRun{tt.run}})

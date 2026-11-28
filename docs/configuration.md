@@ -522,7 +522,7 @@ One app is one deploy target: one image, one place in a GitOps repository and on
 When a commit is pushed to `source.branch`, doorstep tracks it for every app that follows that repository and branch and decides from its CI results whether it may deploy. Each app is evaluated against its own `required_checks`, so `blog-staging` and `blog-prod` can share a repository with different requirements.
 
 - Names match check run names and commit status contexts exactly and case-sensitively.
-- A check run that has not completed is pending. Conclusions `success`, `neutral` and `skipped` pass, as in GitHub branch protection; every other conclusion (`failure`, `cancelled`, `timed_out`, `action_required`, `stale`, or anything unknown) fails.
+- A check run that has not completed is pending. GitHub sets a conclusion and `completed_at` only when a run finishes, so a run that has both counts as finished even while GitHub still reports its status as `in_progress` (which it has been seen to do indefinitely); its detail then says so. Conclusions `success`, `neutral` and `skipped` pass, as in GitHub branch protection; every other conclusion (`failure`, `cancelled`, `timed_out`, `action_required`, `stale`, or anything unknown) fails.
 - A commit status `success` passes and `pending` is pending; `failure`, `error` and anything unknown fail.
 - Commit statuses whose context starts with `doorstep/` are doorstep's own [gate mirror](gates.md#github-commit-statuses) and never count, so a pending or failed gate status cannot hold the checks of the commit it reports on.
 - When a check is re-run, the newest run of that name counts. When a check run and a commit status share a name, the worse result counts.
