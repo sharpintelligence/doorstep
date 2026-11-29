@@ -1,6 +1,6 @@
 # 0022: Self-hosting through a release branch
 
-- Status: Accepted
+- Status: Superseded by 0024
 - Date: 2026-11-24
 
 ## Context

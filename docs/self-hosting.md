@@ -11,13 +11,11 @@ Self-deploys need the full intake path for the source repository: webhooks, requ
 
 An install that cannot install its GitHub App on `sharpintelligence/doorstep` cannot follow it. Keep upgrading such an install by bumping the overlay's `?ref=` and image digest together, by hand or with a dependency bot ([install.md](install.md#upgrades)).
 
-## The release branch and image tags
+## Image tags and the followed branch
 
-doorstep deploys `image:<full commit SHA>` for the head of the app's `source.branch`. Release images are built only for version tags, and each release pushes two tags, `:vX.Y.Z` and `:<40-character commit SHA>` ([releasing.md](releasing.md#image-tags)). The SHA tag is the mapping from commit to image, so no configuration or code is special to self-hosting.
+doorstep deploys `image:<full commit SHA>` for the head of the app's `source.branch`. CI's `image` job pushes `ghcr.io/sharpintelligence/doorstep:<40-character commit SHA>` for every commit on `main`, so the self-hosted app follows `main` and every merge deploys, like any other app ([ADR 0024](decisions/0024-self-hosting-follows-main.md)). The `image` check is one of the `required_checks`, and it only passes once the image is pushed, so a deploy never waits for an image that isn't there. No configuration or code is special to self-hosting.
 
-What makes it work is the branch: the self-hosted app follows `release`, not `main`. `release` is only ever fast-forwarded to tagged release commits by a maintainer ([releasing.md](releasing.md#the-release-branch)), so every commit doorstep sees there has an image. Following `main` would enqueue every merge, and each deploy would fail after the 15 minute resolve deadline because untagged commits have no image.
-
-Check runs belong to a commit, not a branch, so the checks CI ran on `main` satisfy `required_checks` when the same commit reaches `release`. Batching works as for any app: if `release` jumps across several releases while a deploy is queued, the newest one is deployed.
+Version tags still publish `:vX.Y.Z` and rebuild `:<commit SHA>` for the tagged commit ([releasing.md](releasing.md#image-tags)); they name versions for other installs and are not part of the upgrade path. Batching works as for any app: if several merges land while a deploy is queued, the newest one is deployed.
 
 ## Configuration
 
@@ -28,7 +26,7 @@ apps:
   - name: doorstep
     source:
       repo: sharpintelligence/doorstep
-      branch: release
+      branch: main
       required_checks: [check, lint-manifests, image]
     image:
       repository: ghcr.io/sharpintelligence/doorstep
@@ -51,7 +49,7 @@ apps:
 - `required_checks` names the CI jobs of `.github/workflows/ci.yml` that build and test the commit.
 - `gitops.path` is the directory in your GitOps repository that holds this overlay. The default kustomize pin edits its `images` entry for `ghcr.io/sharpintelligence/doorstep`, the same entry [install.md](install.md#pinning-the-image) tells you to set.
 - `sync_timeout: 15m` covers the startup probe's 300 seconds for connecting and migrating, plus image pulls and Argo CD's reconcile interval.
-- `migrations.trailer` flags releases that contain database migrations. Pull request labels cannot work here: a label counts only on a pull request whose base is `source.branch`, and doorstep's pull requests merge into `main`, not `release`. Pull requests that add a migration therefore carry `Doorstep-Migration: true` in their squash-merge commit message ([CONTRIBUTING.md](../CONTRIBUTING.md#database-migrations)). Detection looks at every commit since the previously enqueued deploy, so a jump across several releases is flagged when any of them migrated.
+- `migrations.trailer` flags commits that contain database migrations: pull requests that add a migration carry `Doorstep-Migration: true` in their squash-merge commit message ([CONTRIBUTING.md](../CONTRIBUTING.md#database-migrations)). Detection looks at every commit since the previously enqueued deploy, so a batch of several merges is flagged when any of them migrated.
 - The `soak` gate matters more here than for other apps; see [What happens during a self-deploy](#what-happens-during-a-self-deploy).
 - The image is public, so the overlay needs no registry credentials.
 
@@ -84,7 +82,7 @@ The app's `argocd.application` defaults to its name, `doorstep`, and `argocd.nam
 
 ## What happens during a self-deploy
 
-1. A maintainer fast-forwards `release` to a release commit. Intake sees the push, waits for the required checks and queues a deploy of `ghcr.io/sharpintelligence/doorstep:<sha>`.
+1. A pull request merges into `main`. CI pushes `ghcr.io/sharpintelligence/doorstep:<sha>`; intake sees the push, waits for the required checks (including `image`) and queues a deploy of that image.
 2. The running doorstep (the old version) claims it, resolves the tag to a digest, pins the digest in `apps/doorstep/kustomization.yaml` and waits for Argo CD in `syncing`.
 3. Argo CD applies the new pod template. The base's `RollingUpdate` with `maxUnavailable: 0` and `maxSurge: 1` starts a new pod next to the old one. The new pod applies pending migrations under the migration advisory lock ([database.md](database.md#migrations)) and only then opens its listener, so it becomes ready (`/readyz`) on the migrated schema. The old pod keeps running and keeps its claim on the deployment.
 4. Once the new pod is ready, Kubernetes stops the old one. Its shutdown releases the claim at once, and the new pod's engine claims the deployment and resumes the sync wait from the state stored in Postgres; nothing is resolved or pinned twice ([engine.md](engine.md#resuming-a-sync-wait)). If the old pod is killed without a clean shutdown, its lease expires after 60 seconds and the new pod claims the deployment then.
@@ -128,7 +126,7 @@ The way back does not need doorstep. Argo CD applies whatever the GitOps reposit
 
    - cancel the self-deployment if it is still active (`doorstep cancel <deployment-id>`; finished deployments answer `not_cancellable`);
    - block the bad release so intake does not queue its commit again and it is never chosen as a rollback target: `doorstep block doorstep <commit-sha> --reason "..."` and `doorstep block doorstep <digest> --reason "..."`;
-   - release the freeze (`doorstep unlock doorstep`) after a fixed release is on `release`.
+   - release the freeze (`doorstep unlock doorstep`) once a fix is merged into `main`.
 
 If the previous binary refuses to start with `database schema is newer than this doorstep binary`, either the previous version predates migration `00012` (the upgrade to the first release with compatibility mode, see [Safeguards](#safeguards)) or the release raised the compatibility floor (a contract migration), and the previous version cannot run on the migrated schema. Do not lower the floor by hand. Roll forward to a fixed release, or restore the database backup taken before the upgrade and then revert.
 

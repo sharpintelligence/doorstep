@@ -590,7 +590,7 @@ func TestSelfHostedExampleManagesItsOwnImage(t *testing.T) {
 		want any
 	}{
 		{"source repository", string(self.Source.Repo), "sharpintelligence/doorstep"},
-		{"source branch", self.Source.Branch, "release"},
+		{"source branch", self.Source.Branch, "main"}, // CI pushes :<sha> for every main commit (ADR 0024)
 		{"required checks", strings.Join(self.Source.RequiredChecks, ","), "check,lint-manifests,image"},
 		{"pin strategy", self.Pin.Strategy(), config.PinKustomize},
 		{"pinned image", self.Pin.Kustomize.Image, doorstepImage},
