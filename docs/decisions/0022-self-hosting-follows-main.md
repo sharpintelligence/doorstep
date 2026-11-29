@@ -25,12 +25,11 @@ doorstep should deploy its own upgrades like any other app, so its own changes g
 
 - **A `release` branch fast-forwarded by hand to tagged commits.** Rejected: every change would need a signed tag, a wait for the release workflow and a hand-pushed branch before doorstep deployed it, the ceremony doorstep exists to remove, and the project's own install would never exercise the merge-to-deploy path doorstep is built for. Tried on the first homelab install and dropped.
 - **Follow `main` without publishing images.** Rejected: every merge would be enqueued and fail after the resolve deadline.
-- **A second, signed publishing path in CI** (cosign keyless and attestations for every `main` image). Deferred: doorstep does not verify signatures, so it adds steps without changing what gets deployed. Revisit if signature verification becomes a gate.
+- **A second, signed publishing path in CI** (cosign keyless and attestations for every `main` image). Rejected: doorstep does not verify signatures, so it adds steps without changing what gets deployed.
 - **A tag template in `image` or tag-based intake.** Rejected: new configuration and new intake code for one app.
 
 ## Consequences
 
-- Every merge into `main` deploys the maintainer's install. The safeguards of [self-hosting.md](../self-hosting.md#safeguards) (rolling update, health and soak gates, automatic rollback, the pin-revert escape hatch) are what stand between a bad merge and a broken deployer, so `main` is protected by a ruleset.
+- Every merge into `main` deploys the maintainer's install. The safeguards of [self-hosting.md](../self-hosting.md#safeguards) (rolling update, health and soak gates, automatic rollback, the pin-revert escape hatch) are what stand between a bad merge and a broken deployer, and `main` must only change through reviewed pull requests.
 - A release in the sense of [ADR 0023](0023-one-release-schema-compatibility.md) is a deployed version, and for the project's own install every `main` commit can be one: a contract migration merges only after the expand it depends on has been deployed.
-- GHCR keeps one image per `main` commit; a retention policy for untagged SHA images is follow-up work.
 - CI images report version `ci`; the commit SHA in their build info identifies them.

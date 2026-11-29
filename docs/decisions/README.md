@@ -49,6 +49,7 @@ Do not write one for routine library picks, internal refactors or anything cheap
 2. Open it as Proposed in the pull request that implements or precedes the change.
 3. Set the status to Accepted when the pull request merges, and add a row to the index above.
 4. ADRs describe the design as it is now, and no two may contradict each other. To change a decision, amend its ADR in place (context, decision, options and consequences, and the date), and amend every other ADR and document it contradicts in the same pull request. Do not keep the old decision as a superseded record: an agent or reader would act on it. Git history keeps earlier versions.
+5. An ADR records a decision, the options weighed and its consequences for the design. It is not a to-do list: follow-up work, deferred ideas and "revisit later" notes belong in the issue tracker (beads), not in the ADR.
 
 The founding ADR, 0001, is an exception: it was written as Accepted with its index row in place, because the project had no earlier decisions to review it against.
 
