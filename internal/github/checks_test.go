@@ -116,8 +116,6 @@ func TestListCheckRunsDecodesFields(t *testing.T) {
 	}
 }
 
-// TestCheckRunDecodesCompletedAt decodes check runs as GitHub sends them. The fake server's
-// CheckRun has no completed_at, so this is what keeps the field's JSON tag honest.
 func TestCheckRunDecodesCompletedAt(t *testing.T) {
 	t.Parallel()
 
@@ -127,8 +125,6 @@ func TestCheckRunDecodesCompletedAt(t *testing.T) {
 		want    CheckRun
 	}{
 		{
-			// The lint-manifests run on sharpintelligence/doorstep@ab9d714, trimmed: finished, but
-			// GitHub still reports it as in_progress.
 			name:    "finished but in_progress",
 			payload: `{"id": 138681794707, "name": "lint-manifests", "status": "in_progress", "conclusion": "success", "started_at": "2026-11-24T18:32:24Z", "completed_at": "2026-11-24T18:32:33Z"}`,
 			want:    CheckRun{ID: 138681794707, Name: "lint-manifests", Status: "in_progress", Conclusion: "success", CompletedAt: "2026-11-24T18:32:33Z"},

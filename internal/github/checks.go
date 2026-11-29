@@ -22,11 +22,10 @@ type AppRef struct {
 }
 
 type CheckRun struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-	// CompletedAt is GitHub's completed_at timestamp, empty while the run has not finished.
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Status      string `json:"status"`
+	Conclusion  string `json:"conclusion"`
 	CompletedAt string `json:"completed_at"`
 	HTMLURL     string `json:"html_url"`
 	App         AppRef `json:"app"`

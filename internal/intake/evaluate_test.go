@@ -17,9 +17,6 @@ func done(id int64, name, conclusion string) github.CheckRun {
 	return run(id, name, "completed", conclusion)
 }
 
-// finished is check run "ci" as GitHub reports it once finished (a conclusion and completed_at), under the
-// given status. GitHub has returned exactly this with status in_progress for a job whose workflow
-// run had completed, and never corrected it.
 func finished(status, conclusion string) github.CheckRun {
 	r := run(1, "ci", status, conclusion)
 	r.CompletedAt = "2026-11-24T18:32:33Z"
