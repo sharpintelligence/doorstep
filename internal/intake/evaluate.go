@@ -81,6 +81,10 @@ func checkRunCheck(run github.CheckRun) core.Check {
 	// GitHub sets conclusion and completed_at only when a run finishes, yet it has been seen to keep
 	// reporting such a run as in_progress indefinitely. Both together mean finished; either alone is
 	// not enough, so a run that is really still going stays pending.
+	// Caveat: an App that re-runs a check in place (PATCHing it back to in_progress rather than
+	// creating a new run) may leave the old conclusion and completed_at behind, and the run then
+	// counts as finished with its previous result. That result is a real one for this commit, and a
+	// failure isn't final: the poller re-evaluates failed open commits until the re-run completes.
 	finished := run.Status == "completed" || (run.Conclusion != "" && run.CompletedAt != "")
 	switch {
 	case !finished:
