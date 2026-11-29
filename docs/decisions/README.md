@@ -58,7 +58,7 @@ The founding ADR, 0001, is an exception: it was written as Accepted with its ind
 - Proposed: under discussion in an open pull request.
 - Accepted: in force.
 
-There are no other statuses. A decision that no longer applies is deleted, together with its index row, and every reference to it is updated in the same pull request; git history keeps it.
+There are no other statuses, and ADRs are never deleted. An architectural decision changes by amending its ADR (rule 4); a decision that could simply stop applying was not architectural and does not belong in an ADR.
 
 ## Template
 
