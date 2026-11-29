@@ -99,9 +99,6 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Pushes to main publish ghcr.io/sharpintelligence/doorstep:<full commit SHA>, the image
-    # doorstep deploys for a commit, so a self-hosted doorstep following main deploys every merge
-    # (docs/self-hosting.md). Pull requests build without pushing.
     permissions:
       contents: read
       packages: write
