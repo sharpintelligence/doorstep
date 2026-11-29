@@ -57,7 +57,8 @@ The founding ADR, 0001, is an exception: it was written as Accepted with its ind
 
 - Proposed: under discussion in an open pull request.
 - Accepted: in force.
-- Deprecated: no longer applies and has no replacement.
+
+There are no other statuses. A decision that no longer applies is deleted, together with its index row, and every reference to it is updated in the same pull request; git history keeps it.
 
 ## Template
 

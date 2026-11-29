@@ -38,4 +38,3 @@ Simplest, but every wait would add up to one polling interval of latency after A
 - No new modules; `go.mod` is unchanged.
 - Development against cloud clusters with exec-based auth goes through `kubectl proxy`.
 - Engine code sees only `core` types (`core.SyncStatus`, `core.Health`, `core.SyncFailure`) and sentinels, never Kubernetes or Argo CD types.
-- If doorstep ever needs more Kubernetes resources or a shared cache, this decision should be revisited in a new ADR rather than growing the hand-written client piecemeal.

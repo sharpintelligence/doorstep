@@ -37,4 +37,3 @@ Sending from the engine step itself is simplest, but a slow or failing target wo
 - Receivers may miss a notification after a crash and must not treat notifications as the system of record; the API and history are.
 - With several replicas, each replica sends notifications for the deployments it works on; order is only guaranteed per target within one process.
 - GitHub deployment reporting is stateless (find-or-create by commit, environment and payload), so it survives restarts without stored IDs.
-- Moving to an outbox later is a conscious change: a new ADR superseding this one, a migration, and a `Notifier` implementation that writes rows instead of queueing in memory. The port does not need to change.

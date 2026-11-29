@@ -31,7 +31,7 @@ Cancelling an in-flight deploy for an urgent one would get a hotfix out a few mi
 
 ### Ancestry-aware batching
 
-Asking GitHub whether one commit contains another would make batching exact when merges arrive out of order. The queue has no GitHub access and the extra round trip sits on the claim path. Enqueue order is close enough for merges to one branch, which is what intake produces. Rejected for now.
+Asking GitHub whether one commit contains another would make batching exact when merges arrive out of order. The queue has no GitHub access and the extra round trip sits on the claim path. Enqueue order is close enough for merges to one branch, which is what intake produces. Rejected.
 
 ## Consequences
 
@@ -40,4 +40,4 @@ Asking GitHub whether one commit contains another would make batching exact when
 - An urgent deploy ships everything older than it, which is what "deploy this commit now" means on a linear branch. Operators who need to skip work in between should cancel it.
 - An urgent redeploy of an older commit (one enqueued before) runs first and leaves newer queued commits to run after it, so the newest commit is never dropped.
 - The claim transaction does more work when it batches (a window select and a supersede update), all on rows of one app that it already holds locked.
-- Out-of-order enqueues of commits doorstep has never seen (a webhook for an older commit delivered after the one for a newer commit) are treated as newer. Intake should enqueue in merge order; recording commit time or ancestry is a possible follow-up.
+- Out-of-order enqueues of commits doorstep has never seen (a webhook for an older commit delivered after the one for a newer commit) are treated as newer. This is an accepted risk: intake enqueues in merge order, so it takes out-of-order webhook delivery.
