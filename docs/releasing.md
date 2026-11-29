@@ -25,7 +25,7 @@ The first release that contains migration `00012_schema_compatibility.sql` canno
 
 The project's own install follows `main` and deploys every merge ([self-hosting.md](self-hosting.md)), so dogfooding needs no release candidates: before tagging a commit, confirm its self-deployment reached `succeeded`, including its soak, in the web UI or with `GET /api/v1/apps/doorstep/deployments`.
 
-The tag rebuilds the same commit, so `:<commit SHA>` then points at the release build, which differs from CI's only in its version string and its signature and attestations. Digest pins stay valid; `doorstep deploy doorstep <commit SHA>` moves the install to the release build's digest if wanted.
+A release builds the tagged commit again and pushes it only as `:vX.Y.Z`, signed and attested; it never touches the `:<commit SHA>` image the install runs.
 
 ## What the workflow does
 
@@ -42,7 +42,7 @@ The job that compiles third-party module code cannot mint OIDC tokens or write t
 
 ## Image tags
 
-Each release pushes two tags: `ghcr.io/sharpintelligence/doorstep:<git tag>` (for example `v0.1.0`) and `ghcr.io/sharpintelligence/doorstep:<full 40-character commit SHA>`. CI also pushes the `:<commit SHA>` tag for every commit on `main`, unsigned and without attestations, which is what the project's own install deploys ([ADR 0022](decisions/0022-self-hosting-follows-main.md)); a release replaces it for its commit with the signed build. There is no `latest` and there are no floating major or minor tags, in line with doorstep's own rule that deployments pin digests, never mutable tags. The release notes always show the `@sha256:` digest of the multi-arch index.
+Each release pushes one tag, `ghcr.io/sharpintelligence/doorstep:<git tag>` (for example `v0.1.0`). CI pushes `ghcr.io/sharpintelligence/doorstep:<full 40-character commit SHA>` for every commit on `main`, unsigned and without attestations, which is what the project's own install deploys ([ADR 0022](decisions/0022-self-hosting-follows-main.md)). The two never share a tag, so no tag ever moves. There is no `latest` and there are no floating major or minor tags, in line with doorstep's own rule that deployments pin digests, never mutable tags. The release notes always show the `@sha256:` digest of the multi-arch index.
 
 To resolve a tag to its digest:
 

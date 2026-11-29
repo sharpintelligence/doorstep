@@ -15,7 +15,7 @@ An install that cannot install its GitHub App on `sharpintelligence/doorstep` ca
 
 doorstep deploys `image:<full commit SHA>` for the head of the app's `source.branch`. CI's `image` job pushes `ghcr.io/sharpintelligence/doorstep:<40-character commit SHA>` for every commit on `main`, so the self-hosted app follows `main` and every merge deploys, like any other app ([ADR 0022](decisions/0022-self-hosting-follows-main.md)). The `image` check is one of the `required_checks`, and it only passes once the image is pushed, so a deploy never waits for an image that isn't there. No configuration or code is special to self-hosting.
 
-Version tags still publish `:vX.Y.Z` and rebuild `:<commit SHA>` for the tagged commit ([releasing.md](releasing.md#image-tags)); they name versions for other installs and are not part of the upgrade path. Batching works as for any app: if several merges land while a deploy is queued, the newest one is deployed.
+Version tags publish only `:vX.Y.Z` ([releasing.md](releasing.md#image-tags)); they name versions for other installs and are not part of the upgrade path. Batching works as for any app: if several merges land while a deploy is queued, the newest one is deployed.
 
 ## Configuration
 
