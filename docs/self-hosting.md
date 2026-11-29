@@ -1,6 +1,6 @@
 # Self-hosting
 
-doorstep can manage its own deployment like any other app: a new release goes through the queue, the gates and the history, and is pinned in the GitOps repository that Argo CD applies. This page explains the setup, what happens during a self-deploy, the safeguards, and the manual way back when doorstep cannot help itself. The decisions behind it are [ADR 0022](decisions/0022-self-hosting-through-a-release-branch.md) and [ADR 0023](decisions/0023-one-release-schema-compatibility.md).
+doorstep can manage its own deployment like any other app: every merge into `main` goes through the queue, the gates and the history, and is pinned in the GitOps repository that Argo CD applies. This page explains the setup, what happens during a self-deploy, the safeguards, and the manual way back when doorstep cannot help itself. The decisions behind it are [ADR 0022](decisions/0022-self-hosting-follows-main.md) and [ADR 0023](decisions/0023-one-release-schema-compatibility.md).
 
 ## Who can use it
 
@@ -13,7 +13,7 @@ An install that cannot install its GitHub App on `sharpintelligence/doorstep` ca
 
 ## Image tags and the followed branch
 
-doorstep deploys `image:<full commit SHA>` for the head of the app's `source.branch`. CI's `image` job pushes `ghcr.io/sharpintelligence/doorstep:<40-character commit SHA>` for every commit on `main`, so the self-hosted app follows `main` and every merge deploys, like any other app ([ADR 0024](decisions/0024-self-hosting-follows-main.md)). The `image` check is one of the `required_checks`, and it only passes once the image is pushed, so a deploy never waits for an image that isn't there. No configuration or code is special to self-hosting.
+doorstep deploys `image:<full commit SHA>` for the head of the app's `source.branch`. CI's `image` job pushes `ghcr.io/sharpintelligence/doorstep:<40-character commit SHA>` for every commit on `main`, so the self-hosted app follows `main` and every merge deploys, like any other app ([ADR 0022](decisions/0022-self-hosting-follows-main.md)). The `image` check is one of the `required_checks`, and it only passes once the image is pushed, so a deploy never waits for an image that isn't there. No configuration or code is special to self-hosting.
 
 Version tags still publish `:vX.Y.Z` and rebuild `:<commit SHA>` for the tagged commit ([releasing.md](releasing.md#image-tags)); they name versions for other installs and are not part of the upgrade path. Batching works as for any app: if several merges land while a deploy is queued, the newest one is deployed.
 
@@ -53,7 +53,7 @@ apps:
 - The `soak` gate matters more here than for other apps; see [What happens during a self-deploy](#what-happens-during-a-self-deploy).
 - The image is public, so the overlay needs no registry credentials.
 
-doorstep pins only the image digest. A release that changes the base manifests also needs the overlay's `?ref=` bumped; the release notes say when.
+doorstep pins only the image digest. A merge that changes `deploy/kustomize/base` also needs the overlay's `?ref=` bumped by hand, to a deployed commit.
 
 The Argo CD Application that applies the overlay lives in the `argocd` namespace, so it is not part of the overlay (the overlay's `namespace: doorstep` would move it). Automated sync with self-heal is what makes the escape hatch work without doorstep:
 

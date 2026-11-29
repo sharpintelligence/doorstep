@@ -1,6 +1,6 @@
 # Releasing
 
-Releases are cut by pushing a version tag. `.github/workflows/release.yml` does the rest. A release names a version for other installs; it is not how the project's own install upgrades, which deploys every merge into `main` ([self-hosting.md](self-hosting.md), [ADR 0024](decisions/0024-self-hosting-follows-main.md)).
+Releases are cut by pushing a version tag. `.github/workflows/release.yml` does the rest. A release names a version for other installs; it is not how the project's own install upgrades, which deploys every merge into `main` ([self-hosting.md](self-hosting.md), [ADR 0022](decisions/0022-self-hosting-follows-main.md)).
 
 ## Cutting a release
 
@@ -17,7 +17,7 @@ Releases are cut by pushing a version tag. `.github/workflows/release.yml` does 
 
 Tags with a hyphen (`v0.2.0-rc.1`) become GitHub prereleases. Do not re-use or move a tag.
 
-If the release contains a contract migration (`internal/store/migrations/NNNNN_contract_*.sql`), check that it raises the compatibility floor to the newest migration of the previous release tag, `git ls-tree --name-only <previous tag> internal/store/migrations/ | tail -1` ([database.md](database.md#compatibility-across-one-release)).
+A release tag never changes the compatibility floor: contract migrations set it when they merge, to the version deployed before them ([database.md](database.md#compatibility-across-one-release)).
 
 The first release that contains migration `00012_schema_compatibility.sql` cannot be reverted onto the binary before it: compatibility mode ships in that release, so the previous binary refuses the migrated schema, and an old pod that restarts during the rollout crashloops until the new one is ready. Say so in its release notes, and tell self-hosted installs to take a database backup first, because restoring it is the only way back ([self-hosting.md](self-hosting.md#safeguards)). One-release compatibility applies from the release after it.
 
@@ -42,7 +42,7 @@ The job that compiles third-party module code cannot mint OIDC tokens or write t
 
 ## Image tags
 
-Each release pushes two tags: `ghcr.io/sharpintelligence/doorstep:<git tag>` (for example `v0.1.0`) and `ghcr.io/sharpintelligence/doorstep:<full 40-character commit SHA>`. CI also pushes the `:<commit SHA>` tag for every commit on `main`, unsigned and without attestations, which is what the project's own install deploys ([ADR 0024](decisions/0024-self-hosting-follows-main.md)); a release replaces it for its commit with the signed build. There is no `latest` and there are no floating major or minor tags, in line with doorstep's own rule that deployments pin digests, never mutable tags. The release notes always show the `@sha256:` digest of the multi-arch index.
+Each release pushes two tags: `ghcr.io/sharpintelligence/doorstep:<git tag>` (for example `v0.1.0`) and `ghcr.io/sharpintelligence/doorstep:<full 40-character commit SHA>`. CI also pushes the `:<commit SHA>` tag for every commit on `main`, unsigned and without attestations, which is what the project's own install deploys ([ADR 0022](decisions/0022-self-hosting-follows-main.md)); a release replaces it for its commit with the signed build. There is no `latest` and there are no floating major or minor tags, in line with doorstep's own rule that deployments pin digests, never mutable tags. The release notes always show the `@sha256:` digest of the multi-arch index.
 
 To resolve a tag to its digest:
 
