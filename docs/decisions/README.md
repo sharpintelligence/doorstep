@@ -29,6 +29,7 @@ This directory holds architecture decision records (ADRs). An ADR records one de
 | [0021](0021-mvp-acceptance-evidence.md) | MVP acceptance evidence | Accepted | 2026-11-24 |
 | [0022](0022-self-hosting-follows-main.md) | Self-hosting follows main | Accepted | 2026-11-28 |
 | [0023](0023-one-release-schema-compatibility.md) | One-release schema compatibility | Accepted | 2026-11-24 |
+| [0024](0024-skip-commits-that-change-nothing-deployable.md) | Skip commits that change nothing deployable | Accepted | 2026-11-30 |
 
 ## When to write one
 

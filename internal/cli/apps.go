@@ -27,6 +27,7 @@ func (w appWiring) intake() intake.App {
 		RequiredChecks:  w.app.Source.RequiredChecks,
 		ImageRepository: w.app.Image.Repository,
 		Migrations:      migrationPolicy(w.app.Migrations),
+		IgnorePaths:     w.app.Source.IgnorePatterns(),
 	}
 }
 

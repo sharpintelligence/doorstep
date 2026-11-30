@@ -121,6 +121,12 @@ func TestNewValidatesApps(t *testing.T) {
 		{name: "missing branch", apps: []intake.App{{Target: core.Target{App: "blog", Environment: "prod"}, Repository: "a/b", ImageRepository: "ghcr.io/a/b"}}, wantErr: "branch"},
 		{name: "missing image", apps: []intake.App{{Target: core.Target{App: "blog", Environment: "prod"}, Repository: "a/b", Branch: "main"}}, wantErr: "image repository"},
 		{name: "blank required check", apps: []intake.App{blogApp("prod", "test", " ")}, wantErr: "required check 1"},
+		{name: "malformed ignore path", apps: []intake.App{skippingApp("prod", "docs/**", "[a")}, wantErr: "ignore path 1"},
+		{name: "ignore paths without a change source", apps: []intake.App{skippingApp("prod", "docs/**")}, wantErr: "ignore paths need a change source and baselines"},
+		{
+			name: "ignore paths without baselines", apps: []intake.App{skippingApp("prod", "docs/**")},
+			mutate: func(o *intake.Options) { o.Changes = newFakeChanges() }, wantErr: "ignore paths need a change source and baselines",
+		},
 		{name: "duplicate target", apps: []intake.App{blogApp("prod"), blogApp("prod", "test")}, wantErr: "duplicate target blog-prod/prod"},
 		{name: "missing commits", mutate: func(o *intake.Options) { o.Commits = nil }, wantErr: "commits store"},
 		{name: "missing checks", mutate: func(o *intake.Options) { o.Checks = nil }, wantErr: "check source"},

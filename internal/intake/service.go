@@ -19,6 +19,7 @@ type Options struct {
 	Checks     CheckSource
 	Branches   Branches
 	Migrations MigrationSource
+	Changes    ChangeSource
 	Baselines  Baselines
 	Observer   Observer
 	Logger     *slog.Logger
@@ -36,6 +37,7 @@ type Push struct {
 type Result struct {
 	Commit   core.TrackedCommit
 	Enqueued bool
+	Skipped  bool
 	Blocked  *core.Block
 }
 
@@ -47,6 +49,7 @@ type Service struct {
 	checks     CheckSource
 	branches   Branches
 	migrations MigrationSource
+	changes    ChangeSource
 	baselines  Baselines
 	observer   Observer
 	logger     *slog.Logger
@@ -71,6 +74,7 @@ func New(opts Options) (*Service, error) {
 		checks:     opts.Checks,
 		branches:   opts.Branches,
 		migrations: opts.Migrations,
+		changes:    opts.Changes,
 		baselines:  opts.Baselines,
 		observer:   opts.Observer,
 		logger:     opts.Logger,
@@ -102,6 +106,13 @@ func New(opts Options) (*Service, error) {
 				continue
 			}
 			app.Migrations = app.Migrations.clone()
+		}
+		if len(app.IgnorePaths) > 0 {
+			if opts.Changes == nil || opts.Baselines == nil {
+				errs = append(errs, fmt.Errorf("apps[%d] (%s): ignore paths need a change source and baselines", i, app.Target))
+				continue
+			}
+			app.IgnorePaths = append([]string(nil), app.IgnorePaths...)
 		}
 		s.targets[app.Target] = app
 		s.apps = append(s.apps, app)
@@ -274,6 +285,7 @@ func (s *Service) evaluate(ctx context.Context, commits []core.TrackedCommit) ([
 
 	reads := map[snapshotKey]readSnapshot{}
 	migrations := newMigrationReader(s.migrations)
+	changes := newChangeReader(s.changes)
 	var errs []error
 	results := make([]Result, 0, len(commits))
 	for _, c := range commits {
@@ -294,7 +306,7 @@ func (s *Service) evaluate(ctx context.Context, commits []core.TrackedCommit) ([
 			results = append(results, Result{Commit: c})
 			continue
 		}
-		result, err := s.settle(ctx, c, read, migrations)
+		result, err := s.settle(ctx, c, read, migrations, changes)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", c.Target, err))
 		}
@@ -317,7 +329,7 @@ func (s *Service) read(ctx context.Context, commit core.Commit, q *snapshotQuery
 	return readSnapshot{snapshot: snapshot, readAt: readAt}
 }
 
-func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSnapshot, migrations *migrationReader) (Result, error) {
+func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSnapshot, migrations *migrationReader, changes *changeReader) (Result, error) {
 	app := s.targets[c.Target]
 	state, checks := Evaluate(app.RequiredChecks, read.snapshot)
 	eval := core.ChecksEvaluation{State: state, Checks: checks, ReadAt: read.readAt}
@@ -325,8 +337,12 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 	var (
 		flag     MigrationFlag
 		detected bool
+		skip     *skipDecision
 	)
-	if state == core.ChecksSuccess && app.Migrations != nil {
+	if state == core.ChecksSuccess {
+		skip = s.skipCheck(ctx, changes, app, c.Commit, log)
+	}
+	if state == core.ChecksSuccess && skip == nil && app.Migrations != nil {
 		var err error
 		if flag, err = s.migration(ctx, migrations, app, c.Commit); err != nil {
 			log.WarnContext(ctx, "reading migration flags failed; not enqueued", "error", err)
@@ -335,9 +351,12 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		}
 		detected = true
 	}
-	var blocked *core.Block
+	var (
+		blocked *core.Block
+		skipped bool
+	)
 	settled, enqueued, err := s.commits.Settle(ctx, c.ID, eval, func(ctx context.Context, q Queue, b Blocks) (core.DeploymentID, error) {
-		blocked = nil
+		blocked, skipped = nil, false
 		block, found, err := b.Blocked(ctx, c.Target, c.Commit)
 		if err != nil {
 			return 0, fmt.Errorf("check blocks: %w", err)
@@ -345,6 +364,10 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		if found {
 			blocked = &block
 			return 0, &core.BlockedError{Block: block}
+		}
+		if skip != nil {
+			skipped = true
+			return 0, &core.SkippedError{Reason: skip.reason()}
 		}
 		if app.Migrations != nil && !detected {
 			return 0, errMigrationsUnread
@@ -365,8 +388,11 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 	case blocked != nil:
 		log.InfoContext(ctx, "commit is blocked; not enqueued",
 			"block_id", int64(blocked.ID), "reason", blocked.Reason, "created_by", blocked.CreatedBy)
+	case skipped && settled.SkippedAt != nil:
+		log.InfoContext(ctx, "commit changes nothing deployable; not enqueued", "baseline", skip.baseline, "files", skip.files)
+		s.observer.CommitSkipped(c.Target.App)
 	default:
 		log.InfoContext(ctx, "evaluated commit checks", "enqueued", false, "saved_state", string(settled.ChecksState))
 	}
-	return Result{Commit: settled, Enqueued: enqueued, Blocked: blocked}, nil
+	return Result{Commit: settled, Enqueued: enqueued, Skipped: skipped && settled.SkippedAt != nil, Blocked: blocked}, nil
 }

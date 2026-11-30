@@ -58,6 +58,7 @@ func newIntake(ctx context.Context, in intakeInput) (intakeWiring, error) {
 		Checks:     intake.GitHub{Clients: in.githubApp},
 		Branches:   intake.GitHub{Clients: in.githubApp},
 		Migrations: intake.GitHub{Clients: in.githubApp},
+		Changes:    intake.GitHub{Clients: in.githubApp},
 		Baselines:  in.store,
 		Observer:   observer,
 		Logger:     in.logger,
@@ -151,4 +152,8 @@ func (o intakeObserver) PollCycle(result intake.PollResult) {
 
 func (o intakeObserver) MigrationDetectionFailed(app string) {
 	o.recorder.MigrationDetectionFailed(app)
+}
+
+func (o intakeObserver) CommitSkipped(app string) {
+	o.recorder.CommitSkipped(app)
 }

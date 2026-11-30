@@ -287,6 +287,68 @@ func TestLastDeployCommit(t *testing.T) {
 	}
 }
 
+func TestDeployBaseline(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		steps []historyStep
+		want  string
+	}{
+		{name: "empty history"},
+		{name: "succeeded deploy", steps: []historyStep{{name: "v1", sha: "a", state: core.StateSucceeded}}, want: "v1"},
+		{
+			name:  "a queued deploy is passed over",
+			steps: []historyStep{{name: "v1", sha: "a", state: core.StateSucceeded}, {name: "v2", sha: "b", state: core.StateQueued}},
+			want:  "v1",
+		},
+		{
+			name:  "a running deploy is passed over",
+			steps: []historyStep{{name: "v1", sha: "a", state: core.StateSucceeded}, {name: "v2", sha: "b", state: core.StateVerifying}},
+			want:  "v1",
+		},
+		{
+			name: "failed, cancelled and superseded deploys are passed over",
+			steps: []historyStep{
+				{name: "v1", sha: "a", state: core.StateSucceeded},
+				{name: "v2", sha: "b", state: core.StateSuperseded},
+				{name: "v3", sha: "c", state: core.StateFailed},
+				{name: "v4", sha: "d", state: core.StateCancelled},
+			},
+			want: "v1",
+		},
+		{
+			name:  "a rollback counts",
+			steps: []historyStep{{name: "v1", sha: "a", state: core.StateSucceeded}, {name: "v2", sha: "b", state: core.StateSucceeded}, {name: "rb", sha: "a", rollback: true, state: core.StateSucceeded}},
+			want:  "rb",
+		},
+		{name: "only failures", steps: []historyStep{{name: "v1", sha: "a", state: core.StateFailed}}},
+		{name: "other apps do not count", steps: []historyStep{{name: "other", sha: "x", app: "api", state: core.StateSucceeded}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			st := storetest.Open(t)
+			rows := recordHistory(t, st, tt.steps)
+			got, found, err := st.DeployBaseline(t.Context(), webTarget())
+			if err != nil {
+				t.Fatalf("DeployBaseline: %v", err)
+			}
+			if found != (tt.want != "") {
+				t.Fatalf("DeployBaseline found = %v (%+v), want %v", found, got, tt.want != "")
+			}
+			if found && got != rows[tt.want].Commit {
+				t.Errorf("DeployBaseline = %+v, want %s %+v", got, tt.want, rows[tt.want].Commit)
+			}
+		})
+	}
+
+	st := storetest.Open(t)
+	if _, _, err := st.DeployBaseline(t.Context(), core.Target{}); err == nil {
+		t.Error("DeployBaseline accepted an invalid target")
+	}
+}
+
 func TestUnreleasedMigrations(t *testing.T) {
 	t.Parallel()
 

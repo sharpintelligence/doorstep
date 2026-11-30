@@ -9,7 +9,10 @@ import (
 	"strconv"
 )
 
-const maxCompareCommits = 250
+const (
+	maxCompareCommits = 250
+	MaxCompareFiles   = 300
+)
 
 var ErrCommitNotFound = errors.New("commit not found")
 
@@ -17,6 +20,17 @@ type CommitRange struct {
 	Status  Comparison
 	Total   int
 	Commits []CommitInfo
+}
+
+type ChangedFile struct {
+	Path         string
+	PreviousPath string
+}
+
+type FileComparison struct {
+	Status    Comparison
+	Files     []ChangedFile
+	Truncated bool
 }
 
 type CommitPullRequest struct {
@@ -73,6 +87,45 @@ func (c *Client) CommitRange(ctx context.Context, owner, repo, base, head string
 			return CommitRange{}, fmt.Errorf("compare %s...%s in %s/%s: %w: %q", base, head, owner, repo, ErrInvalidCommitSHA, commit.SHA)
 		}
 		r.Commits = append(r.Commits, commit.info())
+	}
+	return r, nil
+}
+
+func (c *Client) CompareFiles(ctx context.Context, owner, repo, base, head string) (FileComparison, error) {
+	path, err := repoPath(owner, repo, "compare", base+"..."+head)
+	if err != nil {
+		return FileComparison{}, err
+	}
+	for _, sha := range []string{base, head} {
+		if !commitSHAPattern.MatchString(sha) {
+			return FileComparison{}, fmt.Errorf("compare %s/%s: %w: %q must be 40 lowercase hex characters", owner, repo, ErrInvalidCommitSHA, sha)
+		}
+	}
+	var out struct {
+		Status Comparison `json:"status"`
+		Files  []struct {
+			Filename         string `json:"filename"`
+			PreviousFilename string `json:"previous_filename"`
+		} `json:"files"`
+	}
+	path += "?" + url.Values{"per_page": {"1"}}.Encode()
+	if err := c.Do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		if hasStatus(err, http.StatusNotFound) {
+			return FileComparison{}, fmt.Errorf("compare files %s...%s in %s/%s: %w: %w", base, head, owner, repo, ErrCommitNotFound, err)
+		}
+		return FileComparison{}, fmt.Errorf("compare files %s...%s in %s/%s: %w", base, head, owner, repo, err)
+	}
+	switch out.Status {
+	case ComparisonAhead, ComparisonBehind, ComparisonIdentical, ComparisonDiverged:
+	default:
+		return FileComparison{}, fmt.Errorf("compare files %s...%s in %s/%s: unexpected status %q", base, head, owner, repo, out.Status)
+	}
+	r := FileComparison{Status: out.Status, Truncated: len(out.Files) >= MaxCompareFiles}
+	for _, f := range out.Files {
+		if f.Filename == "" {
+			return FileComparison{}, fmt.Errorf("compare files %s...%s in %s/%s: a changed file has no name", base, head, owner, repo)
+		}
+		r.Files = append(r.Files, ChangedFile{Path: f.Filename, PreviousPath: f.PreviousFilename})
 	}
 	return r, nil
 }

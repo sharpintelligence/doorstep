@@ -1,8 +1,11 @@
 package core
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestTrackedCommitValidate(t *testing.T) {
@@ -58,6 +61,7 @@ func TestTrackedCommitOpen(t *testing.T) {
 		{name: "enqueued deployment since deleted", commit: TrackedCommit{EnqueuedAt: &enqueuedAt}},
 		{name: "superseded", commit: TrackedCommit{SupersededByID: &newer}},
 		{name: "both", commit: TrackedCommit{DeploymentID: &deployment, EnqueuedAt: &enqueuedAt, SupersededByID: &newer}},
+		{name: "skipped", commit: TrackedCommit{SkippedAt: &enqueuedAt, SkipReason: "docs only"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -66,6 +70,27 @@ func TestTrackedCommitOpen(t *testing.T) {
 				t.Errorf("Open() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestSkippedError(t *testing.T) {
+	t.Parallel()
+
+	var err error = &SkippedError{Reason: "docs only"}
+	if !errors.Is(err, ErrSkipped) || err.Error() != "commit changes nothing deployable: docs only" {
+		t.Errorf("SkippedError = %q, Is(ErrSkipped) = %v", err, errors.Is(err, ErrSkipped))
+	}
+}
+
+func TestCleanSkipReason(t *testing.T) {
+	t.Parallel()
+
+	if got := CleanSkipReason(" a\n\tb\x00 c "); got != "a b c" {
+		t.Errorf("CleanSkipReason = %q, want %q", got, "a b c")
+	}
+	long := strings.Repeat("é", MaxSkipReasonLength+5)
+	if got := CleanSkipReason(long); utf8.RuneCountInString(got) != MaxSkipReasonLength {
+		t.Errorf("CleanSkipReason kept %d runes, want %d", utf8.RuneCountInString(got), MaxSkipReasonLength)
 	}
 }
 

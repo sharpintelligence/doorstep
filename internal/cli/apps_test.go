@@ -51,6 +51,7 @@ apps:
 				Repository:      "example-user/blog",
 				Branch:          "main",
 				ImageRepository: "ghcr.io/example-user/blog",
+				IgnorePaths:     config.BuiltinIgnorePaths,
 			},
 			wantGitOps: gitops.Target{
 				App:             "blog",
@@ -80,6 +81,8 @@ apps:
       repo: example-user/shop
       branch: release
       required_checks: [test, lint]
+      ignore_paths: [site/**]
+      default_ignore_paths: false
     image:
       repository: ghcr.io/example-user/shop
     gitops:
@@ -103,6 +106,7 @@ apps:
 				Branch:          "release",
 				RequiredChecks:  []string{"test", "lint"},
 				ImageRepository: "ghcr.io/example-user/shop",
+				IgnorePaths:     []string{"site/**"},
 			},
 			wantGitOps: gitops.Target{
 				App:             "shop",
@@ -146,6 +150,7 @@ apps:
 				Repository:      "example-user/api",
 				Branch:          "main",
 				ImageRepository: "ghcr.io/example-user/api",
+				IgnorePaths:     config.BuiltinIgnorePaths,
 			},
 			wantGitOps: gitops.Target{
 				App:             "api",
@@ -188,6 +193,7 @@ apps:
 				Repository:      "example-user/api",
 				Branch:          "main",
 				ImageRepository: "ghcr.io/example-user/api",
+				IgnorePaths:     config.BuiltinIgnorePaths,
 			},
 			wantGitOps: gitops.Target{
 				App:             "api",

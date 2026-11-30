@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type ChecksState string
@@ -64,6 +65,8 @@ type TrackedCommit struct {
 	UpdatedAt      time.Time
 	EvaluatedAt    *time.Time
 	EnqueuedAt     *time.Time
+	SkippedAt      *time.Time
+	SkipReason     string
 }
 
 func (c TrackedCommit) Validate() error {
@@ -81,7 +84,32 @@ func (c TrackedCommit) Validate() error {
 }
 
 func (c TrackedCommit) Open() bool {
-	return c.EnqueuedAt == nil && c.SupersededByID == nil
+	return c.EnqueuedAt == nil && c.SupersededByID == nil && c.SkippedAt == nil
+}
+
+const MaxSkipReasonLength = 200
+
+var ErrSkipped = errors.New("commit changes nothing deployable")
+
+type SkippedError struct {
+	Reason string
+}
+
+func (e *SkippedError) Error() string {
+	return ErrSkipped.Error() + ": " + e.Reason
+}
+
+func (e *SkippedError) Is(target error) bool {
+	return target == ErrSkipped
+}
+
+func CleanSkipReason(reason string) string {
+	cleaned := strings.Join(strings.FieldsFunc(strings.ToValidUTF8(reason, ""), isSpaceOrControl), " ")
+	runes := []rune(cleaned)
+	if len(runes) <= MaxSkipReasonLength {
+		return cleaned
+	}
+	return strings.TrimRightFunc(string(runes[:MaxSkipReasonLength]), unicode.IsSpace)
 }
 
 type ChecksEvaluation struct {
