@@ -36,7 +36,7 @@ Trade-off: less compile-time safety than Rust and more error-handling boilerplat
 A hard invariant. doorstep's Kubernetes access is read-only: get, list and watch on Argo CD Applications, plus the opt-in reads recorded in [ADR 0016](0016-validation-job-gate.md) (Jobs) and [ADR 0017](0017-retry-before-rollback.md) (pods). It never applies manifests, never triggers or patches Argo CD syncs and holds no cluster write credentials. Its only write targets are:
 
 - the GitOps repository (a commit, or a pull request doorstep merges itself),
-- GitHub commit statuses,
+- GitHub commit statuses and deployments,
 - its own Postgres database,
 - notification endpoints.
 
@@ -50,9 +50,9 @@ Trade-off: doorstep cannot repair the cluster, so recovery is bounded by Argo CD
 
 ### 3. Git is the source of truth
 
-The desired version is the image digest pinned in the GitOps repository at the Application's target revision; what runs is read from the Application's status. Images are pinned by digest, not tag. The previous digest, used for rollback, comes from the GitOps git log, not Postgres. Postgres holds operational state (queue, locks, history, gate results) but the cluster is never reconciled from it.
+The desired version is the image digest pinned in the GitOps repository at the Application's target revision; what runs is read from the Application's status. Images are pinned by digest, not tag. Postgres holds operational state (queue, locks, history, gate results) but the cluster is never reconciled from it.
 
-Blocks are durable in git too: the rollback commit carries a `Doorstep-Block: <digest>` trailer and clearing one is a `Doorstep-Unblock: <digest>` trailer ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md) refines how). If Postgres is lost, doorstep rebuilds active blocks from the git log; only history, gate evidence and in-flight deploys are lost.
+Rollback targets and blocks live in Postgres. Blocks are mirrored to git as `Doorstep-Block` and `Doorstep-Unblock` trailers on pin commits, an audit record that git history alone can show ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)); doorstep does not rebuild state from them.
 
 Merge is the approval, so doorstep has no approval UI and no role model for what ships. GitHub branch protection and review are the access control.
 
@@ -128,4 +128,4 @@ See decision 1.
 - A forward-commit rollback needs the previous digest to still be in the registry.
 - doorstep's view of health is only as good as Argo CD's.
 
-Package layout and interfaces are in the [architecture document](../architecture.md).
+Where doorstep sits and what it touches is in the [architecture document](../architecture.md).

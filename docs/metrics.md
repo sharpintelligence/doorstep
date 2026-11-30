@@ -31,6 +31,8 @@ spec:
 | `doorstep_queue_depth_errors_total` | | scrapes that could not read the queue depth |
 | `doorstep_build_info` | `version`, `commit`, `go_version` | always 1 |
 
+`gate` is the gate kind, not its configured name: `ci`, `lock`, `schedule`, `argocd` (`health`), `soak`, `metrics` (`prometheus`), `job`, `external`, `backup`. `phase` is `deploy` or `rollback`, and `result` is `passed`, `failed` or `error`.
+
 Useful alerts:
 
 ```promql

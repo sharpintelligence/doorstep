@@ -15,7 +15,7 @@ Operators need to stop deploys for a while (a migration, an incident, a holiday 
 - The freeze is one more condition in the claim statement, and the post-claim re-check (fresh snapshot under the app row lock) rejects a claim that a just-committed freeze covers. An app freeze locks the app row first, so it and a claim of that app are strictly ordered. A global freeze takes an exclusive transaction-level advisory lock that every claim takes in shared mode, so it waits for claims in progress and new claims wait for it, without claims serialising against each other. Once a lock request succeeds, no deploy it covers starts.
 - A global freeze is a `locks` row with a null `app_id` and kind `freeze`. A partial unique index allows one; a check constraint keeps deployment locks per app. No sentinel app row.
 - Expiry uses the database clock everywhere. An expired row counts as absent at once and is deleted lazily, with an `expired` notification, by the next lock of its scope or a once-a-minute sweep.
-- Locking a held scope is a conflict that returns the holder; nothing is overwritten. Any authenticated caller may unlock any freeze, recorded with their identity. The owner is always the authenticated caller.
+- Locking a held scope is a conflict that returns the holder; nothing is overwritten. Any deployer may unlock any freeze, recorded with their identity. The owner is always the authenticated caller.
 - Reminders for long-held locks are claimed with `UPDATE ... SET reminded_at = now() ... RETURNING`, so one replica sends each without leader election.
 - Every lock, unlock, expiry and reminder is written to an append-only `lock_events` table in the same transaction.
 

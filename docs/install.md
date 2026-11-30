@@ -16,7 +16,7 @@ The base creates no Namespace, Secret, Postgres, Ingress or ServiceMonitor, and 
 
 ## 1. Your apps' images
 
-doorstep deploys `image.repository:<full commit sha>`. Have CI push that tag for every commit on the followed branch, for example with `docker/build-push-action` and `tags: ghcr.io/example-org/blog:${{ github.sha }}`. The deploy waits in `resolving` until the image appears.
+doorstep deploys `image.repository:<full commit sha>`. Have CI push that tag for every commit on the followed branch, for example with `docker/build-push-action` and `tags: ghcr.io/example-org/blog:${{ github.sha }}`. The deploy waits in `resolving` up to 15 minutes for the image, then fails.
 
 ## 2. GitHub App
 
@@ -158,10 +158,10 @@ Route only the `http` port. GitHub needs just `POST /webhooks/github`, which aut
 
 ## Sign-in and tokens
 
-The web UI needs `server.public_url` and one identity provider in `auth` ([configuration.md](configuration.md#auth)); register `<public_url>/auth/callback` as the redirect URI.
+The web UI needs `server.public_url` and one identity provider in `auth` ([configuration.md](configuration.md#auth)); register `<public_url>/auth/callback` as the redirect URI. `public_url` must be the origin people type into the browser: form posts from any other origin, such as a port-forward or a second hostname, are refused.
 
 - **OIDC** (Authentik, Authelia, Keycloak, Dex, Pocket ID): a confidential client, authorization code flow. doorstep uses PKCE, `state` and `nonce`. Authentik has no `groups` scope: set `scopes: [openid, profile, email]`. Keycloak needs a *Group Membership* mapper with claim name `groups`.
-- **GitHub**: an OAuth App (simplest when roles use teams), or doorstep's own App with a callback URL and client secret. Users are matched by numeric ID (`id:583231`, from `gh api users/<login> --jq .id`), never by login.
+- **GitHub**: an OAuth App (simplest when roles use teams; doorstep asks for `read:org`), or doorstep's own App with a callback URL and client secret, which needs the App installed on the org and *Members: read* for org and team rules to match. Users are matched by numeric ID (`id:583231`, from `gh api users/<login> --jq .id`), never by login.
 
 Roles, each including the ones above it:
 
@@ -184,8 +184,20 @@ kubectl -n doorstep exec deploy/doorstep -- doorstep session revoke --user githu
 
 The token is printed once. Give each CI job its own token, and list it in the `reporters` of the external gates it may pass.
 
+## Check it works
+
+Merge a pull request in one of your apps. Its deploy should appear on the app's page in the UI and in `doorstep deployments <app>`, go through `resolving`, `pinning`, `syncing` and `verifying`, and leave a pin commit in the GitOps repository. Then `doorstep rollback <app>` should re-pin the previous digest and list a block in `doorstep blocks <app>`.
+
+## Rotating secrets
+
+- **App private key:** generate a new key on the App, update the Secret, restart, then delete the old key. No downtime.
+- **Webhook secret:** update the Secret, set the new value on the App and restart at once; redeliver any `401`s or let the poller catch up.
+- **New App permissions** take effect only after each installation owner accepts them (account **Settings → GitHub Apps**).
+
 ## Upgrading
 
 Bump the base and component `?ref=` and the image digest together. Migrations run on start and the previous release keeps working on the migrated schema, so a rolling update and reverting the digest by one release are safe. Going back further needs a database backup. To let doorstep upgrade itself instead, see [self-hosting.md](self-hosting.md).
+
+The startup probe allows 300 seconds for connecting and migrating; raise its `failureThreshold` in your overlay if a migration needs longer.
 
 More than one replica is safe (they coordinate in Postgres); add a PodDisruptionBudget if you raise `replicas`.

@@ -32,7 +32,7 @@ A `POST` with headers `X-Doorstep-Event`, `X-Doorstep-Delivery` (the same on ret
   "type": "deploy.failed",
   "occurred_at": "2026-11-23T10:30:00Z",
   "app": "blog",
-  "environment": "prod",
+  "environment": "default",
   "actor": "token:ops",
   "deployment": {
     "id": 42, "kind": "deploy", "state": "failed", "source": "api", "requested_by": "token:ops",
@@ -45,7 +45,7 @@ A `POST` with headers `X-Doorstep-Event`, `X-Doorstep-Delivery` (the same on ret
 }
 ```
 
-Lock events carry `lock` (`owner`, `reason`, `change`, `expires_at`) instead of `deployment`. New fields may appear within version 1. Verify the signature over the raw body before parsing; the scheme matches GitHub's, so tools that verify GitHub webhooks verify these. Answer `2xx`. Failures are retried up to four times; `4xx` other than `408` and `429` are not.
+Lock events carry `lock` (`owner`, `reason`, `change`, `expires_at`) instead of `deployment`. New fields may appear within version 1. Verify the signature over the raw body before parsing; the scheme matches GitHub's, so tools that verify GitHub webhooks verify these. Answer `2xx`. Each delivery gets up to 4 attempts; `4xx` other than `408` and `429` are not retried.
 
 ```python
 import hashlib, hmac

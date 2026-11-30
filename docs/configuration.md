@@ -55,7 +55,7 @@ API commands talk to a running server:
 | `doorstep deployments <app> [--environment] [--state] [--kind] [--commit] [--digest] [--limit] [--cursor]` | history, newest first |
 | `doorstep deployment <id>` | one deployment with gates, events and lineage |
 
-Every command takes `-o`/`--output` `table` or `json`.
+`deploy`, `cancel`, `rollback`, `blocks`, `locks`, `deployments` and `deployment` take `-o`/`--output` `table` or `json`.
 
 Local commands read the database or cluster directly, with the same settings as `serve`:
 
@@ -273,7 +273,7 @@ Names match check runs and commit status contexts exactly. Check runs pass on `s
 
 #### Commits that change nothing deployable
 
-A green commit is skipped instead of queued when every file it changes since the app's last succeeded deployment matches an ignore pattern. Anything uncertain deploys: no earlier deployment, diverged history, an empty diff, more than 300 files, or a GitHub error. Skipped changes ship with the next deploy.
+A green commit is skipped instead of queued when every file it changes since the app's last succeeded deployment matches an ignore pattern. Anything uncertain deploys: no earlier deployment, diverged history, an empty diff, 300 or more files, or a GitHub error. Skipped changes ship with the next deploy.
 
 Built-in patterns: `**/*.md`, `**/*.markdown`, `docs/**`, `LICENSE`, `LICENSE.*`, `NOTICE`, `CODEOWNERS`, `.github/CODEOWNERS`, `.github/ISSUE_TEMPLATE/**`, `.github/PULL_REQUEST_TEMPLATE*`, `.gitignore`, `.gitattributes`, `.editorconfig`. Patterns are relative to the repository root, `path.Match` per segment, `**` for any number of directories. An app whose image includes Markdown or `docs/` (a docs site, embedded prompts) should set `default_ignore_paths: false`. Skips are logged as `commit changes nothing deployable; not enqueued` ([ADR 0024](decisions/0024-skip-commits-that-change-nothing-deployable.md)).
 

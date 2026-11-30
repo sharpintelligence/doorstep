@@ -5,7 +5,7 @@
 
 ## Context
 
-[ADR 0001](0001-go-and-core-design.md) makes git the record of what is deployed: doorstep writes digests into the GitOps repository (direct commit or a pull request it merges) and reads the previous digest and blocks back from its log. Four things end up in other people's repositories and are expensive to change:
+[ADR 0001](0001-go-and-core-design.md) makes git the record of what is deployed: doorstep writes digests into the GitOps repository (direct commit or a pull request it merges) and its trailers record what each pin replaced and which digests are blocked. Four things end up in other people's repositories and are expensive to change:
 
 - how the file is written through the GitHub API;
 - how a hand-maintained YAML file is edited;
@@ -46,7 +46,7 @@ Would make a first deploy work without preparing the repository, but kustomize s
 
 ### Squash (chosen), merge commit or rebase
 
-The commit landing on the GitOps branch must carry doorstep's trailers, because previous digests and blocks are rebuilt from that log. Squash gives exactly one commit with doorstep's message, whose SHA Argo CD syncs. A merge commit adds a second parent and the branch commit; rebase does not let doorstep set the message at merge time.
+The commit landing on the GitOps branch must carry doorstep's trailers, because that log is the audit record of previous digests and blocks. Squash gives exactly one commit with doorstep's message, whose SHA Argo CD syncs. A merge commit adds a second parent and the branch commit; rebase does not let doorstep set the message at merge time.
 
 ### Merging any open doorstep pull request
 

@@ -134,7 +134,7 @@ with headers `X-Doorstep-Event: backup`, `X-Doorstep-Signature-256` (as for [web
 | Answer | Verdict |
 | --- | --- |
 | `202`, or `2xx` with `{"status": "running"}` | pending, asked again |
-| other `2xx` | passed |
+| other `2xx`, including `202` with `{"status": "succeeded"}` | passed |
 | body `{"status": "failed"}`, `3xx`, or `4xx` other than `408`, `425`, `429` | failed |
 | `408`, `425`, `429`, `5xx`, timeout | retried |
 

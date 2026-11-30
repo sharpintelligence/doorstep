@@ -20,6 +20,8 @@ A deploy that is not healthy within `argocd.sync_timeout` is retried on the same
 | `version` | the new version fails: crash loops on several nodes, failing sync hooks, bad image names | no |
 | `configuration` | Application missing or forbidden, manual sync, non-Git source | no |
 
+A failed PostSync hook fails a deploy only through a `job` gate, and a failed sync whose resources still end `Synced` and `Healthy` counts as healthy. Reverting a pin by hand fails its deployment (class `unknown`) without an automatic rollback.
+
 A retry only waits: doorstep never syncs or deletes pods. Set `syncPolicy.retry` on Applications whose failed syncs should be retried. With the defaults, a deploy that never becomes healthy fails after about 33 minutes.
 
 ## Rolling back
@@ -84,7 +86,7 @@ Rolling back across a release that migrated the database puts old code on a new 
 | Symptom | Cause and fix |
 | --- | --- |
 | A merge does not deploy | Check its CI against `required_checks`; a red head blocks everything until a green commit follows. Check for a freeze, a block, or a skipped commit (`commit changes nothing deployable` in the logs). |
-| Deploy waits in `resolving` | The image `<repository>:<full sha>` is not in the registry yet, or credentials are wrong. Try `doorstep image resolve`. |
+| Deploy waits in `resolving`, then fails after 15 minutes | The image `<repository>:<full sha>` is not in the registry yet, or credentials are wrong. Try `doorstep image resolve`. |
 | `ErrPinNotFound` | No `images` entry named `pin.kustomize.image`, or nothing at `pin.yaml.path`. Add it, even as `digest: ""`. |
 | `ErrUnsupportedYAML` | The pinned value is a block scalar, anchor, null or multi-line. Make it a single-line string. |
 | `ErrBranchProtected` | Add the GitHub App to the GitOps branch's bypass list, or use `deploy.mode: pull_request`. |
@@ -95,5 +97,9 @@ Rolling back across a release that migrated the database puts old code on a new 
 | `kube api: 403 Forbidden` | The ServiceAccount cannot read Applications in that namespace ([install.md](install.md#argo-cd-access)). |
 | `reading migration flags failed; not enqueued` | The GitHub App lacks *Pull requests: read*, or GitHub is down. Deploys of that app wait until it can read. |
 | `cannot mirror gates to github`, `cannot report deployments to github` | The App lacks *Commit statuses* or *Deployments* write, or the repository is not selected. Deploys continue; fix it or set `source.statuses` / `source.deployments` to `false`. |
+| `403` from GitHub after adding a permission | Each installation owner must accept new App permissions under **Settings → GitHub Apps**. |
+| `github app is not installed for the repository`, `installation is suspended` | Install the App on that account or add the repository to its selection; unsuspend it. |
+| A monorepo commit never goes green | More than 1,000 check results is an error; list `required_checks` so only those are read. |
+| Webhook deliveries get `404` | No webhook secret is configured; set one or deactivate the webhook. |
 | Webhook deliveries fail with `401` | The webhook secret differs from the App's, or doorstep was not restarted after rotating it. The poller still picks up commits. |
 | `github api: 401` mentioning `Expiration time` | The host clock is off by more than a minute; run NTP. |
