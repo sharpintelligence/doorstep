@@ -345,6 +345,14 @@ WHERE a.name = $1
 ORDER BY d.id DESC
 LIMIT 1`
 
+const deployBaselineSQL = `
+SELECT d.source_repository, d.commit_sha` + deploymentTables + `
+WHERE a.name = $1
+  AND a.environment = $2
+  AND d.state NOT IN ('failed', 'cancelled', 'superseded')
+ORDER BY d.id DESC
+LIMIT 1`
+
 const MaxUnreleasedMigrations = 20
 
 const unreleasedMigrationsSQL = `
@@ -389,6 +397,21 @@ func (s *Store) LastDeployCommit(ctx context.Context, t core.Target) (core.Commi
 	}
 	if err != nil {
 		return core.Commit{}, false, fmt.Errorf("last deploy commit of %s: %w", t, err)
+	}
+	return c, true, nil
+}
+
+func (s *Store) DeployBaseline(ctx context.Context, t core.Target) (core.Commit, bool, error) {
+	if err := t.Validate(); err != nil {
+		return core.Commit{}, false, fmt.Errorf("deploy baseline: %w", err)
+	}
+	var c core.Commit
+	err := s.db.QueryRow(ctx, deployBaselineSQL, t.App, t.Environment).Scan(&c.Repository, &c.SHA)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return core.Commit{}, false, nil
+	}
+	if err != nil {
+		return core.Commit{}, false, fmt.Errorf("deploy baseline of %s: %w", t, err)
 	}
 	return c, true, nil
 }

@@ -119,3 +119,20 @@ func TestSchemaTrackedCommitsLinkedDeploymentNeedsEnqueuedAt(t *testing.T) {
 	assertConstraint(t, err, "tracked_commits_enqueued_check")
 	mustExec(t, st, "UPDATE tracked_commits SET enqueued_at = now() WHERE id = $1", c.ID)
 }
+
+func TestSchemaTrackedCommitsSkip(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	c := mustTrack(t, st, newTrackedCommit("blog", shaOf('a')))
+	err := store.ExecSQL(t.Context(), st, "UPDATE tracked_commits SET skipped_at = now() WHERE id = $1", c.ID)
+	assertConstraint(t, err, "tracked_commits_skipped_check")
+	err = store.ExecSQL(t.Context(), st, "UPDATE tracked_commits SET skip_reason = 'docs' WHERE id = $1", c.ID)
+	assertConstraint(t, err, "tracked_commits_skipped_check")
+	err = store.ExecSQL(t.Context(), st, "UPDATE tracked_commits SET skipped_at = now(), skip_reason = '' WHERE id = $1", c.ID)
+	assertConstraint(t, err, "tracked_commits_skip_reason_check")
+	err = store.ExecSQL(t.Context(), st, "UPDATE tracked_commits SET skipped_at = now(), skip_reason = $2 WHERE id = $1", c.ID, strings.Repeat("x", 201))
+	assertConstraint(t, err, "tracked_commits_skip_reason_check")
+	mustExec(t, st, "UPDATE tracked_commits SET skipped_at = now(), skip_reason = 'docs only' WHERE id = $1", c.ID)
+	mustExec(t, st, "UPDATE tracked_commits SET enqueued_at = now() WHERE id = $1", c.ID)
+}

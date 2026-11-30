@@ -14,7 +14,7 @@ import (
 const trackedCommitColumns = `
     t.id, a.name, a.environment, t.repository, t.commit_sha, t.branch, t.source, t.pushed_by,
     t.checks_state, t.checks, t.deployment_id, t.superseded_by_id,
-    t.created_at, t.updated_at, t.evaluated_at, t.enqueued_at`
+    t.created_at, t.updated_at, t.evaluated_at, t.enqueued_at, t.skipped_at, t.skip_reason`
 
 const selectTrackedCommitSQL = `
 SELECT` + trackedCommitColumns + `
@@ -36,7 +36,7 @@ JOIN apps a ON a.id = t.app_id
 JOIN unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS f (app, environment, repository, branch)
     ON a.name = f.app AND a.environment = f.environment
    AND lower(t.repository) = lower(f.repository) AND t.branch = f.branch
-WHERE t.enqueued_at IS NULL AND t.superseded_by_id IS NULL
+WHERE t.enqueued_at IS NULL AND t.superseded_by_id IS NULL AND t.skipped_at IS NULL
 ORDER BY t.evaluated_at NULLS FIRST, t.id
 LIMIT $5`
 
@@ -49,7 +49,7 @@ RETURNING id`
 const reopenTrackedCommitSQL = `
 UPDATE tracked_commits
 SET superseded_by_id = NULL
-WHERE app_id = $1 AND commit_sha = $2 AND superseded_by_id IS NOT NULL AND enqueued_at IS NULL
+WHERE app_id = $1 AND commit_sha = $2 AND superseded_by_id IS NOT NULL AND enqueued_at IS NULL AND skipped_at IS NULL
 RETURNING id`
 
 const selectTrackedCommitIDSQL = `
@@ -61,7 +61,8 @@ SET superseded_by_id = $2
 WHERE app_id = $1
   AND id <> $2
   AND enqueued_at IS NULL
-  AND superseded_by_id IS NULL`
+  AND superseded_by_id IS NULL
+  AND skipped_at IS NULL`
 
 const saveCommitChecksSQL = `
 UPDATE tracked_commits
@@ -81,6 +82,9 @@ FOR NO KEY UPDATE OF t`
 const linkTrackedCommitDeploymentSQL = `
 UPDATE tracked_commits SET deployment_id = $2, enqueued_at = now() WHERE id = $1`
 
+const skipTrackedCommitSQL = `
+UPDATE tracked_commits SET skipped_at = now(), skip_reason = $2 WHERE id = $1`
+
 func (s *Store) TrackCommit(ctx context.Context, c core.TrackedCommit, isHead func(ctx context.Context) (bool, error)) (core.TrackedCommit, core.TrackOutcome, error) {
 	if c.ChecksState == "" {
 		c.ChecksState = core.ChecksPending
@@ -88,8 +92,8 @@ func (s *Store) TrackCommit(ctx context.Context, c core.TrackedCommit, isHead fu
 	if c.ChecksState != core.ChecksPending {
 		return core.TrackedCommit{}, "", fmt.Errorf("track commit: new commits start %s, got %s", core.ChecksPending, c.ChecksState)
 	}
-	if c.DeploymentID != nil || c.EnqueuedAt != nil || c.SupersededByID != nil {
-		return core.TrackedCommit{}, "", errors.New("track commit: a new commit cannot already be enqueued or superseded")
+	if c.DeploymentID != nil || c.EnqueuedAt != nil || c.SupersededByID != nil || c.SkippedAt != nil {
+		return core.TrackedCommit{}, "", errors.New("track commit: a new commit cannot already be enqueued, superseded or skipped")
 	}
 	if err := c.Validate(); err != nil {
 		return core.TrackedCommit{}, "", fmt.Errorf("track commit: %w", err)
@@ -241,6 +245,9 @@ func (s *Store) SettleTrackedCommit(ctx context.Context, id core.TrackedCommitID
 		if errors.Is(err, core.ErrBlocked) {
 			return nil
 		}
+		if skipped, ok := errors.AsType[*core.SkippedError](err); ok {
+			return tx.skipTrackedCommit(ctx, id, skipped.Reason, &commit)
+		}
 		if err != nil {
 			return fmt.Errorf("enqueue: %w", err)
 		}
@@ -255,6 +262,22 @@ func (s *Store) SettleTrackedCommit(ctx context.Context, id core.TrackedCommitID
 		return core.TrackedCommit{}, false, fmt.Errorf("settle tracked commit %d: %w", id, err)
 	}
 	return commit, promoted, nil
+}
+
+func (s *Store) skipTrackedCommit(ctx context.Context, id core.TrackedCommitID, reason string, commit *core.TrackedCommit) error {
+	reason = core.CleanSkipReason(reason)
+	if reason == "" {
+		return errors.New("skip: a reason is required")
+	}
+	if _, err := s.db.Exec(ctx, skipTrackedCommitSQL, id, reason); err != nil {
+		return fmt.Errorf("skip: %w", err)
+	}
+	skipped, err := s.GetTrackedCommit(ctx, id)
+	if err != nil {
+		return err
+	}
+	*commit = skipped
+	return nil
 }
 
 func (s *Store) lockTrackedCommit(ctx context.Context, id core.TrackedCommitID) (core.TrackedCommit, error) {
@@ -284,16 +307,20 @@ func (s *Store) queryTrackedCommits(ctx context.Context, sql string, args ...any
 
 func scanTrackedCommit(row pgx.Row) (core.TrackedCommit, error) {
 	var (
-		c      core.TrackedCommit
-		checks []byte
+		c          core.TrackedCommit
+		checks     []byte
+		skipReason *string
 	)
 	err := row.Scan(
 		&c.ID, &c.Target.App, &c.Target.Environment, &c.Commit.Repository, &c.Commit.SHA, &c.Branch, &c.Source, &c.PushedBy,
 		&c.ChecksState, &checks, &c.DeploymentID, &c.SupersededByID,
-		&c.CreatedAt, &c.UpdatedAt, &c.EvaluatedAt, &c.EnqueuedAt,
+		&c.CreatedAt, &c.UpdatedAt, &c.EvaluatedAt, &c.EnqueuedAt, &c.SkippedAt, &skipReason,
 	)
 	if err != nil {
 		return core.TrackedCommit{}, err
+	}
+	if skipReason != nil {
+		c.SkipReason = *skipReason
 	}
 	if err := json.Unmarshal(checks, &c.Checks); err != nil {
 		return core.TrackedCommit{}, fmt.Errorf("decode checks of tracked commit %d: %w", c.ID, err)

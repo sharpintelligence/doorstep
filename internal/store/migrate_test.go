@@ -149,9 +149,9 @@ func TestMigrateAgainstNewerDatabase(t *testing.T) {
 		setup      []string
 		compatible bool
 	}{
-		{name: "floor at this binary", migrated: true, setup: []string{"UPDATE schema_compatibility SET min_binary_schema = 12"}, compatible: true},
+		{name: "floor at this binary", migrated: true, setup: []string{"UPDATE schema_compatibility SET min_binary_schema = (SELECT max(version_id) FROM goose_db_version)"}, compatible: true},
 		{name: "floor below this binary", migrated: true, setup: []string{"UPDATE schema_compatibility SET min_binary_schema = 1"}, compatible: true},
-		{name: "floor above this binary", migrated: true, setup: []string{"UPDATE schema_compatibility SET min_binary_schema = 13"}},
+		{name: "floor above this binary", migrated: true, setup: []string{"UPDATE schema_compatibility SET min_binary_schema = (SELECT max(version_id) + 1 FROM goose_db_version)"}},
 		{name: "floor row missing", migrated: true, setup: []string{"DELETE FROM schema_compatibility"}},
 		{name: "floor table missing", migrated: true, setup: []string{"DROP TABLE schema_compatibility"}},
 		{name: "empty schema", setup: []string{"CREATE TABLE goose_db_version (id serial PRIMARY KEY, version_id bigint NOT NULL, is_applied boolean NOT NULL, tstamp timestamp NOT NULL DEFAULT now())"}},

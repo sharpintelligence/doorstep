@@ -660,6 +660,82 @@ func TestSettleTrackedCommitKeepsBlockedCommitOpen(t *testing.T) {
 	}
 }
 
+func skipCommit(t *testing.T, c core.TrackedCommit, reason string) func(tx *store.Store) (core.DeploymentID, error) {
+	t.Helper()
+	return func(tx *store.Store) (core.DeploymentID, error) {
+		if _, err := enqueueDeployment(t, c)(tx); err != nil {
+			return 0, err
+		}
+		return 0, fmt.Errorf("decided: %w", &core.SkippedError{Reason: reason})
+	}
+}
+
+func TestSettleTrackedCommitSkipsCommit(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	c := mustTrack(t, st, newTrackedCommit("blog", shaOf('a')))
+
+	got, ok, err := st.SettleTrackedCommit(t.Context(), c.ID, evaluation(core.ChecksSuccess, evaluatedAt), skipCommit(t, c, "no deployable changes\nsince x"))
+	if err != nil || ok {
+		t.Fatalf("SettleTrackedCommit = %v, %v, want no error and not enqueued", ok, err)
+	}
+	if got.Open() || got.SkippedAt == nil || got.SkipReason != "no deployable changes since x" || got.EnqueuedAt != nil || got.DeploymentID != nil || got.ChecksState != core.ChecksSuccess {
+		t.Errorf("tracked commit = %+v, want it skipped with the evaluation saved", got)
+	}
+	if n := queryInt(t, st, "SELECT count(*) FROM deployments"); n != 0 {
+		t.Errorf("%d deployments left after a skip, want 0", n)
+	}
+	if stored := mustGetTracked(t, st, c.ID); stored.SkippedAt == nil || stored.SkipReason != got.SkipReason {
+		t.Errorf("stored commit = %+v, want the skip persisted", stored)
+	}
+	if again, ok := mustSettle(t, st, c, evaluation(core.ChecksSuccess, evaluatedAt.Add(time.Minute))); ok || again.EnqueuedAt != nil {
+		t.Errorf("settling a skipped commit = %+v, %v, want it left alone", again, ok)
+	}
+	open, err := st.OpenTrackedCommits(t.Context(), []core.FollowedBranch{followed("blog", "Acme/blog", "main")}, 10)
+	if err != nil || len(open) != 0 {
+		t.Errorf("OpenTrackedCommits = %v, %v, want the skipped commit left out", trackedIDs(open), err)
+	}
+}
+
+func TestSettleTrackedCommitRejectsAnEmptySkipReason(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	c := mustTrack(t, st, newTrackedCommit("blog", shaOf('a')))
+	if _, _, err := st.SettleTrackedCommit(t.Context(), c.ID, evaluation(core.ChecksSuccess, evaluatedAt), skipCommit(t, c, " \n")); err == nil {
+		t.Fatal("SettleTrackedCommit accepted a skip without a reason")
+	}
+	if got := mustGetTracked(t, st, c.ID); !got.Open() || got.EvaluatedAt != nil {
+		t.Errorf("tracked commit = %+v, want it untouched", got)
+	}
+}
+
+func TestTrackCommitLeavesSkippedCommitsSkipped(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	first := mustTrack(t, st, newTrackedCommit("blog", shaOf('a')))
+	if _, _, err := st.SettleTrackedCommit(t.Context(), first.ID, evaluation(core.ChecksSuccess, evaluatedAt), skipCommit(t, first, "docs only")); err != nil {
+		t.Fatalf("SettleTrackedCommit: %v", err)
+	}
+	second := mustTrack(t, st, newTrackedCommit("blog", shaOf('b')))
+	if got := mustGetTracked(t, st, first.ID); got.SupersededByID != nil || got.SkippedAt == nil {
+		t.Errorf("skipped commit after a newer push = %+v, want it skipped and not superseded", got)
+	}
+
+	again, outcome, err := st.TrackCommit(t.Context(), newTrackedCommit("blog", shaOf('a')), isHead(true))
+	if err != nil {
+		t.Fatalf("TrackCommit of a skipped commit that is the head again: %v", err)
+	}
+	if outcome != core.TrackExisting || again.ID != first.ID || again.Open() || again.SkippedAt == nil {
+		t.Errorf("TrackCommit of a skipped head = %+v, %s, want the skipped row unchanged", again, outcome)
+	}
+	if got := mustGetTracked(t, st, second.ID); got.SupersededByID == nil || *got.SupersededByID != first.ID {
+		t.Errorf("commit force-pushed away = %+v, want superseded by %d", got, first.ID)
+	}
+}
+
 func TestSettleTrackedCommitConcurrently(t *testing.T) {
 	t.Parallel()
 
