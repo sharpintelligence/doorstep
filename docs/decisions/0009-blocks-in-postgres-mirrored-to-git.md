@@ -40,5 +40,5 @@ Intake would enqueue a blocked commit anyway, and the deploy would fail after re
 ## Consequences
 
 - The `blocks` table (migration 00008) is the record of what is blocked. `LastSuccessfulDeployment` skips blocked digests, so neither automatic nor operator rollbacks pick a blocked target.
-- The engine calls `BlockList.Blocked` after resolving a deploy, `PendingTrailers` before every pin and `MarkMirrored` after a pin that wrote a commit ([architecture.md](../architecture.md#engine-ports)).
+- The engine calls `BlockList.Blocked` after resolving a deploy, `PendingTrailers` before every pin and `MarkMirrored` after a pin that wrote a commit.
 - Commit-only blocks live in Postgres only: the trailer vocabulary has no commit form.

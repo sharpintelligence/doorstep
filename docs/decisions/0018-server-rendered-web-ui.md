@@ -44,4 +44,4 @@ JSON is the wrong answer for a browser page, and an htmx poll that follows a red
 - Every new page or action is one row in the route table and must state its role; the table test fails until the expected role is added.
 - A poll renders a full page, a few queries per app on the overview, which bounds the UI to homelab scale.
 - The UI needs a sign-in provider; API tokens deliberately do not open it.
-- htmx updates are a manual, reviewed step ([ui.md](../ui.md#vendored-htmx)).
+- htmx updates are a manual, reviewed step ([CONTRIBUTING.md](../../CONTRIBUTING.md#vendored-htmx)).

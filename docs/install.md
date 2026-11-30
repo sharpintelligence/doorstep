@@ -1,118 +1,60 @@
-# Installing on Kubernetes
+# Installing
 
-doorstep ships a [kustomize](https://kustomize.io) base under `deploy/kustomize`. You write an overlay that sets the namespace, pins an image digest and supplies `config.yaml`.
+doorstep ships a kustomize base. You write an overlay that sets the namespace, pins the doorstep image and supplies `config.yaml`; `deploy/kustomize/examples/homelab` is a complete one to copy.
 
-| Path | Purpose |
+| Path | Adds |
 | --- | --- |
-| `deploy/kustomize/base` | ServiceAccount, RBAC, ConfigMap, Deployment and Service |
-| `deploy/kustomize/components/registry-credentials` | Mounts [registry credentials](#registry-credentials) |
-| `deploy/kustomize/components/job-gate` | Read access for the [`job` gate](#validation-jobs) |
-| `deploy/kustomize/components/pod-diagnostics` | Pod reads for [retry diagnostics](#pod-diagnostics), granted per namespace |
-| `deploy/kustomize/components/pod-diagnostics-cluster-wide` | The same pod read in every namespace |
-| `deploy/kustomize/examples/homelab` | Complete example overlay: namespace, config, registry credentials, pod diagnostics |
-| `deploy/kustomize/examples/self-hosted` | Overlay where doorstep deploys its own upgrades ([self-hosting.md](self-hosting.md)) |
+| `deploy/kustomize/base` | ServiceAccount, read-only RBAC on Argo CD Applications, ConfigMap, Deployment, Service (`http` 8080, `metrics` 9090) |
+| `components/registry-credentials` | mounts the `doorstep-registry` Secret for private images |
+| `components/job-gate` | `get` on Jobs, for the [`job` gate](gates.md#job) |
+| `components/pod-diagnostics` | a pod-reading role and `DOORSTEP_KUBE_POD_DIAGNOSTICS=true`; bind it per namespace |
+| `components/pod-diagnostics-cluster-wide` | the same binding in every namespace |
+| `examples/homelab` | namespace, config, registry credentials, pod diagnostics |
+| `examples/self-hosted` | doorstep deploying itself ([self-hosting.md](self-hosting.md)) |
 
-## Prerequisites
+The base creates no Namespace, Secret, Postgres, Ingress or ServiceMonitor, and must be used from an overlay that sets `namespace:`.
 
-- Kubernetes with [Argo CD](https://argo-cd.readthedocs.io).
-- Postgres 15 or newer ([database.md](database.md)).
-- A GitHub App ([github-app.md](github-app.md)).
-- `kubectl` (for `kubectl apply -k`) or `kustomize`.
+## 1. Your apps' images
 
-## What the base creates
+doorstep deploys `image.repository:<full commit sha>`. Have CI push that tag for every commit on the followed branch, for example with `docker/build-push-action` and `tags: ghcr.io/example-org/blog:${{ github.sha }}`. The deploy waits in `resolving` until the image appears.
 
-| Object | Name | Purpose |
-| --- | --- | --- |
-| ServiceAccount | `doorstep` | Pod identity; its token reads Argo CD Applications ([argocd.md](argocd.md#in-the-cluster)) |
-| ClusterRole + ClusterRoleBinding | `doorstep-applications-reader` | `get`, `list`, `watch` on `applications.argoproj.io` only |
-| ConfigMap | `doorstep-config-<hash>` | Generated from `config.yaml` |
-| Deployment | `doorstep` | One replica of `doorstep serve` |
-| Service | `doorstep` | ClusterIP, ports `http` (8080) and `metrics` (9090) |
+## 2. GitHub App
 
-It creates no Namespace, Secret, Postgres, Ingress, NetworkPolicy or ServiceMonitor. The base sets no `namespace`: use it only from an overlay that sets `namespace:`, otherwise the ClusterRoleBinding subject has no namespace and the API server rejects it.
+Create one App (account or organization **Settings → Developer settings → GitHub Apps**); it serves every repository and account.
 
-## Quick start
+- **Webhook:** active, URL `https://<doorstep host>/webhooks/github`, secret from `openssl rand -hex 32`. Leave it inactive if GitHub cannot reach doorstep; the poller then finds new commits within `intake.poll_interval`.
+- **Events:** Push, Check suite, Check run, Status.
+- **Permissions:**
 
-Create the namespace and the `doorstep` Secret. It is mounted at `/etc/doorstep/secrets`, one file per key:
+  | Permission | Access | Why |
+  | --- | --- | --- |
+  | Contents | Read and write | write pins to the GitOps repo; read branches and compare commits |
+  | Pull requests | Read and write | `pull_request` deploy mode; read labels for `migrations.labels` |
+  | Checks | Read | CI results |
+  | Commit statuses | Read and write | CI results; gate statuses `doorstep/<app>/<phase>/<gate>` |
+  | Deployments | Read and write | GitHub deployments per app |
+
+- **Install** it on each account with **Only select repositories**, selecting just the GitOps and app repositories. Permissions apply to every selected repository, so keep the selection tight.
+- **Generate a private key** and note the App ID or Client ID.
+
+On a protected GitOps branch, add the App to the bypass list, or use `deploy.mode: pull_request` with **Allow squash merging** enabled. For GitHub Enterprise Server set `github.api_url` to `https://<host>/api/v3`.
+
+## 3. Secrets
+
+Create the `doorstep` Secret; the base mounts each key at `/etc/doorstep/secrets/<key>`:
 
 ```sh
 kubectl create namespace doorstep
 kubectl -n doorstep create secret generic doorstep \
   --from-literal=database-url='postgres://doorstep:CHANGE_ME@postgres.example.svc:5432/doorstep?sslmode=verify-full' \
   --from-file=github-app-private-key.pem=./doorstep.private-key.pem \
-  --from-literal=github-webhook-secret="$(openssl rand -hex 32)" \
+  --from-literal=github-webhook-secret='<the App webhook secret>' \
   --from-literal=slack-webhook-url='https://hooks.slack.com/services/T000/B000/XXXX'
 ```
 
-With the registry credentials component (the example uses it), also:
+`database-url` is required; the others are referenced from `config.yaml`. The database role needs `CONNECT`, and `USAGE` and `CREATE` on its schema; doorstep creates and migrates its own tables on start. Notification secrets and registry credentials are re-read on use; the database URL, App key and webhook secret are read at startup, so restart after changing them.
 
-```sh
-kubectl -n doorstep create secret docker-registry doorstep-registry \
-  --docker-server=ghcr.io --docker-username=robot --docker-password="$GHCR_TOKEN"
-```
-
-Copy `deploy/kustomize/examples/homelab` into your GitOps repository, then:
-
-1. Edit `config.yaml`: the GitHub App ID, apps and notification targets ([configuration.md](configuration.md)).
-2. Replace the example image digest in `kustomization.yaml` ([Pinning the image](#pinning-the-image)).
-3. Point the overlay at a release, using the same tag everywhere:
-
-   ```yaml kubernetes
-   resources:
-     - namespace.yaml
-     - github.com/sharpintelligence/doorstep//deploy/kustomize/base?ref=vX.Y.Z
-   components:
-     - github.com/sharpintelligence/doorstep//deploy/kustomize/components/registry-credentials?ref=vX.Y.Z
-   ```
-
-4. `kubectl apply -k .`
-
-The example namespace enforces the `restricted` Pod Security Standard, which the Deployment meets.
-
-## Secret keys
-
-Create the Secret `doorstep` however you like (kubectl, SealedSecrets, External Secrets); the base contains none.
-
-| Key | Required | Used by |
-| --- | --- | --- |
-| `database-url` | yes | `DOORSTEP_DATABASE_URL_FILE`, set by the base |
-| `github-app-private-key.pem` | for GitHub | `github.private_key_file` |
-| `github-webhook-secret` | for webhooks | `github.webhook_secret_file`; same value as the App's webhook secret ([github-app.md](github-app.md#webhooks)). Omit both for a polling-only install |
-| `slack-webhook-url` | for Slack | a notification target's `webhook_url_file` |
-
-Each key is the file `/etc/doorstep/secrets/<key>`. Add other notification secrets the same way and reference them from their `*_file` setting.
-
-Notification secrets and registry credentials are re-read on use, so rotation needs no restart. The database URL, GitHub App key and webhook secret are read once at startup: after changing them, run `kubectl -n doorstep rollout restart deployment/doorstep`.
-
-## Pinning the image
-
-The base sets the `ghcr.io/sharpintelligence/doorstep` digest to a placeholder of zeros, which fails with an obvious pull error rather than pulling `latest`. Override it in your overlay:
-
-```yaml kubernetes
-images:
-  - name: ghcr.io/sharpintelligence/doorstep
-    digest: sha256:<digest>
-```
-
-Get the digest from the GitHub Release notes or `crane digest ghcr.io/sharpintelligence/doorstep:vX.Y.Z`, and verify it first ([releasing.md](releasing.md#verifying-an-image)). This `images` entry is what doorstep's kustomize pin writes, so doorstep can deploy itself from this overlay ([self-hosting.md](self-hosting.md)).
-
-## Configuration
-
-`config.yaml` next to your `kustomization.yaml` feeds a `configMapGenerator` named `doorstep-config` (the base ships `apps: []`; the overlay uses `behavior: replace`). It is mounted at `/etc/doorstep/config/config.yaml` and selected with `DOORSTEP_CONFIG`. doorstep reads it once at startup, but the generator's name hash means any change rolls the Deployment automatically.
-
-Validate it in your GitOps repository's CI:
-
-```sh
-doorstep config validate --config config.yaml
-```
-
-## Postgres
-
-The base only reads a connection URL from the `database-url` key, such as `postgres://doorstep:<password>@<host>:5432/doorstep?sslmode=verify-full`. Use `verify-full` with `sslrootcert` across untrusted networks. Parameters are in [configuration.md](configuration.md#database), privileges in [database.md](database.md).
-
-`serve` applies migrations before opening its listener; no Job is needed. The startup probe allows 300 seconds (150 × 2 s) for connecting and migrating; raise `failureThreshold` in your overlay if a migration needs longer.
-
-To use a Secret generated by an operator instead, for example CloudNativePG's `pg-app` with the URL under `uri`:
+To take the URL from an operator-generated Secret instead, such as CloudNativePG's `pg-app`, patch the Deployment in your overlay:
 
 ```yaml kubernetes
 patches:
@@ -157,98 +99,42 @@ patches:
                       path: database-url
 ```
 
-## RBAC
+For private images, also create `doorstep-registry` and add `components/registry-credentials`:
 
-Apps can name any Argo CD namespace (`argocd.namespace`), so the base grants read on Applications cluster-wide. doorstep only `get`s one Application and `watch`es its namespace filtered by name; it never patches or syncs, and reads no Secrets. Without `watch` it falls back to reading every 30 seconds. The ServiceAccount token is re-read per request, so token rotation needs no restart.
+```sh
+kubectl -n doorstep create secret docker-registry doorstep-registry \
+  --docker-server=ghcr.io --docker-username=robot --docker-password="$GHCR_TOKEN"
+```
 
-Check permissions and connectivity after installing ([argocd.md](argocd.md#doorstep-argocd-status)):
+## 4. Overlay
+
+Copy `deploy/kustomize/examples/homelab` into your GitOps repository, then:
+
+1. Edit `config.yaml`: `github.app_id`, your apps and notification targets ([configuration.md](configuration.md)). Check it with `doorstep config validate --config config.yaml`.
+2. Point `resources` and `components` at a release, same tag everywhere: `github.com/sharpintelligence/doorstep//deploy/kustomize/base?ref=vX.Y.Z`.
+3. Pin the doorstep image to that release's digest (from the release notes):
+
+   ```yaml kubernetes
+   images:
+     - name: ghcr.io/sharpintelligence/doorstep
+       digest: sha256:<digest>
+   ```
+
+4. `kubectl apply -k .`, or let Argo CD sync it.
+
+`config.yaml` is generated into a hashed ConfigMap, so editing it rolls the Deployment. Check Argo CD access afterwards:
 
 ```sh
 kubectl -n doorstep exec deploy/doorstep -- doorstep argocd status <app>
 ```
 
-To restrict doorstep to one Argo CD namespace, delete the ClusterRoleBinding in your overlay:
+## Argo CD access
 
-```yaml kubernetes
-patches:
-  - patch: |-
-      $patch: delete
-      apiVersion: rbac.authorization.k8s.io/v1
-      kind: ClusterRoleBinding
-      metadata:
-        name: doorstep-applications-reader
-```
+The base grants `get`, `list` and `watch` on `applications.argoproj.io` cluster-wide, because apps can name any Argo CD namespace. To restrict it to one namespace, delete the `doorstep-applications-reader` ClusterRoleBinding in your overlay and bind the ClusterRole with a RoleBinding in that namespace. Configure Argo CD's GitHub webhook too; otherwise it notices pins only when it polls (about every 3 minutes).
 
-and apply a RoleBinding from a separate kustomization (an overlay-wide `namespace:` would move it):
+Outside a cluster, doorstep uses a kubeconfig only when named (`--kubeconfig`). Exec and auth-provider plugins are not supported; run `kubectl proxy` and point a kubeconfig at it.
 
-```yaml kubernetes
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: doorstep-applications-reader
-  namespace: argocd
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: doorstep-applications-reader
-subjects:
-  - kind: ServiceAccount
-    name: doorstep
-    namespace: doorstep
-```
-
-## Registry credentials
-
-`components/registry-credentials` mounts the Secret `doorstep-registry` (type `kubernetes.io/dockerconfigjson`) at `/etc/doorstep/registry` and sets `DOORSTEP_REGISTRY_CREDENTIALS_FILE`. Leave it out for public images: `serve` refuses to start if the configured file is unreadable. Matching rules are in [configuration.md](configuration.md#registry-credentials).
-
-## Validation Jobs
-
-The [`job` gate](gates.md#job) reads a validation Job that Argo CD runs as a PostSync hook. `components/job-gate` adds the ClusterRole and ClusterRoleBinding `doorstep-jobs-reader`: `get` on `jobs.batch`, nothing else. doorstep never creates, changes or deletes Jobs ([ADR 0016](decisions/0016-validation-job-gate.md)).
-
-```yaml kubernetes
-components:
-  - github.com/sharpintelligence/doorstep//deploy/kustomize/components/job-gate?ref=vX.Y.Z
-```
-
-Add it in the overlay that sets `namespace:`. Without the grant, a `job` gate records `403` as an evaluation error and fails at its timeout.
-
-Job specs can carry inline env values. To grant the read only where your `job` gates look, skip the component and bind the role per namespace from a kustomization without an overlay-wide `namespace:`:
-
-```yaml kubernetes
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: doorstep-jobs-reader
-rules:
-  - apiGroups: [batch]
-    resources: [jobs]
-    verbs: [get]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: doorstep-jobs-reader
-  namespace: web-prod
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: doorstep-jobs-reader
-subjects:
-  - kind: ServiceAccount
-    name: doorstep
-    namespace: doorstep
-```
-
-## Pod diagnostics
-
-Before [retrying](engine.md#retry-before-rollback) an unhealthy deploy, doorstep can read the pods' nodes, waiting reasons and exit codes to tell a bad node from a bad version. `components/pod-diagnostics` adds the ClusterRole `doorstep-pods-reader` (`list` on core `pods` only) and sets `DOORSTEP_KUBE_POD_DIAGNOSTICS=true`, but grants nothing by itself.
-
-```yaml kubernetes
-components:
-  - github.com/sharpintelligence/doorstep//deploy/kustomize/components/pod-diagnostics?ref=vX.Y.Z
-```
-
-Bind it in each namespace your workloads run in, from your apps' manifests or a kustomization without an overlay-wide `namespace:`:
+The `job` gate needs `components/job-gate`. Retry diagnostics need `components/pod-diagnostics` plus a RoleBinding to `doorstep-pods-reader` in each namespace your workloads run in; pod lists include container args and literal env values, so bind only what you need and keep secrets in Secrets. A binding for one namespace:
 
 ```yaml kubernetes
 apiVersion: rbac.authorization.k8s.io/v1
@@ -266,66 +152,40 @@ subjects:
     namespace: doorstep
 ```
 
-Or add `components/pod-diagnostics-cluster-wide` too (in the overlay that sets `namespace:`) for a ClusterRoleBinding. The homelab example uses only the namespaced component.
+## Exposing it
 
-> **Pod lists carry whole pod specs**, including container args and literal `env` values. doorstep keeps only node, images, owners, `pod-template-hash`, phase, conditions and container states, but the rest crosses the wire. Keep secrets in Secrets (`valueFrom`) and bind only the namespaces you need.
+Route only the `http` port. GitHub needs just `POST /webhooks/github`, which authenticates every delivery by signature; the UI, API and `/auth/` can stay on an internal ingress. Never expose the `metrics` port.
 
-doorstep lists pods only after a failed attempt: at most five namespaces from the Application's workloads, 10 pages of 500 per namespace (it logs a warning beyond that), keeping at most 200 pods. Without the component, or on `403`, failures are classified from the Application alone and retries still happen.
+## Sign-in and tokens
 
-## Exposing the HTTP port
+The web UI needs `server.public_url` and one identity provider in `auth` ([configuration.md](configuration.md#auth)); register `<public_url>/auth/callback` as the redirect URI.
 
-Route only `http` (8080) from an Ingress or Gateway; never `metrics`.
+- **OIDC** (Authentik, Authelia, Keycloak, Dex, Pocket ID): a confidential client, authorization code flow. doorstep uses PKCE, `state` and `nonce`. Authentik has no `groups` scope: set `scopes: [openid, profile, email]`. Keycloak needs a *Group Membership* mapper with claim name `groups`.
+- **GitHub**: an OAuth App (simplest when roles use teams), or doorstep's own App with a callback URL and client secret. Users are matched by numeric ID (`id:583231`, from `gh api users/<login> --jq .id`), never by login.
 
-```yaml kubernetes
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: doorstep
-spec:
-  rules:
-    - host: doorstep.example.com
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: doorstep
-                port:
-                  name: http
+Roles, each including the ones above it:
+
+| Role | May |
+| --- | --- |
+| `viewer` | read the UI and API |
+| `reporter` | post `external` gate results (for CI jobs) |
+| `deployer` | deploy, cancel, roll back, block, lock |
+| `admin` | manage API tokens in the UI |
+
+A merge is the approval: deploys from merges need no role, and no role can deploy an unmerged commit.
+
+API tokens for CI and the CLI are created against the database, so there is no bootstrap password:
+
+```sh
+kubectl -n doorstep exec deploy/doorstep -- doorstep token create --name ci-e2e --role reporter --expires-in 720h --actor alice
+kubectl -n doorstep exec deploy/doorstep -- doorstep token revoke ci-e2e --actor alice
+kubectl -n doorstep exec deploy/doorstep -- doorstep session revoke --user github:583231 --actor alice
 ```
 
-GitHub only needs `POST /webhooks/github`, which authenticates every delivery by signature. To keep the rest private, expose just that path publicly (`pathType: Exact`) and serve the [web UI](ui.md), API and `/auth/...` on an internal ingress. The UI needs `server.public_url` and a sign-in provider ([authentication.md](authentication.md#sign-in)); `public_url` must be the origin users type, because form posts from other origins are refused. If GitHub cannot reach doorstep at all, leave the webhook inactive and rely on polling (`intake.poll_interval`, [configuration.md](configuration.md#intake)).
+The token is printed once. Give each CI job its own token, and list it in the `reporters` of the external gates it may pass.
 
-## Metrics
+## Upgrading
 
-Metrics are on the `metrics` port ([metrics.md](metrics.md)). With the Prometheus Operator:
+Bump the base and component `?ref=` and the image digest together. Migrations run on start and the previous release keeps working on the migrated schema, so a rolling update and reverting the digest by one release are safe. Going back further needs a database backup. To let doorstep upgrade itself instead, see [self-hosting.md](self-hosting.md).
 
-```yaml kubernetes
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: doorstep
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: doorstep
-  endpoints:
-    - port: metrics
-```
-
-## Security posture
-
-The pod meets the restricted Pod Security Standard: user 65532, `RuntimeDefault` seccomp, no privilege escalation, no capabilities, read-only root filesystem, no writable volume. Kubernetes access is read-only: Applications, plus Jobs (`job-gate`) and pods in bound namespaces (`pod-diagnostics`) if enabled.
-
-## Scaling
-
-One replica is the default. More are safe, since queue claims and locks are coordinated in Postgres; add a PodDisruptionBudget when you raise `replicas` (the base has none because it would block drains at one replica).
-
-## Upgrades
-
-Bump the base and component `?ref=` and the image digest together, then apply, or let doorstep upgrade itself ([self-hosting.md](self-hosting.md)). Migrations are forward-only but compatible for one release: the previous image runs against the migrated schema, so rolling updates and reverting the digest one release work. Going back further, or across a release that raised the compatibility floor, needs a database backup ([database.md](database.md#compatibility-across-one-release)).
-
-## Validating changes
-
-`just lint-manifests` renders the base and examples and checks them with `kubeconform`. A Go test in `deploy/kustomize` also checks the rendered manifests against the code (known env vars, valid example configs, namespaced bindings). See [development.md](development.md).
+More than one replica is safe (they coordinate in Postgres); add a PodDisruptionBudget if you raise `replicas`.

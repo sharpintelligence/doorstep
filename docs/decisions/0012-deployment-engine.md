@@ -5,7 +5,7 @@
 
 ## Context
 
-The adapters a deployment needs (queue and runner, registry, pin writer, Argo CD watcher, gates, blocks, notifications, metrics) need something to drive a deployment from `queued` to a final state across several replicas, survive restarts at any point, never wedge a target (one active deployment per target), keep rollbacks and urgent deploys moving, and leave room for retries and automatic rollback. The claim puts in-flight deployments ahead of everything else for a target, and a `schedule` or `lock` gate can hold a deploy for days. See [engine.md](../engine.md).
+The adapters a deployment needs (queue and runner, registry, pin writer, Argo CD watcher, gates, blocks, notifications, metrics) need something to drive a deployment from `queued` to a final state across several replicas, survive restarts at any point, never wedge a target (one active deployment per target), keep rollbacks and urgent deploys moving, and leave room for retries and automatic rollback. The claim puts in-flight deployments ahead of everything else for a target, and a `schedule` or `lock` gate can hold a deploy for days.
 
 ## Decision
 

@@ -26,7 +26,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0018](0018-server-rendered-web-ui.md) | Server-rendered web UI | Accepted | 2026-11-24 |
 | [0019](0019-manual-deploys-and-cancellation.md) | Manual deploys and cancellation | Accepted | 2026-11-24 |
 | [0020](0020-automatic-rollback.md) | Automatic rollback | Accepted | 2026-11-24 |
-| [0021](0021-mvp-acceptance-evidence.md) | MVP acceptance evidence | Accepted | 2026-11-24 |
+| [0021](0021-mvp-acceptance-evidence.md) | MVP acceptance evidence | Accepted | 2026-11-30 |
 | [0022](0022-self-hosting-follows-main.md) | Self-hosting follows main | Accepted | 2026-11-28 |
 | [0023](0023-one-release-schema-compatibility.md) | One-release schema compatibility | Accepted | 2026-11-24 |
 | [0024](0024-skip-commits-that-change-nothing-deployable.md) | Skip commits that change nothing deployable | Accepted | 2026-11-30 |

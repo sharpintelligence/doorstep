@@ -43,6 +43,6 @@ Out of scope: vulnerabilities in Argo CD, GitHub, Postgres or other software doo
 
 ## Background
 
-- [Security posture](docs/architecture.md#security-posture): trust boundaries.
-- [Authentication and roles](docs/authentication.md): sign-in, tokens, roles.
-- [Verifying an image](docs/releasing.md#verifying-an-image): signatures and attestations.
+- [Security posture](docs/architecture.md#what-it-touches): trust boundaries.
+- [Authentication and roles](docs/install.md#sign-in-and-tokens): sign-in, tokens, roles.
+- [Verifying an image](CONTRIBUTING.md#verifying-a-release-image): signatures and attestations.

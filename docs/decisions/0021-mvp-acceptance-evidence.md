@@ -1,7 +1,7 @@
 # 0021: MVP acceptance evidence
 
 - Status: Accepted
-- Date: 2026-11-24
+- Date: 2026-11-30
 
 ## Context
 
@@ -14,7 +14,7 @@ Proving it against real systems needs a GitHub App on an organization, a registr
 1. The MVP is accepted on three pieces of evidence:
    - the audit table below, mapping each clause to its code and proving tests;
    - one hermetic acceptance test, `TestMVPDeploysAMergedPullRequestAndRollsBack` in `internal/cli/mvp_acceptance_test.go`, which runs the real `serve` composition root through `cli.Run` against real Postgres and the GitHub, registry and Argo CD fakes, and drives the real `doorstep rollback`, `doorstep blocks` and `doorstep deploy` commands;
-   - a manual walkthrough, [mvp-walkthrough.md](../mvp-walkthrough.md), for what fakes cannot prove: a real GitHub App, registry and Argo CD.
+   - a manual run of [the install guide](../install.md) against real systems, for what fakes cannot prove: a real GitHub App, registry and Argo CD.
 2. The test follows real CI ordering: the push webhook arrives while the required check is still running and the image does not exist, and nothing is queued; then the image is pushed, the check completes and the `check_run` webhook queues exactly one deploy. Polling is off, so the webhook is the only trigger.
 3. Lineage is asserted through the public API (`GET /api/v1/deployments/{id}` and `GET /api/v1/apps/{app}/deployments`), not store rows.
 4. Slack is asserted on wiring, not formatting: a `type: slack` target with default events receives a `succeeded` message with commit and deployment links and a `rolled back` message. Rendering stays golden-tested in `internal/notify/testdata/slack`.

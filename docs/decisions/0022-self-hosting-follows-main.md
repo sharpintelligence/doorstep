@@ -30,6 +30,6 @@ doorstep should deploy its own upgrades like any other app, through the same que
 
 ## Consequences
 
-- Every merge into `main` deploys the maintainer's install. The [safeguards](../self-hosting.md#safeguards) (rolling update, health and soak gates, automatic rollback, the pin-revert escape hatch) stand between a bad merge and a broken deployer, and `main` must change only through reviewed pull requests.
+- Every merge into `main` deploys the maintainer's install. The [safeguards](../self-hosting.md#what-happens-during-a-self-deploy) (rolling update, health and soak gates, automatic rollback, the pin-revert escape hatch) stand between a bad merge and a broken deployer, and `main` must change only through reviewed pull requests.
 - A release in the sense of [ADR 0023](0023-one-release-schema-compatibility.md) is a deployed version, so for the project's own install every `main` commit can be one: a contract migration merges only after the expand it depends on has been deployed.
 - CI images report version `ci`; the commit SHA in their build info identifies them.

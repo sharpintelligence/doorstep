@@ -1,29 +1,20 @@
 # Contributing
 
-The short version; details are in [docs/development.md](docs/development.md).
+## Setup
 
-## Getting set up
-
-Tools are pinned in `mise.toml` and `mise.lock`:
+Tools are pinned in `mise.toml`:
 
 ```sh
-mise trust ./mise.toml
-mise install
+mise trust ./mise.toml && mise install
+just            # lists the recipes
+just check      # format, vet, lint, actionlint, tidy, tests: what CI runs
 ```
 
-Run commands in an activated mise shell or with `mise exec -- <cmd>`.
-
-## The quality gate
-
-```sh
-just check
-```
-
-Formatting, `go vet`, `golangci-lint`, `actionlint`, the `go mod tidy` check and the tests; CI runs the same. CI also runs `just lint-manifests` (kustomize, kubeconform), `just vuln` (govulncheck) and an image build, which need network access.
+CI also runs `just lint-manifests`, `just vuln` and an image build. `just deadcode` must print nothing.
 
 ## Tests
 
-`just test` runs `go test -race -shuffle=on -count=1 ./...`. Postgres tests read `DOORSTEP_TEST_DATABASE_URL` and skip without it; `DOORSTEP_TEST_REQUIRE_DATABASE=true` makes them fail instead, as in CI. A disposable database:
+`just test` runs `go test -race -shuffle=on -count=1 ./...`. Postgres tests read `DOORSTEP_TEST_DATABASE_URL` and skip without it; `DOORSTEP_TEST_REQUIRE_DATABASE=true` makes them fail instead, as in CI:
 
 ```sh
 container=$(docker run -d --rm -e POSTGRES_PASSWORD=doorstep -p 127.0.0.1:0:5432 postgres:18-alpine)
@@ -34,51 +25,60 @@ just test
 docker stop "$container"
 ```
 
+Each test gets its own schema (`storetest.Open(t)`), so they run in parallel. Tests never call real GitHub, registries, clusters or identity providers: use the fakes in `internal/github/githubtest`, `internal/registry/registrytest` and `internal/argocd/argocdtest`. `internal/cli/engine_integration_test.go` runs the real server end to end against them.
+
+Tests also check non-Go files: `docs/docs_test.go` (links resolve; `docs/configuration.md` lists every setting, flag and environment variable) and `deploy/kustomize/manifests_test.go` (the manifests match the code and stay locked down).
+
 ## Conventions
 
-- No code or doc comments; name things so the code explains itself. Compiler directives are fine.
-- Tests use the standard `testing` package (no testify), are table-driven and call `t.Parallel()`.
-- No package-level mutable state or `init()`. Pass dependencies, including logger and clock, through constructors.
-- Log with `log/slog`.
-- Follow the [dependency rules](docs/architecture.md#dependency-rules).
+- No code comments; explain in names, commit messages and docs. Directives such as `//go:embed` are fine.
+- Standard library `testing`, table-driven, `t.Parallel()`. No testify.
+- No package-level mutable state or `init()`; pass dependencies, logger and clock in.
+- `log/slog` for logging.
+- Docs are for people running doorstep: describe behaviour they rely on, not how the code does it.
 
 ## Database migrations
 
-doorstep deploys its own upgrades, so the previous release must keep running on a migrated database ([self-hosting](docs/self-hosting.md)). A pull request that adds a file under `internal/store/migrations`:
+doorstep upgrades itself with a rolling update, so the previous release must keep running on a migrated database.
 
-- Follows expand/contract: add and dual-write in one release; remove only in the next.
-- Puts anything that removes or narrows schema in `NNNNN_contract_<description>.sql`, which raises the compatibility floor. `just check` rejects destructive statements elsewhere.
-- Passes the [review checklist](docs/database.md#compatibility-across-one-release).
-- Has a `Doorstep-Migration: true` line in one of its commits, so the squash-merge message carries it and the self-hosted install flags the release. The `migration-trailer` CI job enforces this; keep the line if you edit the squash message.
+- Plain SQL in `internal/store/migrations/NNNNN_description.sql`, forward-only. Never edit a merged migration.
+- **Expand** in one release: new tables, nullable columns, columns with defaults, new enumeration values (a `text` column with a named `CHECK`, plus the `core` constant).
+- **Contract** in a later one, after the expand is deployed: drops, renames, type changes, `NOT NULL`. Put these in `NNNNN_contract_description.sql`, which must raise the floor: `UPDATE schema_compatibility SET min_binary_schema = <newest migration of the release deployed before it>;`. `just check` rejects destructive statements anywhere else.
+- Check what the test cannot see: values or JSON shapes old code cannot parse, unique indexes behind `ON CONFLICT`, large backfills that lock tables.
+- Name constraints and indexes explicitly, and index every foreign key.
+- A pull request that adds a migration needs a `Doorstep-Migration: true` line in a commit message, kept in the squash message, so the self-hosted install flags the release. The `migration-trailer` CI job checks it.
 
 ## Decisions
 
-Write an ADR for a decision that is expensive to reverse (datastore, trust boundaries, API or configuration shape, security model). See [the process](docs/decisions/README.md#process).
-
-## Documentation
-
-Update docs in the same pull request as the behaviour. Tests check `docs/configuration.md` against the code, every relative link, and the kustomize manifests, so a renamed setting or broken link fails `just check`.
-
-## Issue tracking
-
-Maintainers track work in [beads](https://github.com/gastownhall/beads) (`bd`) under `.beads/`; titles carry the bead ID in parentheses, which the changelog strips. Contributors use GitHub Issues and leave `.beads/` out of pull requests. Agent workflows: [AGENTS.md](AGENTS.md).
+Write an ADR for a decision that is expensive to reverse ([process](docs/decisions/README.md#process)).
 
 ## Pull requests
 
-- One focused change, imperative subject line.
-- `just check` passes; new behaviour has tests and docs.
-- CI passes: check, lint-manifests, govulncheck, image, migration-trailer.
-- Justify new dependencies.
-- Pull requests are squash merged.
+One focused change with an imperative subject; `just check` passes; behaviour changes come with tests and docs. Pull requests are squash merged, and merging to `main` deploys the project's own install. Maintainers track work in [beads](https://github.com/gastownhall/beads) (`bd`); contributors use GitHub Issues and leave `.beads/` alone.
 
-## Security
+## Releasing
 
-Do not report vulnerabilities in public issues. Follow [SECURITY.md](SECURITY.md).
+1. Pick a commit on `main` whose self-deploy succeeded, soak included.
+2. Preview notes with `just changelog --unreleased`.
+3. `git tag -s vX.Y.Z && git push origin vX.Y.Z`. A hyphen (`v0.2.0-rc.1`) makes a prerelease. Never move a tag.
 
-## Conduct
+The release workflow builds `linux/amd64` and `linux/arm64`, pushes `:vX.Y.Z`, attests provenance and an SBOM, signs with cosign and publishes notes from `git-cliff`. Afterwards update the digest in `deploy/kustomize/examples/homelab`.
 
-This project follows the [code of conduct](CODE_OF_CONDUCT.md).
+### Verifying a release image
 
-## License
+```sh
+cosign verify ghcr.io/sharpintelligence/doorstep@sha256:<digest> \
+  --certificate-identity-regexp '^https://github.com/sharpintelligence/doorstep/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/sharpintelligence/doorstep@sha256:<digest> \
+  --repo sharpintelligence/doorstep \
+  --signer-workflow sharpintelligence/doorstep/.github/workflows/release.yml
+```
 
-Apache-2.0; contributions are accepted under the same license.
+## Vendored htmx
+
+The web UI vendors htmx so it works offline; `internal/web/static/VERSIONS` records its version and checksum, and a test fails if they disagree. To update, take `dist/htmx.min.js` and `LICENSE` from the npm tarball of the new 2.0.x release (check its `integrity`), replace `htmx.min.js` and `htmx.LICENSE`, update `VERSIONS`, read the release notes and run `just check`.
+
+## Security and conduct
+
+Report vulnerabilities privately per [SECURITY.md](SECURITY.md). This project follows the [code of conduct](CODE_OF_CONDUCT.md). Contributions are accepted under Apache-2.0.
