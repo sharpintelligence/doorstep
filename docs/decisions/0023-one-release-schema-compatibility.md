@@ -5,7 +5,7 @@
 
 ## Context
 
-Until now a doorstep binary refused to start when the database schema was newer than its newest embedded migration (`store.ErrDatabaseNewer`). That is safe against running on a schema the binary does not understand, but it breaks two things self-hosting depends on ([ADR 0022](0022-self-hosting-through-a-release-branch.md)):
+Until now a doorstep binary refused to start when the database schema was newer than its newest embedded migration (`store.ErrDatabaseNewer`). That is safe against running on a schema the binary does not understand, but it breaks two things self-hosting depends on ([ADR 0022](0022-self-hosting-follows-main.md)):
 
 - During a rolling update the new pod migrates the database before it becomes ready, while the old pod keeps running. If the old pod restarts in that window, it cannot start again.
 - The escape hatch, reverting the pin commit so Argo CD restores the previous image, fails for any release that added a migration.
@@ -16,10 +16,10 @@ A policy that migrations stay backward compatible for one release is meaningless
 
 1. Migration `00012_schema_compatibility.sql` creates a single-row table `schema_compatibility (min_binary_schema bigint)` seeded with `12`. It is the compatibility floor: the oldest newest-migration a binary may know and still run against this database.
 2. On startup, when the database version is ahead of the binary's newest embedded migration, `serve` and `migrate` start in compatibility mode if that migration is at least `min_binary_schema`: nothing is applied and a warning is logged with `database_version`, `binary_version` and `min_binary_schema`. `doorstep migrate status` prints a one-line note above the table. Otherwise, or when the table or row is missing, they fail with `ErrDatabaseNewer`, and the message names the floor.
-3. Migrations are expand/contract: release N adds and dual-writes, release N+1 may remove what N no longer uses. A migration that removes or narrows something is a contract step. It is named `NNNNN_contract_<description>.sql` and raises the floor with `UPDATE schema_compatibility SET min_binary_schema = <n>`, where `n` is the newest migration of the previous release.
+3. A release here is a deployed version: for the project's own install, every commit merged into `main` ([ADR 0022](0022-self-hosting-follows-main.md)). Migrations are expand/contract: release N adds and dual-writes, release N+1 may remove what N no longer uses, so a contract step merges only after the expand it depends on has been deployed. A migration that removes or narrows something is a contract step. It is named `NNNNN_contract_<description>.sql` and raises the floor with `UPDATE schema_compatibility SET min_binary_schema = <n>`, where `n` is the newest migration of the version deployed before it.
 4. A Go test in `internal/store`, which needs no database and runs in `just check`, enforces this for migrations newer than `00011`: a file that drops anything (a table, column, type, view, function, schema, index, trigger, default, identity, constraint and so on), renames, changes a column type, sets `NOT NULL`, truncates, adds a `UNIQUE`, `PRIMARY KEY`, `FOREIGN KEY` or `EXCLUDE` constraint to an existing table, or adds a `NOT NULL` column without `DEFAULT` must be a contract file; a contract file must update the floor; the floor must be at least 12, at least the floor set by earlier files, and below the file's own version. The one `DROP` that is not flagged is a `DROP CONSTRAINT` re-added under the same name as a `CHECK` in the same file, which is how enumeration values are added. `DROP NOT NULL` and `DROP EXPRESSION` widen and are not flagged either. [database.md](../database.md#compatibility-across-one-release) lists exactly what the test covers.
 5. What a regular expression cannot see is a review checklist in [database.md](../database.md#compatibility-across-one-release): whether a replaced enumeration `CHECK` narrows, values old readers cannot parse, new unique indexes, backfills, and the `Doorstep-Migration: true` trailer. CI fails a pull request that changes `internal/store/migrations` when none of its commits carries the trailer.
-6. Migrations `00001` to `00011` are grandfathered: they predate the policy and no release has been tagged.
+6. Migrations `00001` to `00011` are grandfathered: they predate the policy.
 
 ## Options considered
 

@@ -44,4 +44,3 @@ Matches ADR 0001's wording, but intake would enqueue a blocked commit anyway and
 - The `blocks` table (migration 00008) is the record of what is blocked; `LastSuccessfulDeployment` skips blocked digests, so the engine's automatic rollback and operator rollbacks never pick a blocked target.
 - The engine must call `BlockList.Blocked` after resolving a deploy, `PendingTrailers` before every pin and `MarkMirrored` after a pin that wrote a commit ([architecture.md](../architecture.md#engine-ports)).
 - Commit-only blocks are Postgres only: the trailer vocabulary has no commit form.
-- A command that flushes pending trailers with an explicit commit, and one that rebuilds the `blocks` table from the GitOps history, are possible follow-ups if git-only recovery becomes a requirement.

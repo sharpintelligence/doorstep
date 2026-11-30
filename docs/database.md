@@ -40,13 +40,13 @@ doorstep upgrades itself with a rolling update, and the way back from a bad rele
 - **Expand.** Release N adds tables, nullable columns, columns with defaults, indexes and enumeration values, and writes both the old and the new shape where readers of the old one still exist. Release N-1 must keep working against everything N adds.
 - **Contract.** Only release N+1 may remove or narrow what release N no longer reads or writes: drop a table or column, rename, change a type, make a column `NOT NULL`, remove an enumeration value.
 
-A contract migration is named `NNNNN_contract_<description>.sql` and raises the compatibility floor in the same file, to the newest migration version of the previous release tag:
+A release here is a deployed version, and for the project's own install every commit merged into `main` is one ([ADR 0022](decisions/0022-self-hosting-follows-main.md)), so a contract migration merges only after the expand it depends on has been deployed. A contract migration is named `NNNNN_contract_<description>.sql` and raises the compatibility floor in the same file, to the newest migration version of the version deployed before it:
 
 ```sql
 UPDATE schema_compatibility SET min_binary_schema = 14;
 ```
 
-Find that version with `git ls-tree --name-only <previous tag> internal/store/migrations/ | tail -1`. The previous release can still start; anything older now refuses to, which is the point. The supported downgrade is exactly one release; the floor is a guard set by hand, not an exact release counter. It is only a lower bound: between contract steps, a binary several expand-only releases behind still starts in compatibility mode. That is not refused, but it is not supported or tested either.
+Find that version with `git ls-tree --name-only <deployed commit> internal/store/migrations/ | tail -1`, where the deployed commit is the newest succeeded deployment's commit (`doorstep deployments doorstep`). The previous release can still start; anything older now refuses to, which is the point. The supported downgrade is exactly one release; the floor is a guard set by hand, not an exact release counter. It is only a lower bound: between contract steps, a binary several expand-only releases behind still starts in compatibility mode. That is not refused, but it is not supported or tested either.
 
 `TestEmbeddedMigrationsFollowCompatibilityPolicy` in `internal/store` enforces the mechanical part without a database, for every migration after `00011` (the earlier ones predate the policy and are grandfathered): a file whose `Up` section contains any of the following must be a contract file; a contract file must update the floor; and a floor must be at least `12`, at least the floor set by earlier files, and below the file's own version. Comments and string literals are ignored.
 

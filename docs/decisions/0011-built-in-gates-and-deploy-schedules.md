@@ -33,7 +33,7 @@ One concept for "deploys are held", but a manual freeze has an owner, a reason a
 
 ### A top-level catalog of named schedules referenced by gates
 
-Less repetition for many apps, but more configuration surface and cross-references to validate, and the factory signature would need the catalog. Deferred until there is demand.
+Less repetition for many apps, but more configuration surface and cross-references to validate, and the factory signature would need the catalog. Rejected.
 
 ### Hand-rolled cron parsing
 

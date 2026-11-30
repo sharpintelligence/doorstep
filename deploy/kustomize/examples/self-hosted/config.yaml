@@ -12,7 +12,7 @@ apps:
   - name: doorstep
     source:
       repo: sharpintelligence/doorstep
-      branch: release
+      branch: main
       required_checks: [check, lint-manifests, image]
     image:
       repository: ghcr.io/sharpintelligence/doorstep
