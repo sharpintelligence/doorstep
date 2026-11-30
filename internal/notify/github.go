@@ -21,7 +21,7 @@ const (
 	githubTask             = "deploy"
 	defaultCacheSize       = 1024
 	permissionWarnInterval = time.Hour
-	permissionHint         = "grant the GitHub App 'Deployments: Read and write' on the repository, or set apps[].source.deployments: false; see docs/github-app.md"
+	permissionHint         = "grant the GitHub App 'Deployments: Read and write' on the repository, or set apps[].source.deployments: false; see docs/install.md"
 )
 
 type RepoClients interface {

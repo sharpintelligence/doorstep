@@ -20,7 +20,7 @@ const (
 	DefaultGateStatusPending = 1024
 
 	maxStatusDescriptionRunes = 140
-	gateStatusPermissionHint  = "grant the GitHub App 'Commit statuses: Read and write' on the repository, or set apps[].source.statuses: false; see docs/github-app.md"
+	gateStatusPermissionHint  = "grant the GitHub App 'Commit statuses: Read and write' on the repository, or set apps[].source.statuses: false; see docs/install.md"
 )
 
 type GateStatusApp struct {
