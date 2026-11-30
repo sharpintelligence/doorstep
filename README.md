@@ -2,13 +2,13 @@
 
 A homelab deployment engine for Argo CD: queues and locks deploys, writes image digests to your GitOps repo, gates on health and metrics, and rolls back.
 
-## The problem
+## Why
 
-Small teams and homelabs that run Argo CD usually deploy by editing an image pin in a GitOps repository by hand, or by letting CI push to it. Nothing serialises two deploys of the same app, waits for CI to go green, checks that the new version is healthy before calling it done, or rolls back when it is not. Image tags are mutable, so what runs in the cluster is hard to trace back to what was tested.
+Homelabs and small teams on Argo CD usually deploy by editing an image pin by hand or letting CI push it. Nothing serialises deploys of one app, waits for green CI, checks the new version is healthy, or rolls back. Tags are mutable, so what runs is hard to trace to what was tested.
 
 ## How it works
 
-doorstep sits upstream of Argo CD. It observes merges and CI results on GitHub, queues each commit per app and environment, resolves the image tag to an immutable digest and commits that digest to your GitOps repository. Git is the only thing doorstep writes: Argo CD stays the only thing that applies manifests, and doorstep only reads its `Application` resources (plus pods, if you opt in to retry diagnostics). It waits for the Application to sync and become healthy, evaluates gates, and rolls back by re-pinning the previous digest.
+doorstep sits upstream of Argo CD. It watches merges and CI on GitHub, queues each commit per app, resolves the image tag to a digest and commits that digest to your GitOps repository. Git is the only thing it writes: Argo CD still applies manifests, and doorstep only reads `Application` resources (and pods, if you opt in to retry diagnostics). It waits for sync and health, evaluates gates, and rolls back by re-pinning the previous digest.
 
 ```mermaid
 flowchart TD
@@ -63,11 +63,11 @@ curl localhost:8080/readyz
 bin/doorstep token create --name dev --role admin
 ```
 
-This gives you a running, empty instance and an API token. To add apps, `serve` also needs a GitHub App and a Kubernetes connection to read Argo CD; it refuses to start with apps configured but without them. See [configuration](docs/configuration.md) and [GitHub App](docs/github-app.md).
+That is an empty instance and an API token. Apps also need a GitHub App and a Kubernetes connection to read Argo CD; `serve` refuses to start without them. See [configuration](docs/configuration.md) and [GitHub App](docs/github-app.md).
 
 ### On Kubernetes
 
-The full walkthrough is in [docs/install.md](docs/install.md). In short:
+See [docs/install.md](docs/install.md). In short:
 
 1. Create the namespace and the Secrets (database URL, GitHub App private key, webhook secret).
 2. Copy `deploy/kustomize/examples/homelab` into your GitOps repository and edit its `config.yaml`.
@@ -76,13 +76,13 @@ The full walkthrough is in [docs/install.md](docs/install.md). In short:
 
 ## Container image
 
-Images are published to `ghcr.io/sharpintelligence/doorstep` for `linux/amd64` and `linux/arm64` when a release is tagged. Pull and deploy by digest, which each GitHub Release lists, rather than by tag:
+Images are published to `ghcr.io/sharpintelligence/doorstep` for `linux/amd64` and `linux/arm64`: a signed one per tagged release, and an unsigned one tagged with the commit SHA for every commit on `main` ([image tags](docs/releasing.md#image-tags)). Deploy by digest, not by tag; each GitHub Release lists its digest:
 
 ```sh
 docker pull ghcr.io/sharpintelligence/doorstep@sha256:<digest>
 ```
 
-Images are signed and attested; see [Verifying an image](docs/releasing.md#verifying-an-image).
+Release images are signed and attested; see [Verifying an image](docs/releasing.md#verifying-an-image).
 
 ## Documentation
 
@@ -125,11 +125,11 @@ Project:
 
 ## Status
 
-doorstep is feature-complete for v1 but pre-1.0: configuration and the API may still change in breaking ways before 1.0. It is maintained by one person and aimed at homelab-scale use. No release has been tagged yet.
+Feature-complete for v1 but pre-1.0: configuration and the API may still break. Maintained by one person for homelab-scale use. No release has been tagged yet.
 
 ## Contributing and security
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md); this project follows the [code of conduct](CODE_OF_CONDUCT.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately per [SECURITY.md](SECURITY.md). This project follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 

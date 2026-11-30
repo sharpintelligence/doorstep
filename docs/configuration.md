@@ -2,22 +2,22 @@
 
 ## Precedence
 
-Each setting is resolved from the first source that provides it:
+The first source that sets a value wins:
 
 1. command-line flags
 2. environment variables (prefix `DOORSTEP_`)
-3. YAML configuration file (`--config` / `DOORSTEP_CONFIG`), see [Configuration file](#configuration-file)
+3. the YAML [configuration file](#configuration-file) (`--config` / `DOORSTEP_CONFIG`)
 4. built-in defaults
 
-An environment variable that is set but empty counts as set, and is then validated like any other value. All settings are validated together on startup, and every invalid setting is reported in one error.
+A variable that is set but empty counts as set and is validated. Startup reports every invalid setting in one error.
 
-A secret with several possible sources is resolved as a whole: when any flag or environment variable for the database URL is set, it replaces `database.url_file` from the file, when either `DOORSTEP_GITHUB_APP_PRIVATE_KEY` or `DOORSTEP_GITHUB_APP_PRIVATE_KEY_FILE` is set, it replaces `github.private_key_file`, and when either `DOORSTEP_GITHUB_WEBHOOK_SECRET` or `DOORSTEP_GITHUB_WEBHOOK_SECRET_FILE` is set, it replaces `github.webhook_secret_file`. Sources at the same level still conflict, so setting both database environment variables is an error.
+A secret with several sources is resolved as a whole. Any flag or variable for the database URL replaces `database.url_file`; `DOORSTEP_GITHUB_APP_PRIVATE_KEY` or `_FILE` replaces `github.private_key_file`; `DOORSTEP_GITHUB_WEBHOOK_SECRET` or `_FILE` replaces `github.webhook_secret_file`. Two sources at the same level conflict: setting both database variables is an error.
 
-Apps, notification targets and the `auth` section are only read from the configuration file; they have no flags or environment variables.
+Apps, notification targets, Prometheus servers and `auth` exist only in the configuration file.
 
 ## Environment variable index
 
-Every environment variable doorstep reads, with the section that defines it. The CLI client variables apply to every command that calls the API.
+The CLI client variables apply to every command that calls the API.
 
 | Variable | Defined in |
 | --- | --- |
@@ -49,73 +49,69 @@ Every environment variable doorstep reads, with the section that defines it. The
 | `DOORSTEP_TOKEN_FILE` | [`doorstep lock`, `unlock` and `locks`](#doorstep-lock-unlock-and-locks) |
 | `DOORSTEP_ACTOR` | [`doorstep token`](#doorstep-token) |
 
-`DOORSTEP_TEST_DATABASE_URL` and `DOORSTEP_TEST_REQUIRE_DATABASE` are for tests only and are described in [development.md](development.md#integration-tests). Names such as `DOORSTEP_HOOKS_SECRET` in examples are secret references you choose, not settings.
+`DOORSTEP_TEST_DATABASE_URL` and `DOORSTEP_TEST_REQUIRE_DATABASE` are test-only ([development.md](development.md#integration-tests)). Names such as `DOORSTEP_HOOKS_SECRET` in examples are secret references you choose, not settings.
 
 ## `doorstep serve`
 
 | Flag | Environment variable | Default | Description |
 | --- | --- | --- | --- |
-| `--config` | `DOORSTEP_CONFIG` | none | Path to the YAML configuration file. Optional: without it doorstep runs with built-in defaults and no apps, and logs a `no apps configured` warning. A set but empty value is an error. |
-| `--listen-addr` | `DOORSTEP_LISTEN_ADDR` | `:8080` | Address for the HTTP listener as `host:port`. The port must be numeric; `0` picks a free port. |
-| `--metrics-listen-addr` | `DOORSTEP_METRICS_LISTEN_ADDR` | `:9090` | Address for the `/metrics` listener as `host:port`; `/metrics` is served only there. Must differ from `--listen-addr`. Set it to an empty value to serve `/metrics` on the main listener instead, which is only safe when the main listener is not reachable from the internet. See [metrics.md](metrics.md). |
-| `--shutdown-delay` | `DOORSTEP_SHUTDOWN_DELAY` | `5s` | How long the server keeps serving after `SIGINT`/`SIGTERM` while `/readyz` reports `shutting_down`, before it stops accepting connections. Gives load balancers time to stop routing to the instance. Go duration syntax. `0s` disables it; must not be negative. |
-| `--shutdown-timeout` | `DOORSTEP_SHUTDOWN_TIMEOUT` | `15s` | How long in-flight requests may run once the shutdown delay has passed, before the server is closed. Go duration syntax (`30s`, `1m`). Must be positive. |
-| `--public-url` | `DOORSTEP_PUBLIC_URL` | empty | The external base URL people use to reach doorstep, such as `https://doorstep.example.com`. Notifications link to `<public url>/deployments/<id>` and GitHub deployment statuses use that as their log URL; without it those links are left out. Must be an absolute `http` or `https` URL with a host and without user information, query or fragment; a trailing slash is ignored. See [notifications.md](notifications.md#links). |
-| `--log-level` | `DOORSTEP_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` (case-insensitive). Health probe and `/metrics` requests, web UI assets under `/static/` and the web UI's `GET` polls (requests with `HX-Request: true`) are logged at `debug`. |
-| `--log-format` | `DOORSTEP_LOG_FORMAT` | `json` | `json` or `text`. Logs are written to stderr. |
-| | `DOORSTEP_DATABASE_URL` | none | Postgres connection URL. Required unless a URL file is given; see [Database](#database). |
-| `--database-url-file` | `DOORSTEP_DATABASE_URL_FILE` | none | Path to a file holding the Postgres connection URL. Required unless `DOORSTEP_DATABASE_URL` is set; see [Database](#database). |
-| `--registry-credentials-file` | `DOORSTEP_REGISTRY_CREDENTIALS_FILE` | empty (anonymous) | Path to a Docker `config.json` with registry credentials; see [Registry credentials](#registry-credentials). When set, `serve` reads it at startup and refuses to start if it is unreadable or malformed. |
-| `--kubeconfig` | `DOORSTEP_KUBECONFIG` | empty (in-cluster) | Kubeconfig file used to read Argo CD Applications. Empty uses the pod's ServiceAccount; doorstep never falls back to `$KUBECONFIG` or `~/.kube/config`. Only a subset of kubeconfig settings is supported; see [argocd.md](argocd.md#connecting-to-the-cluster). Required, like the [GitHub App](#github-app), whenever apps are configured: `serve` refuses to start without a usable Kubernetes connection. |
-| `--kube-context` | `DOORSTEP_KUBE_CONTEXT` | the kubeconfig's `current-context` | Context in that kubeconfig. Requires a kubeconfig. |
-| | `DOORSTEP_KUBE_POD_DIAGNOSTICS` | `false` | `true` lets doorstep list the pods of a deployment that did not become healthy, to tell a flaky node from a bad version before [retrying](engine.md#retry-before-rollback). Needs `list` on `pods`, which the base manifests do not grant; apply the [pod-diagnostics component](install.md#pod-diagnostics). Without the permission, or when off, failures are classified from the Argo CD Application alone. Accepts `true`, `false`, `1` and `0`. |
-| | `DOORSTEP_LOCK_REMINDER_INTERVAL` | `24h` | How long a freeze lock may be held before doorstep sends a reminder, and how often it repeats while the lock stays held. Go duration syntax. `0s` disables reminders (expired locks are still cleaned up); otherwise at least `1m`; must not be negative. See [locks.md](locks.md#reminders). |
-| | `DOORSTEP_POLL_INTERVAL` | `1m` | How often doorstep polls GitHub for new branch heads and re-checks open commits, as a safety net for missed or unreachable webhooks. Go duration syntax. `0s` disables polling; otherwise at least `10s`; must not be negative. See [Intake](#intake). |
+| `--config` | `DOORSTEP_CONFIG` | none | YAML configuration file. Optional: without it doorstep runs with defaults and no apps, and warns `no apps configured`. Set but empty is an error. |
+| `--listen-addr` | `DOORSTEP_LISTEN_ADDR` | `:8080` | Main HTTP listener, `host:port`; numeric port, `0` picks a free one. |
+| `--metrics-listen-addr` | `DOORSTEP_METRICS_LISTEN_ADDR` | `:9090` | Listener for `/metrics`, which is served only there. Must differ from `--listen-addr`. Empty serves `/metrics` on the main listener; only do that if the main listener is not internet-facing. See [metrics.md](metrics.md). |
+| `--shutdown-delay` | `DOORSTEP_SHUTDOWN_DELAY` | `5s` | After `SIGINT`/`SIGTERM`, keep serving with `/readyz` reporting `shutting_down` for this long so load balancers stop routing. `0s` disables; not negative. |
+| `--shutdown-timeout` | `DOORSTEP_SHUTDOWN_TIMEOUT` | `15s` | How long in-flight requests may run after the delay. Positive. |
+| `--public-url` | `DOORSTEP_PUBLIC_URL` | empty | External base URL, such as `https://doorstep.example.com`. Notifications and GitHub deployment statuses link to `<public url>/deployments/<id>`; without it they carry no link. Required by sign-in. Absolute `http`/`https` URL with a host, no user info, query or fragment. See [notifications.md](notifications.md#links). |
+| `--log-level` | `DOORSTEP_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Probes, `/metrics`, `/static/` and web UI polls (`HX-Request: true` GETs) log at `debug`. |
+| `--log-format` | `DOORSTEP_LOG_FORMAT` | `json` | `json` or `text`, to stderr. |
+| | `DOORSTEP_DATABASE_URL` | none | Postgres URL; see [Database](#database). |
+| `--database-url-file` | `DOORSTEP_DATABASE_URL_FILE` | none | File holding the Postgres URL; see [Database](#database). |
+| `--registry-credentials-file` | `DOORSTEP_REGISTRY_CREDENTIALS_FILE` | empty (anonymous) | Docker `config.json` with registry credentials; see [Registry credentials](#registry-credentials). `serve` refuses to start if it is unreadable or malformed. |
+| `--kubeconfig` | `DOORSTEP_KUBECONFIG` | empty (in-cluster) | Kubeconfig used to read Argo CD Applications. Empty uses the pod's ServiceAccount; `$KUBECONFIG` and `~/.kube/config` are never used. Supported subset: [argocd.md](argocd.md#connecting-to-the-cluster). |
+| `--kube-context` | `DOORSTEP_KUBE_CONTEXT` | kubeconfig's `current-context` | Requires a kubeconfig. |
+| | `DOORSTEP_KUBE_POD_DIAGNOSTICS` | `false` | `true` lists the pods of a deploy that did not become healthy, to tell a flaky node from a bad version before [retrying](engine.md#retry-before-rollback). Needs `list` on `pods`: apply the [pod-diagnostics component](install.md#pod-diagnostics). Accepts `true`, `false`, `1`, `0`. |
+| | `DOORSTEP_LOCK_REMINDER_INTERVAL` | `24h` | When a held freeze lock triggers a reminder, and how often it repeats. `0s` disables reminders (expired locks are still cleaned up); otherwise at least `1m`. See [locks.md](locks.md#reminders). |
+| | `DOORSTEP_POLL_INTERVAL` | `1m` | GitHub polling interval; see [Intake](#intake). |
 
-The GitHub App settings are described in [GitHub App](#github-app). Every setting in this table except `--config` and `DOORSTEP_DATABASE_URL` can also be set in the configuration file; see [Runtime settings](#runtime-settings). The lock reminder interval and the poll interval have no `serve` flag.
+Durations use Go syntax (`30s`, `1m`). Everything except `--config` and `DOORSTEP_DATABASE_URL` can also be set in the file ([Runtime settings](#runtime-settings)).
 
-With at least one app configured, `serve` runs the [deployment engine](engine.md) and needs the GitHub App (to pin digests in the GitOps repository) and a Kubernetes connection (to read Argo CD Applications); it exits at startup with an error naming what is missing. Without apps the engine is idle and neither is required.
+With at least one app configured, `serve` requires the [GitHub App](#github-app) and a Kubernetes connection and exits at startup naming what is missing. Without apps the [engine](engine.md) is idle and neither is needed.
 
-Example:
+On start, `serve` connects to Postgres (10 second limit), applies pending migrations, then opens its listener. Any failure exits non-zero without retrying; let the supervisor's restart backoff wait for the database. `/readyz` includes a `postgres` check.
+
+A second signal during shutdown exits immediately. Keep `terminationGracePeriodSeconds` above shutdown delay plus shutdown timeout.
 
 ```sh
 DOORSTEP_LOG_FORMAT=text doorstep serve --listen-addr 127.0.0.1:9000 --log-level debug
 ```
 
-A second `SIGINT`/`SIGTERM` during shutdown exits immediately. Keep the Kubernetes `terminationGracePeriodSeconds` above the shutdown delay plus the shutdown timeout.
-
-On start, `serve` connects to Postgres (giving up after 10 seconds), applies pending migrations and only then opens its listener. Any failure exits non-zero without retrying, so the process supervisor's restart backoff handles a database that is not up yet. `/readyz` includes a `postgres` check that pings the connection pool.
-
 ## Database
 
-`serve` and `migrate` need a Postgres connection URL from exactly one of two sources; setting both, or neither, is a configuration error.
+`serve` and `migrate` need the Postgres URL from exactly one source; both or neither is an error.
 
 | Flag | Environment variable | Description |
 | --- | --- | --- |
-| | `DOORSTEP_DATABASE_URL` | The URL itself, for example `postgres://doorstep:secret@db:5432/doorstep?sslmode=verify-full`. There is no flag for it, because a flag would show the password in process listings. |
-| `--database-url-file` | `DOORSTEP_DATABASE_URL_FILE` | A file whose content is the URL, such as a mounted Kubernetes Secret. Leading and trailing whitespace is trimmed; an empty file is an error. The flag replaces either environment variable. |
+| | `DOORSTEP_DATABASE_URL` | The URL, such as `postgres://doorstep:secret@db:5432/doorstep?sslmode=verify-full`. No flag, so the password stays out of process listings. |
+| `--database-url-file` | `DOORSTEP_DATABASE_URL_FILE` | File containing the URL, such as a mounted Secret. Whitespace is trimmed; empty is an error. The flag replaces either variable. |
 
-The configuration file can name the URL file as `database.url_file`; either environment variable or the flag replaces it. The file has no key for the URL itself, because the URL carries the password.
+The file can name only the URL file (`database.url_file`), never the URL. The URL is never logged.
 
-The URL is never logged and never included in error messages.
-
-Connection settings are the standard [pgx connection string parameters](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool#ParseConfig), passed in the URL query; doorstep adds no settings of its own. Useful ones:
+Connection settings are standard [pgx parameters](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool#ParseConfig) in the URL query:
 
 | Parameter | Default | Description |
 | --- | --- | --- |
-| `sslmode` | `prefer` | `disable`, `require`, `verify-ca` or `verify-full`. Use `verify-full` (with `sslrootcert`) across untrusted networks. |
-| `pool_max_conns` | larger of 4 and the number of CPUs | Maximum open connections per doorstep process. |
-| `connect_timeout` | none | Seconds to wait for each connection attempt. |
-| `application_name` | `doorstep` | Name shown in `pg_stat_activity`. |
-| `search_path` | server default | Schema for doorstep's tables, if not `public`. |
+| `sslmode` | `prefer` | `disable`, `allow`, `prefer`, `require`, `verify-ca` or `verify-full`; anything else fails startup. Use `verify-full` (with `sslrootcert`) across untrusted networks. |
+| `pool_max_conns` | larger of 4 and CPU count | Per process. |
+| `connect_timeout` | none | Seconds per attempt. |
+| `application_name` | `doorstep` | Shown in `pg_stat_activity`. |
+| `search_path` | server default | Schema for doorstep's tables. |
 
-Postgres 15 or newer is supported. Required privileges and the schema are described in [database.md](database.md).
+Postgres 15 or newer. Privileges and schema: [database.md](database.md).
 
 ## `doorstep migrate`
 
-Applies pending database migrations, printing one line per applied migration (or `no pending migrations`), then exits. Use it to migrate from a separate job before rolling out a new version; `serve` applies the same migrations on start, so running it is optional. Migrations are forward-only: there are no down, redo or create commands; the previous release keeps working on a migrated database instead ([database.md](database.md#compatibility-across-one-release)).
+Applies pending migrations, printing one line each (or `no pending migrations`), and exits. Optional, since `serve` does the same on start; use it to migrate from a job before rolling out. Migrations are forward-only; the previous release keeps working on a migrated database ([database.md](database.md#compatibility-across-one-release)).
 
-`doorstep migrate status` prints every migration the binary knows, whether it is applied or pending, and when it was applied:
+`doorstep migrate status` lists every migration the binary knows:
 
 ```
 VERSION  STATE    APPLIED AT            NAME
@@ -124,40 +120,40 @@ VERSION  STATE    APPLIED AT            NAME
 3        pending  -                     00003_lock_scope_and_events.sql
 ```
 
-Both accept `--config`, `--database-url-file`, `--log-level` and `--log-format` and the matching environment variables. From the configuration file they use `log` and `database`; other settings and apps are ignored. Migration progress is logged to stderr. Concurrent runs (several replicas starting at once) are serialised by a Postgres advisory lock keyed by the schema, so instances that share a schema wait for each other while instances in other schemas of the same database do not. If the database has a newer schema than the binary, `migrate` and `serve` run in one-release compatibility mode when the database's compatibility floor allows this binary, applying nothing and logging a warning, and fail otherwise; `migrate status` then prints `database schema version <n> is newer than this binary (<m>); running in one-release compatibility mode (oldest supported binary schema <floor>)` above the table ([database.md](database.md#migrations)).
+Both take `--config`, `--database-url-file`, `--log-level`, `--log-format` and their variables, and read only `log` and `database` from the file. Concurrent runs are serialised by an advisory lock per schema. If the database schema is newer than the binary, `migrate` and `serve` run in one-release compatibility mode when the database's compatibility floor allows it (apply nothing, log a warning) and fail otherwise; `migrate status` prints the same notice above the table ([database.md](database.md#migrations)).
 
 ## GitHub App
 
-GitHub access is optional as a group: with none of these set, `doorstep serve` runs without GitHub. Once the App ID or a private key is set, the App ID and exactly one private key source are required. These settings come from environment variables or the configuration file; there are no flags, so the key never shows up in process listings, and the file can only name a key file, never hold the key itself. See [github-app.md](github-app.md) for creating, installing and rotating the App.
+Optional as a group: with none set, `serve` runs without GitHub. Once the App ID or a key is set, the App ID and exactly one key source are required. No flags, and the file names only key and secret files, so secrets stay out of process listings and the file. Creating and rotating the App: [github-app.md](github-app.md).
 
 | Environment variable | File key | Default | Description |
 | --- | --- | --- | --- |
-| `DOORSTEP_GITHUB_APP_ID` | `github.app_id` | unset | The App's numeric App ID or its Client ID, used as the JWT issuer. Must not contain whitespace. |
-| `DOORSTEP_GITHUB_APP_PRIVATE_KEY_FILE` | `github.private_key_file` | unset | Path to the App's private key: PEM, PKCS #1 (`RSA PRIVATE KEY`, as GitHub downloads it) or PKCS #8 (`PRIVATE KEY`), RSA, at least 2048 bits. Usually a mounted Kubernetes Secret. |
-| `DOORSTEP_GITHUB_APP_PRIVATE_KEY` | none | unset | The private key inline, same formats. Literal `\n` sequences are turned into newlines, for env files that cannot hold multi-line values. Setting both this and `DOORSTEP_GITHUB_APP_PRIVATE_KEY_FILE` is an error. |
-| `DOORSTEP_GITHUB_WEBHOOK_SECRET_FILE` | `github.webhook_secret_file` | unset | Path to the App's webhook secret. Setting it mounts `POST /webhooks/github`; without it the route is absent and doorstep relies on polling. Requires the App ID and private key. See [github-app.md](github-app.md#webhooks). |
-| `DOORSTEP_GITHUB_WEBHOOK_SECRET` | none | unset | The webhook secret inline. Setting both this and `DOORSTEP_GITHUB_WEBHOOK_SECRET_FILE` is an error. |
-| `DOORSTEP_GITHUB_API_URL` | `github.api_url` | `https://api.github.com` | REST API root. For GitHub Enterprise Server use `https://<host>/api/v3`. Must be an absolute URL without user information, query or fragment, and must use `https` unless the host is loopback (`localhost`, `127.0.0.1`, `::1`). A trailing slash is ignored. Validated even when no App is configured. |
+| `DOORSTEP_GITHUB_APP_ID` | `github.app_id` | unset | Numeric App ID or Client ID (JWT issuer). No whitespace. |
+| `DOORSTEP_GITHUB_APP_PRIVATE_KEY_FILE` | `github.private_key_file` | unset | RSA private key, at least 2048 bits, PEM in PKCS #1 (as GitHub downloads it) or PKCS #8. |
+| `DOORSTEP_GITHUB_APP_PRIVATE_KEY` | none | unset | The key inline; literal `\n` becomes a newline. Conflicts with the `_FILE` form. |
+| `DOORSTEP_GITHUB_WEBHOOK_SECRET_FILE` | `github.webhook_secret_file` | unset | Webhook secret. Setting it mounts `POST /webhooks/github`; without it doorstep relies on polling. Requires the App. See [github-app.md](github-app.md#webhooks). |
+| `DOORSTEP_GITHUB_WEBHOOK_SECRET` | none | unset | The secret inline. Conflicts with the `_FILE` form. |
+| `DOORSTEP_GITHUB_API_URL` | `github.api_url` | `https://api.github.com` | REST root; for GitHub Enterprise Server `https://<host>/api/v3`. `https` unless loopback; no user info, query or fragment. Validated even without an App. |
 
-The key is read and parsed when `serve` starts; a missing, unreadable or malformed key stops startup. The webhook secret is likewise read once at startup (one trailing newline is trimmed, files are capped at 64 KiB); a missing, unreadable or empty secret stops startup, and a rotated secret needs a restart. Key and secret values are redacted wherever configuration is printed or logged.
+Key and secret are read once at startup (secret: one trailing newline trimmed, at most 64 KiB); missing, unreadable, malformed or empty stops startup, and rotation needs a restart. Values are redacted wherever configuration is printed.
 
 ## Intake
 
-doorstep learns about new commits from GitHub webhooks when a webhook secret is configured, and from a poller that runs whenever the GitHub App is configured and at least one app exists. Both feed the same intake, which is idempotent, so they can run together. See [github-app.md](github-app.md#polling) for what a poll cycle does.
+New commits arrive by webhook (when a webhook secret is set) and by a poller (when the App and at least one app are configured). Intake is idempotent, so both run together. What a poll does: [github-app.md](github-app.md#polling).
 
 | Environment variable | File key | Default | Description |
 | --- | --- | --- | --- |
-| `DOORSTEP_POLL_INTERVAL` | `intake.poll_interval` | `1m` | Time between poll cycles across all replicas. `0s` disables polling; otherwise at least `10s`. Every replica checks every `min(interval, 15s)` whether a cycle is due, and only the replica that claims it in Postgres runs it. |
+| `DOORSTEP_POLL_INTERVAL` | `intake.poll_interval` | `1m` | Time between poll cycles across all replicas. `0s` disables polling; otherwise at least `10s`. Only the replica that claims a cycle in Postgres runs it. |
 
-`serve` logs which paths are active: `github webhooks enabled`, `github webhooks disabled, polling only`, `github polling disabled, webhooks only`, or a warning when both are off. The first cycle after an app is added or after downtime tracks the current branch head and deploys it once green; there is no baseline that skips it.
+`serve` logs `github webhooks enabled`, `github webhooks disabled, polling only`, `github polling disabled, webhooks only`, or warns when both are off. After an app is added or after downtime, the first cycle tracks the current branch head and deploys it once green.
 
 ## Engine
 
-Each replica runs one [deployment engine](engine.md#running) worker pool.
+Each replica runs one [engine](engine.md#running) worker pool.
 
 | Environment variable | File key | Default | Description |
 | --- | --- | --- | --- |
-| `DOORSTEP_ENGINE_CONCURRENCY` | `engine.concurrency` | `4` | How many deployments, each of a different app, one replica works on at the same time. Between `1` and `256`. A deployment holds its slot while it pins and while Argo CD syncs (up to the app's `argocd.sync_timeout` per [retry attempt](#retries); pauses between attempts release it), so set it at least to the number of apps you expect to deploy at once, divided by the number of replicas. |
+| `DOORSTEP_ENGINE_CONCURRENCY` | `engine.concurrency` | `4` | Deployments (each of a different app) one replica works on at once, `1` to `256`. A slot is held while pinning and while Argo CD syncs (up to `argocd.sync_timeout` per [retry attempt](#retries)); retry pauses release it. Set it to at least the apps you expect to deploy at once divided by replicas. |
 
 ## `doorstep image resolve`
 
@@ -165,23 +161,23 @@ Each replica runs one [deployment engine](engine.md#running) worker pool.
 doorstep image resolve <repository> <tag> [--registry-credentials-file PATH] [--config PATH]
 ```
 
-Resolves a tag to the digest it currently points at and prints it on stdout, using the same registry client and credentials as the server. Use it to check that doorstep can reach a registry and that its credentials work before wiring up an application:
+Prints the digest a tag points at, using the server's registry client and credentials. Use it to check registry access before wiring up an app.
 
 ```sh
 $ doorstep image resolve ghcr.io/owner/app 0123456789abcdef0123456789abcdef01234567
 sha256:9b2c...
 ```
 
-- `<repository>` is a repository without a tag or digest: `nginx`, `owner/app` (both Docker Hub), `ghcr.io/owner/app`, `registry.example.com:5000/team/app`. Docker Hub names are normalised the usual way (`nginx` is `index.docker.io/library/nginx`).
-- `<tag>` is required and must be a valid OCI tag; nothing ever defaults to `latest`. doorstep images are tagged with the full commit SHA, but any tag works here.
-- A multi-architecture image resolves to the digest of its index, not of one platform's manifest.
-- `--registry-credentials-file` (env `DOORSTEP_REGISTRY_CREDENTIALS_FILE`, or `registry.credentials_file` in the file given by `--config` / `DOORSTEP_CONFIG`) selects the credentials file; without any of them the request is anonymous.
+- `<repository>` has no tag or digest; Docker Hub short names are normalised (`nginx` is `index.docker.io/library/nginx`).
+- `<tag>` is required; nothing defaults to `latest`.
+- A multi-arch image resolves to its index digest.
+- Credentials come from `--registry-credentials-file`, `DOORSTEP_REGISTRY_CREDENTIALS_FILE` or `registry.credentials_file`; otherwise anonymous.
 
-On failure it exits with status 1 and prints the reason: `image not found` (the tag or repository does not exist yet), `registry denied access` (missing or wrong credentials; GHCR and Docker Hub also answer this way for a private repository that does not exist), `invalid image reference` (rejected locally or by the registry), or another error such as a transport failure or a host that does not answer the registry API.
+Exit 1 with `image not found`, `registry denied access` (wrong credentials, or a private GHCR/Docker Hub repository that does not exist), `invalid image reference`, or a transport error.
 
 ## Registry credentials
 
-doorstep resolves image tags to digests through the OCI distribution API. Registries that allow anonymous pulls need no configuration. For private images, point `DOORSTEP_REGISTRY_CREDENTIALS_FILE` (or `--registry-credentials-file`, or `registry.credentials_file` in the configuration file) at a Docker `config.json` file:
+Anonymous registries need nothing. For private images, point `DOORSTEP_REGISTRY_CREDENTIALS_FILE` (or `--registry-credentials-file`, or `registry.credentials_file`) at a Docker `config.json`:
 
 ```json
 {
@@ -194,55 +190,34 @@ doorstep resolves image tags to digests through the OCI distribution API. Regist
 }
 ```
 
-Each entry under `auths` provides one of:
+Each entry has one of `auth` (base64 `username:password`; wins over the pair), `username` and `password`, `identitytoken` (OAuth2 refresh token) or `registrytoken` (bearer token). Other fields are ignored, and credential helpers and stores are never run, so a `docker login` file works only if credentials are inline. An entry without a usable credential, bad base64, an empty username or password, or two keys for the same registry invalidates the file.
 
-- `auth`: base64 of `username:password` (the password may contain colons);
-- `username` and `password`;
-- `identitytoken`: an OAuth2 refresh token, as written by some cloud registry logins;
-- `registrytoken`: a bearer token sent to the registry as is.
-
-`auth` wins over `username`/`password` when both are present. Other fields (`email`, `credsStore`, `credHelpers`, `HttpHeaders`, ...) are ignored, so a file written by `docker login` works as long as the credentials are inline. Credential helpers and credential stores are never executed. An entry with no usable credential, invalid base64, an `auth` value with an empty username or password, or two keys that name the same registry make the whole file invalid.
+The file is re-read on every resolve, so rotation needs no restart. `serve` also reads it at startup and logs the entry count.
 
 ### Kubernetes
 
-The file has the same shape as the `.dockerconfigjson` key of a `kubernetes.io/dockerconfigjson` Secret, so the Secret you already use as an `imagePullSecret` works. The kustomize [registry-credentials component](install.md#registry-credentials) wires this up for you; the equivalent manual configuration is:
+The file has the shape of a `kubernetes.io/dockerconfigjson` Secret's `.dockerconfigjson`, so an existing `imagePullSecret` works:
 
 ```sh
 kubectl create secret docker-registry doorstep-registry \
   --docker-server=ghcr.io --docker-username=robot --docker-password="$GHCR_TOKEN"
 ```
 
-```yaml kubernetes
-containers:
-  - name: doorstep
-    env:
-      - name: DOORSTEP_REGISTRY_CREDENTIALS_FILE
-        value: /etc/doorstep/registry/.dockerconfigjson
-    volumeMounts:
-      - name: registry-credentials
-        mountPath: /etc/doorstep/registry
-        readOnly: true
-volumes:
-  - name: registry-credentials
-    secret:
-      secretName: doorstep-registry
-```
-
-The file is re-read on every resolve, so rotating the Secret takes effect without restarting doorstep. `serve` also reads it once at startup and logs the number of entries (never their contents).
+The [registry-credentials component](install.md#registry-credentials) mounts that Secret and sets `DOORSTEP_REGISTRY_CREDENTIALS_FILE`.
 
 ### Matching
 
-Keys are normalised before matching: the scheme and trailing slashes are removed, a legacy `/v1/` or `/v2/` path is removed when it is the whole path after the host (`https://index.docker.io/v1/` is `index.docker.io`, but `ghcr.io/acme/v2` stays a prefix for `ghcr.io/acme/v2/...` only), and the host is lowercased. `docker.io`, `index.docker.io` and `registry-1.docker.io` are the same registry.
+Keys are normalised: scheme and trailing slashes removed, a bare `/v1/` or `/v2/` path removed, host lowercased. `docker.io`, `index.docker.io` and `registry-1.docker.io` are one registry.
 
-A key is a registry host with an optional repository path prefix. For an image `host/repository`, doorstep uses the entry with the longest key that matches whole path segments: with the example above, `ghcr.io/other-owner/app` uses the `ghcr.io/other-owner` entry and `ghcr.io/owner/app` uses `ghcr.io`, while `ghcr.io/other-owner-2/app` does not match `ghcr.io/other-owner`. This is how to use a different token per GitHub owner on GHCR. Wildcards are not supported. When no key matches, the request is anonymous, and credentials are never sent to a host they were not configured for.
+A key is a host with an optional repository path prefix; the longest key matching whole path segments wins. In the example, `ghcr.io/other-owner/app` uses `ghcr.io/other-owner`, `ghcr.io/owner/app` uses `ghcr.io`, and `ghcr.io/other-owner-2/app` does not match `ghcr.io/other-owner`. That is how to use one token per GHCR owner. No wildcards. Without a match the request is anonymous; credentials never go to another host.
 
-For GHCR, use a token with the `read:packages` scope (a classic personal access token or a GitHub App installation token with package read access).
+For GHCR, use a token with `read:packages`.
 
 ### Transport
 
-Registries are reached over HTTPS. Plain HTTP is only attempted, as a fallback alongside HTTPS, for `127.0.0.1`, `::1`, `localhost:<port>`, `*.localhost` and IP addresses in RFC 1918 ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), which covers an in-cluster registry addressed by IP. Every other host, including mDNS `.local` names and cluster DNS names, is HTTPS only, and there is no switch to allow plain HTTP elsewhere. A registry with a certificate from a private CA works once the CA is in the system trust store, for example by mounting the bundle and setting `SSL_CERT_FILE` (or `SSL_CERT_DIR`). Proxies are honoured through `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`.
+Registries are reached over HTTPS. Plain HTTP is tried as a fallback only for `127.0.0.1`, `::1`, `localhost:<port>`, `*.localhost` and RFC 1918 addresses; everything else, including `.local` and cluster DNS names, is HTTPS only, with no override. For a private CA, add it to the trust store (`SSL_CERT_FILE` or `SSL_CERT_DIR`). `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` are honoured.
 
-The plain HTTP fallback also carries credentials. When a credential matches one of those local or private hosts, the `Authorization` header (basic credentials, or the bearer token after a token exchange) is sent over HTTP whenever HTTPS fails, and anyone who can block port 443 on the path can force that and read the secret. Only configure credentials for such a registry when the network path to it is trusted, or serve it over HTTPS and address it by a host name outside the list above (such as a cluster DNS name), which is never contacted over plain HTTP.
+**Warning:** the HTTP fallback also sends credentials. Anyone who can block port 443 on the path can force it and read the `Authorization` header. Configure credentials for such a registry only over a trusted network, or serve it over HTTPS under a host name outside the list above.
 
 ## `doorstep lock`, `unlock` and `locks`
 
@@ -254,15 +229,17 @@ doorstep unlock blog
 doorstep unlock --global
 ```
 
-Thin clients of the [lock API](locks.md#api) on a running server. `lock` freezes deploys of one app, or of every app with `--global`; `--reason` is required, and `--for` (Go duration) or `--until` (RFC 3339 time) sets an optional expiry. `unlock` releases a freeze. `locks` lists the live freezes as a table, or as JSON with `--output json` (`-o json`). The semantics are described in [locks.md](locks.md).
+Clients of the [lock API](locks.md#api). `lock` freezes one app, or all with `--global`; `--reason` is required; `--for` (duration) or `--until` (RFC 3339) sets an expiry. `locks` prints a table, or JSON with `--output json` (`-o json`). Semantics: [locks.md](locks.md).
+
+Every API client command uses these settings:
 
 | Flag | Environment variable | Default | Description |
 | --- | --- | --- | --- |
-| `--server` | `DOORSTEP_SERVER_URL` | `http://127.0.0.1:8080` | Base URL of the doorstep server (the main listener, see [api.md](api.md)), `http` or `https`, optionally with a path prefix. Must not contain user information, a query or a fragment. The token is sent with every request, so with a token set the client refuses plain `http` to anything but a loopback address (`localhost`, `127.0.0.0/8`, `::1`); use `https` whenever the connection leaves the host. |
-| | `DOORSTEP_TOKEN` | none | API token, sent as `Authorization: Bearer <token>`. There is no flag, so the token never shows up in process listings or shell history. |
-| | `DOORSTEP_TOKEN_FILE` | none | File holding the API token, such as a mounted Secret; surrounding whitespace is trimmed, and the file may be at most 64 KiB. Setting both token variables is an error. |
+| `--server` | `DOORSTEP_SERVER_URL` | `http://127.0.0.1:8080` | Server base URL (main listener), `http` or `https`, optional path prefix, no user info, query or fragment. With a token, plain `http` is refused except to loopback. |
+| | `DOORSTEP_TOKEN` | none | API token, sent as a bearer token. No flag, to keep it out of process listings and history. |
+| | `DOORSTEP_TOKEN_FILE` | none | File holding the token (trimmed, at most 64 KiB). Conflicts with `DOORSTEP_TOKEN`. |
 
-The lock owner is the identity the server derives from the token, never a command-line value. Requests time out after 30 seconds, redirects are not followed (so the token is never forwarded to another host), and responses larger than 1 MiB are rejected. When the server refuses a request, the command prints the server's error message, for example `doorstep: blog is already locked by alice: database migration`, and exits 1.
+The server derives the actor from the token. Requests time out after 30 seconds, redirects are not followed, and responses over 1 MiB are rejected. A refused request prints the server's message (`doorstep: blog is already locked by token:ops: database migration`) and exits 1.
 
 ## `doorstep rollback`, `block`, `unblock` and `blocks`
 
@@ -275,7 +252,7 @@ doorstep block blog sha256:4f1c... --reason "leaks memory"
 doorstep unblock blog 0123456789abcdef0123456789abcdef01234567
 ```
 
-Thin clients of the [rollback and block API](rollback.md#api), with the same `--server`, `DOORSTEP_SERVER_URL`, `DOORSTEP_TOKEN` and `DOORSTEP_TOKEN_FILE` settings as `doorstep lock` above. `rollback` queues a rollback of the app to its previous good version, or to the successful deployment given with `--to`, and blocks the version it replaces; `--reason` is optional and recorded on the block; `--confirm-migration-rollback` confirms a rollback across releases flagged as containing database migrations, which is refused without it ([rollback.md](rollback.md#confirmation)). `block` blocks a digest or a 40-character commit SHA by hand and needs `--reason`; `unblock` clears the matching blocks; `blocks` lists the active ones as a table or, with `-o json`, as JSON. The semantics are described in [rollback.md](rollback.md).
+Clients of the [rollback and block API](rollback.md#api). `rollback` queues a rollback to the previous good version, or to the successful deployment given by `--to`, and blocks the version it replaces; `--reason` is recorded on the block. Crossing a release flagged as containing migrations needs `--confirm-migration-rollback` ([rollback.md](rollback.md#confirmation)). `block` takes a digest or full commit SHA and requires `--reason`; `unblock` clears matching blocks; `blocks` lists active ones (`-o json` for JSON).
 
 ## `doorstep deploy` and `cancel`
 
@@ -285,7 +262,7 @@ doorstep deploy blog 3f1c0d9e8b7a6f5e4d3c2b1a09f8e7d6c5b4a392 --urgent --reason 
 doorstep cancel 42 --reason "wrong commit"
 ```
 
-Thin clients of the [manual deploy and cancel API](api.md#manual-deploys-and-cancellation), with the same `--server`, `DOORSTEP_SERVER_URL`, `DOORSTEP_TOKEN` and `DOORSTEP_TOKEN_FILE` settings as `doorstep lock` above and a token with the `deployer` role. `deploy` queues a deploy of a full 40 character commit SHA that is reachable from the branch the app follows; `--urgent` queues it ahead of normal deploys and `--reason` is recorded in the audit log. When a deploy of the commit is already queued or running it prints that deployment instead. `cancel` cancels a deployment that has not finished; `--reason` is added to the deployment's event and the audit row. Both print one line, or the API response with `-o json`.
+Clients of the [manual deploy and cancel API](api.md#manual-deploys-and-cancellation); need the `deployer` role. `deploy` queues a full 40-character SHA reachable from the app's branch; `--urgent` jumps the queue; `--reason` goes to the audit log. If that commit is already queued or running, it prints that deployment. `cancel` cancels an unfinished deployment; its `--reason` goes on the deployment's event and the audit row.
 
 ## `doorstep deployments` and `deployment`
 
@@ -298,48 +275,47 @@ doorstep deployments blog --cursor 42
 doorstep deployment 42
 ```
 
-Thin clients of the [deploy history API](api.md#deploy-history), with the same `--server`, `DOORSTEP_SERVER_URL`, `DOORSTEP_TOKEN` and `DOORSTEP_TOKEN_FILE` settings as `doorstep lock` above and a token with the `viewer` role. `deployments` lists the deployments of an app, deploys and rollbacks alike, newest first. `deployment` shows one deployment with its lineage.
+Clients of the [deploy history API](api.md#deploy-history); need the `viewer` role. `deployments` lists an app's deploys and rollbacks, newest first; `deployment` shows one with its lineage.
 
 | Flag (`deployments`) | Meaning |
 | --- | --- |
-| `--environment` | only deployments to this environment |
-| `--state` | only deployments in this state; repeat the flag or separate states with commas |
-| `--kind` | only deployments of this kind (`deploy` or `rollback`); repeat or separate with commas |
-| `--commit` | only deployments of this full 40 character commit SHA (upper case is accepted) |
-| `--digest` | only deployments of this image digest (`sha256:` and 64 hex characters) |
-| `--limit` | deployments per page, 1 to 200; defaults to 50 |
-| `--cursor` | continue after the `next_cursor` of the previous page |
+| `--environment` | only this environment |
+| `--state` | only these states; repeat or comma-separate |
+| `--kind` | `deploy` or `rollback`; repeat or comma-separate |
+| `--commit` | full 40-character SHA |
+| `--digest` | `sha256:` and 64 hex characters |
+| `--limit` | 1 to 200, default 50 |
+| `--cursor` | the previous page's `next_cursor` |
 | `-o`, `--output` | `table` (default) or `json` |
 
-The table has the columns `ID`, `ENVIRONMENT`, `KIND`, `STATE`, `COMMIT` (12 characters), `DIGEST` (shortened), `SOURCE` (what triggered the deployment), `BY` (who requested it), `CREATED` and `FINISHED` (RFC 3339, UTC); a dash marks a value that is not set. One page is printed per invocation. When more deployments exist, `more deployments: rerun with --cursor <n>` is printed on stderr so that stdout stays clean for pipes; scripts can loop on `next_cursor` with `-o json`. Filters are checked before the request is sent, so a malformed `--commit`, `--digest`, `--state`, `--kind` or `--cursor` fails immediately and names the flag.
+One page per invocation. When more exist, `more deployments: rerun with --cursor <n>` goes to stderr; scripts can loop on `next_cursor` with `-o json`. Malformed filters fail before any request.
 
-`deployment <id>` prints a header line such as `deployment 42: deploy of blog (prod) succeeded` and then the lineage: trigger source and requester, the full commit as `repository@sha`, the image, the full digest and the previous digest (both can be pasted into `doorstep block` or `doorstep deploy`), the GitOps repository and commit, the Argo CD revision, the deployment it is a rollback or retry of, the deployment that superseded it, the migration flag and reason, the failure reason and the created, started and finished times. Sections follow for `GATES`, `EVENTS` (older events are noted as omitted when the API truncated them), `ROLLBACKS` and `RETRIES`; unset fields and empty sections are left out. Text that other systems supply, such as gate messages and failure reasons, has control characters replaced with spaces before it is printed. Event data and gate evidence are only in the JSON output: `-o json` prints the API response unchanged.
+`deployment <id>` prints a header (`deployment 42: deploy of blog (prod) succeeded`), the lineage (trigger, requester, `repository@sha`, image, digest and previous digest, GitOps commit, Argo CD revision, rollback/retry/superseded links, migration flag, failure reason, times), then `GATES`, `EVENTS`, `ROLLBACKS` and `RETRIES`. Control characters in external text are replaced with spaces. Event data and gate evidence appear only with `-o json`, which prints the API response unchanged.
 
 ## `doorstep version`
 
-Prints the release version, VCS commit, commit time and Go version. `--json` prints the same as a JSON object. The release version is set at build time (`DOORSTEP_VERSION=v1.2.3 just build`) and is `dev` otherwise.
+Prints release version, VCS commit, commit time and Go version; `--json` for JSON. The version is set at build time (`DOORSTEP_VERSION=v1.2.3 just build`), otherwise `dev`.
 
 ## Configuration file
 
-`doorstep serve --config /etc/doorstep/config.yaml` (or `DOORSTEP_CONFIG=/etc/doorstep/config.yaml`) reads one YAML file that holds runtime settings, sign-in settings, notification targets, Prometheus servers and apps. `doorstep migrate`, `doorstep token` and `doorstep image resolve` accept the same flag and variable and read the runtime settings they need from it. The file is read once at startup; to change it, update the file (or ConfigMap) and restart doorstep. On Kubernetes, the [kustomize base](install.md#configuration) generates the ConfigMap with a content hash in its name, so changing the file rolls the Deployment automatically.
+`doorstep serve --config /etc/doorstep/config.yaml` (or `DOORSTEP_CONFIG`) reads one YAML file with runtime settings, sign-in, notification targets, Prometheus servers and apps. `migrate`, `token` and `image resolve` read the runtime settings they need from it. It is read once at startup: change it and restart. The [kustomize base](install.md#configuration) hashes the ConfigMap name, so a change rolls the Deployment.
 
 Parsing is strict:
 
-- unknown keys are errors, reported with their line number, so a typo never silently falls back to a default;
-- the file holds exactly one YAML document; a second document after `---` is an error;
-- the file may be at most 1 MiB, the Kubernetes ConfigMap limit;
-- an empty file is a valid configuration with no apps;
-- durations use Go syntax with a unit (`30s`, `10m`, `1h30m`); bare numbers are rejected;
+- unknown keys are errors, with line numbers;
+- exactly one YAML document, at most 1 MiB;
+- an empty file is valid (no apps);
+- durations need a unit (`30s`, `1h30m`);
 - keys are `snake_case`.
 
-After parsing, defaults are applied and the whole file is validated. Every problem is reported at once, one per line, each prefixed with its location:
+Every validation problem is reported at once, prefixed with its location:
 
 ```text
 doorstep: invalid configuration: apps[1] (blog): gitops.path: must be relative to the repository root
 apps[1] (blog): notify[0]: unknown notification "pager"
 ```
 
-The smallest useful file has one app with three settings:
+The smallest useful file:
 
 ```yaml
 apps:
@@ -353,11 +329,11 @@ apps:
       path: apps/blog
 ```
 
-This deploys every commit merged to `main` of `example-user/blog` once its checks pass: doorstep resolves `ghcr.io/example-user/blog:<full commit SHA>` to a digest, sets it on the `images` entry named `ghcr.io/example-user/blog` in the kustomization in `apps/blog` on `main` of `example-user/homelab`, and waits until the Argo CD Application `argocd/blog` is synced to that commit and healthy.
+This deploys every green commit on `main` of `example-user/blog`: it resolves `ghcr.io/example-user/blog:<full SHA>` to a digest, sets it on the kustomize `images` entry of that name in `apps/blog` on `main` of `example-user/homelab`, and waits for Argo CD Application `argocd/blog` to sync that commit and be healthy.
 
 ### Runtime settings
 
-Each key overrides the built-in default and is itself overridden by the environment variable and flag of the same setting (see [Precedence](#precedence)). Values and validation are the same as for the flag or environment variable.
+Each key is overridden by its variable and flag ([Precedence](#precedence)); values and validation are the same.
 
 | Key | Flag | Environment variable |
 | --- | --- | --- |
@@ -381,28 +357,28 @@ Each key overrides the built-in default and is itself overridden by the environm
 | `intake.poll_interval` | none | `DOORSTEP_POLL_INTERVAL` |
 | `engine.concurrency` | none | `DOORSTEP_ENGINE_CONCURRENCY` |
 
-A key that is present is applied even when its value is zero, so `shutdown_delay: 0s` disables the delay and `metrics_listen_addr: ""` serves `/metrics` on the main listener. The database URL, the GitHub App private key and the webhook secret can only be referenced by file path; there are no keys for the values themselves (see [Secrets](#secrets)).
+A present key applies even when zero: `shutdown_delay: 0s` disables the delay, `metrics_listen_addr: ""` serves `/metrics` on the main listener.
 
 ### `auth`
 
-Sign-in with one identity provider and how its users map to roles. Without `oidc` or `github`, only API tokens authenticate, the `/auth/*` routes are not mounted, and `session_ttl`, `default_role` and `roles` are rejected. Configuring a provider also requires [`server.public_url`](#doorstep-serve). [authentication.md](authentication.md) explains the roles, the sign-in flow and how to register doorstep with each provider.
+Sign-in with one identity provider and its role mapping. Without `oidc` or `github`, only API tokens work, `/auth/*` is not mounted, and `session_ttl`, `default_role` and `roles` are rejected. A provider requires [`server.public_url`](#doorstep-serve). Roles, flow and provider setup: [authentication.md](authentication.md).
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `session_ttl` | `12h` | Absolute lifetime of a session from sign-in, between `5m` and `720h`. Sessions are not extended by activity. Roles are decided at sign-in, so this also bounds how long a role change takes to apply. |
-| `default_role` | none | Role granted to a user who matches no entry in `roles`: `viewer`, `deployer` or `admin`. Empty refuses sign-in to such users. |
-| `roles.<role>.groups` | none | Groups that grant `<role>` (`viewer`, `deployer` or `admin`). OIDC: values of the groups claim, compared exactly. GitHub: an organization login (`example-org`) or `org/team-slug` (`example-org/platform`), compared case-insensitively. |
-| `roles.<role>.users` | none | Users that grant `<role>`. OIDC: the `sub` claim, or an email address that the provider marks verified. GitHub: `id:` followed by the numeric user ID (`id:583231`); logins are rejected because a renamed login can be registered by someone else. |
-| `oidc.issuer_url` | required | Issuer URL; its `/.well-known/openid-configuration` must be reachable. `https`, or `http` only on a loopback host, without user information, query or fragment. |
-| `oidc.client_id` | required | Client ID registered at the provider; no whitespace. |
-| `oidc.client_secret_env` / `oidc.client_secret_file` | exactly one | Environment variable or absolute file path holding the client secret; see [Secrets](#secrets). |
-| `oidc.scopes` | `[openid, profile, email, groups]` | Scopes requested; must include `openid`, without duplicates. |
-| `oidc.groups_claim` | `groups` | Claim holding the user's groups, read from the ID token or else from UserInfo. |
-| `oidc.username_claim` | `preferred_username` | Claim shown as the user's name in logs, `doorstep session list` and the audit trail, falling back to `sub`. It is a label only: the actor ID is always `oidc:<sub>`, and role mapping never uses it. |
-| `github.client_id` | required | Client ID of a GitHub OAuth App, or of the GitHub App's own client credentials. |
-| `github.client_secret_env` / `github.client_secret_file` | exactly one | Environment variable or absolute file path holding the client secret. |
+| `session_ttl` | `12h` | Absolute session lifetime, `5m` to `720h`; not extended by activity. Roles are fixed at sign-in, so this bounds how long a role change takes. |
+| `default_role` | none | Role for a user matching no `roles` entry: `viewer`, `deployer` or `admin`. Empty refuses them. |
+| `roles.<role>.groups` | none | Groups granting the role. OIDC: groups-claim values, exact. GitHub: `org` or `org/team-slug`, case-insensitive. |
+| `roles.<role>.users` | none | Users granting the role. OIDC: `sub`, or an email the provider marks verified. GitHub: `id:<numeric user ID>`; logins are rejected because they can be re-registered. |
+| `oidc.issuer_url` | required | Its `/.well-known/openid-configuration` must be reachable. `https`, or `http` on loopback. |
+| `oidc.client_id` | required | No whitespace. |
+| `oidc.client_secret_env` / `oidc.client_secret_file` | exactly one | See [Secrets](#secrets). |
+| `oidc.scopes` | `[openid, profile, email, groups]` | Must include `openid`; no duplicates. |
+| `oidc.groups_claim` | `groups` | Read from the ID token, else UserInfo. |
+| `oidc.username_claim` | `preferred_username` | Display name only (falls back to `sub`); the actor ID is always `oidc:<sub>`. |
+| `github.client_id` | required | GitHub OAuth App client ID, or the GitHub App's. |
+| `github.client_secret_env` / `github.client_secret_file` | exactly one | See [Secrets](#secrets). |
 
-Each role under `roles` needs at least one group or user, and entries must be unique and non-empty. On sign-in the highest role with a matching entry wins (`admin`, then `deployer`, then `viewer`). GitHub sign-in uses `github.api_url` for the API and derives the OAuth URLs from it, so GitHub Enterprise Server needs no extra setting.
+Each role needs at least one unique, non-empty group or user. The highest matching role wins. GitHub sign-in derives its OAuth URLs from `github.api_url`, so Enterprise Server needs nothing extra.
 
 ```yaml
 server:
@@ -436,22 +412,22 @@ apps:
 
 ### `notifications[]`
 
-Named notification targets. Apps refer to them by name in `notify`.
+Named targets that apps reference in `notify`. Contents, payload and delivery: [notifications.md](notifications.md). Try one with [`doorstep notify test`](#doorstep-notify-test).
 
 | Key | Required | Description |
 | --- | --- | --- |
-| `name` | yes | Unique name; a DNS label (lowercase letters, digits and `-`, starting and ending with a letter or digit, at most 63 characters). |
+| `name` | yes | Unique DNS label (lowercase letters, digits, `-`, at most 63 characters). |
 | `type` | yes | `slack` or `webhook`. |
-| `webhook_url_env` / `webhook_url_file` | `slack`: exactly one | Environment variable or absolute file path holding the Slack incoming webhook URL. Slack webhook URLs are credentials, so there is no inline form. |
-| `url` / `url_env` / `url_file` | `webhook`: exactly one | The endpoint doorstep posts to: inline (`http` or `https`, with a host, and without `user:password@`, a query string or a fragment, since those often carry tokens), or from an environment variable or absolute file path when the URL itself carries a token. |
-| `secret_env` / `secret_file` | `webhook`: optional, at most one | Secret used to sign webhook payloads (`X-Doorstep-Signature-256`, HMAC-SHA256 of the body). |
-| `events` | no | Events this target receives, by name: `deploy.queued`, `deploy.started`, `deploy.succeeded`, `deploy.failed`, `deploy.rolled_back`, `deploy.cancelled`, `deploy.superseded`, `lock.changed`, `lock.reminder`. Leave it out for the defaults (`deploy.started`, `deploy.succeeded`, `deploy.failed`, `deploy.rolled_back`, `lock.changed`, `lock.reminder`). An empty list, an unknown event or a repeated event is an error. |
+| `webhook_url_env` / `webhook_url_file` | `slack`: exactly one | Slack incoming webhook URL. It is a credential, so there is no inline form. |
+| `url` / `url_env` / `url_file` | `webhook`: exactly one | Endpoint. Inline `url` must be `http`/`https` with no user info, query or fragment; use `_env`/`_file` when the URL carries a token. |
+| `secret_env` / `secret_file` | `webhook`: at most one | Signs payloads with `X-Doorstep-Signature-256` (HMAC-SHA256 of the body). |
+| `events` | no | Subset of `deploy.queued`, `deploy.started`, `deploy.succeeded`, `deploy.failed`, `deploy.rolled_back`, `deploy.cancelled`, `deploy.superseded`, `lock.changed`, `lock.reminder`. Default: all except `deploy.queued`, `deploy.cancelled` and `deploy.superseded`. Empty, unknown or repeated entries are errors. |
 
-Keys that belong to the other type are rejected. Environment variable names must be identifiers (`[A-Za-z_][A-Za-z0-9_]*`) and file paths must be absolute. See [Secrets](#secrets) for how they are read, [notifications.md](notifications.md) for message contents, the webhook payload and delivery, and [`doorstep notify test`](#doorstep-notify-test) to try a target.
+Keys of the other type are rejected. `_env` names must be identifiers and `_file` paths absolute ([Secrets](#secrets)).
 
 ### `prometheus[]`
 
-Named Prometheus servers that [`prometheus` gates](#prometheus-gates) query. Any server that serves the Prometheus HTTP query API works, including Thanos, Mimir and VictoriaMetrics.
+Named servers for [`prometheus` gates](#prometheus-gates). Anything serving the Prometheus query API works (Thanos, Mimir, VictoriaMetrics).
 
 ```yaml
 prometheus:
@@ -478,64 +454,64 @@ apps:
 
 | Key | Required | Description |
 | --- | --- | --- |
-| `name` | yes | Unique name; a DNS label. Gates refer to it with `server`. |
-| `url` | yes | Base URL of the server, `http` or `https`, with a host and optionally a path prefix (`https://mimir.example.com/prometheus`); without `user:password@`, a query string or a fragment. doorstep appends `/api/v1/query` and `/api/v1/query_range`. |
-| `bearer_token_env` / `bearer_token_file` | no, at most one | Environment variable or absolute file path holding a bearer token, sent as `Authorization: Bearer <token>`. A projected service account token file works, because the file is read on every request. |
-| `username` | with a password | User name for HTTP basic authentication; must not contain `:` or control characters. |
-| `password_env` / `password_file` | with `username`, exactly one | Environment variable or absolute file path holding the basic authentication password. |
-| `allow_http_auth` | no | `true` allows a bearer token or password over a plain `http` URL to a host other than loopback. Default `false`. |
+| `name` | yes | Unique DNS label; gates reference it as `server`. |
+| `url` | yes | `http` or `https` base URL, optional path prefix, no user info, query or fragment. doorstep appends `/api/v1/query` and `/api/v1/query_range`. |
+| `bearer_token_env` / `bearer_token_file` | at most one | Bearer token. The file is read per request, so a projected service account token works. |
+| `username` | with a password | Basic auth user; no `:` or control characters. |
+| `password_env` / `password_file` | with `username`, exactly one | Basic auth password. |
+| `allow_http_auth` | no | `true` allows credentials over plain `http` to a non-loopback host. Default `false`. |
 
-A server uses a bearer token, basic authentication or neither, never both. Credentials are bound to the server they are configured on: a gate names a server, never a URL, so a token can only ever be sent to its own `url`. Redirects are not followed. `http` is allowed because in-cluster Prometheus is usually plain HTTP, but a server with credentials must use `https` unless its host is loopback (`localhost`, `127.0.0.0/8`, `::1`), because a token or password over plain HTTP can be read by anyone on the path. Set `allow_http_auth: true` to send them over `http` anyway when the network path is trusted, for example inside a service mesh that encrypts traffic between pods. `https` servers are verified against the system trust store; for a private certificate authority, mount its certificate and point `SSL_CERT_FILE` (or `SSL_CERT_DIR`) at it. See [Secrets](#secrets) for how credentials are read.
+Use a bearer token, basic auth or neither. Gates name a server, never a URL, so credentials only reach their own `url`. Redirects are not followed. A server with credentials must use `https` unless loopback; set `allow_http_auth: true` only on a trusted path such as an encrypting service mesh. For a private CA use `SSL_CERT_FILE` or `SSL_CERT_DIR`.
 
 ### `apps[]`
 
-One app is one deploy target: one image, one place in a GitOps repository and one Argo CD Application. Model environments as separate apps (`blog-staging`, `blog-prod`).
+One app is one deploy target: one image, one place in a GitOps repository, one Argo CD Application. Model environments as separate apps (`blog-staging`, `blog-prod`).
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `name` | required | Unique name; a DNS label. It appears in URLs, commit status contexts and metric labels. |
-| `source.repo` | required | GitHub repository that builds the image, as `owner/name`. Owners can be organizations or personal accounts, and apps from several owners can share one file. |
-| `source.branch` | `main` | Merges to this branch are deployed. |
-| `source.deployments` | `true` | Report each deployment as a GitHub deployment with statuses on `source.repo` (environment = the app name) when the GitHub App is configured. Set `false` to skip, for example when the repository has `on: deployment` workflows that should not run. See [notifications.md](notifications.md#github-deployments). |
-| `source.statuses` | `true` | Mirror every gate result to a GitHub commit status on the deployed commit of `source.repo` (context `doorstep/<app>/<phase>/<gate>`) when the GitHub App is configured. Set `false` for repositories where the App cannot be granted commit status write access. See [gates.md](gates.md#github-commit-statuses). |
-| `source.status_messages` | `false` | Use the gate message (an Argo CD health message, an external reporter's text) as the commit status description instead of a fixed one such as `Gate failed`. GitHub shows descriptions to everyone who can read the repository, so turn this on only for private repositories or when gate messages cannot name internal systems. |
-| `source.required_checks` | all checks | Names of the check runs and commit statuses that must pass on the commit before it deploys. Empty means every check reported on the commit must pass. Entries must be unique and must not start with `doorstep/`, which is reserved for doorstep's own commit statuses. See [Required checks](#required-checks). |
+| `name` | required | Unique DNS label; used in URLs, commit status contexts and metric labels. |
+| `source.repo` | required | GitHub repository that builds the image, `owner/name`. Apps from several owners can share a file. |
+| `source.branch` | `main` | Merges to this branch deploy. |
+| `source.deployments` | `true` | Report deployments as GitHub deployments on `source.repo` (environment = app name). Set `false` if `on: deployment` workflows should not run. See [notifications.md](notifications.md#github-deployments). |
+| `source.statuses` | `true` | Mirror gate results to commit statuses `doorstep/<app>/<phase>/<gate>`. Set `false` where the App lacks commit status write. See [gates.md](gates.md#github-commit-statuses). |
+| `source.status_messages` | `false` | Use the gate's message as the status description instead of a fixed one. Descriptions are visible to anyone who can read the repo; enable only if messages cannot leak internal names. |
+| `source.required_checks` | all checks | Check runs and commit statuses that must pass before deploy. Unique; must not start with `doorstep/`. See [Required checks](#required-checks). |
 | `source.ignore_paths` | none | Extra path patterns, added to the built-in ones, whose changes alone do not deploy. At most 50, unique. See [Commits that change nothing deployable](#commits-that-change-nothing-deployable). |
 | `source.default_ignore_paths` | `true` | Set `false` to drop the built-in patterns and ignore only `source.ignore_paths`. |
-| `image.repository` | required | Fully qualified image repository without tag or digest, such as `ghcr.io/example-user/blog`. The registry host must contain a `.` or a `:port`, or be `localhost`; there is no implicit Docker Hub. The path must be lowercase. Images are expected to be tagged with the full commit SHA. |
-| `gitops.repo` | required | GitHub repository Argo CD syncs from, as `owner/name`. |
-| `gitops.branch` | `main` | Branch doorstep commits pins to, or opens pull requests against. |
-| `gitops.path` | repository root | Directory of the app inside the GitOps repository; relative, without `..`. |
+| `image.repository` | required | Fully qualified, lowercase repository without tag or digest. The host must contain `.` or `:port`, or be `localhost` (no implicit Docker Hub). Images are tagged with the full commit SHA. |
+| `gitops.repo` | required | Repository Argo CD syncs from, `owner/name`. |
+| `gitops.branch` | `main` | Branch for pin commits or pull requests. |
+| `gitops.path` | repository root | App directory; relative, no `..`. |
 | `pin` | `kustomize` | How the digest is written; see [Pin strategies](#pin-strategies). |
-| `deploy.mode` | `commit` | `commit` pushes the pin straight to `gitops.branch`; `pull_request` opens a pull request with the pin instead, which doorstep squash-merges itself once the GitOps repository's required checks pass. See [gitops.md](gitops.md#deploy-modes). |
-| `deploy.max_batch` | `10` | Most queued commits collapsed into one deploy, 1 to 100. When several merges are waiting, the newest of the first `max_batch` is deployed and the older ones are superseded; `1` deploys every commit. An urgent deploy still supersedes older queued deploys of older commits regardless of this limit. See [queue.md](queue.md#batching). |
-| `argocd.application` | the app name | Name of the Argo CD `Application` to watch; a DNS subdomain. Several apps may share one Application, for example when it runs several images. |
-| `argocd.namespace` | `argocd` | Namespace of that Application; a DNS label. |
-| `argocd.sync_timeout` | `10m` | How long a deploy waits for the Application to sync to a revision containing the pin commit and become healthy before it fails; must be positive. Argo CD keeps the sync running while PostSync hooks run, so with a [`job` gate](#validation-jobs) it must also cover the validation Job's runtime. See [argocd.md](argocd.md#timeouts). |
-| `gates.before` | `checks` | Gates evaluated before the pin is written; see [Gates](#gates). |
-| `gates.after` | `health` | Gates evaluated after Argo CD has synced the pin. |
-| `notify` | none | Names of `notifications[]` targets to notify about this app. Each must exist and appear once. |
-| `migrations` | none | Flag releases that contain database migrations; see [Migrations](#migrations). Without the block nothing is detected and no extra GitHub calls are made. |
-| `retry` | on, 3 attempts | Retry a deploy or rollback that did not become healthy on the same pin before failing it; see [Retries](#retries). |
-| `auto_rollback` | `false` | Roll back automatically when a deploy fails its after-deploy gates, or its sync after the retries, by re-pinning the last successful, unblocked digest and blocking the failed version. Never crosses a release flagged as containing migrations ([Migrations](#migrations)), never rolls back a rollback. See [rollback.md](rollback.md#automatic-rollbacks). |
+| `deploy.mode` | `commit` | `commit` pushes to `gitops.branch`; `pull_request` opens a PR that doorstep squash-merges once its required checks pass. See [gitops.md](gitops.md#deploy-modes). |
+| `deploy.max_batch` | `10` | Most queued commits collapsed into one deploy, 1 to 100; `1` deploys every commit. See [queue.md](queue.md#batching). |
+| `argocd.application` | app name | Application to watch; several apps may share one. |
+| `argocd.namespace` | `argocd` | Its namespace. |
+| `argocd.sync_timeout` | `10m` | How long a deploy waits for the Application to sync a revision containing the pin and be healthy. With a [`job` gate](#validation-jobs) it must also cover the Job's runtime. See [argocd.md](argocd.md#timeouts). |
+| `gates.before` | `checks` | Gates before the pin is written; see [Gates](#gates). |
+| `gates.after` | `health` | Gates after Argo CD syncs the pin. |
+| `notify` | none | `notifications[]` names; each must exist, once. |
+| `migrations` | none | Flag releases with database migrations; see [Migrations](#migrations). |
+| `retry` | on, 3 attempts | See [Retries](#retries). |
+| `auto_rollback` | `false` | On failed after gates, or a sync that fails after retries, re-pin the last successful unblocked digest and block the failed one. Never crosses a migration release, never rolls back a rollback. See [rollback.md](rollback.md#automatic-rollbacks). |
 
 #### Required checks
 
-When a commit is pushed to `source.branch`, doorstep tracks it for every app that follows that repository and branch and decides from its CI results whether it may deploy. Each app is evaluated against its own `required_checks`, so `blog-staging` and `blog-prod` can share a repository with different requirements.
+Each app is evaluated against its own `required_checks`, so apps sharing a repository can require different checks.
 
-- Names match check run names and commit status contexts exactly and case-sensitively.
-- A check run that has not completed is pending. GitHub sets a conclusion and `completed_at` only when a run finishes, so a run that has both counts as finished even while GitHub still reports its status as `in_progress` (which it has been seen to do indefinitely); its detail then says so. Conclusions `success`, `neutral` and `skipped` pass, as in GitHub branch protection; every other conclusion (`failure`, `cancelled`, `timed_out`, `action_required`, `stale`, or anything unknown) fails.
-- A commit status `success` passes and `pending` is pending; `failure`, `error` and anything unknown fail.
-- Commit statuses whose context starts with `doorstep/` are doorstep's own [gate mirror](gates.md#github-commit-statuses) and never count, so a pending or failed gate status cannot hold the checks of the commit it reports on.
-- When a check is re-run, the newest run of that name counts. When a check run and a commit status share a name, the worse result counts.
-- With `required_checks` listed, only those checks count. Each must be reported and pass; one that has not been reported yet is pending, and any failure fails the commit even while others are pending.
-- With `required_checks` empty, every reported check run and commit status must pass, at least one must be reported, and every check suite that has created check runs must have completed. The last rule covers GitHub Actions jobs that wait on `needs:` and are not created until their dependencies finish. A repository with no CI at all therefore never deploys automatically in this mode. Listing the checks explicitly is recommended: it is faster to evaluate and does not depend on other Apps' check suites.
-- Names are the only thing matched; the reporter is not. Any GitHub App or user that can write check runs or commit statuses on the repository can therefore satisfy a required check by reporting a passing result under its name, for example a `build` status posted before the real `build` job has started. Once the real check reports, the worse result counts, so a failing real check still blocks. Give `statuses: write` and `checks: write` on application repositories only to integrations you trust to gate production, and prefer check names that are unlikely to collide with other integrations.
-- A failed commit is re-evaluated when its checks change and on every poll, so re-running a failed job can still deploy it.
-- Only the commit at the head of `source.branch` deploys. Before recording a push, doorstep asks GitHub where the branch points now and ignores the push if it has moved on, so a late or redelivered webhook for an older push never replaces a newer one. Recording the head supersedes every older commit that has not been queued yet, even if their checks later pass; if the head is red, nothing deploys until a green commit follows (or someone deploys manually). A force-push back to an earlier commit makes it the head again, and it deploys once its checks pass.
-- Commits tracked for an app stop being evaluated when the app is removed or its `source.repo` or `source.branch` changes.
+- Names match check run names and commit status contexts exactly (case-sensitive). The reporter is not checked.
+- Check runs: `success`, `neutral` and `skipped` pass; any other conclusion fails. A run with a conclusion and `completed_at` counts as finished even if GitHub still says `in_progress`.
+- Commit statuses: `success` passes, `pending` is pending, anything else fails.
+- `doorstep/*` statuses are doorstep's own [gate mirror](gates.md#github-commit-statuses) and never count.
+- The newest run of a name counts. A check run and status with the same name: the worse counts.
+- With `required_checks` set, each listed check must report and pass; any failure fails the commit even while others pend.
+- With it empty, every reported check must pass, at least one must be reported, and every check suite with runs must complete (covers Actions jobs waiting on `needs:`). A repository without CI never auto-deploys. Listing checks is recommended.
+- A failed commit is re-evaluated when checks change and on every poll, so re-running a job can still deploy it.
+- Only the head of `source.branch` deploys. A push is ignored if the branch has moved on, so late webhooks never replace newer heads. Tracking a new head supersedes older unqueued commits; if the head is red nothing deploys until a green commit follows or someone deploys manually. Force-pushing back makes the old commit the head again.
+- Commits stop being evaluated when the app is removed or its `source.repo`/`source.branch` changes.
+- No timeout while waiting for checks; the `checks` gate's `timeout` applies once a deployment exists.
 
-There is no timeout while a commit waits for its checks; the `checks` gate's `timeout` bounds the wait once a deployment is underway.
+**Security:** anyone who can write check runs or statuses on the repository can satisfy a required check by posting a passing result under its name before the real check runs (once the real check reports, the worse result counts). Grant `statuses: write` and `checks: write` only to integrations you trust to gate production.
 
 #### Commits that change nothing deployable
 
@@ -577,10 +553,10 @@ apps:
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `migrations.labels` | none | Pull request labels that mark a migration, compared case-insensitively. At most 10, each at most 50 characters, unique, without control characters or surrounding whitespace. A label counts only on a merged pull request whose base is `source.branch`. |
-| `migrations.trailer` | `true` | Also flag a commit whose message has a `Doorstep-Migration: true` (or `yes`) line. |
+| `migrations.labels` | none | PR labels marking a migration, case-insensitive. At most 10, each at most 50 characters, unique, no control characters or surrounding whitespace. Count only on a merged PR whose base is `source.branch`. |
+| `migrations.trailer` | `true` | Also flag a commit with a `Doorstep-Migration: true` (or `yes`) line. |
 
-The block needs at least one label or the trailer. A release is flagged when any commit since the app's previously enqueued deploy matches, or when an earlier flagged deploy has not reached the cluster (it is still queued, was batched away, or failed before its pin); the flag makes a rollback across it require `--confirm-migration-rollback`, withholds [automatic rollbacks](rollback.md#automatic-rollbacks) across it (with `auto_rollback: true` the deploy fails with a hint to roll back with `--confirm-migration-rollback` instead), and triggers `backup` gates. Labels need the GitHub App's **Pull requests: read** permission on the application repository ([github-app.md](github-app.md#permissions)). If GitHub cannot be read, the release is not queued until it can, and `doorstep_migration_detection_failures_total` counts each refusal. See [rollback.md](rollback.md#migration-aware-releases).
+Needs at least one label or the trailer. Without the block nothing is detected and no extra GitHub calls are made. A release is flagged when any commit since the previous enqueued deploy matches, or an earlier flagged deploy has not reached the cluster. The flag requires `--confirm-migration-rollback` to roll back across it, withholds automatic rollback across it, and triggers `backup` gates. Labels need **Pull requests: read** ([github-app.md](github-app.md#permissions)). If GitHub cannot be read, the release is not queued until it can (`doorstep_migration_detection_failures_total`). See [rollback.md](rollback.md#migration-aware-releases).
 
 #### Retries
 
@@ -603,78 +579,76 @@ apps:
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `retry.enabled` | `true` | `false` fails a deploy at its first failed attempt, as before retries existed. The failure is still classified and its diagnosis recorded. |
-| `retry.max_attempts` | `3` | Attempts in total, counting the first; 1 to 10. Each attempt waits up to `argocd.sync_timeout`. |
-| `retry.backoff` | `1m` | Pause before the second attempt, doubling before each later one; 0 to 1 hour. The claim is released during the pause. |
-| `retry.max_backoff` | `10m`, or `backoff` when that is longer | Cap on the pause; at least `backoff` and at most 6 hours. |
+| `retry.enabled` | `true` | `false` fails at the first failed attempt (the failure is still classified). |
+| `retry.max_attempts` | `3` | Attempts including the first, 1 to 10. Each waits up to `argocd.sync_timeout`. |
+| `retry.backoff` | `1m` | Pause before the second attempt, doubling after; 0 to 1 hour. The engine slot is released while paused. |
+| `retry.max_backoff` | `10m`, or `backoff` if longer | Cap, from `backoff` to 6 hours. |
 
-When a deploy or rollback does not become synced and healthy within `argocd.sync_timeout`, doorstep classifies the failure. A transient failure (a pod that cannot be scheduled or pull its image, a lost node, an eviction, a probe timeout) or one it cannot attribute is retried: doorstep waits for the backoff and then gives Argo CD and Kubernetes another full `sync_timeout` on the same pin, without writing to git or the cluster. A failure caused by the version (a failing sync hook or migration, an image that cannot start, the same crash on several nodes) fails at once. A deploy also fails instead of retrying when a newer deployment of the app is waiting. With the defaults and a 10 minute sync timeout, a deploy that never becomes healthy fails after 33 minutes (three windows and pauses of 1 and 2 minutes). Failures in other steps and failed after gates are never retried. See [engine.md](engine.md#retry-before-rollback).
+Only a deploy or rollback that does not become synced and healthy is retried, and only when the failure is transient or unattributable; version failures, other steps and failed after gates fail at once. With the defaults and a 10 minute sync timeout, a deploy that never becomes healthy fails after 33 minutes. Classification: [engine.md](engine.md#retry-before-rollback).
 
 #### Pin strategies
 
-`pin` holds exactly one of `kustomize` or `yaml`. Without a `pin` block the app uses `kustomize` with `image` set to `image.repository`.
+`pin` holds exactly one of `kustomize` or `yaml`; the default is `kustomize` with `image` = `image.repository`.
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `pin.kustomize.image` | `image.repository` | The `name` of the entry in the `images` list of the kustomization in `gitops.path` (`kustomization.yaml`, `kustomization.yml` or `Kustomization`). doorstep sets its `digest`. No tag or digest. |
-| `pin.yaml.file` | required | YAML file relative to `gitops.path`, ending in `.yaml` or `.yml`, without `..`. |
-| `pin.yaml.path` | required | Location of the value to set; see below. |
-| `pin.yaml.format` | `digest` | `digest` writes `sha256:...`, for Helm values with a separate digest field; `reference` writes `repository@sha256:...`, for an `image:` field in a plain manifest. |
+| `pin.kustomize.image` | `image.repository` | `name` of the `images` entry in the kustomization in `gitops.path` (`kustomization.yaml`, `kustomization.yml` or `Kustomization`). doorstep sets its `digest`. |
+| `pin.yaml.file` | required | `.yaml`/`.yml` file relative to `gitops.path`, no `..`. |
+| `pin.yaml.path` | required | Dot-separated keys; an all-digit segment indexes a sequence (`spec.template.spec.containers.0.image`). Keys containing `.` cannot be addressed. |
+| `pin.yaml.format` | `digest` | `digest` writes `sha256:...` (Helm values); `reference` writes `repository@sha256:...` (an `image:` field). |
 
-`pin.yaml.path` is a list of keys separated by `.`; segments must not be empty or start or end with whitespace, and a segment made only of digits is an index into a sequence. `image.digest` addresses `digest` under `image`, and `spec.template.spec.containers.0.image` addresses the image of the first container. Keys that contain a `.` cannot be addressed.
-
-The place being pinned must already exist in the GitOps repository: the `images` entry with that `name` (doorstep adds its `digest` key if missing, and leaves `newName` and `newTag` alone), or a string value at the YAML path (a placeholder such as `digest: ""` is enough). doorstep edits only that value and keeps the rest of the file byte for byte. [gitops.md](gitops.md) shows the edits, the commit trailers and the YAML forms doorstep refuses to edit.
+The target must already exist: the `images` entry (doorstep adds `digest` if missing and leaves `newName`/`newTag`), or a string at the YAML path (`digest: ""` is enough). Only that value changes; the rest of the file is kept byte for byte. Edits, trailers and refused YAML forms: [gitops.md](gitops.md).
 
 #### Gates
 
-`gates.before` and `gates.after` are lists of gates. Leaving a list out uses its default; an explicit empty list (`before: []`) runs no gates in that phase. Every gate has a `name`, which defaults to its type and must be unique within the app, so two gates of the same type need explicit names.
+`gates.before` and `gates.after` are lists. Omitted lists use the default; `[]` runs none. Each gate's `name` defaults to its type and must be unique per app. Verdicts and evidence: [gates.md](gates.md#built-in-gates).
 
 | `type` | Phase | Settings | Passes when |
 | --- | --- | --- | --- |
-| `checks` | `before` | `timeout`, default `30m` | The checks in `source.required_checks` (or all checks) succeeded on the commit. |
-| `lock` | `before` | none | No manual freeze ([locks.md](locks.md)) blocks the app and environment. |
-| `schedule` | `before` | `windows`, required; `timezone`, default `UTC`; `apply_to_rollbacks`, default `false` | No deny window is active and, if the gate has allow windows, one of them is; see [Deploy windows](#deploy-windows). |
-| `health` | `after` | `timeout`, default `10m` | The Argo CD Application is synced and healthy, and not degraded for a minute or more. |
-| `soak` | `after` | `duration`, required; `timeout`, default `duration` + `10m` | The Application stays synced and healthy for `duration` from when it was first seen healthy; a `Degraded` observation restarts the clock. |
-| `prometheus` | `after` | `query`, required; `condition` and/or `baseline`; see [Prometheus gates](#prometheus-gates) | A PromQL query meets its condition, and stays within a margin of its pre-deploy baseline, for `success_threshold` samples in a row. |
-| `external` | either | `timeout`, default `24h`; `apply_to_rollbacks`, default `false`; `reporters`, default any caller with the `reporter` role | Another system posted `passed` through the [external gate API](api.md#external-gate-results); see [gates.md](gates.md#external). |
-| `backup` | `before` | `webhook`, required; `when`, default `migration`; `apply_to_rollbacks`, default `false`; `timeout`, default `30m` | The operator's backup webhook reports the backup done; see [Backup gate](#backup-gate). |
-| `job` | `after` | `job`, required; `timeout`, default `10m` | The validation Job, an Argo CD PostSync hook declared in the GitOps repository, completed successfully; see [Validation Jobs](#validation-jobs). |
+| `checks` | `before` | `timeout` `30m` | Required checks succeeded. |
+| `lock` | `before` | none | No [freeze](locks.md) covers the app. |
+| `schedule` | `before` | `windows` (required), `timezone` `UTC`, `apply_to_rollbacks` `false` | Within the [deploy windows](#deploy-windows). |
+| `health` | `after` | `timeout` `10m` | Application synced and healthy, not degraded for a minute or more. |
+| `soak` | `after` | `duration` (required), `timeout` `duration` + `10m` | Stays synced and healthy for `duration`; `Degraded` restarts the clock. |
+| `prometheus` | `after` | see [Prometheus gates](#prometheus-gates) | Query meets its condition/baseline for `success_threshold` samples in a row. |
+| `external` | either | `timeout` `24h`, `apply_to_rollbacks` `false`, `reporters` | Another system posted `passed` via the [external gate API](api.md#external-gate-results); see [gates.md](gates.md#external). |
+| `backup` | `before` | `webhook` (required), `when` `migration`, `apply_to_rollbacks` `false`, `timeout` `30m` | The backup webhook reports done; see [Backup gate](#backup-gate). |
+| `job` | `after` | `job` (required), `timeout` `10m` | The PostSync validation Job succeeded; see [Validation Jobs](#validation-jobs). |
 
-The default gates are `checks` before and `health` after; `lock`, `schedule`, `soak`, `prometheus`, `job`, `external` and `backup` run only when listed. Rollbacks skip `checks`, `lock`, `soak`, `prometheus` and `job`, and skip `schedule`, `external` and `backup` unless they set `apply_to_rollbacks: true`; `health` always runs. [gates.md](gates.md#built-in-gates) describes every verdict and the evidence each gate records.
+Rollbacks skip `checks`, `lock`, `soak`, `prometheus` and `job`, and skip `schedule`, `external` and `backup` unless `apply_to_rollbacks: true`. `health` always runs.
 
-A gate's `timeout` is measured from its first evaluation for the deployment; a gate still pending when it runs out fails, which fails the phase (see [gates.md](gates.md#timeouts)). `lock` and `schedule` have no timeout: a freeze can last days, and the deployment waits at the head of its queue until it lifts. A `soak` timeout must be longer than its `duration`, and a `prometheus` timeout longer than `initial_delay` + (`success_threshold` - 1) × `interval`. An `external` gate times out after `24h` unless it sets its own `timeout`, so a tool that never reports cannot hold a deployment, and the app's queue behind it, forever. Set a longer one (`timeout: 168h`) for an approval that may take days, and a short one on an `external` gate in `gates.after`, which holds a deployment that is already live.
+A `timeout` runs from the gate's first evaluation; a gate still pending then fails the phase ([gates.md](gates.md#timeouts)). `lock` and `schedule` have none: the deployment waits at the head of its queue. A `soak` timeout must exceed `duration`; a `prometheus` timeout must exceed `initial_delay` + (`success_threshold` - 1) × `interval`. Raise an `external` timeout for slow approvals (`timeout: 168h`); keep it short in `gates.after`, where the deployment is already live.
 
-`reporters` lists the actors allowed to post results for an `external` gate, as `token:<name>` (an [API token](authentication.md#api-tokens)) or `user:<provider>:<subject>` (a signed-in user, as shown in `reported_by` and the audit log). When it is set, every other caller is refused with `403`, deployers and admins included; when it is left out, any caller with the `reporter` role or higher may report the gate. An empty list, duplicate entries and `reporters` on any other gate type are errors. Set it on every gate that guards production, so a leaked CI token of one repository cannot pass the gates of every app.
+`reporters` restricts who may post an `external` result: `token:<name>` ([API token](authentication.md#api-tokens)) or `user:<provider>:<subject>`. When set, everyone else gets `403`, admins included; when omitted, any caller with `reporter` or higher may. Set it on every production gate so one repository's leaked CI token cannot pass every app's gates.
 
-A gate type other than `external` is rejected in the other phase, and settings that do not belong to a type (`timeout` or `duration` on `lock` or `schedule`, `duration` on `checks`, `health`, `prometheus`, `job`, `external` or `backup`, `windows` or `timezone` on anything but `schedule`, `apply_to_rollbacks` on anything but `schedule`, `external` and `backup`, `reporters` on anything but `external`, `when` or `webhook` on anything but `backup`, `server`, `query`, `condition`, `interval`, `initial_delay`, `success_threshold`, `failure_threshold`, `no_data` or `baseline` on anything but `prometheus`, `job` on anything but `job`) are errors, even when zero or empty. Timeouts and durations must be positive: leave `timeout` out to use the default, because an explicit `timeout: 0s` is an error rather than a way to ask for the default. Deploys of one app are always serialised by a lock; that is not configurable.
+A gate type in the wrong phase, or a setting that does not belong to the type (even zero or empty), is an error. Timeouts and durations must be positive; omit `timeout` for the default rather than writing `0s`.
 
 #### Prometheus gates
 
-A `prometheus` gate samples a PromQL query after the deploy; [gates.md](gates.md#prometheus) describes the verdicts, the baseline and the evidence.
+Samples a PromQL query after the deploy; the [`prometheus[]`](#prometheus) section has an example. Verdicts, baseline and evidence: [gates.md](gates.md#prometheus).
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `server` | the only server | Name of a [`prometheus[]`](#prometheus) server. Required when more than one server is configured. |
-| `query` | required | PromQL expression that returns a scalar or a single series; aggregate with `sum`, `max` or `min`. At most 4096 bytes, valid UTF-8, no NUL. It is not checked until Prometheus runs it: a query Prometheus rejects as `bad_data` fails the gate at once with Prometheus's error. |
-| `condition` | none | An operator (`<`, `<=`, `>`, `>=`, `==`, `!=`) and a finite number, such as `"< 0.05"`; always quote it, because YAML reads a leading `>` or `!` as syntax. |
-| `interval` | `1m` | Time between samples, `10s` to `1h`. |
-| `initial_delay` | `0s` | Wait before the first sample, measured from the gate's first evaluation; `0s` to `24h`. |
-| `success_threshold` | `5` | Consecutive successful samples that pass the gate, 1 to 1000. |
-| `failure_threshold` | `3` | Consecutive failing samples that fail the gate, 1 to 100. |
-| `no_data` | `pending` | What an empty result or NaN means: `pending` (count neither way) or `fail` (a failing sample). |
-| `baseline.direction` | `increase` | `increase` when higher is worse (errors, latency), `decrease` when lower is worse (throughput, success rate). |
-| `baseline.ratio` | `0` | Allowed change relative to the baseline, such as `0.2` for 20%; finite and at least 0. |
-| `baseline.absolute` | `0` | Allowed change in the query's unit, added to the ratio; finite and at least 0. At least one of `ratio` and `absolute` must be above 0. |
-| `baseline.window` | `30m` | How far back from the deployment's start the baseline is averaged; at least `interval` and at most 1000 intervals. |
-| `baseline.no_data` | `ignore` | When the baseline window has no data: `ignore` (compare with `condition` only) or `fail`. |
+| `server` | the only server | A [`prometheus[]`](#prometheus) name; required with more than one. |
+| `query` | required | Returns a scalar or one series (aggregate with `sum`, `max` or `min`). At most 4096 bytes. Checked only by Prometheus: `bad_data` fails the gate at once. |
+| `condition` | none | Operator (`<`, `<=`, `>`, `>=`, `==`, `!=`) and number, such as `"< 0.05"`. Always quote it. |
+| `interval` | `1m` | Between samples, `10s` to `1h`. |
+| `initial_delay` | `0s` | Before the first sample, up to `24h`. |
+| `success_threshold` | `5` | Consecutive passing samples to pass, 1 to 1000. |
+| `failure_threshold` | `3` | Consecutive failing samples to fail, 1 to 100. |
+| `no_data` | `pending` | Empty or NaN: `pending` (neither) or `fail`. |
+| `baseline.direction` | `increase` | `increase` when higher is worse, `decrease` when lower is worse. |
+| `baseline.ratio` | `0` | Allowed relative change (`0.2` = 20%), at least 0. |
+| `baseline.absolute` | `0` | Allowed change in query units, added to the ratio. One of `ratio`/`absolute` must be above 0. |
+| `baseline.window` | `30m` | Pre-deploy averaging window; at least `interval`, at most 1000 intervals. |
+| `baseline.no_data` | `ignore` | Empty baseline: `ignore` (use `condition` only) or `fail`. |
 | `timeout` | `initial_delay` + `success_threshold` × `interval` + `10m` | See [Timeouts](gates.md#timeouts). |
 
-At least one of `condition` and `baseline` is required; with both, a sample must satisfy both. Leave `baseline` out for a fixed threshold only. A sample passes the baseline when it is at most *baseline* + \|*baseline*\| × `ratio` + `absolute` (`increase`), or at least *baseline* - \|*baseline*\| × `ratio` - `absolute` (`decrease`). For an error-rate query, `or vector(0)` turns "no errors recorded" into 0 instead of no data ([gates.md](gates.md#prometheus)).
+Set `condition`, `baseline` or both (a sample must then satisfy both). With `increase` a sample passes at most *baseline* + \|*baseline*\| × `ratio` + `absolute`; with `decrease` at least *baseline* - \|*baseline*\| × `ratio` - `absolute`. For error rates, `or vector(0)` turns "no errors" into 0 instead of no data.
 
 #### Validation Jobs
 
-A `job` gate passes when a Kubernetes Job that runs your smoke tests, API checks or browser tests completes successfully after the deploy. doorstep does not create the Job: declare it in the app's GitOps manifests as an Argo CD PostSync hook with a fixed name, and doorstep reads its status. [gates.md](gates.md#job) shows a Job manifest and every verdict.
+A `job` gate passes when a Job running your smoke or API tests succeeds after the deploy. doorstep does not create it: declare it in the GitOps manifests as an Argo CD PostSync hook with a fixed name. Manifest and verdicts: [gates.md](gates.md#job).
 
 ```yaml
 apps:
@@ -702,11 +676,11 @@ apps:
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `job.namespace` | required | Namespace of the Job, usually the Application's destination namespace (not `argocd.namespace`); a DNS label. |
-| `job.name` | required | The Job's fixed `metadata.name`; a DNS subdomain of at most 63 characters, because Kubernetes copies it into the `job-name` label of the Job's pods. |
-| `job.logs_url` | none | Recommended. Link to the Job's logs, stored as `logs_url` in the gate's evidence. Placeholders `{app}`, `{namespace}`, `{job}`, `{uid}`, `{deployment}`, `{argocd_namespace}` and `{argocd_application}` are replaced with path-escaped values, or query-escaped values after the first `?` or `#`; no link is recorded while a placeholder has no value (`{uid}` before the Job exists). It must be an absolute `http` or `https` URL with a host and without credentials or whitespace; write literal braces as `%7B` and `%7D`. Without it the gate records no link. |
+| `job.namespace` | required | The Job's namespace, usually the Application's destination (not `argocd.namespace`). |
+| `job.name` | required | Fixed `metadata.name`, at most 63 characters (it becomes the pods' `job-name` label). |
+| `job.logs_url` | none | Recommended link to the logs, stored in evidence. Placeholders `{app}`, `{namespace}`, `{job}`, `{uid}`, `{deployment}`, `{argocd_namespace}`, `{argocd_application}` are escaped for their position; no link while one is unknown. Absolute `http`/`https`, no credentials; write literal braces as `%7B`/`%7D`. |
 
-The `job` block is required for type `job` and rejected on every other type; there are no global defaults, so use YAML anchors to share settings. The Job must be an Argo CD PostSync hook (`argocd.argoproj.io/hook: PostSync`, or Helm's `post-install`/`post-upgrade`) with the default `BeforeHookCreation` delete policy, and must not be removed by a `HookSucceeded` policy or a short `ttlSecondsAfterFinished` before doorstep reads it. Argo CD keeps the sync running while the hook runs, so `argocd.sync_timeout` must cover the rollout plus the Job's runtime; the gate's `timeout` covers only a Job that is missing, being replaced or still running after that. doorstep needs `get` on Jobs in `job.namespace`; see [install.md](install.md#validation-jobs).
+The hook must use the default `BeforeHookCreation` delete policy and must not be deleted (`HookSucceeded`, short `ttlSecondsAfterFinished`) before doorstep reads it. Argo CD keeps the sync running while the hook runs, so `argocd.sync_timeout` must cover rollout plus Job; the gate `timeout` covers only a Job that is missing, being replaced or still running after that. doorstep needs `get` on Jobs in `job.namespace` ([install.md](install.md#validation-jobs)).
 
 #### Backup gate
 
@@ -735,31 +709,31 @@ apps:
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `when` | `migration` | `migration` runs the gate only for deployments flagged as containing database migrations; `always` runs it for every deploy. |
-| `apply_to_rollbacks` | `false` | Also run for rollbacks; `when` then applies to the rollback's own flag, which a confirmed rollback across migrations sets. |
-| `timeout` | `30m` | How long the backup may take, measured from the first request. A backup still running then fails the deploy. |
-| `webhook.url`, `webhook.url_env`, `webhook.url_file` | exactly one required | Endpoint that takes the backup. A literal `url` must be an absolute `http` or `https` URL without user info, query or fragment; use `url_env` or `url_file` for a URL that carries a token. |
-| `webhook.secret_env`, `webhook.secret_file` | exactly one required | Signs each request with `X-Doorstep-Signature-256`, like notification webhooks. Required because the endpoint starts a database backup, so it must not accept unsigned requests. |
+| `when` | `migration` | `migration`: only deployments flagged with migrations; `always`: every deploy. |
+| `apply_to_rollbacks` | `false` | Also run for rollbacks (`when` then uses the rollback's own flag, set by a confirmed rollback across migrations). |
+| `timeout` | `30m` | From the first request; a backup still running then fails the deploy. |
+| `webhook.url`, `webhook.url_env`, `webhook.url_file` | exactly one | Endpoint. Literal `url`: absolute `http`/`https`, no user info, query or fragment. |
+| `webhook.secret_env`, `webhook.secret_file` | exactly one | Signs requests with `X-Doorstep-Signature-256`. Required, since the endpoint starts a backup. |
 
-The gate runs only after every other `before` gate has passed or been skipped, wherever it is listed. It is validated at startup but not evaluated until the deploy engine lands ([gates.md](gates.md#backup)). The request, the answers it understands and what a receiver must do are described in [gates.md](gates.md#backup).
+The gate runs after every other `before` gate has passed or been skipped, wherever it is listed. Request and response protocol: [gates.md](gates.md#backup).
 
 #### Deploy windows
 
-A `schedule` gate holds deploys outside allowed periods or inside denied ones. Each entry in `windows` is one recurring period:
+A `schedule` gate holds deploys outside allowed periods or inside denied ones. Each `windows` entry:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `effect` | required | `allow` or `deny`. |
-| `cron` | required | When the window opens, as a five-field cron expression: minute, hour, day of month, month, day of week (`0 17 * * 5` is Fridays at 17:00). Ranges (`1-5`), lists (`9,13`), steps (`*/15`) and names (`MON-FRI`, `JAN`) are allowed. Seconds, descriptors such as `@daily` or `@every 1h`, and `TZ=` or `CRON_TZ=` prefixes are not. |
-| `duration` | required | How long the window stays open after each opening, such as `8h` or `63h`. Positive and at most 366 days. |
-| `timezone` | the gate's `timezone` | IANA time zone the cron expression is read in, such as `Europe/London`. |
-| `name` | none | Shown in messages and evidence. At most 100 characters, no control characters. |
+| `cron` | required | Five-field cron for when the window opens (`0 17 * * 5` = Fridays 17:00). Ranges, lists, steps and names allowed; no seconds, `@daily`/`@every`, or `TZ=` prefixes. |
+| `duration` | required | How long it stays open, positive, at most 366 days. |
+| `timezone` | gate's `timezone` | IANA zone, such as `Europe/London`. |
+| `name` | none | Shown in messages; at most 100 characters. |
 
-The gate's `timezone` defaults to `UTC`; `Local` is rejected, so the behaviour does not depend on the host. Time zone data is built into the binary, so zone names resolve the same on a laptop and in the container. A gate holds at most 100 windows.
+The gate `timezone` defaults to `UTC`; `Local` is rejected. Zone data is built in. At most 100 windows per gate.
 
-Any active `deny` window holds the deploy. Otherwise, if the gate has at least one `allow` window, one must be active; a gate with only `deny` windows passes whenever none is active. A held deployment waits at the head of its queue and starts once the window opens. A deploy that already passed its before gates is not stopped when a window closes. Rollbacks pass through unless `apply_to_rollbacks: true`.
+Any active `deny` holds the deploy. Otherwise, if any `allow` windows exist, one must be active. A held deployment waits at the head of its queue. A deploy already past its before gates is not stopped when a window closes.
 
-Business hours on weekdays, no deploys over the holidays, and the same windows shared through a YAML anchor:
+Business hours on weekdays, a Christmas freeze, shared with a YAML anchor:
 
 ```yaml
 apps:
@@ -774,7 +748,6 @@ apps:
     gates:
       before:
         - type: checks
-        - type: lock
         - type: schedule
           timezone: Europe/London
           windows: &office-hours
@@ -786,7 +759,6 @@ apps:
               name: christmas
               cron: "0 0 24 12 *"
               duration: 72h
-
   - name: checkout
     source:
       repo: example-org/checkout
@@ -805,18 +777,18 @@ apps:
           windows: *office-hours
 ```
 
-A weekend freeze is a single deny window from Friday 17:00 to Monday 08:00: `{effect: deny, cron: "0 17 * * 5", duration: 63h}`. A window's `duration` is elapsed time, so across a daylight saving change it covers one hour more or less of wall-clock time. A firing time that falls in the hour skipped when clocks go forward does not fire that day, and one in the hour repeated when clocks go back fires twice: `cron: "30 2 * * *"` in `America/New_York` opens no window on 2026-03-08 (an allow window holds deploys an extra day; a deny window does not apply), and `cron: "30 1 * * *"` opens two windows on 2026-11-01. Keep firings outside 01:00-03:00 local time, or use `UTC`, to avoid this; see [gates.md](gates.md#schedule).
+A weekend freeze: `{effect: deny, cron: "0 17 * * 5", duration: 63h}`. `duration` is elapsed time, and firings in the hour skipped or repeated by a daylight saving change fire zero or two times; keep firings outside 01:00-03:00 local or use `UTC` ([gates.md](gates.md#schedule)).
 
 #### Rules across apps
 
-- App names and notification names are unique.
-- Two apps must not write the same pin: the same GitOps repository (compared case-insensitively), branch and file, and the same kustomize image name or YAML path. They would overwrite each other's digests.
-- A `yaml` pin must not target a `kustomization.yaml` or `kustomization.yml` that a `kustomize` pin of another app writes (same GitOps repository, branch and directory); pin that file with `kustomize` instead.
-- Apps may share a source repository, a GitOps repository and an Argo CD Application.
+- App and notification names are unique.
+- Two apps must not write the same pin (same GitOps repository, case-insensitive, branch, file, and kustomize image name or YAML path).
+- A `yaml` pin must not target a kustomization that another app's `kustomize` pin writes.
+- Apps may share source repositories, GitOps repositories and Argo CD Applications.
 
 ### Full example
 
-Two owners, both pin strategies, both deploy modes, freeze, soak, Prometheus, validation Job and backup gates, migration detection, retries with pod diagnostics and both notification types:
+Two owners, both pin strategies and deploy modes, freeze, soak, Prometheus, Job and backup gates, migrations, retries with pod diagnostics, and both notification types:
 
 ```yaml
 server:
@@ -956,53 +928,7 @@ apps:
     notify: [ops, hooks]
 ```
 
-### Kubernetes
-
-Keep the file as a ConfigMap in the GitOps repository, mount it, point `DOORSTEP_CONFIG` at it and mount secrets from a Secret:
-
-```yaml kubernetes
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: doorstep
-data:
-  config.yaml: |
-    apps:
-      - name: blog
-        source:
-          repo: example-user/blog
-        image:
-          repository: ghcr.io/example-user/blog
-        gitops:
-          repo: example-user/homelab
-          path: apps/blog
-```
-
-```yaml kubernetes
-# excerpt of the doorstep Deployment's pod spec
-containers:
-  - name: doorstep
-    env:
-      - name: DOORSTEP_CONFIG
-        value: /etc/doorstep/config.yaml
-    volumeMounts:
-      - name: config
-        mountPath: /etc/doorstep/config.yaml
-        subPath: config.yaml
-        readOnly: true
-      - name: secrets
-        mountPath: /etc/doorstep/secrets
-        readOnly: true
-volumes:
-  - name: config
-    configMap:
-      name: doorstep
-  - name: secrets
-    secret:
-      secretName: doorstep
-```
-
-Restart the Deployment after changing the ConfigMap.
+On Kubernetes, keep the file in a ConfigMap mounted at `DOORSTEP_CONFIG` and secrets in a mounted Secret; the [kustomize base](install.md#configuration) does this.
 
 ## `doorstep token`
 
@@ -1012,7 +938,7 @@ doorstep token list
 doorstep token revoke NAME
 ```
 
-Creates, lists and revokes API tokens by talking to the database directly. `create` prints the token once on stdout, and its details on stderr. The commands take the same flags, environment variables and configuration file settings as [`doorstep migrate`](#doorstep-migrate), and fail without changing anything when the database schema is behind; run `doorstep migrate` first. `--actor NAME` (or `DOORSTEP_ACTOR`) names the person running the command; it is recorded as `cli:NAME` in the audit log, with the operating system user kept in the row's details. Without it the actor is `cli:<operating system user>`. See [authentication.md](authentication.md#api-tokens).
+Manages API tokens directly in the database. `create` prints the token once on stdout and details on stderr. Takes the same settings as [`doorstep migrate`](#doorstep-migrate) and refuses to run on a schema that is behind (run `doorstep migrate`). `--actor NAME` (or `DOORSTEP_ACTOR`) is audited as `cli:NAME`; the default is `cli:<OS user>`. See [authentication.md](authentication.md#api-tokens).
 
 ## `doorstep session`
 
@@ -1022,7 +948,7 @@ doorstep session revoke --user USER
 doorstep session revoke --all
 ```
 
-Lists active sign-in sessions and ends them immediately by talking to the database directly. `--user` matches a session's username case-insensitively, its subject, or its actor ID such as `github:583231`. Each `revoke` writes a `session.revoke` audit row. The commands take the same flags as `doorstep token`, including `--actor`. See [authentication.md](authentication.md#ending-sessions).
+Lists and immediately ends sign-in sessions, directly in the database. `--user` matches username (case-insensitive), subject or actor ID (`github:583231`). Each revoke writes a `session.revoke` audit row. Same flags as `doorstep token`, including `--actor`. See [authentication.md](authentication.md#ending-sessions).
 
 ## `doorstep config validate`
 
@@ -1030,7 +956,7 @@ Lists active sign-in sessions and ends them immediately by talking to the databa
 doorstep config validate --config config.yaml
 ```
 
-Parses the configuration file and validates the values in it with the same rules as `serve`, without starting a server, so it can run in the GitOps repository's CI before a configuration change merges. It does not read secrets, and it does not apply or check `DOORSTEP_*` environment overrides or flags (so a file with a sign-in provider must set `server.public_url` itself to pass), so `serve` can still reject an invalid environment variable that `config validate` never saw. It does not require a database URL source either, since that usually comes from the environment. The path comes from `--config` or `DOORSTEP_CONFIG`; one of them is required. On success it prints `ok: N apps, M notification targets` and exits 0; otherwise it prints every error and exits 1.
+Validates the file with `serve`'s rules, without a server, for the GitOps repository's CI. It does not read secrets, apply `DOORSTEP_*` overrides or flags, or require a database URL, so `serve` can still reject the environment (and a file with a sign-in provider must set `server.public_url` itself). Needs `--config` or `DOORSTEP_CONFIG`. Prints `ok: N apps, M notification targets` and exits 0, or every error and exits 1.
 
 ## `doorstep argocd status`
 
@@ -1038,7 +964,7 @@ Parses the configuration file and validates the values in it with the same rules
 doorstep argocd status <app> --config config.yaml [--kubeconfig PATH] [--kube-context NAME] [--revision SHA]
 ```
 
-Reads the app's Argo CD Application with the same Kubernetes connection as `serve` and prints its sync state, revision, last operation, health and unhealthy resources. With `--revision`, it also reports whether the synced revision contains that GitOps commit, whether the app counts as ready and the failure reason. It exits 1 when the Application cannot be read, which makes it a quick check of RBAC and connectivity. The path comes from `--config` or `DOORSTEP_CONFIG`. See [argocd.md](argocd.md#doorstep-argocd-status).
+Reads the app's Application with `serve`'s Kubernetes connection and prints sync state, revision, last operation, health and unhealthy resources. `--revision` also reports whether the synced revision contains that GitOps commit and whether the app counts as ready. Exits 1 if the Application cannot be read: a quick RBAC check. See [argocd.md](argocd.md#doorstep-argocd-status).
 
 ## `doorstep notify test`
 
@@ -1046,16 +972,14 @@ Reads the app's Argo CD Application with the same Kubernetes connection as `serv
 doorstep notify test <notification-name> --config config.yaml
 ```
 
-Sends one synthetic `deploy.succeeded` notification to the named `notifications[]` target, with a single attempt, and prints `ok: sent deploy.succeeded to <name> (<type>)`. It is sent even when the target's `events` leave `deploy.succeeded` out. It uses the same secrets (`*_env` variables and `*_file` paths), `DOORSTEP_PUBLIC_URL` and HTTP client as `serve`, so it proves the target works before a real deploy depends on it. On failure it prints the reason without the URL, such as `unexpected response 404 Not Found: no_service`, and exits 1. The path comes from `--config` or `DOORSTEP_CONFIG`. See [notifications.md](notifications.md#testing-a-target).
+Sends one synthetic `deploy.succeeded` to the named target (even if its `events` exclude it), one attempt, with `serve`'s secrets, `DOORSTEP_PUBLIC_URL` and HTTP client. Prints `ok: sent deploy.succeeded to <name> (<type>)`, or the reason without the URL (`unexpected response 404 Not Found: no_service`) and exits 1. See [notifications.md](notifications.md#testing-a-target).
 
 ## Secrets
 
-Secrets (GitHub App private key, webhook secret, database password, OIDC client secret, registry credentials, notification tokens, Prometheus credentials) are never written inline in the configuration file.
+Secrets are never inline in the configuration file.
 
-Notification secrets, Prometheus credentials (`prometheus[].bearer_token_*`, `prometheus[].password_*`), backup gate webhook URLs and secrets (`webhook.url_*` and `webhook.secret_*`) and the sign-in client secret (`auth.oidc.client_secret_*` or `auth.github.client_secret_*`) are referenced by a pair of settings: `*_env` names an environment variable that holds the value, and `*_file` names an absolute path to a file that holds it, which maps directly to a mounted Kubernetes Secret. At most one of the pair is set, and exactly one where the setting is required. One trailing newline is removed from the value, and an empty value is an error. A secret file may be at most 64 KiB; a larger file (or a wrong path such as `/dev/zero`) is an error rather than being read into memory.
+Notification secrets, Prometheus credentials (`prometheus[].bearer_token_*`, `prometheus[].password_*`), backup webhook URLs and secrets (`webhook.url_*`, `webhook.secret_*`) and sign-in client secrets (`auth.oidc.client_secret_*`, `auth.github.client_secret_*`) use a pair: `*_env` names an environment variable, `*_file` an absolute path (such as a mounted Secret). Set at most one, exactly one where required. One trailing newline is removed; empty is an error; files are capped at 64 KiB.
 
-`doorstep serve` checks every referenced notification secret, Prometheus credential, backup gate secret and client secret at startup by reading it, and refuses to start if any is unset, unreadable, too large or empty, reporting all of them together. The values read by that check are discarded. Errors name the setting and the variable or path, never the value. Secrets are read again each time they are used, so a rotated mounted Secret takes effect without a restart. `doorstep config validate` only checks that references are well formed, because secrets are usually not available where the file is validated.
+`serve` reads all of them at startup and refuses to start if any is unset, unreadable, too large or empty, reporting all together; errors name the setting, never the value. They are re-read on each use, so rotation needs no restart. `config validate` only checks the references are well formed.
 
-The database URL, the GitHub App private key, the GitHub webhook secret and registry credentials are referenced only by path in the file (`database.url_file`, `github.private_key_file`, `github.webhook_secret_file`, `registry.credentials_file`); to pass the value itself, use the environment variable described in [Database](#database) or [GitHub App](#github-app). Those files are read as described in their sections. The private key and webhook secret are read once at startup, so rotating them needs a restart.
-
-Settings for the remaining secrets arrive with the features that need them.
+The database URL, GitHub App key, webhook secret and registry credentials are referenced only by path in the file (`database.url_file`, `github.private_key_file`, `github.webhook_secret_file`, `registry.credentials_file`) or passed by the variables in [Database](#database) and [GitHub App](#github-app). The key and webhook secret are read once at startup; rotating them needs a restart.

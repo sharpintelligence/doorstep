@@ -1,18 +1,14 @@
 # GitOps pins
 
-doorstep deploys an image by writing its digest into the GitOps repository that Argo CD syncs from. This page describes exactly what doorstep changes in that repository, what the commits look like, how the two deploy modes behave and what each error means. The app settings that select the file and the mode are in [configuration.md](configuration.md#pin-strategies); the reasoning is in [ADR 0005](decisions/0005-pin-commits-and-trailers.md).
-
-doorstep never clones the repository. It reads and writes one file through the GitHub Contents API with the GitHub App's installation token, so commits are attributed to and signed by the App.
+doorstep deploys an image by writing its digest into the GitOps repository Argo CD syncs from. It never clones: it reads and writes one file through the GitHub Contents API as the GitHub App, so commits are attributed to and signed by the App. App settings are in [configuration.md](configuration.md#pin-strategies); the reasoning is in [ADR 0005](decisions/0005-pin-commits-and-trailers.md).
 
 ## What gets edited
 
-doorstep changes one value in one file and leaves every other byte alone: comments, blank lines, key order, indentation, quote style and Windows line endings stay exactly as they were. It finds the value with a YAML parser, replaces only its characters in the original text, then parses the result again and checks that the value is the one it wanted and that nothing else in the document structure changed. It never re-serialises your YAML.
+doorstep changes one value in one file. Comments, blank lines, key order, indentation, quoting and CRLF line endings are kept byte for byte; the YAML is never re-serialised. After editing, doorstep re-parses the file and checks that only the pin changed.
 
 ### `kustomize` strategy
 
-doorstep reads `kustomization.yaml`, `kustomization.yml` or `Kustomization` (the first that exists) in `gitops.path`, finds the single `images` entry whose `name` is `pin.kustomize.image`, and sets its `digest`.
-
-When the entry already has a `digest`, only that value changes:
+doorstep reads `kustomization.yaml`, `kustomization.yml` or `Kustomization` (first found) in `gitops.path`, finds the one `images` entry whose `name` is `pin.kustomize.image`, and sets its `digest`, inserting the line below `name` if missing:
 
 ```diff
  images:
@@ -21,24 +17,15 @@ When the entry already has a `digest`, only that value changes:
 +    digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
 ```
 
-When it has none, doorstep inserts a `digest` line directly below `name`, at the same indentation:
-
-```diff
- images:
-   - name: ghcr.io/example-user/blog
-+    digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
-     newTag: v1
-```
-
-`newName` and `newTag` are left alone. When both a tag and a digest are set, kustomize renders `name:tag@digest` and the digest decides what is pulled, so a leftover `newTag` is harmless; you can delete it.
-
-The entry must already exist. doorstep does not append one, because an entry whose name matches no image is silently ignored by kustomize and would hide a typo. The `images` list may contain other entries, including ones that other apps pin.
+- The entry must already exist. doorstep does not add one, because kustomize silently ignores a misnamed entry.
+- `newName` and `newTag` are left alone. With both a tag and a digest, the digest decides what is pulled, so a leftover `newTag` is harmless.
+- Other entries, including ones other apps pin, are fine.
 
 ### `yaml` strategy
 
-doorstep reads `pin.yaml.file` in `gitops.path` and follows `pin.yaml.path`: on a mapping a segment is a key, on a sequence a segment made of digits is an index. The value at the end must already exist and be a string. A placeholder such as `digest: ""` is fine.
+doorstep reads `pin.yaml.file` in `gitops.path` and follows `pin.yaml.path`: a segment is a key on a mapping, or a numeric index on a sequence. The value must already exist and be a string; a placeholder `""` is fine.
 
-A Helm values file with `format: digest` and `path: image.digest`:
+Helm values with `format: digest` and `path: image.digest`:
 
 ```diff
  image:
@@ -47,32 +34,28 @@ A Helm values file with `format: digest` and `path: image.digest`:
 +  digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"  # set by doorstep
 ```
 
-A plain manifest with `format: reference` and `path: spec.template.spec.containers.0.image`:
+A manifest with `format: reference` and `path: spec.template.spec.containers.0.image`:
 
 ```diff
-       containers:
-         - name: blog
 -          image: ghcr.io/example-user/blog:1.0
 +          image: ghcr.io/example-user/blog@sha256:2222222222222222222222222222222222222222222222222222222222222222
 ```
 
-Files with several YAML documents (`---`) are supported as long as exactly one document has a value at the path.
+Multi-document files work if exactly one document has a value at the path.
 
 ### What cannot be edited
 
-doorstep refuses rather than guesses. These fail with `ErrUnsupportedYAML` and leave the file untouched:
+doorstep refuses rather than guesses (`ErrUnsupportedYAML`, file untouched):
 
-- a value written as a block scalar (`|` or `>`), or a plain or quoted value that spans several lines;
-- a value with an anchor (`&name`) or an explicit tag (`!!str`), an alias (`*name`) anywhere on the path, or a merge key (`<<`) in the mapping that holds it;
-- a null value (`digest:` with nothing after it, `~`, `null`) or a value that is not a string (a number, a list, a mapping); use `""` as a placeholder;
-- a kustomize `images` entry written as a flow mapping (`{name: ..., newTag: ...}`) that has no `digest` key yet; add `digest: ""` to it or write it as a block mapping;
-- a file that is not valid YAML.
+- block scalars (`|`, `>`) or values spanning several lines;
+- anchors, explicit tags, aliases on the path, or a merge key (`<<`) in the holding mapping;
+- null values (`digest:`, `~`, `null`) or non-strings; use `""` as a placeholder;
+- a flow-mapping `images` entry (`{name: ..., newTag: ...}`) without a `digest` key yet;
+- invalid YAML.
 
-A missing file, entry or path is `ErrPinNotFound`. Two entries with the same name, a key that appears twice, or a path present in several documents is `ErrAmbiguousPin`. Only regular files of at most 1 MiB are read: directories, symlinks and submodules are `github.ErrNotAFile`, larger files `github.ErrFileTooLarge`.
+Only regular files up to 1 MiB are read.
 
 ## Commit messages
-
-Every pin commit has the same shape:
 
 ```text
 deploy(blog): pin ghcr.io/example-user/blog@sha256:222222222222
@@ -88,84 +71,81 @@ Doorstep-Digest: sha256:22222222222222222222222222222222222222222222222222222222
 Doorstep-Previous-Digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
 ```
 
-A rollback uses `rollback(<app>)` in the subject and explains which deployment it reverts. The trailers form the last paragraph, in this order:
+A rollback uses `rollback(<app>)` in the subject. Trailers, in order:
 
 | Trailer | When | Value |
 | --- | --- | --- |
 | `Doorstep-App` | always | app name |
-| `Doorstep-Deployment` | always | doorstep deployment id |
+| `Doorstep-Deployment` | always | deployment id |
 | `Doorstep-Kind` | always | `deploy` or `rollback` |
-| `Doorstep-App-Commit` | always | `owner/repo@<40 hex>` of the commit the image was built from; GitHub links it |
+| `Doorstep-App-Commit` | always | `owner/repo@<sha>` the image was built from |
 | `Doorstep-Image` | always | image repository |
-| `Doorstep-Digest` | always | the digest now pinned |
-| `Doorstep-Previous-Digest` | when the file held a digest before | the digest this commit replaced |
-| `Doorstep-Rollback-Of` | rollbacks | id of the deployment being reverted |
-| `Doorstep-Block` | `Request.Blocks`, one per digest | a digest that must not be deployed again until unblocked |
-| `Doorstep-Unblock` | `Request.Unblocks`, one per digest | a digest whose block is cleared |
-| `Doorstep-URL` | when doorstep knows its public URL | link to the deployment in doorstep |
+| `Doorstep-Digest` | always | digest now pinned |
+| `Doorstep-Previous-Digest` | the file held a digest | digest replaced |
+| `Doorstep-Rollback-Of` | rollbacks | deployment being reverted |
+| `Doorstep-Block` | pending blocks, one per digest | digest that must not deploy again until unblocked |
+| `Doorstep-Unblock` | pending unblocks, one per digest | digest whose block is cleared |
+| `Doorstep-URL` | `server.public_url` set | link to the deployment |
 
-Blocks and unblocks are recorded in Postgres first and ride on the app's next pin commit: the engine passes the app's pending block trailers as `Request.Blocks` and `Request.Unblocks` on every pin, deploy or rollback, so a rollback's own pin commit normally carries the `Doorstep-Block` of the digest it replaces and an unblock appears on a later deploy's commit. No commit is written only to carry a trailer ([rollback.md](rollback.md#blocks-in-git), [ADR 0009](decisions/0009-blocks-in-postgres-mirrored-to-git.md)).
+Blocks are recorded in Postgres first and ride on the app's next pin commit; no commit is written just for a trailer ([rollback.md](rollback.md#blocks-in-git), [ADR 0009](decisions/0009-blocks-in-postgres-mirrored-to-git.md)).
 
-These trailers are a durable contract: doorstep reads previous digests and blocks back from the GitOps branch's history, so the history survives losing doorstep's database. Values containing a newline or other control character are rejected, so a trailer cannot be forged through an app name or URL.
+The trailers are a durable contract: previous digests and blocks can be recovered from git history if the database is lost. Values with control characters are rejected, so trailers cannot be forged.
 
 ## Deploy modes
 
 ### `commit`
 
-doorstep pushes one commit straight to `gitops.branch`. The write is a compare-and-set on the file's blob: commits to other files never conflict, and only a concurrent change to the same file does. doorstep then re-reads the file, re-applies its edit and tries again, up to five times with a short randomised backoff (doubling from 200 ms, capped at 10 seconds), so two apps that share a kustomization can deploy at the same moment. Only GitHub's stale-sha answers count as a conflict (`409` or `422` saying the file "does not match" or "is at ... but expected ..."). If the write keeps conflicting the deployment fails with `ErrConflict`. If branch protection or a ruleset rejects it (`GH006`, `GH013`, "Changes must be made through a pull request", "Repository rule violations found") it fails at once with `ErrBranchProtected`, because retrying cannot help. Any other refusal is returned as GitHub's error without a retry.
+doorstep pushes one commit to `gitops.branch`, as a compare-and-set on the file's blob. Only a concurrent change to the same file conflicts; doorstep then re-reads and retries up to 5 times (backoff from 200 ms, capped at 10 s), so apps sharing a kustomization can deploy at once. Persistent conflicts fail with `ErrConflict`.
 
-If the branch is protected, the App must be allowed to push to it (for example through a bypass list), or use `pull_request` mode.
+Branch protection or a ruleset refusal fails at once with `ErrBranchProtected`. On a protected branch, put the App on the bypass list or use `pull_request` mode.
 
 ### `pull_request`
 
-doorstep works on a branch named `doorstep/<app>-<deployment id>`:
+1. doorstep commits the edit to `doorstep/<app>-<deployment id>`, created from `gitops.branch` (or reset to it if left over without an open pull request).
+2. It opens a pull request against `gitops.branch`, or adopts the one it opened before.
+3. It polls every 10 s and **squash-merges** it itself. There is no human step: merging the app change was the approval ([ADR 0001](decisions/0001-go-and-core-design.md)). Required status checks on the GitOps repository are honoured, because GitHub refuses the merge until they pass.
+4. If the branch is behind and the base requires up-to-date branches, doorstep updates it. If it conflicts with the base, doorstep closes it and starts again from the current base, at most three times.
+5. After the merge it deletes the branch. The squash commit is what Argo CD syncs.
 
-1. It creates the branch from `gitops.branch` and commits the edited file to it. When the branch already exists but no pull request is open from it (a crash, or a branch doorstep failed to delete), doorstep force-resets it to the current `gitops.branch` first, so old history cannot make the new pull request conflict.
-2. It opens a pull request against `gitops.branch`, titled with the commit subject and with the trailers in its description, or finds the one it opened before. If GitHub answers that a pull request already exists (another run for the same deployment opened it a moment earlier), doorstep adopts that one.
-3. It waits for the pull request to become mergeable, checking every 10 seconds, and merges it itself with **squash**, using the commit message above. There is no human step: merging the app change was the approval ([ADR 0001](decisions/0001-go-and-core-design.md)). Required status checks on the GitOps repository are honoured, because GitHub refuses the merge until they pass.
-4. When GitHub reports the branch as behind and the base requires up-to-date branches, doorstep updates the branch. An update that GitHub refuses because the branch moved or is already up to date is ignored and the next poll looks again; one refused for a merge conflict is treated like a conflicting pull request; any other refusal fails the deployment. When the pull request conflicts with the base, doorstep closes it (noting why in its description), deletes the branch and starts again from the current base, at most three times.
-5. After the merge it deletes the branch. The squash commit on `gitops.branch` is the commit Argo CD syncs.
+If the pull request is not merged within 30 minutes the step returns `ErrMergeTimeout` and leaves it open; the engine keeps retrying until the deployment has been pinning for 45 minutes, then fails it and closes the pull request, so a failed deployment's pull request is never left to be merged later.
 
-If the pull request is not merged within 30 minutes the deployment step stops with `ErrMergeTimeout` and the pull request stays open; the next attempt picks it up again. The engine treats this as transient and keeps trying until the deployment has been pinning for 45 minutes; only then does the deployment fail and its pull request get closed, so a pull request of a failed deployment is never left for someone to merge later. Closing the pull request without merging it fails the deployment with `ErrPullRequestClosed`. If someone else merges the pull request, doorstep accepts it only when `gitops.branch` then holds exactly the desired value; when it holds anything else (someone pushed other content to the branch first, or a newer deployment pinned over it) the deployment fails with `ErrPinOverwritten` rather than reporting a commit that does not pin its digest.
-
-doorstep recognises the pull requests it closed itself by a fixed sentence it appends to their description, and opens a fresh pull request instead of failing with `ErrPullRequestClosed`. Anyone who can edit pull request descriptions in the GitOps repository can add that sentence to a pull request they closed, which makes doorstep start over rather than stop. This is deliberate: people with write access to the GitOps repository can already change what Argo CD deploys, so doorstep trusts them; it never trusts content from forks (see below).
-
-doorstep only merges what it wrote. Before each merge it checks that the pull request's branch lives in the GitOps repository itself, that it changes exactly the pin file, and that this file is byte-for-byte doorstep's edit of the current base; the merge is pinned to the commit it checked. A pull request from a fork or one that touches other files is refused with `ErrPullRequestTampered`: the deployment fails at once and the pull request is left open, with its branch, for a person to look at. If only the pin file differs (for example because someone pushed to the branch), doorstep commits its own edit again before merging.
+- Closing the pull request by hand fails the deployment (`ErrPullRequestClosed`).
+- If someone else merges it, doorstep accepts it only if `gitops.branch` then holds exactly the desired value; otherwise `ErrPinOverwritten`.
+- doorstep only merges what it wrote: the branch must be in the GitOps repository itself, change only the pin file, and match doorstep's edit of the current base byte for byte; the merge is pinned to the checked commit. A fork or extra files fails with `ErrPullRequestTampered` and the pull request is left open for a person. If only the pin file differs, doorstep rewrites its edit before merging.
+- doorstep recognises pull requests it closed itself by a fixed sentence in the description. Anyone who can edit descriptions can add it, which makes doorstep start over rather than stop. That is deliberate: people with write access to the GitOps repository can already change what Argo CD deploys.
 
 #### Repository settings
 
-- **Allow squash merging** must be enabled in the GitOps repository.
-- Required status checks work as expected: doorstep waits for them.
-- Required approving reviews cannot be satisfied by doorstep, so pull requests stall until the timeout unless the App is on the branch protection or ruleset bypass list. Doorstep's self-merge is safe to allow because of the checks above.
-- *Automatically delete head branches* is fine; doorstep tolerates branches that are already gone.
+- Enable **Allow squash merging**.
+- Required status checks work: doorstep waits for them.
+- Required reviews cannot be satisfied by doorstep. Put the App on the bypass list, or pull requests stall until the timeout. The checks above make the self-merge safe.
+- *Automatically delete head branches* is fine.
 
 ## Restarts
 
-Every step is find-or-create and doorstep keeps no extra state about it. Before writing anything doorstep checks whether `gitops.branch` already holds the desired value. If it does, nothing is written, and among the last 20 commits touching the file doorstep reports:
+Every step is find-or-create with no extra state. If `gitops.branch` already holds the desired value, nothing is written, and doorstep reports, from the last 20 commits touching the file:
 
-- the commit whose trailers name this app, digest and deployment, together with its `Doorstep-Previous-Digest`; or else
-- the newest commit whose trailers name this app and digest (an earlier deployment of the same image), without a previous digest; or else
-- no commit at all, when the value was set by hand or by commits doorstep cannot attribute. The deployment then has no pin commit of its own; doorstep never reports a commit that belongs to another app sharing the file.
+- the commit whose trailers name this app, digest and deployment; else
+- the newest commit naming this app and digest; else
+- no commit. doorstep never reports another app's commit.
 
-A crash after a commit or merge, or a digest that was already current, therefore never produces a second commit.
+So a crash after a commit or merge never produces a second commit.
 
-A pin that already landed and was later replaced is never written again. If `gitops.branch` no longer holds the desired value but a commit among the last 20 (commit mode) or a merged pull request (pull request mode) shows that this deployment pinned it before, `Pin` fails with `ErrPinOverwritten` in both modes instead of writing the old digest back. Pins for one app are serialised by doorstep's engine (one active deployment per target), so this only happens when a stale run is replayed.
-
-The one deliberate exception is a rollback confirming its pin before it succeeds ([rollback.md](rollback.md#the-late-pin-race)). The engine then sets `Repin`, and `Pin` writes the rollback's digest again with the rollback's own trailers: a new commit in commit mode, a new pull request from the same `doorstep/<app>-<id>` branch in pull request mode.
+A pin that landed and was later replaced is never written back: `Pin` fails with `ErrPinOverwritten`. The one exception is a rollback confirming its pin before it succeeds ([rollback.md](rollback.md#the-late-pin-race)), which writes the rollback's digest again: a new commit, or a new pull request from the same branch.
 
 ## Troubleshooting
 
 | Error | Meaning | What to do |
 | --- | --- | --- |
-| `ErrPinNotFound` | No kustomization or YAML file in `gitops.path`, no `images` entry named `pin.kustomize.image`, or nothing at `pin.yaml.path` | Add the entry or value (a placeholder is enough), or fix the configuration |
-| `ErrAmbiguousPin` | Two entries with the same name, a duplicated key, or the path in several documents | Remove the duplicate |
-| `ErrUnsupportedYAML` | The value is written in a form doorstep will not edit (see [What cannot be edited](#what-cannot-be-edited)) | Rewrite that value as a single-line string |
-| `ErrConflict` | The file kept changing under doorstep's write, or the pull request kept conflicting with the base | Retry later; look for something rewriting the file in a loop |
-| `ErrBranchProtected` | Branch protection or a ruleset refused doorstep's direct commit | Add the App to the bypass list or switch to `pull_request` mode |
-| `ErrPinOverwritten` | This deployment's pin landed, but `gitops.branch` now holds another value (a newer pin, or a merged pull request with other content). A rollback re-pins instead of failing | Nothing to repair: deploy again if this digest should be live |
-| `github.ErrRefNotFound` | `gitops.branch` does not exist, or the App cannot see the repository | Fix `gitops.branch` or the installation's repository selection |
-| `ErrPullRequestClosed` | Someone closed doorstep's pull request | Queue the deployment again if it should still ship |
-| `ErrPullRequestTampered` | The pull request comes from a fork or changes other files. The deployment fails; the pull request stays open | Inspect and close the pull request |
-| `ErrMergeTimeout` | The pull request did not become mergeable in 30 minutes. The engine keeps waiting until the deployment has been pinning for 45 minutes | Check required checks and reviews on the GitOps repository |
-| `github.ErrFileTooLarge` / `github.ErrNotAFile` | The pin file is over 1 MiB, or a directory, symlink or submodule | Pin a smaller regular file |
-| `403 Resource not accessible by integration` | The App lacks *Contents* or *Pull requests* write access, or the repository is not selected in the installation | See [github-app.md](github-app.md#permissions) |
+| `ErrPinNotFound` | no kustomization or YAML file, no `images` entry named `pin.kustomize.image`, or nothing at `pin.yaml.path` | add the entry or a placeholder, or fix the configuration |
+| `ErrAmbiguousPin` | duplicate entries or keys, or the path in several documents | remove the duplicate |
+| `ErrUnsupportedYAML` | see [What cannot be edited](#what-cannot-be-edited) | rewrite the value as a single-line string |
+| `ErrConflict` | the file kept changing, or the pull request kept conflicting | retry later; look for something rewriting the file in a loop |
+| `ErrBranchProtected` | protection or a ruleset refused the direct commit | add the App to the bypass list, or use `pull_request` mode |
+| `ErrPinOverwritten` | this pin landed but the branch now holds another value | nothing to repair; deploy again if this digest should be live |
+| `github.ErrRefNotFound` | `gitops.branch` missing, or the App cannot see the repository | fix `gitops.branch` or the installation's repository selection |
+| `ErrPullRequestClosed` | someone closed doorstep's pull request | queue the deployment again if it should ship |
+| `ErrPullRequestTampered` | the pull request is from a fork or changes other files | inspect and close it |
+| `ErrMergeTimeout` | not mergeable in 30 minutes; retried until 45 minutes of pinning | check required checks and reviews on the GitOps repository |
+| `github.ErrFileTooLarge`, `github.ErrNotAFile` | over 1 MiB, or a directory, symlink or submodule | pin a smaller regular file |
+| `403 Resource not accessible by integration` | the App lacks *Contents* or *Pull requests* write, or the repository is not selected | see [github-app.md](github-app.md#permissions) |
