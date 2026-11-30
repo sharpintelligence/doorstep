@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/pathglob"
 )
 
 type App struct {
@@ -15,6 +16,7 @@ type App struct {
 	RequiredChecks  []string
 	ImageRepository string
 	Migrations      *MigrationPolicy
+	IgnorePaths     []string
 }
 
 func (a App) Validate() error {
@@ -35,6 +37,11 @@ func (a App) Validate() error {
 	}
 	if a.Migrations != nil {
 		errs = append(errs, a.Migrations.validate())
+	}
+	for i, p := range a.IgnorePaths {
+		if err := pathglob.Validate(p); err != nil {
+			errs = append(errs, fmt.Errorf("ignore path %d: %w", i, err))
+		}
 	}
 	return errors.Join(errs...)
 }

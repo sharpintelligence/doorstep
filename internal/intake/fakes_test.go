@@ -53,7 +53,7 @@ func (f *fakeCommits) Track(ctx context.Context, c core.TrackedCommit, isHead in
 		c.ID = core.TrackedCommitID(len(f.rows) + 1)
 		f.rows = append(f.rows, c)
 		index = len(f.rows) - 1
-	case f.rows[index].SupersededByID != nil && f.rows[index].EnqueuedAt == nil:
+	case f.rows[index].SupersededByID != nil && f.rows[index].EnqueuedAt == nil && f.rows[index].SkippedAt == nil:
 		f.rows[index].SupersededByID = nil
 		outcome = core.TrackReopened
 	default:
@@ -103,6 +103,12 @@ func (f *fakeCommits) Settle(ctx context.Context, id core.TrackedCommitID, eval 
 	}
 	deploymentID, err := enqueue(ctx, f.queue, f.blocks)
 	if errors.Is(err, core.ErrBlocked) {
+		f.rows[id-1] = row
+		return row, false, nil
+	}
+	if skipped, ok := errors.AsType[*core.SkippedError](err); ok {
+		skippedAt := eval.ReadAt
+		row.SkippedAt, row.SkipReason = &skippedAt, core.CleanSkipReason(skipped.Reason)
 		f.rows[id-1] = row
 		return row, false, nil
 	}
@@ -550,6 +556,19 @@ type fakeObserver struct {
 	deliveries []string
 	cycles     []intake.PollResult
 	detections []string
+	skips      []string
+}
+
+func (f *fakeObserver) CommitSkipped(app string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.skips = append(f.skips, app)
+}
+
+func (f *fakeObserver) skipped() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.skips)
 }
 
 func (f *fakeObserver) MigrationDetectionFailed(app string) {

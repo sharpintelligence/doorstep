@@ -86,6 +86,18 @@ type fakeBaselines struct {
 	err           error
 	unreleased    map[core.Target][]core.DeploymentID
 	unreleasedErr error
+	deployed      map[core.Target]core.Commit
+	deployedErr   error
+}
+
+func (f *fakeBaselines) DeployBaseline(_ context.Context, t core.Target) (core.Commit, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.deployedErr != nil {
+		return core.Commit{}, false, f.deployedErr
+	}
+	c, ok := f.deployed[t]
+	return c, ok, nil
 }
 
 func (f *fakeBaselines) UnreleasedMigrations(_ context.Context, t core.Target) ([]core.DeploymentID, error) {

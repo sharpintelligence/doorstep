@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/pathglob"
 )
 
 func NotificationEvents() []string {
@@ -235,6 +236,7 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 		}
 		checks[check] = true
 	}
+	validateIgnorePaths(r, a.Source.IgnorePaths)
 
 	r.check("image.repository", validateImageRepository(a.Image.Repository))
 
@@ -456,6 +458,25 @@ func forbidWebhookFields(r reporter, field string, g Gate) {
 	}
 	if g.Webhook != nil {
 		r.addf(field+".webhook", "not allowed for type %s", g.Type)
+	}
+}
+
+func validateIgnorePaths(r reporter, patterns []string) {
+	if len(patterns) > MaxIgnorePaths {
+		r.addf("source.ignore_paths", "has %d patterns, more than the limit of %d", len(patterns), MaxIgnorePaths)
+	}
+	seen := make(map[string]int, len(patterns))
+	for i, p := range patterns {
+		field := fmt.Sprintf("source.ignore_paths[%d]", i)
+		if err := pathglob.Validate(p); err != nil {
+			r.check(field, err)
+			continue
+		}
+		if first, dup := seen[p]; dup {
+			r.addf(field, "duplicate of source.ignore_paths[%d]", first)
+			continue
+		}
+		seen[p] = i
 	}
 }
 

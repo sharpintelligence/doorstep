@@ -364,6 +364,43 @@ func TestCatalogValidate(t *testing.T) {
 			wantErr: []string{"source.required_checks[1]: must not be empty"},
 		},
 		{
+			name: "ignore paths",
+			mutate: func(c *Catalog) {
+				c.Apps[0].Source.IgnorePaths = []string{"examples/**", "**/*.txt"}
+				c.Apps[0].Source.DefaultIgnorePaths = new(false)
+			},
+			wantErr: nil,
+		},
+		{
+			name:    "ignore path malformed",
+			mutate:  func(c *Catalog) { c.Apps[0].Source.IgnorePaths = []string{"examples/**", "[a"} },
+			wantErr: []string{"source.ignore_paths[1]: bad path pattern"},
+		},
+		{
+			name:    "ignore path absolute",
+			mutate:  func(c *Catalog) { c.Apps[0].Source.IgnorePaths = []string{"/docs/**"} },
+			wantErr: []string{"source.ignore_paths[0]: bad path pattern"},
+		},
+		{
+			name:    "ignore path with ** inside a segment",
+			mutate:  func(c *Catalog) { c.Apps[0].Source.IgnorePaths = []string{"docs**"} },
+			wantErr: []string{"source.ignore_paths[0]: bad path pattern"},
+		},
+		{
+			name:    "ignore path duplicate",
+			mutate:  func(c *Catalog) { c.Apps[0].Source.IgnorePaths = []string{"x/**", "x/**"} },
+			wantErr: []string{"source.ignore_paths[1]: duplicate of source.ignore_paths[0]"},
+		},
+		{
+			name: "too many ignore paths",
+			mutate: func(c *Catalog) {
+				for i := range MaxIgnorePaths + 1 {
+					c.Apps[0].Source.IgnorePaths = append(c.Apps[0].Source.IgnorePaths, fmt.Sprintf("dir%d/**", i))
+				}
+			},
+			wantErr: []string{"source.ignore_paths: has 51 patterns"},
+		},
+		{
 			name:    "required check duplicate",
 			mutate:  func(c *Catalog) { c.Apps[0].Source.RequiredChecks = []string{"test", "test"} },
 			wantErr: []string{`source.required_checks[1]: duplicate check "test"`},

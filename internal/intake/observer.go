@@ -23,6 +23,7 @@ type Observer interface {
 	WebhookDelivery(event string, result WebhookResult)
 	PollCycle(result PollResult)
 	MigrationDetectionFailed(app string)
+	CommitSkipped(app string)
 }
 
 type nopObserver struct{}
@@ -32,3 +33,5 @@ func (nopObserver) WebhookDelivery(string, WebhookResult) {}
 func (nopObserver) PollCycle(PollResult) {}
 
 func (nopObserver) MigrationDetectionFailed(string) {}
+
+func (nopObserver) CommitSkipped(string) {}

@@ -165,12 +165,49 @@ func (m Migrations) TrailerEnabled() bool {
 }
 
 type Source struct {
-	Repo           RepoName `yaml:"repo"`
-	Branch         string   `yaml:"branch"`
-	RequiredChecks []string `yaml:"required_checks"`
-	Deployments    *bool    `yaml:"deployments"`
-	Statuses       *bool    `yaml:"statuses"`
-	StatusMessages bool     `yaml:"status_messages"`
+	Repo               RepoName `yaml:"repo"`
+	Branch             string   `yaml:"branch"`
+	RequiredChecks     []string `yaml:"required_checks"`
+	IgnorePaths        []string `yaml:"ignore_paths"`
+	DefaultIgnorePaths *bool    `yaml:"default_ignore_paths"`
+	Deployments        *bool    `yaml:"deployments"`
+	Statuses           *bool    `yaml:"statuses"`
+	StatusMessages     bool     `yaml:"status_messages"`
+}
+
+const MaxIgnorePaths = 50
+
+var BuiltinIgnorePaths = []string{
+	"**/*.md",
+	"**/*.markdown",
+	"docs/**",
+	"LICENSE",
+	"LICENSE.*",
+	"NOTICE",
+	"CODEOWNERS",
+	".github/CODEOWNERS",
+	".github/ISSUE_TEMPLATE/**",
+	".github/PULL_REQUEST_TEMPLATE*",
+	".gitignore",
+	".gitattributes",
+	".editorconfig",
+}
+
+func (s Source) DefaultIgnorePathsEnabled() bool {
+	return s.DefaultIgnorePaths == nil || *s.DefaultIgnorePaths
+}
+
+func (s Source) IgnorePatterns() []string {
+	var out []string
+	if s.DefaultIgnorePathsEnabled() {
+		out = append(out, BuiltinIgnorePaths...)
+	}
+	for _, p := range s.IgnorePaths {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (s Source) DeploymentsEnabled() bool {
@@ -455,6 +492,10 @@ func (n Notification) label(field string) string {
 func (a App) withDefaults() App {
 	a.Source.Branch = orDefault(a.Source.Branch, DefaultBranch)
 	a.Source.RequiredChecks = slices.Clone(a.Source.RequiredChecks)
+	a.Source.IgnorePaths = slices.Clone(a.Source.IgnorePaths)
+	if a.Source.DefaultIgnorePaths != nil {
+		a.Source.DefaultIgnorePaths = new(*a.Source.DefaultIgnorePaths)
+	}
 	if a.Source.Deployments != nil {
 		a.Source.Deployments = new(*a.Source.Deployments)
 	}

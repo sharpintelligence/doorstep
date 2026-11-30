@@ -57,6 +57,14 @@ func TestGitHubMigrationSource(t *testing.T) {
 			_, err := gh.PullRequests(t.Context(), "example-user/private", head)
 			return err
 		}, is: github.ErrNotInstalled},
+		{name: "compare files not installed", call: func() error {
+			_, err := gh.CompareFiles(t.Context(), "example-user/private", base, head)
+			return err
+		}, is: github.ErrNotInstalled},
+		{name: "compare files not owner/name", call: func() error {
+			_, err := gh.CompareFiles(t.Context(), "blog", base, head)
+			return err
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

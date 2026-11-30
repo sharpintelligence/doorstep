@@ -63,6 +63,14 @@ func (g GitHub) Range(ctx context.Context, repository, base, head string, limit 
 	return client.CommitRange(ctx, owner, name, base, head, limit)
 }
 
+func (g GitHub) CompareFiles(ctx context.Context, repository, base, head string) (github.FileComparison, error) {
+	client, owner, name, err := g.client(ctx, repository)
+	if err != nil {
+		return github.FileComparison{}, fmt.Errorf("compare files %s...%s in %s: %w", base, head, repository, err)
+	}
+	return client.CompareFiles(ctx, owner, name, base, head)
+}
+
 func (g GitHub) Commit(ctx context.Context, repository, sha string) (github.CommitInfo, error) {
 	client, owner, name, err := g.client(ctx, repository)
 	if err != nil {

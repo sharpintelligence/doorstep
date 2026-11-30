@@ -40,7 +40,12 @@ type MigrationSource interface {
 	PullRequests(ctx context.Context, repository, sha string) ([]github.CommitPullRequest, error)
 }
 
+type ChangeSource interface {
+	CompareFiles(ctx context.Context, repository, base, head string) (github.FileComparison, error)
+}
+
 type Baselines interface {
 	LastDeployCommit(ctx context.Context, t core.Target) (core.Commit, bool, error)
+	DeployBaseline(ctx context.Context, t core.Target) (core.Commit, bool, error)
 	UnreleasedMigrations(ctx context.Context, t core.Target) ([]core.DeploymentID, error)
 }

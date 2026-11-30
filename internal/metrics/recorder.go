@@ -23,6 +23,7 @@ type Recorder struct {
 	webhookDeliveries  *prometheus.CounterVec
 	pollCycles         *prometheus.CounterVec
 	migrationFailures  *prometheus.CounterVec
+	commitsSkipped     *prometheus.CounterVec
 }
 
 func newRecorder() *Recorder {
@@ -74,6 +75,11 @@ func newRecorder() *Recorder {
 			Name:      "migration_detection_failures_total",
 			Help:      "Green commits not enqueued because their migration flags could not be read, by application.",
 		}, []string{"app"}),
+		commitsSkipped: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "intake_commits_skipped_total",
+			Help:      "Green commits not enqueued because they change nothing deployable, by application.",
+		}, []string{"app"}),
 	}
 	for _, t := range allNotificationTypes {
 		for _, result := range allNotificationResults {
@@ -92,7 +98,7 @@ func newRecorder() *Recorder {
 }
 
 func (r *Recorder) collectors() []prometheus.Collector {
-	return []prometheus.Collector{r.deploymentsStarted, r.deploymentDuration, r.deploymentRetries, r.rollbacks, r.gateDuration, r.notifications, r.webhookDeliveries, r.pollCycles, r.migrationFailures}
+	return []prometheus.Collector{r.deploymentsStarted, r.deploymentDuration, r.deploymentRetries, r.rollbacks, r.gateDuration, r.notifications, r.webhookDeliveries, r.pollCycles, r.migrationFailures, r.commitsSkipped}
 }
 
 func (r *Recorder) DeploymentStarted(app string) {
@@ -131,9 +137,14 @@ func (r *Recorder) MigrationDetectionFailed(app string) {
 	r.migrationFailures.WithLabelValues(app).Inc()
 }
 
+func (r *Recorder) CommitSkipped(app string) {
+	r.commitsSkipped.WithLabelValues(app).Inc()
+}
+
 func (r *Recorder) PrimeApp(app string) {
 	r.deploymentsStarted.WithLabelValues(app)
 	r.migrationFailures.WithLabelValues(app)
+	r.commitsSkipped.WithLabelValues(app)
 	for _, outcome := range allOutcomes {
 		r.deploymentDuration.WithLabelValues(app, outcome.label())
 	}

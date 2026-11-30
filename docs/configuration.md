@@ -500,6 +500,8 @@ One app is one deploy target: one image, one place in a GitOps repository and on
 | `source.statuses` | `true` | Mirror every gate result to a GitHub commit status on the deployed commit of `source.repo` (context `doorstep/<app>/<phase>/<gate>`) when the GitHub App is configured. Set `false` for repositories where the App cannot be granted commit status write access. See [gates.md](gates.md#github-commit-statuses). |
 | `source.status_messages` | `false` | Use the gate message (an Argo CD health message, an external reporter's text) as the commit status description instead of a fixed one such as `Gate failed`. GitHub shows descriptions to everyone who can read the repository, so turn this on only for private repositories or when gate messages cannot name internal systems. |
 | `source.required_checks` | all checks | Names of the check runs and commit statuses that must pass on the commit before it deploys. Empty means every check reported on the commit must pass. Entries must be unique and must not start with `doorstep/`, which is reserved for doorstep's own commit statuses. See [Required checks](#required-checks). |
+| `source.ignore_paths` | none | Extra path patterns, added to the built-in ones, whose changes alone do not deploy. At most 50, unique. See [Commits that change nothing deployable](#commits-that-change-nothing-deployable). |
+| `source.default_ignore_paths` | `true` | Set `false` to drop the built-in patterns and ignore only `source.ignore_paths`. |
 | `image.repository` | required | Fully qualified image repository without tag or digest, such as `ghcr.io/example-user/blog`. The registry host must contain a `.` or a `:port`, or be `localhost`; there is no implicit Docker Hub. The path must be lowercase. Images are expected to be tagged with the full commit SHA. |
 | `gitops.repo` | required | GitHub repository Argo CD syncs from, as `owner/name`. |
 | `gitops.branch` | `main` | Branch doorstep commits pins to, or opens pull requests against. |
@@ -534,6 +536,27 @@ When a commit is pushed to `source.branch`, doorstep tracks it for every app tha
 - Commits tracked for an app stop being evaluated when the app is removed or its `source.repo` or `source.branch` changes.
 
 There is no timeout while a commit waits for its checks; the `checks` gate's `timeout` bounds the wait once a deployment is underway.
+
+#### Commits that change nothing deployable
+
+A green commit whose changes since the target's current deployment are all documentation or repository metadata is recorded as skipped instead of queued. The comparison runs from the commit of the target's newest deployment that succeeded or is still queued or running, through GitHub's compare API. The commit is skipped only when the head is strictly ahead of that commit and every changed file, including the old name of a renamed file, matches a pattern. Anything else deploys as before: no earlier deployment, a head that is behind or has diverged, an empty diff, more than 300 changed files, or any GitHub error. A blocked commit stays blocked. Skipped commits are never re-evaluated, and their changes ship with the next deploy. Manual deploys are not affected.
+
+The built-in patterns are `**/*.md`, `**/*.markdown`, `docs/**`, `LICENSE`, `LICENSE.*`, `NOTICE`, `CODEOWNERS`, `.github/CODEOWNERS`, `.github/ISSUE_TEMPLATE/**`, `.github/PULL_REQUEST_TEMPLATE*`, `.gitignore`, `.gitattributes` and `.editorconfig`. They never cover `.github/workflows/**` or `.dockerignore`, which can change the image.
+
+```yaml
+apps:
+  - name: blog
+    source:
+      repo: example-user/blog
+      ignore_paths: [examples/**, "**/*.txt"]
+    image:
+      repository: ghcr.io/example-user/blog
+    gitops:
+      repo: example-user/homelab
+      path: apps/blog
+```
+
+Patterns are relative to the repository root and matched case-sensitively against whole paths with [`path.Match`](https://pkg.go.dev/path#Match) rules per segment; a `**` segment matches any number of directories, including none. `LICENSE` matches only the root file, `**/LICENSE` matches it anywhere. Malformed patterns, leading or trailing slashes, `.` or `..` segments and `**` inside a segment are rejected when the configuration loads. Skips are logged as `commit changes nothing deployable; not enqueued` and counted by `doorstep_intake_commits_skipped_total`. See [ADR 0024](decisions/0024-skip-commits-that-change-nothing-deployable.md).
 
 #### Migrations
 
