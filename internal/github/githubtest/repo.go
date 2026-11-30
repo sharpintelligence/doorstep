@@ -609,8 +609,24 @@ func (r *Repo) handleCompare(w http.ResponseWriter, req *http.Request) {
 	for _, c := range ahead[:min(len(ahead), perPage)] {
 		commits = append(commits, commitJSON(c))
 	}
+	files := []any{}
+	for _, name := range slices.Sorted(maps.Keys(head.files)) {
+		before, existed := mergeBase.files[name]
+		switch {
+		case !existed:
+			files = append(files, map[string]string{"filename": name, "status": "added"})
+		case !bytes.Equal(before, head.files[name]):
+			files = append(files, map[string]string{"filename": name, "status": "modified"})
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(mergeBase.files)) {
+		if _, kept := head.files[name]; !kept {
+			files = append(files, map[string]string{"filename": name, "status": "removed"})
+		}
+	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"status":            status,
+		"files":             files,
 		"ahead_by":          len(ahead),
 		"behind_by":         len(r.ancestorsLocked(base)) - len(r.ancestorsLocked(mergeBase)),
 		"total_commits":     len(ahead),

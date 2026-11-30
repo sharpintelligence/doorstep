@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -182,5 +183,97 @@ func TestClientCommitPullRequests(t *testing.T) {
 	}
 	if _, err := client.CommitPullRequests(t.Context(), "acme", "blog", "main"); !errors.Is(err, ErrInvalidCommitSHA) {
 		t.Errorf("CommitPullRequests of a ref error = %v, want ErrInvalidCommitSHA", err)
+	}
+}
+
+func TestClientCompareFiles(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	fake := f.srv.AddRepo("acme", "blog", 9)
+	first := fake.Seed("main", "main.go", "1")
+	docs := fake.Commit("main", "docs", map[string]string{"README.md": "hi", "docs/a.md": "a"})
+	code := fake.Commit("main", "code", map[string]string{"main.go": "2"})
+	client := f.repoClient(t, "acme", "blog")
+
+	got, err := client.CompareFiles(t.Context(), "acme", "blog", first, code)
+	want := []ChangedFile{{Path: "README.md"}, {Path: "docs/a.md"}, {Path: "main.go"}}
+	if err != nil || got.Status != ComparisonAhead || got.Truncated || !slices.Equal(got.Files, want) {
+		t.Fatalf("CompareFiles = %+v, %v; want ahead with %v", got, err, want)
+	}
+	if got, err := client.CompareFiles(t.Context(), "acme", "blog", code, docs); err != nil || got.Status != ComparisonBehind {
+		t.Errorf("CompareFiles behind = %+v, %v", got, err)
+	}
+	if _, err := client.CompareFiles(t.Context(), "acme", "blog", first, strings.Repeat("f", 40)); !errors.Is(err, ErrCommitNotFound) {
+		t.Errorf("CompareFiles of an unknown commit error = %v, want ErrCommitNotFound", err)
+	}
+	if _, err := client.CompareFiles(t.Context(), "acme", "blog", "main", code); !errors.Is(err, ErrInvalidCommitSHA) {
+		t.Errorf("CompareFiles of a ref error = %v, want ErrInvalidCommitSHA", err)
+	}
+}
+
+func TestClientCompareFilesResponses(t *testing.T) {
+	t.Parallel()
+
+	many := make([]any, MaxCompareFiles)
+	for i := range many {
+		many[i] = map[string]any{"filename": "f" + strconv.Itoa(i)}
+	}
+	tests := []struct {
+		name          string
+		body          map[string]any
+		want          FileComparison
+		wantFiles     int
+		wantTruncated bool
+		wantErr       string
+	}{
+		{
+			name: "rename keeps the previous name",
+			body: map[string]any{"status": "ahead", "files": []any{map[string]any{"filename": "src/a.md", "previous_filename": "docs/a.md", "status": "renamed"}}},
+			want: FileComparison{Status: ComparisonAhead, Files: []ChangedFile{{Path: "src/a.md", PreviousPath: "docs/a.md"}}},
+		},
+		{
+			name: "a full page is truncated", body: map[string]any{"status": "ahead", "files": many},
+			want: FileComparison{Status: ComparisonAhead}, wantFiles: MaxCompareFiles, wantTruncated: true,
+		},
+		{name: "unknown status", body: map[string]any{"status": "sideways"}, wantErr: `unexpected status "sideways"`},
+		{name: "nameless file", body: map[string]any{"status": "ahead", "files": []any{map[string]any{"status": "added"}}}, wantErr: "has no name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.srv.Install("acme", "blog", 9)
+			f.srv.Handle("GET /repos/acme/blog/compare/{basehead}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("per_page") != "1" {
+					githubtest.WriteError(w, http.StatusBadRequest, "per_page")
+					return
+				}
+				githubtest.WriteJSON(w, http.StatusOK, tt.body)
+			}))
+			sha := strings.Repeat("a", 40)
+			got, err := f.repoClient(t, "acme", "blog").CompareFiles(t.Context(), "acme", "blog", sha, sha)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("CompareFiles error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CompareFiles: %v", err)
+			}
+			if got.Status != tt.want.Status || got.Truncated != tt.wantTruncated {
+				t.Errorf("CompareFiles = %s truncated %v, want %s truncated %v", got.Status, got.Truncated, tt.want.Status, tt.wantTruncated)
+			}
+			if tt.wantFiles > 0 {
+				if len(got.Files) != tt.wantFiles {
+					t.Errorf("CompareFiles returned %d files, want %d", len(got.Files), tt.wantFiles)
+				}
+				return
+			}
+			if !slices.Equal(got.Files, tt.want.Files) {
+				t.Errorf("CompareFiles files = %+v, want %+v", got.Files, tt.want.Files)
+			}
+		})
 	}
 }
