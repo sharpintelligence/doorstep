@@ -78,13 +78,17 @@ func reportedChecks(s Snapshot) map[string]core.Check {
 
 func checkRunCheck(run github.CheckRun) core.Check {
 	c := core.Check{Name: run.Name, Kind: core.CheckKindRun}
+	finished := run.Status == "completed" || (run.Conclusion != "" && run.CompletedAt != "")
 	switch {
-	case run.Status != "completed":
+	case !finished:
 		c.State, c.Detail = core.ChecksPending, run.Status
 	case run.Conclusion == "success" || run.Conclusion == "neutral" || run.Conclusion == "skipped":
 		c.State, c.Detail = core.ChecksSuccess, run.Conclusion
 	default:
 		c.State, c.Detail = core.ChecksFailure, cmp.Or(run.Conclusion, "no conclusion")
+	}
+	if finished && run.Status != "completed" {
+		c.Detail += " (GitHub still reports status " + run.Status + ")"
 	}
 	return c
 }

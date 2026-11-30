@@ -1,6 +1,7 @@
 package github
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -112,6 +113,39 @@ func TestListCheckRunsDecodesFields(t *testing.T) {
 	full := CheckRun{ID: 7, Name: "test", Status: "completed", Conclusion: "failure", HTMLURL: "https://example.test/runs/7", App: AppRef{Slug: "github-actions"}}
 	if len(got) != 1 || got[0] != full {
 		t.Errorf("ListCheckRuns = %+v, want %+v", got, full)
+	}
+}
+
+func TestCheckRunDecodesCompletedAt(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		payload string
+		want    CheckRun
+	}{
+		{
+			name:    "finished but in_progress",
+			payload: `{"id": 138681794707, "name": "lint-manifests", "status": "in_progress", "conclusion": "success", "started_at": "2026-11-24T18:32:24Z", "completed_at": "2026-11-24T18:32:33Z"}`,
+			want:    CheckRun{ID: 138681794707, Name: "lint-manifests", Status: "in_progress", Conclusion: "success", CompletedAt: "2026-11-24T18:32:33Z"},
+		},
+		{
+			name:    "running",
+			payload: `{"id": 8, "name": "lint", "status": "in_progress", "conclusion": null, "completed_at": null}`,
+			want:    CheckRun{ID: 8, Name: "lint", Status: "in_progress"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got CheckRun
+			if err := json.Unmarshal([]byte(tt.payload), &got); err != nil {
+				t.Fatalf("Unmarshal: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("decoded %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }
 
