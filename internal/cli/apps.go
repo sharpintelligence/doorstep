@@ -132,6 +132,14 @@ func (c catalogApps) RetrySettings(t core.Target) (retry.Settings, bool) {
 	return a.retry(), true
 }
 
+func (c catalogApps) IgnorePaths(t core.Target) []string {
+	a, ok := c.byTarget(t)
+	if !ok {
+		return nil
+	}
+	return a.app.Source.IgnorePatterns()
+}
+
 func (c catalogApps) AutoRollback(t core.Target) bool {
 	a, ok := c.byTarget(t)
 	return ok && a.app.AutoRollback

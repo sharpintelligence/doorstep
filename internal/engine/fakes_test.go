@@ -58,14 +58,15 @@ type enteredKey struct {
 type fakeStore struct {
 	clock *clock
 
-	mu          sync.Mutex
-	nextID      core.DeploymentID
-	deployments map[core.DeploymentID]core.Deployment
-	entered     map[enteredKey]time.Time
-	transitions []engine.Transition
-	lineage     []core.Lineage
-	failGet     error
-	failRetry   error
+	mu           sync.Mutex
+	nextID       core.DeploymentID
+	deployments  map[core.DeploymentID]core.Deployment
+	entered      map[enteredKey]time.Time
+	transitions  []engine.Transition
+	lineage      []core.Lineage
+	failGet      error
+	failRetry    error
+	failBaseline error
 }
 
 func newFakeStore(c *clock) *fakeStore {
@@ -174,10 +175,31 @@ func (s *fakeStore) Transition(_ context.Context, t engine.Transition) (core.Dep
 	if t.FailureReason != "" {
 		d.FailureReason = t.FailureReason
 	}
+	if (t.To == core.StateSuperseded) != (t.SupersededByID != nil) {
+		return core.Deployment{}, errors.New("superseded by only on superseded transitions")
+	}
+	if t.SupersededByID != nil {
+		d.SupersededByID = new(*t.SupersededByID)
+	}
 	s.deployments[t.ID] = d
 	s.entered[enteredKey{t.ID, t.To}] = now
 	s.transitions = append(s.transitions, t)
 	return d, nil
+}
+
+func (s *fakeStore) DeployBaseline(_ context.Context, t core.Target) (core.Deployment, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failBaseline != nil {
+		return core.Deployment{}, false, s.failBaseline
+	}
+	var newest core.Deployment
+	for _, d := range s.deployments {
+		if d.Target == t && d.State == core.StateSucceeded && d.ID > newest.ID {
+			newest = d
+		}
+	}
+	return newest, newest.ID != 0, nil
 }
 
 func (s *fakeStore) SetLineage(_ context.Context, id core.DeploymentID, l core.Lineage, _ string) (core.Deployment, error) {
@@ -558,6 +580,19 @@ type fakeMetrics struct {
 	started  []string
 	finished []finished
 	retried  []core.FailureClass
+	skipped  []string
+}
+
+func (m *fakeMetrics) CommitSkipped(app string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.skipped = append(m.skipped, app)
+}
+
+func (m *fakeMetrics) skippedApps() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.skipped...)
 }
 
 func (m *fakeMetrics) DeploymentRetried(_ string, class core.FailureClass) {

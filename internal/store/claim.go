@@ -15,6 +15,7 @@ import (
 type Claim struct {
 	Attempt        int
 	LeaseExpiresAt time.Time
+	Priority       core.Priority
 	Skipped        []SkippedTarget
 }
 
@@ -72,7 +73,7 @@ SET lease_owner = $1,
     attempts = q.attempts + 1
 FROM head
 WHERE q.deployment_id = head.deployment_id
-RETURNING q.deployment_id, q.app_id, q.attempts, q.lease_expires_at`
+RETURNING q.deployment_id, q.app_id, q.attempts, q.lease_expires_at, q.priority`
 
 const recheckClaimSQL = `
 SELECT
@@ -157,7 +158,7 @@ func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Durat
 		var id core.DeploymentID
 		err := tx.db.QueryRow(ctx, claimSQL, workerID, lease, core.ClaimableStates(), excluded,
 			core.StateQueued, core.KindRollback, core.LockFreeze).
-			Scan(&id, &r.appID, &r.claim.Attempt, &r.claim.LeaseExpiresAt)
+			Scan(&id, &r.appID, &r.claim.Attempt, &r.claim.LeaseExpiresAt, &r.claim.Priority)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

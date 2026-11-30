@@ -38,6 +38,7 @@ type Claimed struct {
 	Deployment     core.Deployment
 	Attempt        int
 	LeaseExpiresAt time.Time
+	Priority       core.Priority
 	Superseded     []core.DeploymentID
 }
 
@@ -105,6 +106,7 @@ func (q *Queue) Claim(ctx context.Context, workerID string) (Claimed, bool, erro
 		Deployment:     got.Deployment,
 		Attempt:        got.Claim.Attempt,
 		LeaseExpiresAt: got.Claim.LeaseExpiresAt,
+		Priority:       got.Claim.Priority,
 		Superseded:     got.Superseded,
 	}, true, nil
 }
