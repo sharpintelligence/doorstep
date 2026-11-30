@@ -65,7 +65,7 @@ func TestValidate(t *testing.T) {
 			t.Errorf("Validate(%q) = %v, want nil", p, err)
 		}
 	}
-	invalid := []string{"", "/docs/**", "docs/", "a//b", "./docs", "a/../b", "a**", "docs/**.md", "[a", "a/[b-", `x\`}
+	invalid := []string{"", "/docs/**", "docs/", "a//b", "./docs", "a/../b", "a**", "docs/**.md", "**/**/*.md", "a/**/**", "[a", "a/[b-", `x\`}
 	for _, p := range invalid {
 		if err := Validate(p); !errors.Is(err, ErrBadPattern) {
 			t.Errorf("Validate(%q) = %v, want ErrBadPattern", p, err)

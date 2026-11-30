@@ -349,7 +349,7 @@ const deployBaselineSQL = `
 SELECT d.source_repository, d.commit_sha` + deploymentTables + `
 WHERE a.name = $1
   AND a.environment = $2
-  AND d.state NOT IN ('failed', 'cancelled', 'superseded')
+  AND d.state = 'succeeded'
 ORDER BY d.id DESC
 LIMIT 1`
 

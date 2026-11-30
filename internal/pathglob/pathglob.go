@@ -18,7 +18,12 @@ func Validate(pattern string) error {
 	if strings.HasPrefix(pattern, "/") || strings.HasSuffix(pattern, "/") {
 		return fmt.Errorf("%w: %q must be relative to the repository root, without a leading or trailing slash", ErrBadPattern, pattern)
 	}
+	previous := ""
 	for seg := range strings.SplitSeq(pattern, "/") {
+		if seg == anySegments && previous == anySegments {
+			return fmt.Errorf("%w: %q repeats ** in consecutive segments", ErrBadPattern, pattern)
+		}
+		previous = seg
 		switch {
 		case seg == "":
 			return fmt.Errorf("%w: %q has an empty segment", ErrBadPattern, pattern)

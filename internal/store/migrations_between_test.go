@@ -298,14 +298,14 @@ func TestDeployBaseline(t *testing.T) {
 		{name: "empty history"},
 		{name: "succeeded deploy", steps: []historyStep{{name: "v1", sha: "a", state: core.StateSucceeded}}, want: "v1"},
 		{
-			name:  "queued deploy is newer than the succeeded one",
+			name:  "a queued deploy is passed over",
 			steps: []historyStep{{name: "v1", sha: "a", state: core.StateSucceeded}, {name: "v2", sha: "b", state: core.StateQueued}},
-			want:  "v2",
+			want:  "v1",
 		},
 		{
-			name:  "running deploy",
+			name:  "a running deploy is passed over",
 			steps: []historyStep{{name: "v1", sha: "a", state: core.StateSucceeded}, {name: "v2", sha: "b", state: core.StateVerifying}},
-			want:  "v2",
+			want:  "v1",
 		},
 		{
 			name: "failed, cancelled and superseded deploys are passed over",
