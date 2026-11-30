@@ -46,6 +46,6 @@ type ChangeSource interface {
 
 type Baselines interface {
 	LastDeployCommit(ctx context.Context, t core.Target) (core.Commit, bool, error)
-	DeployBaseline(ctx context.Context, t core.Target) (core.Commit, bool, error)
+	DeployBaseline(ctx context.Context, t core.Target) (core.Deployment, bool, error)
 	UnreleasedMigrations(ctx context.Context, t core.Target) ([]core.DeploymentID, error)
 }

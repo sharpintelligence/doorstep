@@ -337,8 +337,8 @@ func TestDeployBaseline(t *testing.T) {
 			if found != (tt.want != "") {
 				t.Fatalf("DeployBaseline found = %v (%+v), want %v", found, got, tt.want != "")
 			}
-			if found && got != rows[tt.want].Commit {
-				t.Errorf("DeployBaseline = %+v, want %s %+v", got, tt.want, rows[tt.want].Commit)
+			if found && (got.Commit != rows[tt.want].Commit || got.ID != rows[tt.want].ID) {
+				t.Errorf("DeployBaseline = %d %+v, want %s %d %+v", got.ID, got.Commit, tt.want, rows[tt.want].ID, rows[tt.want].Commit)
 			}
 		})
 	}
