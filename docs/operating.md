@@ -1,0 +1,105 @@
+# Operating
+
+Everything here works from the web UI, the CLI ([commands](configuration.md#cli)) or the [API](api.md). Changes are audited; the UI's Audit page shows who did what.
+
+## Deploys
+
+A green commit at the head of the followed branch is queued automatically. Each app runs one deployment at a time:
+
+- **Batching.** When a deploy starts, the newest of the first `deploy.max_batch` queued commits runs and the older ones become `superseded`.
+- **Manual deploys.** `doorstep deploy blog <sha>` queues a commit on the app's branch, for example to redeploy an older one. A commit already queued or running returns that deployment.
+- **Urgent.** `--urgent` runs next, ahead of normal deploys, and supersedes older queued ones so a hotfix is not followed by a deploy that reverts it. Nothing is ever interrupted mid-flight.
+- **Cancel.** `doorstep cancel <id>` stops an unfinished deployment. A digest already pinned stays pinned until a rollback or newer deploy replaces it.
+
+A deploy that is not healthy within `argocd.sync_timeout` is retried on the same pin (`retry`, default 3 attempts) before it fails. doorstep reads the Application (and, with pod diagnostics, the pods) to classify the failure:
+
+| Class | Meaning | Retried |
+| --- | --- | --- |
+| `transient` | unschedulable pods, image pull errors, a lost node, eviction | yes |
+| `unknown` | no clear signal | yes |
+| `version` | the new version fails: crash loops on several nodes, failing sync hooks, bad image names | no |
+| `configuration` | Application missing or forbidden, manual sync, non-Git source | no |
+
+A failed PostSync hook fails a deploy only through a `job` gate, and a failed sync whose resources still end `Synced` and `Healthy` counts as healthy. Reverting a pin by hand fails its deployment (class `unknown`) without an automatic rollback.
+
+A retry only waits: doorstep never syncs or deletes pods. Set `syncPolicy.retry` on Applications whose failed syncs should be retried. With the defaults, a deploy that never becomes healthy fails after about 33 minutes.
+
+## Rolling back
+
+```sh
+doorstep rollback blog
+doorstep rollback blog --to 41 --reason "checkout errors"
+```
+
+A rollback is a new deployment that re-pins an earlier digest, ahead of everything else in the queue. Without `--to` the target is the last succeeded deployment with a different, unblocked digest. It also:
+
+- cancels the deployment it replaces if still running, and queued deploys of the same commit;
+- **blocks** the replaced version so it is not deployed again automatically;
+- leaves newer queued deploys in place: they run after it. [Freeze the app](#freezing-deploys) to stop them.
+
+Only one rollback per app runs at a time. Rolling back twice in a row skips blocked digests, so it lands on the version before both.
+
+### Automatic rollback
+
+With `auto_rollback: true`, a deploy that fails after its pin (retries exhausted, a `version` failure, or a failed after gate) is rolled back to the last succeeded, unblocked digest, and the failed version is blocked. It does not happen when the target has the same digest, when no target exists, for a failed rollback (no loops), or across a [migration](#database-migrations). The `deploy.failed` notification always says what was done or why not.
+
+### Blocks
+
+A block stops one version (digest or commit) from deploying automatically. Rollbacks block what they replace; you can block by hand:
+
+```sh
+doorstep block blog sha256:4f1c... --reason "leaks memory"
+doorstep blocks blog
+doorstep unblock blog sha256:4f1c...
+```
+
+Intake does not queue a blocked commit, and a deploy whose digest is blocked fails before pinning. Blocks never stop rollbacks. Unblocking deploys nothing; the next check event or poll queues the commit if it is still the green head. Blocks are recorded in Postgres and also written as `Doorstep-Block` trailers on the app's next pin commit, so git history alone shows what must not deploy.
+
+## Freezing deploys
+
+```sh
+doorstep lock blog --reason "database maintenance" --for 2h
+doorstep lock --global --reason "holiday freeze" --until 2027-01-02T09:00:00Z
+doorstep locks
+doorstep unlock blog
+```
+
+A freeze stops queued deploys of the app (or every app) from starting. Commits are still queued and run in order once it is released. Deploys already running finish, and rollbacks are never frozen. Any deployer can release any freeze. Held locks are announced again every `locks.reminder_interval`. For recurring freezes use a [`schedule` gate](gates.md#schedule) instead.
+
+A freeze holds everything for a while; a block stops one version until cleared.
+
+## Database migrations
+
+Rolling back across a release that migrated the database puts old code on a new schema, so doorstep makes that a deliberate step for apps with a `migrations` block.
+
+- **Detection.** A release is flagged when any commit since the previous deploy carries a `Doorstep-Migration: true` line, or came from a merged pull request with one of `migrations.labels`. Flags of earlier deploys that never reached the cluster carry forward. More than 50 commits since the last deploy are flagged without inspection. If GitHub cannot be read, the commit waits rather than deploy unflagged (`doorstep_migration_detection_failures_total`).
+- **Rolling back across a flagged release** fails with `migration_confirmation_required` until confirmed with `--confirm-migration-rollback` (or the confirmation page in the UI). Check that the older version can run on the migrated schema first.
+- **Automatic rollbacks** never cross a flagged release; a person decides.
+- **Backups.** A [`backup` gate](gates.md#backup) takes one before a flagged release is pinned.
+
+## Web UI
+
+`/` lists every app with what it runs; `/apps/<app>` shows the queue, blocks and history and has the deploy, rollback, block and lock forms; `/deployments/<id>` shows gates, retry attempts with their diagnosis, events and lineage; `/locks`, `/audit` and `/tokens` (admins) cover the rest. Pages refresh every 5 seconds. Everything works without JavaScript.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| A merge does not deploy | Check its CI against `required_checks`; a red head blocks everything until a green commit follows. Check for a freeze, a block, or a skipped commit (`commit changes nothing deployable` in the logs). |
+| Deploy waits in `resolving`, then fails after 15 minutes | The image `<repository>:<full sha>` is not in the registry yet, or credentials are wrong. Try `doorstep image resolve`. |
+| `ErrPinNotFound` | No `images` entry named `pin.kustomize.image`, or nothing at `pin.yaml.path`. Add it, even as `digest: ""`. |
+| `ErrUnsupportedYAML` | The pinned value is a block scalar, anchor, null or multi-line. Make it a single-line string. |
+| `ErrBranchProtected` | Add the GitHub App to the GitOps branch's bypass list, or use `deploy.mode: pull_request`. |
+| `ErrMergeTimeout` | The pin pull request was not mergeable in 30 minutes: check required checks and reviews on the GitOps repository. |
+| Sync times out with `not_observed` | Argo CD has not seen the pin: configure its GitHub webhook, or check it tracks the same repository, branch and path. |
+| `untracked_revision` | The Application's source is not the Git repository in `gitops.repo` (for example a Helm chart). |
+| `out_of_sync`, class `configuration` | Automated sync is off; sync by hand or enable it. |
+| `kube api: 403 Forbidden` | The ServiceAccount cannot read Applications in that namespace ([install.md](install.md#argo-cd-access)). |
+| `reading migration flags failed; not enqueued` | The GitHub App lacks *Pull requests: read*, or GitHub is down. Deploys of that app wait until it can read. |
+| `cannot mirror gates to github`, `cannot report deployments to github` | The App lacks *Commit statuses* or *Deployments* write, or the repository is not selected. Deploys continue; fix it or set `source.statuses` / `source.deployments` to `false`. |
+| `403` from GitHub after adding a permission | Each installation owner must accept new App permissions under **Settings → GitHub Apps**. |
+| `github app is not installed for the repository`, `installation is suspended` | Install the App on that account or add the repository to its selection; unsuspend it. |
+| A monorepo commit never goes green | More than 1,000 check results is an error; list `required_checks` so only those are read. |
+| Webhook deliveries get `404` | No webhook secret is configured; set one or deactivate the webhook. |
+| Webhook deliveries fail with `401` | The webhook secret differs from the App's, or doorstep was not restarted after rotating it. The poller still picks up commits. |
+| `github api: 401` mentioning `Expiration time` | The host clock is off by more than a minute; run NTP. |

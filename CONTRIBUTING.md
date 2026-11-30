@@ -1,29 +1,20 @@
 # Contributing
 
-Thanks for helping with doorstep. This page is the short version; [docs/development.md](docs/development.md) has the detail.
+## Setup
 
-## Getting set up
-
-Tool versions are pinned in `mise.toml` and `mise.lock`:
+Tools are pinned in `mise.toml`:
 
 ```sh
-mise trust ./mise.toml
-mise install
+mise trust ./mise.toml && mise install
+just            # lists the recipes
+just check      # format, vet, lint, actionlint, tidy, tests: what CI runs
 ```
 
-Run commands inside the mise environment, either an activated shell or `mise exec -- <cmd>`.
-
-## The quality gate
-
-```sh
-just check
-```
-
-This runs the formatting check, `go vet`, `golangci-lint`, `actionlint`, the `go mod tidy` check and the tests, and is what CI runs. CI also runs `just lint-manifests` (kustomize and kubeconform), `just vuln` (govulncheck) and an image build; all three need network access.
+CI also runs `just lint-manifests`, `just vuln` and an image build. `just deadcode` must print nothing.
 
 ## Tests
 
-`just test` runs `go test -race -shuffle=on -count=1 ./...`. Tests that need Postgres read `DOORSTEP_TEST_DATABASE_URL` and skip when it is unset; set `DOORSTEP_TEST_REQUIRE_DATABASE=true` to fail instead of skipping, as CI does. A disposable database:
+`just test` runs `go test -race -shuffle=on -count=1 ./...`. Postgres tests read `DOORSTEP_TEST_DATABASE_URL` and skip without it; `DOORSTEP_TEST_REQUIRE_DATABASE=true` makes them fail instead, as in CI:
 
 ```sh
 container=$(docker run -d --rm -e POSTGRES_PASSWORD=doorstep -p 127.0.0.1:0:5432 postgres:18-alpine)
@@ -34,52 +25,60 @@ just test
 docker stop "$container"
 ```
 
+Each test gets its own schema (`storetest.Open(t)`), so they run in parallel. Tests never call real GitHub, registries, clusters or identity providers: use the fakes in `internal/github/githubtest`, `internal/registry/registrytest` and `internal/argocd/argocdtest`. `internal/cli/engine_integration_test.go` runs the real server end to end against them.
+
+Tests also check non-Go files: `docs/docs_test.go` (links resolve; `docs/configuration.md` lists every setting, flag and environment variable) and `deploy/kustomize/manifests_test.go` (the manifests match the code and stay locked down).
+
 ## Conventions
 
-- No code comments and no doc comments. Name things so the code explains itself; compiler directives are fine.
-- Tests use the standard `testing` package (no testify), are table-driven and call `t.Parallel()`.
-- No package-level mutable state and no `init()`. Pass dependencies, including the logger and clock, through constructors.
-- Log with `log/slog`.
-- Follow the package map and dependency rules in [docs/architecture.md](docs/architecture.md#dependency-rules).
+- No code comments; explain in names, commit messages and docs. Directives such as `//go:embed` are fine.
+- Standard library `testing`, table-driven, `t.Parallel()`. No testify.
+- No package-level mutable state or `init()`; pass dependencies, logger and clock in.
+- `log/slog` for logging.
+- Docs are for people running doorstep: describe behaviour they rely on, not how the code does it.
 
 ## Database migrations
 
-doorstep deploys its own upgrades, and the previous release must keep running against a migrated database ([docs/self-hosting.md](docs/self-hosting.md)). A pull request that adds a file under `internal/store/migrations`:
+doorstep upgrades itself with a rolling update, so the previous release must keep running on a migrated database.
 
-- Follows expand/contract: a release adds and dual-writes, and only the next release may remove what the previous one no longer uses.
-- Puts anything that removes or narrows schema in a file named `NNNNN_contract_<description>.sql` that raises the compatibility floor. A test in `just check` rejects destructive statements anywhere else.
-- Goes through the review checklist in [docs/database.md](docs/database.md#compatibility-across-one-release).
-- Carries a `Doorstep-Migration: true` line in its squash-merge commit message, so the self-hosted install flags the release as containing migrations. Squash merges keep the pull request's commit messages, so put the line in one of your commits; the `migration-trailer` CI job fails the pull request otherwise. Keep the line if you edit the squash message when merging.
+- Plain SQL in `internal/store/migrations/NNNNN_description.sql`, forward-only. Never edit a merged migration.
+- **Expand** in one release: new tables, nullable columns, columns with defaults, new enumeration values (a `text` column with a named `CHECK`, plus the `core` constant).
+- **Contract** in a later one, after the expand is deployed: drops, renames, type changes, `NOT NULL`. Put these in `NNNNN_contract_description.sql`, which must raise the floor: `UPDATE schema_compatibility SET min_binary_schema = <newest migration of the release deployed before it>;`. `just check` rejects destructive statements anywhere else.
+- Check what the test cannot see: values or JSON shapes old code cannot parse, unique indexes behind `ON CONFLICT`, large backfills that lock tables.
+- Name constraints and indexes explicitly, and index every foreign key.
+- A pull request that adds a migration needs a `Doorstep-Migration: true` line in a commit message, kept in the squash message, so the self-hosted install flags the release. The `migration-trailer` CI job checks it.
 
 ## Decisions
 
-Write an architecture decision record for a decision that is expensive to reverse, such as the datastore, trust boundaries, the shape of the API or configuration, or the security model. See [when to write one and the process](docs/decisions/README.md#process).
-
-## Documentation
-
-Update the docs in the same pull request as the behaviour. `docs/configuration.md`, the relative links in every Markdown file and the kustomize manifests are checked by tests, so a renamed setting or a broken link fails `just check`.
-
-## Issue tracking
-
-Maintainers track work in [beads](https://github.com/gastownhall/beads) (`bd`), stored under `.beads/`. Commit and pull request titles carry the bead ID in parentheses, which the changelog tooling strips. You do not need `bd`: use GitHub Issues, and do not include changes under `.beads/` in a pull request. Agent workflows are described in [AGENTS.md](AGENTS.md).
+Write an ADR for a decision that is expensive to reverse ([process](docs/decisions/README.md#process)).
 
 ## Pull requests
 
-- One focused change per pull request, with an imperative subject line.
-- `just check` passes locally.
-- New behaviour has tests, and docs are updated.
-- CI passes: check, lint-manifests, govulncheck, image and migration-trailer.
-- New dependencies come with a justification.
-- Pull requests are squash merged.
+One focused change with an imperative subject; `just check` passes; behaviour changes come with tests and docs. Pull requests are squash merged, and merging to `main` deploys the project's own install. Maintainers track work in [beads](https://github.com/gastownhall/beads) (`bd`); contributors use GitHub Issues and leave `.beads/` alone.
 
-## Security
+## Releasing
 
-Do not report vulnerabilities in public issues. Follow [SECURITY.md](SECURITY.md).
+1. Pick a commit on `main` whose self-deploy succeeded, soak included.
+2. Preview notes with `just changelog --unreleased`.
+3. `git tag -s vX.Y.Z && git push origin vX.Y.Z`. A hyphen (`v0.2.0-rc.1`) makes a prerelease. Never move a tag.
 
-## Conduct
+The release workflow builds `linux/amd64` and `linux/arm64`, pushes `:vX.Y.Z`, attests provenance and an SBOM, signs with cosign and publishes notes from `git-cliff`. Afterwards update the digest in `deploy/kustomize/examples/homelab`.
 
-This project follows the [code of conduct](CODE_OF_CONDUCT.md).
+### Verifying a release image
 
-## License
+```sh
+cosign verify ghcr.io/sharpintelligence/doorstep@sha256:<digest> \
+  --certificate-identity-regexp '^https://github.com/sharpintelligence/doorstep/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/sharpintelligence/doorstep@sha256:<digest> \
+  --repo sharpintelligence/doorstep \
+  --signer-workflow sharpintelligence/doorstep/.github/workflows/release.yml
+```
 
-doorstep is licensed under Apache-2.0, and contributions are accepted under the same license.
+## Vendored htmx
+
+The web UI vendors htmx so it works offline; `internal/web/static/VERSIONS` records its version and checksum, and a test fails if they disagree. To update, take `dist/htmx.min.js` and `LICENSE` from the npm tarball of the new 2.0.x release (check its `integrity`), replace `htmx.min.js` and `htmx.LICENSE`, update `VERSIONS`, read the release notes and run `just check`.
+
+## Security and conduct
+
+Report vulnerabilities privately per [SECURITY.md](SECURITY.md). This project follows the [code of conduct](CODE_OF_CONDUCT.md). Contributions are accepted under Apache-2.0.

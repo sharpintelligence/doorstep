@@ -494,15 +494,15 @@ func TestConfigurationReferenceIsComplete(t *testing.T) {
 	}
 }
 
-func TestTestVariablesAreDocumentedInDevelopmentGuide(t *testing.T) {
+func TestTestVariablesAreDocumentedInContributing(t *testing.T) {
 	t.Parallel()
 
-	guide := readFile(t, "docs/development.md")
+	guide := readFile(t, "CONTRIBUTING.md")
 	for _, name := range []string{"DOORSTEP_TEST_DATABASE_URL", "DOORSTEP_TEST_REQUIRE_DATABASE"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			if !strings.Contains(guide, name) {
-				t.Errorf("docs/development.md does not mention %s", name)
+				t.Errorf("CONTRIBUTING.md does not mention %s", name)
 			}
 		})
 	}
