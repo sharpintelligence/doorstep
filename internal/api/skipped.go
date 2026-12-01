@@ -20,7 +20,8 @@ type SkippedCommits interface {
 type AppSource func(app string) (core.FollowedBranch, bool)
 
 type skippedList struct {
-	Items []skippedCommit `json:"items"`
+	Items      []skippedCommit `json:"items"`
+	NextCursor string          `json:"next_cursor,omitempty"`
 }
 
 type skippedCommit struct {
@@ -38,7 +39,7 @@ func (a *api) registerSkipped(mux *http.ServeMux) {
 func (a *api) listSkipped(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	for name := range q {
-		if name != paramLimit {
+		if name != paramLimit && name != paramCursor {
 			writeError(w, http.StatusBadRequest, codeInvalidRequest, fmt.Sprintf("unknown query parameter %q", name))
 			return
 		}
@@ -57,7 +58,16 @@ func (a *api) listSkipped(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, codeNotFound, "app is not configured")
 		return
 	}
-	commits, err := a.skipped.ListSkippedCommits(r.Context(), store.SkippedCommitFilter{Branch: branch, Limit: limit})
+	filter := store.SkippedCommitFilter{Branch: branch, Limit: limit}
+	if q.Has(paramCursor) {
+		until, err := time.Parse(time.RFC3339Nano, q.Get(paramCursor))
+		if err != nil || len(q[paramCursor]) > 1 {
+			writeError(w, http.StatusBadRequest, codeInvalidRequest, "cursor must be the next_cursor of the previous page, given once")
+			return
+		}
+		filter.Until = until
+	}
+	commits, err := a.skipped.ListSkippedCommits(r.Context(), filter)
 	if err != nil {
 		a.internalError(w, r, err)
 		return
@@ -73,6 +83,9 @@ func (a *api) listSkipped(w http.ResponseWriter, r *http.Request) {
 			item.SkippedAt = c.SkippedAt.UTC()
 		}
 		resp.Items = append(resp.Items, item)
+	}
+	if len(commits) == limit && commits[len(commits)-1].SkippedAt != nil {
+		resp.NextCursor = commits[len(commits)-1].SkippedAt.UTC().Format(time.RFC3339Nano)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

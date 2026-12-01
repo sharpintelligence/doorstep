@@ -53,7 +53,7 @@ API commands talk to a running server:
 | `doorstep block <app> <digest\|sha> --reason` / `unblock` / `blocks` | manage blocks |
 | `doorstep lock [<app>\|--global] --reason [--for <duration>\|--until <time>]` / `unlock` / `locks` | freeze deploys |
 | `doorstep deployments <app> [--environment] [--state] [--kind] [--commit] [--digest] [--limit] [--cursor]` | history, newest first |
-| `doorstep deployments <app> --skipped [--limit]` | commits skipped because they changed only ignored paths |
+| `doorstep deployments <app> --skipped [--limit] [--cursor]` | commits skipped because they changed only ignored paths |
 | `doorstep deployment <id>` | one deployment with gates, events and lineage |
 
 `deploy`, `cancel`, `rollback`, `blocks`, `locks`, `deployments` and `deployment` take `-o`/`--output` `table` or `json`.

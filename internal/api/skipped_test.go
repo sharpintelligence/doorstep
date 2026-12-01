@@ -54,7 +54,7 @@ func TestListSkipped(t *testing.T) {
 	assertJSON(t, rec.Body.Bytes(), `{"items": [
 		{"commit": {"repository": "acme/web", "sha": "`+testSHA+`"}, "reason": "only ignored paths changed since 0123456789ab (2 files)", "pushed_by": "octocat", "skipped_at": "2026-03-01T11:00:00Z"},
 		{"commit": {"repository": "acme/web", "sha": "`+otherSHA+`"}, "reason": "docs only", "skipped_at": "2026-03-01T11:00:00Z"}
-	]}`)
+	], "next_cursor": "2026-03-01T11:00:00Z"}`)
 	if len(f.filters) != 1 || f.filters[0] != (store.SkippedCommitFilter{Branch: webBranch, Limit: 2}) {
 		t.Errorf("filters = %+v, want the configured branch with limit 2", f.filters)
 	}
@@ -86,7 +86,8 @@ func TestListSkippedRejectsBadRequests(t *testing.T) {
 		message string
 	}{
 		{name: "unknown app", method: http.MethodGet, target: "/api/v1/apps/nope/skipped", status: http.StatusNotFound, code: "not_found", message: "not configured"},
-		{name: "unknown parameter", method: http.MethodGet, target: "/api/v1/apps/web/skipped?cursor=3", status: http.StatusBadRequest, code: "invalid_request", message: `"cursor"`},
+		{name: "unknown parameter", method: http.MethodGet, target: "/api/v1/apps/web/skipped?page=3", status: http.StatusBadRequest, code: "invalid_request", message: `"page"`},
+		{name: "bad cursor", method: http.MethodGet, target: "/api/v1/apps/web/skipped?cursor=3", status: http.StatusBadRequest, code: "invalid_request", message: "cursor"},
 		{name: "limit zero", method: http.MethodGet, target: "/api/v1/apps/web/skipped?limit=0", status: http.StatusBadRequest, code: "invalid_request", message: "limit"},
 		{name: "limit too large", method: http.MethodGet, target: "/api/v1/apps/web/skipped?limit=201", status: http.StatusBadRequest, code: "invalid_request", message: "limit"},
 		{name: "limit not a number", method: http.MethodGet, target: "/api/v1/apps/web/skipped?limit=ten", status: http.StatusBadRequest, code: "invalid_request", message: "limit"},
@@ -127,5 +128,39 @@ func TestListSkippedNeedsAStoreAndSources(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("%s: status = %d, want 404", name, rec.Code)
 		}
+	}
+}
+
+func TestListSkippedPagesWithACursor(t *testing.T) {
+	t.Parallel()
+
+	first := time.Date(2026, 3, 1, 12, 0, 0, 123456000, time.UTC)
+	second := first.Add(-time.Hour)
+	f := &fakeSkipped{commits: []core.TrackedCommit{
+		{Commit: core.Commit{Repository: "acme/web", SHA: testSHA}, SkippedAt: &first, SkipReason: "docs only"},
+		{Commit: core.Commit{Repository: "acme/web", SHA: otherSHA}, SkippedAt: &second, SkipReason: "docs only"},
+	}}
+	rec := serveHistory(t, skippedOptions(f), http.MethodGet, "/api/v1/apps/web/skipped?limit=2")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"next_cursor":"2026-03-01T11:00:00.123456Z"`) {
+		t.Fatalf("body = %s, want next_cursor at the last item", rec.Body.String())
+	}
+
+	rec = serveHistory(t, skippedOptions(f), http.MethodGet, "/api/v1/apps/web/skipped?limit=5&cursor=2026-03-01T11:00:00.123456Z")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "next_cursor") {
+		t.Errorf("body = %s, want no next_cursor on a short page", rec.Body.String())
+	}
+	if got := f.filters[1].Until; !got.Equal(second) {
+		t.Errorf("until = %v, want %v", got, second)
+	}
+
+	rec = serveHistory(t, skippedOptions(f), http.MethodGet, "/api/v1/apps/web/skipped?cursor=yesterday")
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("bad cursor status = %d, want 400", rec.Code)
 	}
 }

@@ -30,6 +30,7 @@ func TestDeploymentsSkipped(t *testing.T) {
 		{name: "table", args: []string{"deployments", "blog", "--skipped"}, body: skippedListJSON, wantQuery: url.Values{"limit": {"50"}}, wantStdout: table},
 		{name: "limit", args: []string{"deployments", "blog", "--skipped", "--limit", "5"}, body: `{"items":[]}`, wantQuery: url.Values{"limit": {"5"}}, wantStdout: "no skipped commits found for blog\n"},
 		{name: "json", args: []string{"deployments", "blog", "--skipped", "-o", "json"}, body: `{"items":[]}`, wantQuery: url.Values{"limit": {"50"}}, wantStdout: "{\n  \"items\": []\n}\n"},
+		{name: "cursor", args: []string{"deployments", "blog", "--skipped", "--cursor", "2026-11-23T12:00:00Z"}, body: `{"items":[]}`, wantQuery: url.Values{"limit": {"50"}, "cursor": {"2026-11-23T12:00:00Z"}}, wantStdout: "no skipped commits found for blog\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -72,7 +73,6 @@ func TestDeploymentsSkippedRejectsDeploymentFilters(t *testing.T) {
 		{"--kind", "deploy"},
 		{"--commit", cliBadSHA},
 		{"--digest", cliGoodDigest},
-		{"--cursor", "3"},
 	} {
 		t.Run(extra[0], func(t *testing.T) {
 			t.Parallel()
@@ -91,5 +91,18 @@ func TestDeploymentsSkippedRejectsDeploymentFilters(t *testing.T) {
 				t.Errorf("server got %d requests, want none", len(fake.requests))
 			}
 		})
+	}
+}
+
+func TestDeploymentsSkippedPointsAtTheNextPage(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeAPI{status: http.StatusOK, body: `{"items":[],"next_cursor":"2026-11-23T12:00:00Z"}`}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+
+	code, _, stderr := runCLI(t, []string{"deployments", "blog", "--skipped"}, map[string]string{EnvServerURL: srv.URL})
+	if code != 0 || stderr != "more skipped commits: rerun with --cursor 2026-11-23T12:00:00Z\n" {
+		t.Errorf("exit code = %d, stderr %q", code, stderr)
 	}
 }

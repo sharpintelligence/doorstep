@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -24,17 +25,18 @@ type appForm struct {
 }
 
 type appView struct {
-	App        App
-	Current    *core.Deployment
-	Queue      []core.QueueEntry
-	History    []historyRow
-	Before     core.DeploymentID
-	Next       core.DeploymentID
-	Blocks     []core.Block
-	Lock       *core.Lock
-	GlobalLock *core.Lock
-	CanDeploy  bool
-	Form       appForm
+	App         App
+	Current     *core.Deployment
+	Queue       []core.QueueEntry
+	History     []historyRow
+	MoreSkipped bool
+	Before      core.DeploymentID
+	Next        core.DeploymentID
+	Blocks      []core.Block
+	Lock        *core.Lock
+	GlobalLock  *core.Lock
+	CanDeploy   bool
+	Form        appForm
 }
 
 type historyRow struct {
@@ -62,7 +64,7 @@ func (h *Handler) appPage(w http.ResponseWriter, r *http.Request) {
 	var before core.DeploymentID
 	if raw := r.URL.Query().Get("before"); raw != "" {
 		id, err := parseID(raw)
-		if err != nil {
+		if err != nil || id == math.MaxInt64 {
 			h.renderError(w, r, http.StatusBadRequest, "Bad page", "The page cursor must be a deployment id.")
 			return
 		}
@@ -116,6 +118,7 @@ func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID
 		return appView{}, err
 	}
 	view.History = interleave(page.Items, skipped)
+	view.MoreSkipped = len(skipped) == store.MaxPageSize
 	if view.Blocks, err = h.blocks.ListBlocks(ctx, app.Target); err != nil {
 		return appView{}, fmt.Errorf("blocks of %s: %w", app.Target, err)
 	}

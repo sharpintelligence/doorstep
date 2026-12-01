@@ -83,7 +83,8 @@ type skippedInfo struct {
 }
 
 type skippedList struct {
-	Items []skippedInfo `json:"items"`
+	Items      []skippedInfo `json:"items"`
+	NextCursor string        `json:"next_cursor"`
 }
 
 type eventInfo struct {
@@ -137,10 +138,13 @@ func historyQuery(changed func(string) bool, o historyOptions) (url.Values, erro
 	q := url.Values{}
 	q.Set(flagLimit, strconv.Itoa(o.limit))
 	if o.skipped {
-		for _, name := range []string{flagEnvironment, flagState, flagKind, flagCommit, flagDigest, flagCursor} {
+		for _, name := range []string{flagEnvironment, flagState, flagKind, flagCommit, flagDigest} {
 			if changed(name) {
 				return nil, fmt.Errorf("--%s: cannot be combined with --%s", name, flagSkipped)
 			}
+		}
+		if changed(flagCursor) {
+			q.Set(flagCursor, o.cursor)
 		}
 		return q, nil
 	}
@@ -234,7 +238,13 @@ func newDeploymentsCommand(lookupEnv LookupEnv) *cobra.Command {
 				if err := json.Unmarshal(raw, &skipped); err != nil {
 					return fmt.Errorf("decode response: %w", err)
 				}
-				return writeSkippedTable(cmd.OutOrStdout(), app, skipped.Items)
+				if err := writeSkippedTable(cmd.OutOrStdout(), app, skipped.Items); err != nil {
+					return err
+				}
+				if skipped.NextCursor != "" {
+					_, err = fmt.Fprintf(cmd.ErrOrStderr(), "more skipped commits: rerun with --%s %s\n", flagCursor, skipped.NextCursor)
+				}
+				return err
 			}
 			var list deploymentList
 			if err := json.Unmarshal(raw, &list); err != nil {

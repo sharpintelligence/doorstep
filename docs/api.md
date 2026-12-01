@@ -28,7 +28,7 @@ Behaviour behind each action is in [operating.md](operating.md). A manual deploy
 
 A deployment has `id`, `app`, `environment`, `kind` (`deploy` or `rollback`), `state`, `trigger` (`source`, `requested_by`), `commit`, `image` (`repository`, `tag`, `digest`, `previous_digest`), `gitops.commit_sha` (the pin commit), `argocd.revision`, `failure_reason`, `migration`, `migration_reason`, links (`parent_id` for retries, `rollback_of_id`, `superseded_by_id`) and timestamps. Empty fields are omitted; ignore unknown ones.
 
-`GET /apps/{app}/skipped` takes `limit` (1 to 200, default 50) and returns `{"items": [...]}`, each with `commit`, `reason`, `pushed_by` and `skipped_at`.
+`GET /apps/{app}/skipped` takes `limit` (1 to 200, default 50) and `cursor` (the previous page's `next_cursor`) and returns `{"items": [...], "next_cursor": "..."}`, each item with `commit`, `reason`, `pushed_by` and `skipped_at`.
 
 ## Errors
 

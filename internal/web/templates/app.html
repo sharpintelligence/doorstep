@@ -94,6 +94,7 @@
 {{end}}{{end}}{{end}}
 </tbody>
 </table>
+{{if .Content.MoreSkipped}}<p class="muted">Only the newest 200 skipped commits of this page are shown; list the rest with <code>doorstep deployments {{$app.Name}} --skipped</code>.</p>{{end}}
 {{with .Content.Next}}<p><a href="{{$.Content.NextURL}}">Older deployments</a></p>{{end}}
 {{if .Content.Before}}<p><a href="/apps/{{pathEscape $app.Name}}">Newest deployments</a></p>{{end}}
 {{else}}

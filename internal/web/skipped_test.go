@@ -184,3 +184,26 @@ func TestInterleave(t *testing.T) {
 		t.Errorf("interleave = %s, want %s", strings.Join(got, " "), want)
 	}
 }
+
+func TestAppHistoryRejectsTheLargestCursor(t *testing.T) {
+	t.Parallel()
+
+	f, _ := skippedFakes()
+	rec := serve(t, newMux(t, f.options(io.Discard)), call{path: "/apps/blog?before=9223372036854775807", principal: &viewer})
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", rec.Code)
+	}
+}
+
+func TestAppHistorySaysWhenSkippedCommitsAreCapped(t *testing.T) {
+	t.Parallel()
+
+	f := newFakes()
+	for i := range store.MaxPageSize {
+		f.skipped.commits = append(f.skipped.commits, skippedCommit(fmt.Sprintf("%040x", i+1), "docs only", "octocat", time.Duration(i+1)*time.Minute))
+	}
+	page := pageAs(t, f, "/apps/blog", viewer)
+	if !strings.Contains(page, "Only the newest 200 skipped commits of this page are shown") {
+		t.Error("a capped page does not say older skipped commits are hidden")
+	}
+}
