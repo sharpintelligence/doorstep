@@ -110,6 +110,30 @@ func (f *fakeHistory) LatestDeployments(context.Context) ([]core.Deployment, err
 	return newest[:1], f.err
 }
 
+type fakeSkipped struct {
+	mu      sync.Mutex
+	commits []core.TrackedCommit
+	filters []store.SkippedCommitFilter
+	err     error
+}
+
+func (f *fakeSkipped) ListSkippedCommits(_ context.Context, filter store.SkippedCommitFilter) ([]core.TrackedCommit, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.filters = append(f.filters, filter)
+	if f.err != nil {
+		return nil, f.err
+	}
+	var out []core.TrackedCommit
+	for _, c := range f.commits {
+		if c.SkippedAt == nil || (!filter.Since.IsZero() && c.SkippedAt.Before(filter.Since)) || (!filter.Until.IsZero() && !c.SkippedAt.Before(filter.Until)) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
 type fakeQueue struct {
 	mu      sync.Mutex
 	entries []core.QueueEntry
@@ -276,6 +300,7 @@ func (f *fakeTokens) Revoke(_ context.Context, name string, _ auth.Requester) er
 
 type fakes struct {
 	history   *fakeHistory
+	skipped   *fakeSkipped
 	queue     *fakeQueue
 	locks     *fakeLocks
 	rollbacks *fakeRollbacks
@@ -287,6 +312,7 @@ type fakes struct {
 func newFakes() *fakes {
 	return &fakes{
 		history:   &fakeHistory{pages: map[core.DeploymentID]store.DeploymentPage{}, histories: map[core.DeploymentID]store.DeploymentHistory{}},
+		skipped:   &fakeSkipped{},
 		queue:     &fakeQueue{},
 		locks:     &fakeLocks{},
 		rollbacks: &fakeRollbacks{},
@@ -312,6 +338,7 @@ func (f *fakes) options(logs io.Writer) Options {
 		Now:          func() time.Time { return testNow },
 		Apps:         []App{blogApp},
 		History:      f.history,
+		Skipped:      f.skipped,
 		Queue:        f.queue,
 		Locks:        f.locks,
 		LockEvents:   f.locks,

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -39,6 +41,18 @@ JOIN unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS f (app, environme
 WHERE t.enqueued_at IS NULL AND t.superseded_by_id IS NULL AND t.skipped_at IS NULL
 ORDER BY t.evaluated_at NULLS FIRST, t.id
 LIMIT $5`
+
+const selectSkippedTrackedCommitsSQL = `
+SELECT` + trackedCommitColumns + `
+FROM tracked_commits t
+JOIN apps a ON a.id = t.app_id
+WHERE a.name = $1 AND a.environment = $2
+  AND lower(t.repository) = lower($3) AND t.branch = $4
+  AND t.skipped_at IS NOT NULL
+  AND ($5::timestamptz IS NULL OR t.skipped_at >= $5)
+  AND ($6::timestamptz IS NULL OR t.skipped_at < $6)
+ORDER BY t.skipped_at DESC, t.id DESC
+LIMIT $7`
 
 const insertTrackedCommitSQL = `
 INSERT INTO tracked_commits (app_id, repository, branch, commit_sha, source, pushed_by)
@@ -196,6 +210,47 @@ func (s *Store) OpenTrackedCommits(ctx context.Context, followed []core.Followed
 	commits, err := s.queryTrackedCommits(ctx, selectOpenTrackedCommitsSQL, apps, environments, repositories, branches, limit)
 	if err != nil {
 		return nil, fmt.Errorf("open tracked commits: %w", err)
+	}
+	return commits, nil
+}
+
+type SkippedCommitFilter struct {
+	Branch core.FollowedBranch
+	Since  time.Time
+	Until  time.Time
+	Limit  int
+}
+
+func (f SkippedCommitFilter) validate() error {
+	errs := []error{f.Branch.Target.Validate()}
+	if strings.TrimSpace(f.Branch.Repository) == "" {
+		errs = append(errs, errors.New("repository must not be empty"))
+	}
+	if strings.TrimSpace(f.Branch.Branch) == "" {
+		errs = append(errs, errors.New("branch must not be empty"))
+	}
+	if !f.Since.IsZero() && !f.Until.IsZero() && !f.Since.Before(f.Until) {
+		errs = append(errs, fmt.Errorf("since %s must be before until %s", f.Since.Format(time.RFC3339Nano), f.Until.Format(time.RFC3339Nano)))
+	}
+	return errors.Join(errs...)
+}
+
+func optionalTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+func (s *Store) ListSkippedCommits(ctx context.Context, f SkippedCommitFilter) ([]core.TrackedCommit, error) {
+	if err := f.validate(); err != nil {
+		return nil, fmt.Errorf("list skipped commits: %w", err)
+	}
+	commits, err := s.queryTrackedCommits(ctx, selectSkippedTrackedCommitsSQL,
+		f.Branch.Target.App, f.Branch.Target.Environment, f.Branch.Repository, f.Branch.Branch,
+		optionalTime(f.Since), optionalTime(f.Until), pageSize(f.Limit))
+	if err != nil {
+		return nil, fmt.Errorf("list skipped commits of %s: %w", f.Branch.Target, err)
 	}
 	return commits, nil
 }

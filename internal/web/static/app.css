@@ -208,6 +208,16 @@ dl.facts dd {
   color: var(--muted);
 }
 
+.badge.skipped {
+  background: var(--panel);
+  color: var(--muted);
+  border-style: dashed;
+}
+
+tr.skipped {
+  color: var(--muted);
+}
+
 .notice, .error, .banner, .warning {
   padding: 0.5rem 0.75rem;
   border-left: 4px solid;

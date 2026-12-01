@@ -79,13 +79,13 @@ Rolling back across a release that migrated the database puts old code on a new 
 
 ## Web UI
 
-`/` lists every app with what it runs; `/apps/<app>` shows the queue, blocks and history and has the deploy, rollback, block and lock forms; `/deployments/<id>` shows gates, retry attempts with their diagnosis, events and lineage; `/locks`, `/audit` and `/tokens` (admins) cover the rest. Pages refresh every 5 seconds. Everything works without JavaScript.
+`/` lists every app with what it runs; `/apps/<app>` shows the queue, blocks and history (including commits skipped because they changed only ignored paths) and has the deploy, rollback, block and lock forms; `/deployments/<id>` shows gates, retry attempts with their diagnosis, events and lineage; `/locks`, `/audit` and `/tokens` (admins) cover the rest. Pages refresh every 5 seconds. Everything works without JavaScript.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| A merge does not deploy | Check its CI against `required_checks`; a red head blocks everything until a green commit follows. Check for a freeze, a block, or a skipped commit (`commit changes nothing deployable` in the logs). |
+| A merge does not deploy | Check its CI against `required_checks`; a red head blocks everything until a green commit follows. Check for a freeze, a block, or a skipped commit (a `skipped` row in the app's history, or `doorstep deployments <app> --skipped`). |
 | Deploy waits in `resolving`, then fails after 15 minutes | The image `<repository>:<full sha>` is not in the registry yet, or credentials are wrong. Try `doorstep image resolve`. |
 | `ErrPinNotFound` | No `images` entry named `pin.kustomize.image`, or nothing at `pin.yaml.path`. Add it, even as `digest: ""`. |
 | `ErrUnsupportedYAML` | The pinned value is a block scalar, anchor, null or multi-line. Make it a single-line string. |

@@ -266,6 +266,7 @@ func TestNewValidatesOptions(t *testing.T) {
 		want   string
 	}{
 		{name: "no history", mutate: func(o *Options) { o.History = nil }, want: "history is required"},
+		{name: "no skipped commits", mutate: func(o *Options) { o.Skipped = nil }, want: "skipped commits is required"},
 		{name: "no tokens", mutate: func(o *Options) { o.Tokens = nil }, want: "tokens is required"},
 		{name: "no login wrapper", mutate: func(o *Options) { o.RequireLogin = nil }, want: "require login is required"},
 		{name: "duplicate app", mutate: func(o *Options) { o.Apps = []App{blogApp, blogApp} }, want: "duplicate app"},

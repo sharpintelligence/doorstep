@@ -19,6 +19,10 @@ type History interface {
 	LatestDeployments(ctx context.Context) ([]core.Deployment, error)
 }
 
+type SkippedCommits interface {
+	ListSkippedCommits(ctx context.Context, f store.SkippedCommitFilter) ([]core.TrackedCommit, error)
+}
+
 type Queue interface {
 	Entries(ctx context.Context, app string) ([]core.QueueEntry, error)
 }

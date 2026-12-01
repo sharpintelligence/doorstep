@@ -72,6 +72,8 @@ type Options struct {
 	Blocks        BlockService
 	Deploys       DeployService
 	GateReports   GateReporter
+	Skipped       SkippedCommits
+	AppSources    AppSource
 	KnownApp      KnownApp
 	Authenticator Authenticator
 	Middleware    func(http.Handler) http.Handler
@@ -87,6 +89,8 @@ type api struct {
 	blocks    BlockService
 	deploys   DeployService
 	reports   GateReporter
+	skipped   SkippedCommits
+	sources   AppSource
 	known     KnownApp
 	auth      Authenticator
 }
@@ -102,6 +106,8 @@ func New(opts Options) http.Handler {
 		blocks:    opts.Blocks,
 		deploys:   opts.Deploys,
 		reports:   opts.GateReports,
+		skipped:   opts.Skipped,
+		sources:   opts.AppSources,
 		known:     opts.KnownApp,
 		auth:      opts.Authenticator,
 	}
@@ -112,6 +118,9 @@ func New(opts Options) http.Handler {
 	mux := http.NewServeMux()
 	if a.history != nil {
 		a.registerHistory(mux)
+	}
+	if a.skipped != nil && a.sources != nil {
+		a.registerSkipped(mux)
 	}
 	if a.queue != nil && a.apps != nil {
 		a.registerQueue(mux)

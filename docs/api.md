@@ -5,6 +5,7 @@ JSON under `/api/v1` on the main listener, authenticated with `Authorization: Be
 | Endpoint | Role | Does |
 | --- | --- | --- |
 | `GET /apps/{app}/deployments` | `viewer` | history, newest first |
+| `GET /apps/{app}/skipped` | `viewer` | commits skipped because they changed only ignored paths, newest first |
 | `GET /deployments/{id}` | `viewer` | one deployment with events, gate results, rollbacks and retries |
 | `GET /apps/{app}/queue` | `viewer` | unfinished deployments in run order |
 | `GET /locks` | `viewer` | live freezes |
@@ -26,6 +27,8 @@ Behaviour behind each action is in [operating.md](operating.md). A manual deploy
 `GET /apps/{app}/deployments` takes `environment`, `state`, `kind`, `commit`, `digest` (which deployment shipped this digest?), `limit` (1 to 200, default 50) and `cursor` (the previous page's `next_cursor`). Unknown or invalid parameters are `400`.
 
 A deployment has `id`, `app`, `environment`, `kind` (`deploy` or `rollback`), `state`, `trigger` (`source`, `requested_by`), `commit`, `image` (`repository`, `tag`, `digest`, `previous_digest`), `gitops.commit_sha` (the pin commit), `argocd.revision`, `failure_reason`, `migration`, `migration_reason`, links (`parent_id` for retries, `rollback_of_id`, `superseded_by_id`) and timestamps. Empty fields are omitted; ignore unknown ones.
+
+`GET /apps/{app}/skipped` takes `limit` (1 to 200, default 50) and returns `{"items": [...]}`, each with `commit`, `reason`, `pushed_by` and `skipped_at`.
 
 ## Errors
 
