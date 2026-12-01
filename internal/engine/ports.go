@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -11,6 +12,7 @@ import (
 type Claim struct {
 	Deployment core.Deployment
 	Attempt    int
+	Priority   core.Priority
 	Superseded []core.DeploymentID
 }
 
@@ -19,15 +21,16 @@ type Result struct {
 }
 
 type Transition struct {
-	ID            core.DeploymentID
-	From          core.State
-	To            core.State
-	Actor         string
-	Message       string
-	Data          json.RawMessage
-	FailureReason string
-	Lineage       core.Lineage
-	ExpectRetries *int
+	ID             core.DeploymentID
+	From           core.State
+	To             core.State
+	Actor          string
+	Message        string
+	Data           json.RawMessage
+	FailureReason  string
+	SupersededByID *core.DeploymentID
+	Lineage        core.Lineage
+	ExpectRetries  *int
 }
 
 type PinRequest struct {
@@ -127,6 +130,16 @@ type AutoRollbacker interface {
 	FailAndRollBack(ctx context.Context, req AutoRollbackRequest) (AutoRollbackResult, error)
 }
 
+type Skip struct {
+	Baseline core.Deployment
+	Reason   string
+	Files    int
+}
+
+type ChangeChecker interface {
+	NothingDeployable(ctx context.Context, d core.Deployment, log *slog.Logger) (Skip, bool)
+}
+
 type Notifier interface {
 	Notify(ctx context.Context, n core.Notification)
 }
@@ -135,6 +148,7 @@ type Metrics interface {
 	DeploymentStarted(app string)
 	DeploymentFinished(app string, outcome Outcome, duration time.Duration)
 	DeploymentRetried(app string, class core.FailureClass)
+	CommitSkipped(app string)
 }
 
 type Outcome string
@@ -159,3 +173,5 @@ func (nopMetrics) DeploymentStarted(string) {}
 func (nopMetrics) DeploymentFinished(string, Outcome, time.Duration) {}
 
 func (nopMetrics) DeploymentRetried(string, core.FailureClass) {}
+
+func (nopMetrics) CommitSkipped(string) {}

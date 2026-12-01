@@ -346,7 +346,7 @@ ORDER BY d.id DESC
 LIMIT 1`
 
 const deployBaselineSQL = `
-SELECT d.source_repository, d.commit_sha` + deploymentTables + `
+SELECT` + deploymentColumns + deploymentTables + `
 WHERE a.name = $1
   AND a.environment = $2
   AND d.state = 'succeeded'
@@ -401,19 +401,18 @@ func (s *Store) LastDeployCommit(ctx context.Context, t core.Target) (core.Commi
 	return c, true, nil
 }
 
-func (s *Store) DeployBaseline(ctx context.Context, t core.Target) (core.Commit, bool, error) {
+func (s *Store) DeployBaseline(ctx context.Context, t core.Target) (core.Deployment, bool, error) {
 	if err := t.Validate(); err != nil {
-		return core.Commit{}, false, fmt.Errorf("deploy baseline: %w", err)
+		return core.Deployment{}, false, fmt.Errorf("deploy baseline: %w", err)
 	}
-	var c core.Commit
-	err := s.db.QueryRow(ctx, deployBaselineSQL, t.App, t.Environment).Scan(&c.Repository, &c.SHA)
+	d, err := scanDeployment(s.db.QueryRow(ctx, deployBaselineSQL, t.App, t.Environment))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return core.Commit{}, false, nil
+		return core.Deployment{}, false, nil
 	}
 	if err != nil {
-		return core.Commit{}, false, fmt.Errorf("deploy baseline of %s: %w", t, err)
+		return core.Deployment{}, false, fmt.Errorf("deploy baseline of %s: %w", t, err)
 	}
-	return c, true, nil
+	return d, true, nil
 }
 
 func (s *Store) UnreleasedMigrations(ctx context.Context, t core.Target) ([]core.DeploymentID, error) {

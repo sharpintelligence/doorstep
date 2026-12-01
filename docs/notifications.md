@@ -12,7 +12,7 @@ doorstep reports to Slack, signed webhooks and GitHub deployments. Targets are d
 | `deploy.succeeded` | passed its gates | yes |
 | `deploy.failed` | failed, with the retry decision and any automatic rollback | yes |
 | `deploy.rolled_back` | a rollback succeeded | yes |
-| `deploy.cancelled`, `deploy.superseded` | cancelled, or replaced by a newer deploy | no |
+| `deploy.cancelled`, `deploy.superseded` | cancelled, or replaced by a newer deploy (including a queued docs-only deploy skipped after the deploy ahead of it succeeded) | no |
 | `lock.changed`, `lock.reminder` | a freeze was taken, released or expired; still held | yes |
 
 Set `server.public_url` so messages link to the deployment.

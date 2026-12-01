@@ -10,6 +10,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/argocd"
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/deployable"
 	"github.com/sharpintelligence/doorstep/internal/engine"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
@@ -96,10 +97,15 @@ func newEngine(in engineInput) (engineWiring, error) {
 			writer:  gitops.New(in.githubApp, gitops.Options{DeploymentURL: links.DeploymentURL, Logger: in.logger}),
 			targets: targets,
 		},
-		Sync:        in.watcher,
-		Gates:       evaluator,
-		Blocks:      in.blocks,
-		Rollbacks:   autoRollbacks{apps: in.apps, rollbacks: in.rollbacks},
+		Sync:      in.watcher,
+		Gates:     evaluator,
+		Blocks:    in.blocks,
+		Rollbacks: autoRollbacks{apps: in.apps, rollbacks: in.rollbacks},
+		Changes: changeChecker{
+			baselines:   in.store,
+			compare:     deployable.Memoize(intake.GitHub{Clients: in.githubApp}.CompareFiles, compareMemoSize),
+			ignorePaths: in.apps.IgnorePaths,
+		},
 		Notifier:    in.notifier,
 		Metrics:     engineMetrics{recorder: in.recorder},
 		Policy:      policy,
@@ -134,7 +140,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 
 func queueHandler(e *engine.Engine) queue.Handler {
 	return func(ctx context.Context, c queue.Claimed) (queue.Result, error) {
-		result, err := e.Handle(ctx, engine.Claim{Deployment: c.Deployment, Attempt: c.Attempt, Superseded: c.Superseded})
+		result, err := e.Handle(ctx, engine.Claim{Deployment: c.Deployment, Attempt: c.Attempt, Priority: c.Priority, Superseded: c.Superseded})
 		return queue.Result{RequeueAfter: result.RequeueAfter}, err
 	}
 }
@@ -153,15 +159,16 @@ func (s engineStore) Transition(ctx context.Context, t engine.Transition) (core.
 
 func storeTransition(t engine.Transition) store.Transition {
 	return store.Transition{
-		ID:            t.ID,
-		From:          t.From,
-		To:            t.To,
-		Actor:         t.Actor,
-		Message:       t.Message,
-		Data:          t.Data,
-		FailureReason: t.FailureReason,
-		Lineage:       t.Lineage,
-		ExpectRetries: t.ExpectRetries,
+		ID:             t.ID,
+		From:           t.From,
+		To:             t.To,
+		Actor:          t.Actor,
+		Message:        t.Message,
+		Data:           t.Data,
+		FailureReason:  t.FailureReason,
+		SupersededByID: t.SupersededByID,
+		Lineage:        t.Lineage,
+		ExpectRetries:  t.ExpectRetries,
 	}
 }
 
@@ -338,6 +345,29 @@ func classifyPinError(err error) error {
 	return err
 }
 
+const compareMemoSize = 256
+
+type changeChecker struct {
+	baselines   deployable.Baselines
+	compare     deployable.Compare
+	ignorePaths func(core.Target) []string
+}
+
+func (c changeChecker) NothingDeployable(ctx context.Context, d core.Deployment, log *slog.Logger) (engine.Skip, bool) {
+	skip, ok := deployable.Check(ctx, deployable.Request{
+		Target:      d.Target,
+		Commit:      d.Commit,
+		IgnorePaths: c.ignorePaths(d.Target),
+		Baselines:   c.baselines,
+		Compare:     c.compare,
+		Logger:      log,
+	})
+	if !ok {
+		return engine.Skip{}, false
+	}
+	return engine.Skip{Baseline: skip.Baseline, Reason: skip.Reason(), Files: skip.Files}, true
+}
+
 type engineMetrics struct {
 	recorder *metrics.Recorder
 }
@@ -352,6 +382,10 @@ func (m engineMetrics) DeploymentFinished(app string, outcome engine.Outcome, du
 
 func (m engineMetrics) DeploymentRetried(app string, class core.FailureClass) {
 	m.recorder.DeploymentRetried(app, metrics.FailureClass(class))
+}
+
+func (m engineMetrics) CommitSkipped(app string) {
+	m.recorder.CommitSkipped(app)
 }
 
 type announcer interface {
