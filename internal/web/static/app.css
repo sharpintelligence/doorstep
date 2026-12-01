@@ -214,7 +214,7 @@ dl.facts dd {
   border-style: dashed;
 }
 
-tr.skipped {
+.skip-reason {
   color: var(--muted);
 }
 

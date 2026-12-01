@@ -40,6 +40,7 @@ type deployment struct {
 	FailureReason   string             `json:"failure_reason,omitempty"`
 	Migration       bool               `json:"migration,omitempty"`
 	MigrationReason string             `json:"migration_reason,omitempty"`
+	SkipReason      string             `json:"skip_reason,omitempty"`
 	CreatedAt       time.Time          `json:"created_at"`
 	UpdatedAt       time.Time          `json:"updated_at"`
 	StartedAt       *time.Time         `json:"started_at,omitempty"`
@@ -164,6 +165,7 @@ func newDeployment(d core.Deployment) deployment {
 		FailureReason:   d.FailureReason,
 		Migration:       d.Migration,
 		MigrationReason: d.MigrationReason,
+		SkipReason:      d.SkipReason,
 		CreatedAt:       d.CreatedAt.UTC(),
 		UpdatedAt:       d.UpdatedAt.UTC(),
 		StartedAt:       utc(d.StartedAt),

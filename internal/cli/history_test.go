@@ -81,6 +81,13 @@ func TestDeploymentsCommand(t *testing.T) {
 			wantStdout: "no deployments found for blog\n",
 		},
 		{
+			name:       "skipped state",
+			args:       []string{"deployments", "blog", "--state", "skipped"},
+			body:       `{"items":[]}`,
+			wantQuery:  url.Values{"state": {"skipped"}, "limit": {"50"}},
+			wantStdout: "no deployments found for blog\n",
+		},
+		{
 			name:       "environment with reserved characters is one parameter",
 			args:       []string{"deployments", "blog", "--environment", "a&limit=1"},
 			body:       `{"items":[]}`,

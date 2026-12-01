@@ -39,7 +39,7 @@ func TestSkippedDeploymentIsNeitherQueuedNorABaseline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSkippedDeployment: %v", err)
 	}
-	if skipped.State != core.StateSkipped || skipped.FinishedAt == nil {
+	if skipped.State != core.StateSkipped || skipped.FinishedAt == nil || skipped.SkipReason != "No code changes since #1, which is already running." {
 		t.Fatalf("skipped deployment = %+v", skipped)
 	}
 

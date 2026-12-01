@@ -115,6 +115,8 @@ func stateClass(s core.State) string {
 		return "badge ok"
 	case s == core.StateFailed:
 		return "badge bad"
+	case s == core.StateSkipped:
+		return "badge skipped"
 	case s.Terminal():
 		return "badge muted"
 	default:

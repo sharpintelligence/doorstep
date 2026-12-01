@@ -42,6 +42,12 @@ const deploymentColumns = `
     COALESCE(d.gitops_repository, ''), COALESCE(d.argocd_revision, ''),
     d.parent_id, d.rollback_of_id, d.superseded_by_id, d.failure_reason,
     d.migration, d.migration_reason,
+    CASE WHEN d.state = 'skipped' THEN COALESCE((
+        SELECT e.message FROM deployment_events e
+        WHERE e.deployment_id = d.id AND e.type = 'transition' AND e.to_state = 'skipped'
+        ORDER BY e.id DESC
+        LIMIT 1
+    ), '') ELSE '' END,
     d.created_at, d.updated_at, d.started_at, d.finished_at`
 
 const deploymentTables = `
@@ -60,6 +66,7 @@ func deploymentFields(d *core.Deployment) []any {
 		&d.GitOpsRepository, &d.ArgoCDRevision,
 		&d.ParentID, &d.RollbackOfID, &d.SupersededByID, &d.FailureReason,
 		&d.Migration, &d.MigrationReason,
+		&d.SkipReason,
 		&d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt,
 	}
 }

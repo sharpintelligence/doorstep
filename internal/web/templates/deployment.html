@@ -15,6 +15,7 @@
 {{with $d.FinishedAt}}<dt>Finished</dt><dd>{{template "time" .}}</dd>{{end}}
 {{if $d.Migration}}<dt>Database migration</dt><dd><span class="badge warn">migration</span> {{$d.MigrationReason}}</dd>{{end}}
 {{with $d.FailureReason}}<dt>Failure</dt><dd class="failure">{{.}}</dd>{{end}}
+{{with $d.SkipReason}}<dt>Not deployed</dt><dd>{{.}}</dd>{{end}}
 </dl>
 
 <h2>Lineage</h2>
@@ -47,7 +48,7 @@
 </tbody>
 </table>
 {{else}}
-<p class="muted">No gate has run for this deployment.</p>
+<p class="muted">{{if eq $d.State "skipped"}}No gate ran: the deployment was skipped.{{else}}No gate has run for this deployment.{{end}}</p>
 {{end}}
 
 {{with .Content.Attempts}}
