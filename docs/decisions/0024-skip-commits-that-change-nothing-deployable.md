@@ -1,6 +1,6 @@
 # 0024: Skip commits that change nothing deployable
 
-- Status: Accepted
+- Status: Proposed
 - Date: 2026-11-30
 
 ## Context
