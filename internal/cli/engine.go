@@ -103,7 +103,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 		Rollbacks: autoRollbacks{apps: in.apps, rollbacks: in.rollbacks},
 		Changes: changeChecker{
 			baselines:   in.store,
-			compare:     intake.GitHub{Clients: in.githubApp}.CompareFiles,
+			compare:     deployable.Memoize(intake.GitHub{Clients: in.githubApp}.CompareFiles, compareMemoSize),
 			ignorePaths: in.apps.IgnorePaths,
 		},
 		Notifier:    in.notifier,
@@ -344,6 +344,8 @@ func classifyPinError(err error) error {
 	}
 	return err
 }
+
+const compareMemoSize = 256
 
 type changeChecker struct {
 	baselines   deployable.Baselines
