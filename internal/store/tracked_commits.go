@@ -97,7 +97,9 @@ const linkTrackedCommitDeploymentSQL = `
 UPDATE tracked_commits SET deployment_id = $2, enqueued_at = now() WHERE id = $1`
 
 const skipTrackedCommitSQL = `
-UPDATE tracked_commits SET skipped_at = now(), skip_reason = $2 WHERE id = $1`
+UPDATE tracked_commits
+SET deployment_id = $2, enqueued_at = now(), skipped_at = now(), skip_reason = $3
+WHERE id = $1`
 
 func (s *Store) TrackCommit(ctx context.Context, c core.TrackedCommit, isHead func(ctx context.Context) (bool, error)) (core.TrackedCommit, core.TrackOutcome, error) {
 	if c.ChecksState == "" {
@@ -301,7 +303,7 @@ func (s *Store) SettleTrackedCommit(ctx context.Context, id core.TrackedCommitID
 			return nil
 		}
 		if skipped, ok := errors.AsType[*core.SkippedError](err); ok {
-			return tx.skipTrackedCommit(ctx, id, skipped.Reason, &commit)
+			return tx.skipTrackedCommit(ctx, id, skipped, &commit)
 		}
 		if err != nil {
 			return fmt.Errorf("enqueue: %w", err)
@@ -319,12 +321,18 @@ func (s *Store) SettleTrackedCommit(ctx context.Context, id core.TrackedCommitID
 	return commit, promoted, nil
 }
 
-func (s *Store) skipTrackedCommit(ctx context.Context, id core.TrackedCommitID, reason string, commit *core.TrackedCommit) error {
-	reason = core.CleanSkipReason(reason)
+func (s *Store) skipTrackedCommit(ctx context.Context, id core.TrackedCommitID, skip *core.SkippedError, commit *core.TrackedCommit) error {
+	reason := core.CleanSkipReason(skip.Reason)
 	if reason == "" {
 		return errors.New("skip: a reason is required")
 	}
-	if _, err := s.db.Exec(ctx, skipTrackedCommitSQL, id, reason); err != nil {
+	d := skip.Deployment
+	d.Target, d.Commit = commit.Target, commit.Commit
+	created, err := s.CreateSkippedDeployment(ctx, d, reason)
+	if err != nil {
+		return fmt.Errorf("skip: %w", err)
+	}
+	if _, err := s.db.Exec(ctx, skipTrackedCommitSQL, id, created.ID, reason); err != nil {
 		return fmt.Errorf("skip: %w", err)
 	}
 	skipped, err := s.GetTrackedCommit(ctx, id)

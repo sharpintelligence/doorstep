@@ -316,6 +316,13 @@ func (s *Service) evaluate(ctx context.Context, commits []core.TrackedCommit) ([
 	return results, errors.Join(errs...)
 }
 
+func deploymentIDOf(c core.TrackedCommit) int64 {
+	if c.DeploymentID == nil {
+		return 0
+	}
+	return int64(*c.DeploymentID)
+}
+
 func (s *Service) read(ctx context.Context, commit core.Commit, q *snapshotQuery) readSnapshot {
 	var names []string
 	if !q.all {
@@ -368,7 +375,7 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		}
 		if skip != nil {
 			skipped = true
-			return 0, &core.SkippedError{Reason: skip.Reason()}
+			return 0, &core.SkippedError{Reason: skip.Reason(), Deployment: app.deployment(c, MigrationFlag{})}
 		}
 		if app.Migrations != nil && !detected {
 			return 0, errMigrationsUnread
@@ -390,7 +397,8 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		log.InfoContext(ctx, "commit is blocked; not enqueued",
 			"block_id", int64(blocked.ID), "reason", blocked.Reason, "created_by", blocked.CreatedBy)
 	case skipped && settled.SkippedAt != nil:
-		log.InfoContext(ctx, "commit changes nothing deployable; not enqueued", "baseline", skip.Baseline.Commit.SHA, "files", skip.Files())
+		log.InfoContext(ctx, "commit changes nothing deployable; not enqueued", "baseline", skip.Baseline.Commit.SHA, "files", skip.Files(),
+			"deployment_id", deploymentIDOf(settled))
 		s.observer.CommitSkipped(c.Target.App)
 	default:
 		log.InfoContext(ctx, "evaluated commit checks", "enqueued", false, "saved_state", string(settled.ChecksState))

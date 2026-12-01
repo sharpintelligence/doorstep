@@ -22,6 +22,8 @@ type fakeCommits struct {
 	trackErr  map[core.Target]error
 	settleErr error
 	openCalls [][]core.FollowedBranch
+
+	skippedDeploys []core.Deployment
 }
 
 func newFakeCommits() *fakeCommits {
@@ -108,7 +110,10 @@ func (f *fakeCommits) Settle(ctx context.Context, id core.TrackedCommitID, eval 
 	}
 	if skipped, ok := errors.AsType[*core.SkippedError](err); ok {
 		skippedAt := eval.ReadAt
+		f.skippedDeploys = append(f.skippedDeploys, skipped.Deployment)
+		deploymentID := core.DeploymentID(1000 + len(f.skippedDeploys))
 		row.SkippedAt, row.SkipReason = &skippedAt, core.CleanSkipReason(skipped.Reason)
+		row.DeploymentID, row.EnqueuedAt = &deploymentID, &skippedAt
 		f.rows[id-1] = row
 		return row, false, nil
 	}
@@ -141,6 +146,12 @@ func (f *fakeCommits) get(id core.TrackedCommitID) core.TrackedCommit {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.rows[id-1]
+}
+
+func (f *fakeCommits) skipped() []core.Deployment {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.skippedDeploys)
 }
 
 func (f *fakeCommits) count() int {

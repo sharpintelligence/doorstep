@@ -666,7 +666,11 @@ func skipCommit(t *testing.T, c core.TrackedCommit, reason string) func(tx *stor
 		if _, err := enqueueDeployment(t, c)(tx); err != nil {
 			return 0, err
 		}
-		return 0, fmt.Errorf("decided: %w", &core.SkippedError{Reason: reason})
+		d := newDeployment(c.Target.App)
+		d.Source, d.RequestedBy = core.SourceWebhook, "octocat"
+		d.Commit = c.Commit
+		d.Image.Tag = c.Commit.SHA
+		return 0, fmt.Errorf("decided: %w", &core.SkippedError{Reason: reason, Deployment: d})
 	}
 }
 
@@ -680,16 +684,31 @@ func TestSettleTrackedCommitSkipsCommit(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("SettleTrackedCommit = %v, %v, want no error and not enqueued", ok, err)
 	}
-	if got.Open() || got.SkippedAt == nil || got.SkipReason != "no deployable changes since x" || got.EnqueuedAt != nil || got.DeploymentID != nil || got.ChecksState != core.ChecksSuccess {
-		t.Errorf("tracked commit = %+v, want it skipped with the evaluation saved", got)
+	if got.Open() || got.SkippedAt == nil || got.SkipReason != "no deployable changes since x" || got.EnqueuedAt == nil || got.DeploymentID == nil || got.ChecksState != core.ChecksSuccess {
+		t.Errorf("tracked commit = %+v, want it skipped, linked and with the evaluation saved", got)
 	}
-	if n := queryInt(t, st, "SELECT count(*) FROM deployments"); n != 0 {
-		t.Errorf("%d deployments left after a skip, want 0", n)
+	if n := queryInt(t, st, "SELECT count(*) FROM deployments"); n != 1 {
+		t.Errorf("%d deployments after a skip, want only the skipped one", n)
+	}
+	if n := queryInt(t, st, "SELECT count(*) FROM queue_entries"); n != 0 {
+		t.Errorf("%d queue entries after a skip, want 0", n)
+	}
+	h, err := st.GetDeploymentHistory(t.Context(), *got.DeploymentID)
+	if err != nil {
+		t.Fatalf("DeploymentHistory: %v", err)
+	}
+	d := h.Deployment
+	if d.State != core.StateSkipped || d.Kind != core.KindDeploy || d.Source != core.SourceWebhook || d.RequestedBy != "octocat" ||
+		d.Commit != c.Commit || d.Image.Tag != c.Commit.SHA || d.FinishedAt == nil || d.StartedAt != nil || d.SupersededByID != nil {
+		t.Errorf("skipped deployment = %+v", d)
+	}
+	if len(h.Events) != 2 || h.Events[1].To != core.StateSkipped || h.Events[1].From != core.StateQueued || h.Events[1].Message != got.SkipReason {
+		t.Errorf("events = %+v, want queued then skipped with the reason", h.Events)
 	}
 	if stored := mustGetTracked(t, st, c.ID); stored.SkippedAt == nil || stored.SkipReason != got.SkipReason {
 		t.Errorf("stored commit = %+v, want the skip persisted", stored)
 	}
-	if again, ok := mustSettle(t, st, c, evaluation(core.ChecksSuccess, evaluatedAt.Add(time.Minute))); ok || again.EnqueuedAt != nil {
+	if again, ok := mustSettle(t, st, c, evaluation(core.ChecksSuccess, evaluatedAt.Add(time.Minute))); ok || again.DeploymentID == nil || *again.DeploymentID != *got.DeploymentID {
 		t.Errorf("settling a skipped commit = %+v, %v, want it left alone", again, ok)
 	}
 	open, err := st.OpenTrackedCommits(t.Context(), []core.FollowedBranch{followed("blog", "Acme/blog", "main")}, 10)

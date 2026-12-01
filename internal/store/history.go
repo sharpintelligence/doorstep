@@ -342,6 +342,7 @@ SELECT d.source_repository, d.commit_sha` + deploymentTables + `
 WHERE a.name = $1
   AND a.environment = $2
   AND d.kind = 'deploy'
+  AND d.state <> 'skipped'
 ORDER BY d.id DESC
 LIMIT 1`
 

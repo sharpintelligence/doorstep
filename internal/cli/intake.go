@@ -156,4 +156,5 @@ func (o intakeObserver) MigrationDetectionFailed(app string) {
 
 func (o intakeObserver) CommitSkipped(app string) {
 	o.recorder.CommitSkipped(app)
+	o.recorder.DeploymentFinished(app, metrics.OutcomeSkipped, 0)
 }

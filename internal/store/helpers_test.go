@@ -111,6 +111,7 @@ func pathTo(to core.State) []core.State {
 		core.StateFailed:     {core.StateResolving, core.StateFailed},
 		core.StateCancelled:  {core.StateCancelled},
 		core.StateSuperseded: {core.StateSuperseded},
+		core.StateSkipped:    {core.StateSkipped},
 	}
 	return paths[to]
 }

@@ -92,7 +92,8 @@ const MaxSkipReasonLength = 200
 var ErrSkipped = errors.New("commit changes nothing deployable")
 
 type SkippedError struct {
-	Reason string
+	Reason     string
+	Deployment Deployment
 }
 
 func (e *SkippedError) Error() string {
