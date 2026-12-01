@@ -215,6 +215,7 @@ func TestNewWebServesTheStore(t *testing.T) {
 		config:        config.Default(),
 		catalog:       oneAppCatalog(t),
 		history:       st,
+		skipped:       st,
 		queue:         queue.New(queue.Options{Store: st}),
 		locks:         locksService,
 		lockEvents:    st,
@@ -233,7 +234,7 @@ func TestNewWebServesTheStore(t *testing.T) {
 		mux.Handle(pattern, h)
 	}
 	principal := auth.Principal{Actor: core.Actor{Kind: core.ActorUser, ID: "oidc:alice", Name: "alice"}, Role: core.RoleViewer, Method: auth.MethodSession}
-	for path, want := range map[string]string{"/": `href="/apps/blog"`, "/apps/blog": "Deployments of blog", "/locks": "No app is locked", "/audit": `<option value="blog">`} {
+	for path, want := range map[string]string{"/": `href="/apps/blog"`, "/apps/blog": "Deployments and skipped commits of blog", "/locks": "No app is locked", "/audit": `<option value="blog">`} {
 		req := httptest.NewRequestWithContext(auth.WithPrincipal(t.Context(), principal), http.MethodGet, path, http.NoBody)
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)

@@ -263,6 +263,8 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		Blocks:        rollbacks,
 		Deploys:       manualDeploys,
 		GateReports:   gateReports,
+		Skipped:       st,
+		AppSources:    appSources(in.catalog),
 		KnownApp:      knownApp(in.catalog),
 		Authenticator: principalAuthenticator{},
 		Middleware:    authenticator.RequireRole(core.RoleViewer),
@@ -277,6 +279,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		config:        cfg,
 		catalog:       in.catalog,
 		history:       st,
+		skipped:       st,
 		queue:         q,
 		locks:         locksService,
 		lockEvents:    st,
@@ -425,6 +428,16 @@ func knownApp(catalog config.Catalog) api.KnownApp {
 	return func(app string) bool {
 		_, ok := catalog.App(app)
 		return ok
+	}
+}
+
+func appSources(catalog config.Catalog) api.AppSource {
+	return func(app string) (core.FollowedBranch, bool) {
+		a, ok := catalog.App(app)
+		if !ok {
+			return core.FollowedBranch{}, false
+		}
+		return core.FollowedBranch{Target: core.AppTarget(a.Name), Repository: string(a.Source.Repo), Branch: a.Source.Branch}, true
 	}
 }
 

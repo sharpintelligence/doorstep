@@ -26,6 +26,7 @@ const (
 	flagDigest      = "digest"
 	flagLimit       = "limit"
 	flagCursor      = "cursor"
+	flagSkipped     = "skipped"
 )
 
 type deploymentInfo struct {
@@ -71,6 +72,21 @@ type deploymentList struct {
 	NextCursor string           `json:"next_cursor"`
 }
 
+type skippedInfo struct {
+	Commit struct {
+		Repository string `json:"repository"`
+		SHA        string `json:"sha"`
+	} `json:"commit"`
+	Reason    string    `json:"reason"`
+	PushedBy  string    `json:"pushed_by"`
+	SkippedAt time.Time `json:"skipped_at"`
+}
+
+type skippedList struct {
+	Items      []skippedInfo `json:"items"`
+	NextCursor string        `json:"next_cursor"`
+}
+
 type eventInfo struct {
 	Type       string          `json:"type"`
 	From       string          `json:"from"`
@@ -104,6 +120,7 @@ type historyOptions struct {
 	environment, commit, digest, cursor string
 	states, kinds                       []string
 	limit                               int
+	skipped                             bool
 }
 
 func parseDeploymentID(arg string) (int64, error) {
@@ -120,6 +137,17 @@ func historyQuery(changed func(string) bool, o historyOptions) (url.Values, erro
 	}
 	q := url.Values{}
 	q.Set(flagLimit, strconv.Itoa(o.limit))
+	if o.skipped {
+		for _, name := range []string{flagEnvironment, flagState, flagKind, flagCommit, flagDigest} {
+			if changed(name) {
+				return nil, fmt.Errorf("--%s: cannot be combined with --%s", name, flagSkipped)
+			}
+		}
+		if changed(flagCursor) {
+			q.Set(flagCursor, o.cursor)
+		}
+		return q, nil
+	}
 	if changed(flagEnvironment) {
 		if strings.TrimSpace(o.environment) == "" {
 			return nil, fmt.Errorf("--%s: must not be blank", flagEnvironment)
@@ -170,11 +198,13 @@ func newDeploymentsCommand(lookupEnv LookupEnv) *cobra.Command {
 		Short: "List the deployment history of an app, newest first",
 		Long: "List the deployments of an app, newest first, deploys and rollbacks alike. Narrow the list with --environment, --state, --kind, --commit and --digest. " +
 			"One page is printed per invocation; when more deployments exist the next cursor is printed on stderr, and passing it as --cursor prints the next page. " +
+			"With --skipped it lists instead the newest commits that were not deployed because they changed only ignored paths, up to --limit. " +
 			"With -o json the output is the API response, including next_cursor.",
 		Example: "  doorstep deployments blog\n" +
 			"  doorstep deployments blog --environment prod --state succeeded --limit 1\n" +
 			"  doorstep deployments blog --kind rollback -o json\n" +
-			"  doorstep deployments blog --cursor 42",
+			"  doorstep deployments blog --cursor 42\n" +
+			"  doorstep deployments blog --skipped",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app := args[0]
@@ -192,12 +222,29 @@ func newDeploymentsCommand(lookupEnv LookupEnv) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			path := "/api/v1/apps/" + app + "/deployments"
+			if opts.skipped {
+				path = "/api/v1/apps/" + app + "/skipped"
+			}
 			var raw json.RawMessage
-			if err := client.request(cmd.Context(), http.MethodGet, "/api/v1/apps/"+app+"/deployments", query, nil, &raw); err != nil {
+			if err := client.request(cmd.Context(), http.MethodGet, path, query, nil, &raw); err != nil {
 				return err
 			}
 			if output == outputJSON {
 				return writeIndentedJSON(cmd.OutOrStdout(), raw)
+			}
+			if opts.skipped {
+				var skipped skippedList
+				if err := json.Unmarshal(raw, &skipped); err != nil {
+					return fmt.Errorf("decode response: %w", err)
+				}
+				if err := writeSkippedTable(cmd.OutOrStdout(), app, skipped.Items); err != nil {
+					return err
+				}
+				if skipped.NextCursor != "" {
+					_, err = fmt.Fprintf(cmd.ErrOrStderr(), "more skipped commits: rerun with --%s %s\n", flagCursor, skipped.NextCursor)
+				}
+				return err
 			}
 			var list deploymentList
 			if err := json.Unmarshal(raw, &list); err != nil {
@@ -221,6 +268,7 @@ func newDeploymentsCommand(lookupEnv LookupEnv) *cobra.Command {
 	flags.StringVar(&opts.digest, flagDigest, "", "only deployments of this image digest")
 	flags.IntVar(&opts.limit, flagLimit, store.DefaultPageSize, "deployments per page, 1 to "+strconv.Itoa(store.MaxPageSize))
 	flags.StringVar(&opts.cursor, flagCursor, "", "continue after the next_cursor of the previous page")
+	flags.BoolVar(&opts.skipped, flagSkipped, false, "list the commits skipped because they changed only ignored paths instead")
 	flags.StringVarP(&output, flagOutput, "o", outputTable, "output format: table or json")
 	return cmd
 }
@@ -293,6 +341,21 @@ func writeDeploymentTable(out io.Writer, app string, items []deploymentInfo) err
 			valueOrDash(shortSHA(printable(d.Commit.SHA))), valueOrDash(shortDigest(printable(d.Image.Digest))),
 			valueOrDash(printable(d.Trigger.Source)), valueOrDash(printable(d.Trigger.RequestedBy)),
 			d.CreatedAt.UTC().Format(time.RFC3339), timeOrDash(d.FinishedAt))
+	}
+	return w.Flush()
+}
+
+func writeSkippedTable(out io.Writer, app string, items []skippedInfo) error {
+	if len(items) == 0 {
+		_, err := fmt.Fprintf(out, "no skipped commits found for %s\n", app)
+		return err
+	}
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "COMMIT\tPUSHED BY\tSKIPPED\tREASON")
+	for _, c := range items {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n",
+			valueOrDash(shortSHA(printable(c.Commit.SHA))), valueOrDash(printable(c.PushedBy)),
+			c.SkippedAt.UTC().Format(time.RFC3339), valueOrDash(printable(c.Reason)))
 	}
 	return w.Flush()
 }

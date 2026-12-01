@@ -33,6 +33,7 @@ type webInput struct {
 	config        config.Config
 	catalog       config.Catalog
 	history       web.History
+	skipped       web.SkippedCommits
 	queue         web.Queue
 	locks         web.Locks
 	lockEvents    web.LockEvents
@@ -56,6 +57,7 @@ func newWeb(in webInput) (map[string]http.Handler, error) {
 		Logger:       in.logger,
 		Apps:         webApps(in.catalog),
 		History:      in.history,
+		Skipped:      in.skipped,
 		Queue:        in.queue,
 		Locks:        in.locks,
 		LockEvents:   in.lockEvents,

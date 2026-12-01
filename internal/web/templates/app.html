@@ -66,10 +66,10 @@
 <h2>History</h2>
 {{if .Content.History}}
 <table>
-<caption>Deployments of {{$app.Name}}, newest first</caption>
+<caption>Deployments and skipped commits of {{$app.Name}}, newest first</caption>
 <thead><tr><th scope="col">Deployment</th><th scope="col">Kind</th><th scope="col">State</th><th scope="col">App commit</th><th scope="col">Digest</th><th scope="col">Pin commit</th><th scope="col">Argo CD revision</th><th scope="col">Requested</th>{{if $.CanOperate}}<th scope="col"><span class="visually-hidden">Actions</span></th>{{end}}</tr></thead>
 <tbody>
-{{range .Content.History}}{{$d := .}}
+{{range .Content.History}}{{with .Deployment}}{{$d := .}}
 <tr>
 <th scope="row"><a href="/deployments/{{.ID}}">#{{.ID}}</a></th>
 <td>{{.Kind}}{{with .RollbackOfID}} of <a href="/deployments/{{.}}">#{{.}}</a>{{end}}{{if .Migration}} <span class="badge warn" title="{{.MigrationReason}}">migration</span>{{end}}</td>
@@ -81,13 +81,24 @@
 <td>{{.RequestedBy}}, {{template "time" .CreatedAt}}</td>
 {{if $.CanOperate}}<td>{{if and (eq .State "succeeded") .Digest}}<details class="row-action"><summary>Roll back to this</summary><form method="post" action="/apps/{{pathEscape $app.Name}}/rollback">{{template "csrf" $}}<input type="hidden" name="to_deployment_id" value="{{.ID}}"><p class="hint">Re-pins commit <code>{{shortSHA .Commit.SHA}}</code>, digest <code title="{{.Digest}}">{{shortDigest .Digest}}</code> from #{{.ID}}, cancels the deploy in flight and blocks the version it replaces.</p><label for="rollback_reason_{{.ID}}">Reason (optional)</label><input id="rollback_reason_{{.ID}}" name="reason" maxlength="500"><button type="submit" class="danger">Roll back to #{{.ID}}</button></form></details>{{end}}</td>{{end}}
 </tr>
-{{end}}
+{{else}}{{with .Skipped}}
+<tr class="skipped">
+<th scope="row"><span aria-hidden="true">-</span><span class="visually-hidden">No deployment</span></th>
+<td></td>
+<td><span class="badge skipped">skipped</span></td>
+<td>{{template "link" (commitLink .Commit.Repository .Commit.SHA)}}</td>
+<td colspan="3">{{.SkipReason}}</td>
+<td>{{with .PushedBy}}{{.}}, {{end}}{{with .SkippedAt}}{{template "time" .}}{{end}}</td>
+{{if $.CanOperate}}<td></td>{{end}}
+</tr>
+{{end}}{{end}}{{end}}
 </tbody>
 </table>
+{{if .Content.MoreSkipped}}<p class="muted">Only the newest 200 skipped commits of this page are shown; list the rest with <code>doorstep deployments {{$app.Name}} --skipped</code>.</p>{{end}}
 {{with .Content.Next}}<p><a href="{{$.Content.NextURL}}">Older deployments</a></p>{{end}}
 {{if .Content.Before}}<p><a href="/apps/{{pathEscape $app.Name}}">Newest deployments</a></p>{{end}}
 {{else}}
-<p class="muted">No deployments{{if .Content.Before}} on this page{{end}}.</p>
+<p class="muted">No deployments or skipped commits{{if .Content.Before}} on this page{{end}}.</p>
 {{end}}
 {{if .CanOperate}}
 <h2>Actions</h2>
