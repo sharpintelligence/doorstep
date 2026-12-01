@@ -365,7 +365,7 @@ func (c changeChecker) NothingDeployable(ctx context.Context, d core.Deployment,
 	if !ok {
 		return engine.Skip{}, false
 	}
-	return engine.Skip{Baseline: skip.Baseline, Reason: skip.Reason(), Files: skip.Files}, true
+	return engine.Skip{Baseline: skip.Baseline, Reason: skip.Reason(), Files: skip.Files()}, true
 }
 
 type engineMetrics struct {

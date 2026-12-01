@@ -23,6 +23,7 @@ func NotificationEvents() []string {
 		"deploy.rolled_back",
 		"deploy.cancelled",
 		"deploy.superseded",
+		"deploy.skipped",
 		"lock.changed",
 		"lock.reminder",
 	}

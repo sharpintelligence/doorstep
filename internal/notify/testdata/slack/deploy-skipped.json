@@ -1,0 +1,40 @@
+{
+  "text": "blog (prod): deploy #42 skipped: no code changes",
+  "attachments": [
+    {
+      "color": "#9E9E9E",
+      "fallback": "blog (prod): deploy #42 skipped: no code changes",
+      "blocks": [
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "*blog (prod)*: deploy #42 skipped: no code changes\nNo code changes since #41, which is already running. 1 file changed: README.md."
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Commit*\n<https://github.com/example-user/blog/commit/0123456789abcdef0123456789abcdef01234567|example-user/blog@0123456>"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Requested by*\nalice"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "<https://doorstep.example.com/deployments/42|View deployment>"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -24,6 +24,8 @@ const (
 	permissionHint         = "grant the GitHub App 'Deployments: Read and write' on the repository, or set apps[].source.deployments: false; see docs/install.md"
 )
 
+var errNoGitHubDeployment = errors.New("no github deployment to update")
+
 type RepoClients interface {
 	RepoClient(ctx context.Context, owner, repo string) (*github.Client, error)
 }
@@ -122,6 +124,9 @@ func (g *GitHub) report(ctx context.Context, n core.Notification) error {
 	}
 	key := cacheKey(repository, d.ID)
 	id, err := g.deploymentID(ctx, client, owner, repo, key, n)
+	if errors.Is(err, errNoGitHubDeployment) {
+		return nil
+	}
 	if err != nil {
 		return g.classify(ctx, repository, err)
 	}
@@ -159,6 +164,9 @@ func (g *GitHub) deploymentID(ctx context.Context, client *github.Client, owner,
 			g.remember(key, e.ID)
 			return e.ID, nil
 		}
+	}
+	if n.Kind == core.NotificationDeploySkipped {
+		return 0, errNoGitHubDeployment
 	}
 	payload := githubPayload{DoorstepDeploymentID: int64(d.ID), Kind: string(d.Kind)}
 	if rollbackOf, ok := rollbackOfID(n); ok {
@@ -282,7 +290,7 @@ func githubState(kind core.NotificationKind) (github.DeploymentState, bool) {
 		return github.DeploymentSuccess, true
 	case core.NotificationDeployFailed:
 		return github.DeploymentFailure, true
-	case core.NotificationDeployCancelled, core.NotificationDeploySuperseded:
+	case core.NotificationDeployCancelled, core.NotificationDeploySuperseded, core.NotificationDeploySkipped:
 		return github.DeploymentInactive, true
 	case core.NotificationDeployRetrying, core.NotificationLockChanged, core.NotificationLockReminder:
 		return "", false
@@ -293,7 +301,7 @@ func githubState(kind core.NotificationKind) (github.DeploymentState, bool) {
 func isTerminal(kind core.NotificationKind) bool {
 	switch kind {
 	case core.NotificationDeploySucceeded, core.NotificationDeployRolledBack, core.NotificationDeployFailed,
-		core.NotificationDeployCancelled, core.NotificationDeploySuperseded:
+		core.NotificationDeployCancelled, core.NotificationDeploySuperseded, core.NotificationDeploySkipped:
 		return true
 	case core.NotificationDeployQueued, core.NotificationDeployStarted, core.NotificationDeployRetrying, core.NotificationLockChanged, core.NotificationLockReminder:
 		return false
@@ -337,6 +345,8 @@ func statusDescription(n core.Notification) string {
 			return "Superseded by " + deploymentRef(*d.SupersededByID)
 		}
 		return "Superseded"
+	case core.NotificationDeploySkipped:
+		return "Skipped: no code changes"
 	case core.NotificationDeployRetrying, core.NotificationLockChanged, core.NotificationLockReminder:
 		return ""
 	}

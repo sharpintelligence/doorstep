@@ -2,8 +2,8 @@ package deployable
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -11,7 +11,21 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/pathglob"
 )
 
-const shortSHALength = 7
+var BuiltinIgnorePaths = []string{
+	"**/*.md",
+	"**/*.markdown",
+	"docs/**",
+	"LICENSE",
+	"LICENSE.*",
+	"NOTICE",
+	"CODEOWNERS",
+	".github/CODEOWNERS",
+	".github/ISSUE_TEMPLATE/**",
+	".github/PULL_REQUEST_TEMPLATE*",
+	".gitignore",
+	".gitattributes",
+	".editorconfig",
+}
 
 type Baselines interface {
 	DeployBaseline(ctx context.Context, t core.Target) (core.Deployment, bool, error)
@@ -30,15 +44,16 @@ type Request struct {
 
 type Skip struct {
 	Baseline core.Deployment
-	Files    int
+	Paths    []string
+	Builtin  bool
+}
+
+func (s Skip) Files() int {
+	return len(s.Paths)
 }
 
 func (s Skip) Reason() string {
-	return core.CleanSkipReason(fmt.Sprintf("only ignored paths changed since %s (%d files)", shortSHA(s.Baseline.Commit.SHA), s.Files))
-}
-
-func shortSHA(sha string) string {
-	return sha[:min(len(sha), shortSHALength)]
+	return Reason(s.Baseline.ID, s.Paths, s.Builtin)
 }
 
 func Check(ctx context.Context, r Request) (Skip, bool) {
@@ -70,7 +85,21 @@ func Check(ctx context.Context, r Request) (Skip, bool) {
 	if !onlyIgnored(r.IgnorePaths, cmp.Files) {
 		return Skip{}, false
 	}
-	return Skip{Baseline: baseline, Files: len(cmp.Files)}, true
+	paths := make([]string, 0, len(cmp.Files))
+	for _, f := range cmp.Files {
+		paths = append(paths, f.Path)
+	}
+	builtin := containsAll(r.IgnorePaths, BuiltinIgnorePaths) && onlyIgnored(BuiltinIgnorePaths, cmp.Files)
+	return Skip{Baseline: baseline, Paths: paths, Builtin: builtin}, true
+}
+
+func containsAll(have, want []string) bool {
+	for _, w := range want {
+		if !slices.Contains(have, w) {
+			return false
+		}
+	}
+	return true
 }
 
 func onlyIgnored(patterns []string, files []github.ChangedFile) bool {
