@@ -18,6 +18,7 @@ const (
 	StateFailed     State = "failed"
 	StateCancelled  State = "cancelled"
 	StateSuperseded State = "superseded"
+	StateSkipped    State = "skipped"
 )
 
 var (
@@ -36,6 +37,7 @@ func States() []State {
 		StateFailed,
 		StateCancelled,
 		StateSuperseded,
+		StateSkipped,
 	}
 }
 
@@ -84,7 +86,7 @@ func (s State) Transition(to State) error {
 
 func transitions() map[State][]State {
 	return map[State][]State{
-		StateQueued:    {StateResolving, StateFailed, StateCancelled, StateSuperseded},
+		StateQueued:    {StateResolving, StateFailed, StateCancelled, StateSuperseded, StateSkipped},
 		StateResolving: {StatePinning, StateFailed, StateCancelled, StateSuperseded},
 		StatePinning:   {StateSyncing, StateFailed, StateCancelled},
 		StateSyncing:   {StateSyncing, StateVerifying, StateFailed, StateCancelled},

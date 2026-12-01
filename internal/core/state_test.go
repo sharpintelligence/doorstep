@@ -17,6 +17,7 @@ func TestStateTransitionMatrix(t *testing.T) {
 		{StateQueued, StateFailed}:        true,
 		{StateQueued, StateCancelled}:     true,
 		{StateQueued, StateSuperseded}:    true,
+		{StateQueued, StateSkipped}:       true,
 		{StateResolving, StatePinning}:    true,
 		{StateResolving, StateFailed}:     true,
 		{StateResolving, StateCancelled}:  true,
@@ -93,6 +94,7 @@ func TestStateClassification(t *testing.T) {
 		{state: StateFailed, terminal: true},
 		{state: StateCancelled, terminal: true},
 		{state: StateSuperseded, terminal: true},
+		{state: StateSkipped, terminal: true},
 	}
 
 	var covered []State

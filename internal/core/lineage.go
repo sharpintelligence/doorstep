@@ -40,5 +40,5 @@ func (l Lineage) Validate() error {
 }
 
 func TerminalStates() []State {
-	return []State{StateSucceeded, StateFailed, StateCancelled, StateSuperseded}
+	return []State{StateSucceeded, StateFailed, StateCancelled, StateSuperseded, StateSkipped}
 }
