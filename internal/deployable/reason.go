@@ -16,7 +16,7 @@ const (
 )
 
 func Reason(baseline core.DeploymentID, paths []string, builtin bool) string {
-	first := runningSentence(&baseline)
+	first := runningSentence(baseline)
 	n := len(paths)
 	if n > 0 && n <= maxListedPaths {
 		for _, shorten := range []bool{false, true} {
@@ -33,19 +33,11 @@ func Reason(baseline core.DeploymentID, paths []string, builtin bool) string {
 	return core.CleanSkipReason(first + " " + filesChanged(n) + ", " + summary + ".")
 }
 
-func LegacyReason(baseline *core.DeploymentID, files int) string {
-	reason := runningSentence(baseline)
-	if files > 0 {
-		reason += " " + filesChanged(files) + "."
-	}
-	return core.CleanSkipReason(reason)
-}
-
-func runningSentence(baseline *core.DeploymentID) string {
-	if baseline == nil || *baseline <= 0 {
+func runningSentence(baseline core.DeploymentID) string {
+	if baseline <= 0 {
 		return unknownRunning
 	}
-	return "No code changes since #" + strconv.FormatInt(int64(*baseline), 10) + ", which is already running."
+	return "No code changes since #" + strconv.FormatInt(int64(baseline), 10) + ", which is already running."
 }
 
 func filesChanged(n int) string {

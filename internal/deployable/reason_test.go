@@ -80,28 +80,12 @@ func TestReasonFallsBackToASummaryWhenNamesDoNotFit(t *testing.T) {
 	}
 }
 
-func TestLegacyReason(t *testing.T) {
+func TestReasonWithoutABaselineNumber(t *testing.T) {
 	t.Parallel()
 
-	id := core.DeploymentID(6)
-	tests := []struct {
-		name     string
-		baseline *core.DeploymentID
-		files    int
-		want     string
-	}{
-		{name: "matched baseline", baseline: &id, files: 51, want: "No code changes since #6, which is already running. 51 files changed."},
-		{name: "one file", baseline: &id, files: 1, want: "No code changes since #6, which is already running. 1 file changed."},
-		{name: "unmatched baseline", files: 3, want: "No code changes since the running version. 3 files changed."},
-		{name: "no file count", baseline: &id, want: "No code changes since #6, which is already running."},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := LegacyReason(tt.baseline, tt.files); got != tt.want {
-				t.Errorf("LegacyReason() = %q, want %q", got, tt.want)
-			}
-		})
+	want := "No code changes since the running version. 1 file changed: README.md."
+	if got := Reason(0, []string{"README.md"}, true); got != want {
+		t.Errorf("Reason() = %q, want %q", got, want)
 	}
 }
 
