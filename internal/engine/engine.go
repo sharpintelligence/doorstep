@@ -30,6 +30,7 @@ type Options struct {
 	Gates       GateEvaluator
 	Blocks      BlockList
 	Rollbacks   AutoRollbacker
+	Changes     ChangeChecker
 	Notifier    Notifier
 	Metrics     Metrics
 	Policy      FailurePolicy
@@ -55,6 +56,7 @@ type Engine struct {
 	gates       GateEvaluator
 	blocks      BlockList
 	rollbacks   AutoRollbacker
+	changes     ChangeChecker
 	notifier    Notifier
 	metrics     Metrics
 	policy      FailurePolicy
@@ -104,6 +106,7 @@ func New(opts Options) (*Engine, error) {
 		gates:          opts.Gates,
 		blocks:         opts.Blocks,
 		rollbacks:      opts.Rollbacks,
+		changes:        opts.Changes,
 		notifier:       opts.Notifier,
 		metrics:        opts.Metrics,
 		policy:         opts.Policy,
@@ -149,6 +152,13 @@ func (e *Engine) Handle(ctx context.Context, c Claim) (Result, error) {
 		e.announceSuperseded(ctx, id)
 	}
 	d := c.Deployment
+	if e.mayNotDeploy(c) {
+		skipped, err := e.skipIfNothingDeployable(ctx, d)
+		if err != nil || ctx.Err() != nil {
+			return e.interrupted(ctx, d, err)
+		}
+		d = skipped
+	}
 	for !d.State.Terminal() {
 		run, ok := e.stepFor(d.State)
 		if !ok {

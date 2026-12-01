@@ -78,7 +78,7 @@ func newRecorder() *Recorder {
 		commitsSkipped: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "intake_commits_skipped_total",
-			Help:      "Green commits not enqueued because they change nothing deployable, by application.",
+			Help:      "Green commits not deployed because they change nothing deployable, skipped at intake or superseded when claimed, by application.",
 		}, []string{"app"}),
 	}
 	for _, t := range allNotificationTypes {

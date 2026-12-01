@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/deployable"
 )
 
 var zeroSHA = strings.Repeat("0", 40)
@@ -337,7 +338,7 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 	var (
 		flag     MigrationFlag
 		detected bool
-		skip     *skipDecision
+		skip     *deployable.Skip
 	)
 	if state == core.ChecksSuccess {
 		skip = s.skipCheck(ctx, changes, app, c.Commit, log)
@@ -367,7 +368,7 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		}
 		if skip != nil {
 			skipped = true
-			return 0, &core.SkippedError{Reason: skip.reason()}
+			return 0, &core.SkippedError{Reason: skip.Reason()}
 		}
 		if app.Migrations != nil && !detected {
 			return 0, errMigrationsUnread
@@ -389,7 +390,7 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		log.InfoContext(ctx, "commit is blocked; not enqueued",
 			"block_id", int64(blocked.ID), "reason", blocked.Reason, "created_by", blocked.CreatedBy)
 	case skipped && settled.SkippedAt != nil:
-		log.InfoContext(ctx, "commit changes nothing deployable; not enqueued", "baseline", skip.baseline, "files", skip.files)
+		log.InfoContext(ctx, "commit changes nothing deployable; not enqueued", "baseline", skip.Baseline.Commit.SHA, "files", skip.Files)
 		s.observer.CommitSkipped(c.Target.App)
 	default:
 		log.InfoContext(ctx, "evaluated commit checks", "enqueued", false, "saved_state", string(settled.ChecksState))

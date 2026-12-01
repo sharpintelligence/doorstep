@@ -131,7 +131,7 @@ func TestQueueBatchesPerApp(t *testing.T) {
 			t.Fatalf("Claim = %v, %v", ok, err)
 		}
 		w := want[c.Deployment.Target.App]
-		if c.Deployment.ID != w.id || len(c.Superseded) != w.superseded || c.Attempt != 1 {
+		if c.Deployment.ID != w.id || len(c.Superseded) != w.superseded || c.Attempt != 1 || c.Priority != core.PriorityNormal {
 			t.Errorf("claimed %+v for %s, want deployment %d superseding %d", c, c.Deployment.Target, w.id, w.superseded)
 		}
 	}
@@ -178,6 +178,10 @@ func TestQueueEnqueueUrgentAndExpedite(t *testing.T) {
 	}
 	if entries[0].Deployment.ID != first.Deployment.ID {
 		t.Errorf("first entry = %d, want %d", entries[0].Deployment.ID, first.Deployment.ID)
+	}
+	c, ok, err := q.Claim(ctx, "w1")
+	if err != nil || !ok || c.Priority != core.PriorityUrgent {
+		t.Errorf("Claim = %+v, %v, %v; want an urgent claim", c, ok, err)
 	}
 }
 

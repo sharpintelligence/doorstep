@@ -90,14 +90,14 @@ type fakeBaselines struct {
 	deployedErr   error
 }
 
-func (f *fakeBaselines) DeployBaseline(_ context.Context, t core.Target) (core.Commit, bool, error) {
+func (f *fakeBaselines) DeployBaseline(_ context.Context, t core.Target) (core.Deployment, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.deployedErr != nil {
-		return core.Commit{}, false, f.deployedErr
+		return core.Deployment{}, false, f.deployedErr
 	}
 	c, ok := f.deployed[t]
-	return c, ok, nil
+	return core.Deployment{Target: t, Commit: c}, ok, nil
 }
 
 func (f *fakeBaselines) UnreleasedMigrations(_ context.Context, t core.Target) ([]core.DeploymentID, error) {
