@@ -5,7 +5,7 @@
 
 ## Context
 
-Intake queues every green commit on a followed branch. A merge that only touches documentation therefore runs a full deploy: pin, Argo CD sync, rolling update and soak, for an image that behaves exactly like the running one. CI rebuilds the image for every commit and stamps the commit into it, so the digest differs even when nothing deployable changed, and doorstep cannot tell from the image that the deploy is pointless. The owner wants these deploys skipped for every app without per-app setup, including a docs-only merge that lands while a code deploy is queued or running.
+Intake queues every green commit on a followed branch. A merge that only touches documentation therefore runs a full deploy: pin, Argo CD sync, rolling update and soak, for an image that behaves exactly like the running one. CI rebuilds the image for every commit and stamps the commit into it, so the digest differs even when nothing deployable changed, and doorstep cannot tell from the image that the deploy is pointless. These deploys should be skipped for every app without per-app setup, including a docs-only merge that lands while a code deploy is queued or running.
 
 ## Decision
 
@@ -19,7 +19,7 @@ Intake queues every green commit on a followed branch. A merge that only touches
 
 ## Options considered
 
-- **Per-app path configuration only.** Rejected: every app would need the same list, and the owner wants the behaviour built in. The per-app keys remain as an extension.
+- **Per-app path configuration only.** Rejected: every app would need the same list, so the behaviour is built in. The per-app keys remain as an extension.
 - **Compare image digests and skip identical images.** Rejected: build arguments carry the commit, so digests always differ.
 - **A commit trailer that asks for a skip.** Rejected: manual and easy to forget, and it trusts the author to judge what the image contains.
 - **Use the newest queued or running deployment as the baseline too.** Rejected: a skip is permanent, so if that deployment then failed or was cancelled, the skipped commit's content would wait for the next code change with nothing to say so.

@@ -38,7 +38,7 @@ The Git Data API takes five calls per pin (ref, blob, tree, commit, ref update) 
 
 ### Byte splicing (chosen) or re-encoding the node tree
 
-Re-encoding keeps comments but drops blank lines, re-indents sequences, normalises quoting and rewraps lines: a noisy diff on every deploy that can fight the user's formatter. Splicing leaves every other byte identical, including CRLF and trailing comments, and the re-parse catches a wrong splice. Cost: fewer supported YAML shapes, which fail loudly.
+Re-encoding keeps comments but drops blank lines, re-indents sequences, normalises quoting and rewraps lines: a noisy diff on every deploy that can fight a repository's formatter. Splicing leaves every other byte identical, including CRLF and trailing comments, and the re-parse catches a wrong splice. Cost: fewer supported YAML shapes, which fail loudly.
 
 ### Appending a missing kustomize entry or YAML path
 
