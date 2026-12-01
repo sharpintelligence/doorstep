@@ -40,8 +40,8 @@ Not for routine library picks, internal refactors or anything cheap to undo; tho
 ## Process
 
 1. Copy the template below to `NNNN-kebab-title.md` with the next four-digit number. Numbers are never reused.
-2. Open it as Proposed in the pull request that implements or precedes the change.
-3. When the pull request merges, set it to Accepted and add a row to the index.
+2. Set it to Proposed and add a row to the index. It stays Proposed until the maintainer has read it, which may happen before or after a pull request is opened.
+3. A pull request that contains a Proposed ADR is opened as a draft. Once the maintainer approves the ADR, set it to Accepted (in the ADR and the index) and update its date; only then can a pull request that also contains the implementation be marked ready for review. A pull request that contains only the ADR may be merged while the ADR is still Proposed.
 4. ADRs describe the design as it is now and must not contradict each other. To change a decision, amend its ADR in place (context, decision, options, consequences and date) and, in the same pull request, every other ADR and document it contradicts. Do not keep the old decision as a superseded record; readers and agents would act on it. Git history keeps earlier versions.
 5. An ADR records a decision, the options weighed and its consequences. Follow-up work, deferred ideas and "revisit later" notes go in the issue tracker (beads), not the ADR.
 6. Wording is impersonal: no "we", no "the owner wants" or "the user chose", no names. State the requirement or the reason itself.
@@ -50,8 +50,8 @@ ADR 0001 was written directly as Accepted, since there were no earlier decisions
 
 ## Statuses
 
-- Proposed: under discussion in an open pull request.
-- Accepted: in force.
+- Proposed: written, not yet approved by the maintainer.
+- Accepted: approved by the maintainer; in force once merged.
 
 No other statuses, and ADRs are never deleted. A decision changes by amending its ADR (rule 4); one that could simply stop applying was not architectural.
 
