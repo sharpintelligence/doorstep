@@ -12,7 +12,8 @@ doorstep reports to Slack, signed webhooks and GitHub deployments. Targets are d
 | `deploy.succeeded` | passed its gates | yes |
 | `deploy.failed` | failed, with the retry decision and any automatic rollback | yes |
 | `deploy.rolled_back` | a rollback succeeded | yes |
-| `deploy.cancelled`, `deploy.superseded` | cancelled, or replaced by a newer deploy (including a queued docs-only deploy skipped after the deploy ahead of it succeeded) | no |
+| `deploy.cancelled`, `deploy.superseded` | cancelled, or replaced by a newer deploy | no |
+| `deploy.skipped` | not deployed because the commit changes nothing deployable, with the reason | no |
 | `lock.changed`, `lock.reminder` | a freeze was taken, released or expired; still held | yes |
 
 Set `server.public_url` so messages link to the deployment.
@@ -57,4 +58,4 @@ def verify(secret: bytes, body: bytes, header: str) -> bool:
 
 ## GitHub deployments
 
-Each deployment is mirrored as a GitHub deployment on the app's repository, with environment = app name, so commits and the *Environments* page show what runs where. Statuses are `queued`, `in_progress`, `success`, `failure` or `inactive`; failure reasons are never posted. It needs *Deployments* write; set `source.deployments: false` if `on: deployment` workflows should not run.
+Each deployment is mirrored as a GitHub deployment on the app's repository, with environment = app name, so commits and the *Environments* page show what runs where. Statuses are `queued`, `in_progress`, `success`, `failure` or `inactive`; failure reasons are never posted. A deploy skipped after it was queued ends `inactive` with `Skipped: no code changes`; a commit skipped before it was queued gets no GitHub deployment. It needs *Deployments* write; set `source.deployments: false` if `on: deployment` workflows should not run.

@@ -53,7 +53,6 @@ API commands talk to a running server:
 | `doorstep block <app> <digest\|sha> --reason` / `unblock` / `blocks` | manage blocks |
 | `doorstep lock [<app>\|--global] --reason [--for <duration>\|--until <time>]` / `unlock` / `locks` | freeze deploys |
 | `doorstep deployments <app> [--environment] [--state] [--kind] [--commit] [--digest] [--limit] [--cursor]` | history, newest first |
-| `doorstep deployments <app> --skipped [--limit] [--cursor]` | commits skipped because they changed only ignored paths |
 | `doorstep deployment <id>` | one deployment with gates, events and lineage |
 
 `deploy`, `cancel`, `rollback`, `blocks`, `locks`, `deployments` and `deployment` take `-o`/`--output` `table` or `json`.
@@ -274,11 +273,11 @@ Names match check runs and commit status contexts exactly. Check runs pass on `s
 
 #### Commits that change nothing deployable
 
-A green commit is skipped instead of queued when every file it changes since the app's last succeeded deployment matches an ignore pattern. Anything uncertain deploys: no earlier deployment, diverged history, an empty diff, 300 or more files, or a GitHub error. Skipped changes ship with the next deploy.
+A green commit is not deployed when every file it changes since the app's last succeeded deployment matches an ignore pattern. It still gets a numbered deployment, in state `skipped`, with the reason, for example `No code changes since #41, which is already running. 1 file changed: README.md.` Nothing is pinned or synced and no gate runs. Anything uncertain deploys: no earlier deployment, diverged history, an empty diff, 300 or more files, or a GitHub error. Skipped changes ship with the next deploy.
 
-A docs-only merge that lands while a code deploy is queued or running is queued behind it, then checked again when its turn comes. If the code deploy succeeded, it ends as `superseded` by that deployment without pinning; if the code deploy failed, it runs and ships that code. Manual, urgent and rollback deploys always run.
+A docs-only merge that lands while a code deploy is queued or running is queued behind it, then checked again when its turn comes. If the code deploy succeeded, it ends as `skipped` without pinning; if the code deploy failed, it runs and ships that code. Manual, urgent and rollback deploys always run.
 
-Built-in patterns: `**/*.md`, `**/*.markdown`, `docs/**`, `LICENSE`, `LICENSE.*`, `NOTICE`, `CODEOWNERS`, `.github/CODEOWNERS`, `.github/ISSUE_TEMPLATE/**`, `.github/PULL_REQUEST_TEMPLATE*`, `.gitignore`, `.gitattributes`, `.editorconfig`. Patterns are relative to the repository root, `path.Match` per segment, `**` for any number of directories. An app whose image includes Markdown or `docs/` (a docs site, embedded prompts) should set `default_ignore_paths: false`. Skipped commits appear as `skipped` rows in the app page's history, in `doorstep deployments <app> --skipped` and in `GET /api/v1/apps/<app>/skipped`; skips are logged as `commit changes nothing deployable` and counted in `doorstep_intake_commits_skipped_total` ([ADR 0024](decisions/0024-skip-commits-that-change-nothing-deployable.md)).
+Built-in patterns: `**/*.md`, `**/*.markdown`, `docs/**`, `LICENSE`, `LICENSE.*`, `NOTICE`, `CODEOWNERS`, `.github/CODEOWNERS`, `.github/ISSUE_TEMPLATE/**`, `.github/PULL_REQUEST_TEMPLATE*`, `.gitignore`, `.gitattributes`, `.editorconfig`. Patterns are relative to the repository root, `path.Match` per segment, `**` for any number of directories. An app whose image includes Markdown or `docs/` (a docs site, embedded prompts) should set `default_ignore_paths: false`. Skipped deployments appear in the app page's history, in `doorstep deployments <app> --state skipped` and in the API with `state=skipped`. Skips are logged as `commit changes nothing deployable`, counted in `doorstep_intake_commits_skipped_total` and announced as `deploy.skipped`, which is off by default ([ADR 0024](decisions/0024-skip-commits-that-change-nothing-deployable.md)).
 
 ### Gate settings
 
@@ -313,7 +312,7 @@ Each gate has `type`, an optional `name` (default: the type, unique per app) and
 | `webhook_url_env` / `webhook_url_file` | Slack incoming webhook URL. |
 | `url` / `url_env` / `url_file` | Webhook endpoint. Use `_env` or `_file` when the URL carries a token. |
 | `secret_env` / `secret_file` | Sign webhook payloads ([notifications.md](notifications.md#webhooks)). |
-| `events` | Subset of events; default all except `deploy.queued`, `deploy.cancelled`, `deploy.superseded`. |
+| `events` | Subset of events; default all except `deploy.queued`, `deploy.cancelled`, `deploy.superseded`, `deploy.skipped`. |
 
 ### `prometheus[]`
 
