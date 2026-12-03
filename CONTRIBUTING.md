@@ -54,7 +54,7 @@ Write an ADR for a decision that is expensive to reverse ([process](docs/decisio
 
 ## Pull requests
 
-One focused change with an imperative subject; `just check` passes; behaviour changes come with tests and docs. Pull requests are squash merged, and merging to `main` deploys the project's own install. Maintainers track work in [beads](https://github.com/gastownhall/beads) (`bd`); contributors use GitHub Issues and leave `.beads/` alone.
+One focused change with an imperative subject; `just check` passes; behaviour changes come with tests and docs. Pull requests are squash merged, and merging to `main` deploys the project's own install. Maintainers track work in [beads](https://github.com/gastownhall/beads) (`bd`); contributors use GitHub Issues and leave `.beads/` alone. In a fresh clone, maintainers run `bd bootstrap` to pull issues from the Dolt remote and `bd hooks install` to add beads' git hooks to the untracked `.git/hooks`.
 
 ## Releasing
 
