@@ -139,7 +139,14 @@ func (q *Queue) Complete(ctx context.Context, id core.DeploymentID, workerID str
 }
 
 func (q *Queue) Entries(ctx context.Context, app string) ([]core.QueueEntry, error) {
-	return q.store.QueueEntries(ctx, app)
+	entries, err := q.store.QueueEntries(ctx, app)
+	if err != nil || q.shared == nil {
+		return entries, err
+	}
+	if err := q.store.FillSharedWaits(ctx, entries, q.sharedApplication); err != nil {
+		return nil, err
+	}
+	return entries, nil
 }
 
 func (q *Queue) Depth(ctx context.Context) (int, error) {

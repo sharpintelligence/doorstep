@@ -29,7 +29,7 @@
 <td>{{.Position}}</td>
 <th scope="row"><a href="/deployments/{{.Deployment.ID}}">#{{.Deployment.ID}}</a>{{if .InFlight}} <span class="badge active">in flight</span>{{end}}</th>
 <td>{{.Deployment.Kind}}</td>
-<td>{{template "state" .Deployment.State}}</td>
+<td>{{template "state" .Deployment.State}}{{with .WaitingFor}} <span class="muted">waiting for {{.App}} deployment <a href="/deployments/{{.DeploymentID}}">#{{.DeploymentID}}</a>, which shares Argo CD Application <code>{{.ArgoCDApplication}}</code></span>{{end}}</td>
 <td>{{.Priority}}</td>
 <td>{{template "link" (commitLink .Deployment.Commit.Repository .Deployment.Commit.SHA)}}</td>
 <td>{{.Deployment.RequestedBy}}</td>

@@ -170,6 +170,32 @@ func TestQueueClaimsOneAppPerSharedApplication(t *testing.T) {
 	}
 }
 
+func TestQueueEntriesShowAWaitForAnAppSharingTheApplication(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	shared := map[string][]string{"prometheus": {"grafana"}, "grafana": {"prometheus"}}
+	q := queue.New(queue.Options{Store: st, Shared: func(app string) (string, []string) { return "argocd/monitoring", shared[app] }})
+	ctx := t.Context()
+	for _, app := range []string{"prometheus", "grafana"} {
+		if _, err := q.Enqueue(ctx, deployment(t, app), queue.EnqueueOptions{}); err != nil {
+			t.Fatalf("Enqueue(%s): %v", app, err)
+		}
+	}
+	c, ok, err := q.Claim(ctx, "w1")
+	if err != nil || !ok {
+		t.Fatalf("Claim = %v, %v", ok, err)
+	}
+	entries, err := q.Entries(ctx, "grafana")
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("Entries = %v, %v; want one entry", entries, err)
+	}
+	want := core.QueueWait{App: "prometheus", DeploymentID: c.Deployment.ID, ArgoCDApplication: "argocd/monitoring"}
+	if got := entries[0].WaitingFor; got == nil || *got != want {
+		t.Errorf("WaitingFor = %+v, want %+v", got, want)
+	}
+}
+
 func TestQueueEnqueueUrgentAndExpedite(t *testing.T) {
 	t.Parallel()
 

@@ -109,35 +109,34 @@ SELECT
 
 const lockSharedApplicationSQL = `SELECT pg_advisory_xact_lock(hashtext('doorstep:shared-application:' || current_schema()), hashtext($1))`
 
-const peerBusySQL = `
+const sharedHolderSQL = `
 WITH peers AS (
-    SELECT a.id
+    SELECT a.id, a.name
     FROM apps a
     JOIN unnest($1::text[], $2::text[]) AS p (name, environment)
         ON a.name = p.name AND a.environment = p.environment
 )
-SELECT
-    EXISTS (
-        SELECT 1
-        FROM deployments d
-        WHERE d.app_id IN (SELECT id FROM peers)
-          AND d.state = ANY($3::text[])
-    )
-    OR EXISTS (
-        SELECT 1
-        FROM queue_entries q
-        JOIN deployments d ON d.id = q.deployment_id
-        WHERE q.app_id IN (SELECT id FROM peers)
-          AND (
-              q.lease_expires_at > now()
-              OR (
-                  d.state = $4
-                  AND d.kind = $5
-                  AND q.available_at <= now()
-                  AND (q.priority, -q.deployment_id) > ($6::integer, -$7::bigint)
-              )
-          )
-    )`
+SELECT holder.id, holder.app
+FROM (
+    SELECT d.id, p.name AS app, 0 AS rank
+    FROM deployments d
+    JOIN peers p ON p.id = d.app_id
+    WHERE d.state = ANY($3::text[])
+    UNION ALL
+    SELECT q.deployment_id, p.name, 1
+    FROM queue_entries q
+    JOIN peers p ON p.id = q.app_id
+    JOIN deployments d ON d.id = q.deployment_id
+    WHERE q.lease_expires_at > now()
+       OR (
+           d.state = $4
+           AND d.kind = $5
+           AND q.available_at <= now()
+           AND (q.priority, -q.deployment_id) > ($6::integer, -$7::bigint)
+       )
+) holder
+ORDER BY holder.rank, holder.id
+LIMIT 1`
 
 type claimRejectedError struct {
 	reason SkipReason
@@ -224,11 +223,11 @@ func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Durat
 			return err
 		}
 		if shared != nil && r.deployment.State == core.StateQueued {
-			busy, err := tx.peerBusy(ctx, r.deployment, r.claim.Priority, shared(r.deployment.Target))
+			_, held, err := tx.lockSharedHolder(ctx, r.deployment.ID, r.claim.Priority, shared(r.deployment.Target))
 			if err != nil {
 				return err
 			}
-			if busy {
+			if held {
 				return &claimRejectedError{reason: SkipShared}
 			}
 		}
@@ -247,15 +246,19 @@ func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Durat
 	return r, nil
 }
 
-func (s *Store) peerBusy(ctx context.Context, d core.Deployment, priority core.Priority, shared SharedApplication) (bool, error) {
+func (s *Store) lockSharedHolder(ctx context.Context, id core.DeploymentID, priority core.Priority, shared SharedApplication) (core.QueueWait, bool, error) {
 	if shared.Key == "" {
-		return false, nil
+		return core.QueueWait{}, false, nil
 	}
 	if _, err := s.db.Exec(ctx, lockSharedApplicationSQL, shared.Key); err != nil {
-		return false, fmt.Errorf("wait for apps sharing application %s: %w", shared.Key, err)
+		return core.QueueWait{}, false, fmt.Errorf("wait for apps sharing application %s: %w", shared.Key, err)
 	}
-	if len(shared.Peers) == 0 {
-		return false, nil
+	return s.sharedHolder(ctx, id, priority, shared)
+}
+
+func (s *Store) sharedHolder(ctx context.Context, id core.DeploymentID, priority core.Priority, shared SharedApplication) (core.QueueWait, bool, error) {
+	if shared.Key == "" || len(shared.Peers) == 0 {
+		return core.QueueWait{}, false, nil
 	}
 	names := make([]string, 0, len(shared.Peers))
 	environments := make([]string, 0, len(shared.Peers))
@@ -263,11 +266,32 @@ func (s *Store) peerBusy(ctx context.Context, d core.Deployment, priority core.P
 		names = append(names, p.App)
 		environments = append(environments, p.Environment)
 	}
-	var busy bool
-	err := s.db.QueryRow(ctx, peerBusySQL, names, environments, core.ActiveStates(),
-		core.StateQueued, core.KindRollback, priority, d.ID).Scan(&busy)
-	if err != nil {
-		return false, fmt.Errorf("check apps sharing application %s: %w", shared.Key, err)
+	w := core.QueueWait{ArgoCDApplication: shared.Key}
+	err := s.db.QueryRow(ctx, sharedHolderSQL, names, environments, core.ActiveStates(),
+		core.StateQueued, core.KindRollback, priority, id).Scan(&w.DeploymentID, &w.App)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return core.QueueWait{}, false, nil
 	}
-	return busy, nil
+	if err != nil {
+		return core.QueueWait{}, false, fmt.Errorf("check apps sharing application %s: %w", shared.Key, err)
+	}
+	return w, true, nil
+}
+
+func (s *Store) FillSharedWaits(ctx context.Context, entries []core.QueueEntry, shared Shared) error {
+	now := time.Now()
+	for i := range entries {
+		e := &entries[i]
+		if e.Position != 1 || e.InFlight() || e.Deployment.State != core.StateQueued || e.AvailableAt.After(now) {
+			continue
+		}
+		w, held, err := s.sharedHolder(ctx, e.Deployment.ID, e.Priority, shared(e.Deployment.Target))
+		if err != nil {
+			return fmt.Errorf("wait of deployment %d: %w", e.Deployment.ID, err)
+		}
+		if held {
+			e.WaitingFor = &w
+		}
+	}
+	return nil
 }
