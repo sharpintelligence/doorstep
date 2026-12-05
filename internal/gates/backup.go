@@ -34,9 +34,9 @@ const (
 )
 
 const (
-	backupRunning   = "running"
-	backupSucceeded = "succeeded"
-	backupFailed    = "failed"
+	BackupRunning   = "running"
+	BackupSucceeded = "succeeded"
+	BackupFailed    = "failed"
 )
 
 type BackupDeps struct {
@@ -45,6 +45,8 @@ type BackupDeps struct {
 	Sign       func(secret, body []byte) string
 	Now        func() time.Time
 	UserAgent  string
+	Runner     BackupRunner
+	NewRunID   func() string
 }
 
 func RegisterBackup(r *Registry, deps BackupDeps) error {
@@ -67,6 +69,9 @@ func RegisterBackup(r *Registry, deps BackupDeps) error {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
+	if deps.NewRunID == nil {
+		deps.NewRunID = newRunID
+	}
 	if deps.UserAgent == "" {
 		deps.UserAgent = "doorstep"
 	}
@@ -77,40 +82,53 @@ func RegisterBackup(r *Registry, deps BackupDeps) error {
 	return nil
 }
 
-type backupGate struct {
-	deps             BackupDeps
+type backupPolicy struct {
 	name             string
 	when             config.GateWhen
 	applyToRollbacks bool
-	endpoint         config.SecretRef
-	secret           config.SecretRef
+}
+
+func (p backupPolicy) skip(d core.Deployment) (Evaluation, bool) {
+	if d.Kind == core.KindRollback && !p.applyToRollbacks {
+		return Evaluation{Status: core.GateSkipped, Message: skippedForRollback}, true
+	}
+	if p.when == config.GateWhenMigration && !d.Migration {
+		return Evaluation{Status: core.GateSkipped, Message: notFlaggedAsMigration}, true
+	}
+	return Evaluation{}, false
+}
+
+type backupGate struct {
+	backupPolicy
+	deps     BackupDeps
+	endpoint config.SecretRef
+	secret   config.SecretRef
 }
 
 func (d BackupDeps) newBackup(app config.App, gate config.Gate) (Gate, error) {
-	endpoint, ok := gate.WebhookEndpoint(app.Name)
-	if !ok {
-		return nil, fmt.Errorf("backup gate %s has no webhook", gate.Name)
-	}
-	g := backupGate{
-		deps:             d,
-		name:             gate.Name,
-		when:             gate.When,
-		applyToRollbacks: gate.ApplyToRollbacks,
-		endpoint:         endpoint,
-	}
-	switch g.when {
+	policy := backupPolicy{name: gate.Name, when: gate.When, applyToRollbacks: gate.ApplyToRollbacks}
+	switch policy.when {
 	case config.GateWhenMigration, config.GateWhenAlways:
 	case "":
-		g.when = config.GateWhenMigration
+		policy.when = config.GateWhenMigration
 	default:
 		return nil, fmt.Errorf("backup gate %s: unknown when %q", gate.Name, gate.When)
+	}
+	if source, ok := gate.BackupSource(); ok && gate.Webhook == nil {
+		if d.Runner == nil {
+			return nil, fmt.Errorf("backup gate %s needs Kubernetes access to run %s %s", gate.Name, source.Kind, source)
+		}
+		return runBackupGate{backupPolicy: policy, app: app.Name, source: source, runner: d.Runner, now: d.Now, newID: d.NewRunID}, nil
+	}
+	endpoint, ok := gate.WebhookEndpoint(app.Name)
+	if !ok {
+		return nil, fmt.Errorf("backup gate %s has no webhook, cronjob or cnpg", gate.Name)
 	}
 	secret, ok := gate.WebhookSecret(app.Name)
 	if !ok {
 		return nil, fmt.Errorf("backup gate %s has no webhook secret", gate.Name)
 	}
-	g.secret = secret
-	return g, nil
+	return backupGate{backupPolicy: policy, deps: d, endpoint: endpoint, secret: secret}, nil
 }
 
 type backupEvidence struct {
@@ -162,11 +180,8 @@ func (g backupGate) Evaluate(ctx context.Context, req Request) (Evaluation, erro
 		return Evaluation{}, err
 	}
 	d := req.Deployment
-	if d.Kind == core.KindRollback && !g.applyToRollbacks {
-		return Evaluation{Status: core.GateSkipped, Message: skippedForRollback}, nil
-	}
-	if g.when == config.GateWhenMigration && !d.Migration {
-		return Evaluation{Status: core.GateSkipped, Message: notFlaggedAsMigration}, nil
+	if ev, skip := g.skip(d); skip {
+		return ev, nil
 	}
 
 	now := g.deps.Now()
@@ -269,7 +284,7 @@ func (g backupGate) post(ctx context.Context, target string, header http.Header,
 	}
 	answer.Status = strings.ToLower(strings.TrimSpace(answer.Status))
 	switch answer.Status {
-	case backupRunning, backupSucceeded, backupFailed:
+	case BackupRunning, BackupSucceeded, BackupFailed:
 	default:
 		answer.Status = ""
 	}
@@ -290,11 +305,11 @@ func backupVerdict(status int, answer backupResponse) (core.GateStatus, string) 
 	code := "HTTP " + strconv.Itoa(status)
 	success := status >= http.StatusOK && status < http.StatusMultipleChoices
 	switch {
-	case answer.Status == backupFailed:
+	case answer.Status == BackupFailed:
 		return core.GateFailed, with("backup failed (" + code + ")")
-	case success && answer.Status == backupSucceeded:
+	case success && answer.Status == BackupSucceeded:
 		return core.GatePassed, with("backup completed")
-	case success && (answer.Status == backupRunning || status == http.StatusAccepted):
+	case success && (answer.Status == BackupRunning || status == http.StatusAccepted):
 		return core.GatePending, with("backup running")
 	case success:
 		return core.GatePassed, with("backup completed")

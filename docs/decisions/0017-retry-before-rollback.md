@@ -1,13 +1,13 @@
 # 0017: Retry before rollback
 
 - Status: Accepted
-- Date: 2026-11-24
+- Date: 2026-12-04
 
 ## Context
 
 Many self-hosted clusters run on old or consumer hardware, where a deploy can fail for reasons unrelated to the new version: a slow or flaky node, an image pull timeout, an OOM kill on a small machine, a node that drops. Failing a deployment the first time Argo CD does not report synced and healthy within `argocd.sync_timeout` throws good releases away, and with automatic rollback would roll them back on every hiccup.
 
-Constraints: doorstep never writes to the cluster and holds no Argo CD token ([ADR 0001](0001-go-and-core-design.md), decision 2); it writes only git, through pin commits whose trailers are the deploy history ([ADR 0005](0005-pin-commits-and-trailers.md)); the engine owns retry policy and routes every failure through one `FailurePolicy` ([ADR 0012](0012-deployment-engine.md), decision 5); a person's re-run of a failed deployment is its own deployment with `parent_id` ([ADR 0002](0002-rollback-is-a-new-deployment.md)); the Kubernetes resources doorstep reads are listed in [ADR 0008](0008-kubernetes-rest-client.md).
+Constraints: doorstep never writes deployment state to the cluster and holds no Argo CD token ([ADR 0001](0001-go-and-core-design.md), decision 2); it writes only git, through pin commits whose trailers are the deploy history ([ADR 0005](0005-pin-commits-and-trailers.md)); the engine owns retry policy and routes every failure through one `FailurePolicy` ([ADR 0012](0012-deployment-engine.md), decision 5); a person's re-run of a failed deployment is its own deployment with `parent_id` ([ADR 0002](0002-rollback-is-a-new-deployment.md)); the Kubernetes resources doorstep reads are listed in [ADR 0008](0008-kubernetes-rest-client.md).
 
 ## Decision
 

@@ -1,7 +1,7 @@
 # 0001: Go, and doorstep's core design
 
 - Status: Accepted
-- Date: 2026-11-30
+- Date: 2026-12-05
 
 ## Context
 
@@ -31,14 +31,15 @@ Go is the Argo ecosystem's language, client-go and go-github are the reference c
 
 Trade-off: less compile-time safety than Rust and more error-handling boilerplate.
 
-### 2. doorstep sits upstream of Argo CD and never writes to the cluster
+### 2. doorstep sits upstream of Argo CD and never writes deployment state to the cluster
 
-A hard invariant. doorstep's Kubernetes access is read-only: get, list and watch on Argo CD Applications, plus the opt-in reads recorded in [ADR 0016](0016-validation-job-gate.md) (Jobs) and [ADR 0017](0017-retry-before-rollback.md) (pods). It never applies manifests, never triggers or patches Argo CD syncs and holds no cluster write credentials. Its only write targets are:
+A hard invariant: git is the source of truth for what runs. Deployment state is which images run with which manifests and Argo CD sync state; doorstep changes it only through git. It never applies manifests, never changes workloads and never triggers or patches Argo CD syncs. Its Kubernetes access is read-only (get, list and watch on Argo CD Applications, plus the opt-in reads recorded in [ADR 0016](0016-validation-job-gate.md) for Jobs and [ADR 0017](0017-retry-before-rollback.md) for pods) except for one opt-in write ([ADR 0015](0015-migration-aware-releases.md)): before a migration release it may instantiate a backup whose spec is already in git, a Job from a named CronJob's job template or a CloudNativePG Backup of a declared cluster. doorstep never writes a spec of its own and never modifies or deletes existing objects. RBAC cannot restrict `create` to named objects, so that rule is enforced by doorstep's code, and binding the role trusts doorstep with running pods in that namespace. Its only write targets are:
 
 - the GitOps repository (a commit, or a pull request doorstep merges itself),
 - GitHub commit statuses and deployments,
 - its own Postgres database,
-- notification endpoints.
+- notification endpoints,
+- with the backup role bound, Jobs created from a named CronJob and CloudNativePG Backups, in the namespaces it is bound in.
 
 The list is checkable in review and in the RBAC manifests, and rules out calling the Argo CD sync API.
 
@@ -103,13 +104,13 @@ See decision 1.
 | Shipit | Rails app, Redis, relational database | Its own database | Yes, through deploy scripts | Merge-driven, with optional checks | Re-deploy an earlier revision |
 | Kargo | Controllers and API server in the cluster | CRDs in the cluster | Yes, and it patches Argo CD Applications to trigger syncs | Stage promotion rules | Promote earlier Freight |
 | GitOps Promoter | Controller in the cluster | CRDs in the cluster, plus git | Yes, its in-cluster controller writes CRDs and status | Pull requests and commit statuses | Not a focus |
-| doorstep | One binary plus Postgres, outside or inside the cluster | Git for desired state, Postgres for history | Never; read-only Argo CD access | Merge is the approval | Forward commit plus a block |
+| doorstep | One binary plus Postgres, outside or inside the cluster | Git for desired state, Postgres for history | Never deployment state; read-only Argo CD access, optionally starts backups | Merge is the approval | Forward commit plus a block |
 
 ## Consequences
 
 ### Positive
 
-- Small attack surface: no cluster write credentials.
+- Small attack surface: no cluster write credentials beyond the opt-in, per-namespace backup role.
 - Works with any Argo CD setup, no CRDs.
 - Complete audit trail: git holds what shipped, gate records hold why.
 - Runs on a Raspberry Pi class node or outside the cluster.

@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/backups"
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/gates"
+	"github.com/sharpintelligence/doorstep/internal/kube"
 	"github.com/sharpintelligence/doorstep/internal/notify"
 )
 
@@ -86,7 +90,7 @@ func TestRegisterBackupGate(t *testing.T) {
 			}
 			r := gates.NewRegistry()
 			now := func() time.Time { return time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC) }
-			if err := registerBackupGate(r, mapEnv(env), "doorstep/test", now); err != nil {
+			if err := registerBackupGate(r, mapEnv(env), "doorstep/test", now, nil); err != nil {
 				t.Fatalf("registerBackupGate: %v", err)
 			}
 			app := config.App{Name: "web", Gates: config.Gates{Before: []config.Gate{{
@@ -118,6 +122,119 @@ func TestRegisterBackupGate(t *testing.T) {
 				t.Errorf("User-Agent = %q", ua)
 			}
 		})
+	}
+}
+
+func TestRegisterBackupGateRunsCronJob(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu      sync.Mutex
+		calls   []string
+		created json.RawMessage
+	)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch route := r.Method + " " + r.URL.Path; {
+		case route == "GET /apis/batch/v1/namespaces/web/cronjobs/db-backup":
+			_, _ = io.WriteString(w, `{"metadata":{"uid":"u"},"spec":{"jobTemplate":{"spec":{"template":{"spec":{"restartPolicy":"Never"}}}}}}`)
+		case route == "POST /apis/batch/v1/namespaces/web/jobs":
+			var job struct {
+				Metadata json.RawMessage `json:"metadata"`
+			}
+			_ = json.Unmarshal(body, &job)
+			created = job.Metadata
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{}`)
+		case strings.HasPrefix(route, "GET /apis/batch/v1/namespaces/web/jobs/doorstep-3-backup-") && created != nil:
+			_, _ = io.WriteString(w, `{"metadata":`+string(created)+`,"status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded"}]}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"reason":"NotFound","code":404}`)
+		}
+	}))
+	t.Cleanup(api.Close)
+	client, err := kube.New(kube.Config{Server: api.URL}, kube.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := backups.New(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := gates.NewRegistry()
+	if err := registerBackupGate(r, mapEnv(nil), "doorstep/test", time.Now, backupRunner{runner: runner}); err != nil {
+		t.Fatalf("registerBackupGate: %v", err)
+	}
+	gate := config.Gate{Type: config.GateBackup, Name: "backup", When: config.GateWhenAlways, CronJob: "web/db-backup"}
+	app := config.App{Name: "web", Gates: config.Gates{Before: []config.Gate{gate}}}
+	plan, err := r.Plan(app)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	d := core.Deployment{ID: 3, Target: core.AppTarget("web"), Kind: core.KindDeploy}
+	first, err := plan.Before[0].Gate.Evaluate(t.Context(), gates.Request{Deployment: d, Phase: core.GatePhaseBefore})
+	if err != nil || first.Status != core.GatePending {
+		t.Fatalf("first = %+v, %v; want pending", first, err)
+	}
+	prev := core.GateResult{Status: first.Status, Evidence: first.Evidence}
+	second, err := plan.Before[0].Gate.Evaluate(t.Context(), gates.Request{Deployment: d, Phase: core.GatePhaseBefore, Previous: &prev})
+	if err != nil || second.Status != core.GateFailed || !strings.HasSuffix(second.Message, "failed: BackoffLimitExceeded") {
+		t.Fatalf("second = %+v, %v; want failed with the Job's reason", second, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := "GET /apis/batch/v1/namespaces/web/cronjobs/db-backup,POST /apis/batch/v1/namespaces/web/jobs,GET /apis/batch/v1/namespaces/web/jobs/doorstep-3-backup-"
+	if got := strings.Join(calls, ","); !strings.HasPrefix(got, want) || len(calls) != 3 {
+		t.Errorf("calls = %s, want %s", got, want)
+	}
+}
+
+func TestBackupRunnerMapsErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		err  error
+		want error
+	}{
+		{backups.ErrNotFound, gates.ErrBackupRunNotFound},
+		{backups.ErrSourceNotFound, gates.ErrBackupSourceNotFound},
+		{backups.ErrNoMethod, gates.ErrBackupNotConfigured},
+		{backups.ErrRejected, gates.ErrBackupRejected},
+		{backups.ErrForeign, gates.ErrBackupRunForeign},
+	}
+	for _, tt := range tests {
+		if err := gatesBackupError(tt.err); !errors.Is(err, tt.want) || !errors.Is(err, tt.err) {
+			t.Errorf("gatesBackupError(%v) = %v, want %v", tt.err, err, tt.want)
+		}
+	}
+	if gatesBackupError(nil) != nil {
+		t.Error("gatesBackupError(nil) != nil")
+	}
+}
+
+func TestCatalogRunsBackups(t *testing.T) {
+	t.Parallel()
+
+	webhook := config.Gate{Type: config.GateBackup, Webhook: &config.GateWebhook{URL: "https://b.example"}}
+	cnpg := config.Gate{Type: config.GateBackup, CNPG: "db/pg"}
+	tests := []struct {
+		gates []config.Gate
+		want  bool
+	}{
+		{nil, false},
+		{[]config.Gate{webhook}, false},
+		{[]config.Gate{webhook, cnpg}, true},
+	}
+	for _, tt := range tests {
+		catalog := config.Catalog{Apps: []config.App{{Name: "web", Gates: config.Gates{Before: tt.gates}}}}
+		if got := catalogRunsBackups(catalog); got != tt.want {
+			t.Errorf("catalogRunsBackups(%+v) = %v, want %v", tt.gates, got, tt.want)
+		}
 	}
 }
 

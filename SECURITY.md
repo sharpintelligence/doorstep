@@ -36,7 +36,7 @@ In scope: the `doorstep` binary, the container image, `deploy/kustomize` and the
 - CSRF protection bypass in the web UI;
 - GitHub webhook signature bypass;
 - secrets disclosed in logs, errors, API responses or the UI;
-- writes outside the configured GitOps repository and paths, or any write to Argo CD or the cluster (doorstep is designed to only read them);
+- writes outside the configured GitOps repository and paths, or any write to Argo CD or the cluster other than the Jobs and CloudNativePG Backups a `backup` gate starts from its named CronJob or cluster;
 - a signed image or attestation that does not verify.
 
 Out of scope: vulnerabilities in Argo CD, GitHub, Postgres or other software doorstep talks to (report upstream), and misconfiguration the docs warn against.

@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -32,6 +33,7 @@ var (
 	ErrNotFound         = errors.New("kubernetes resource not found")
 	ErrForbidden        = errors.New("kubernetes api access denied")
 	ErrGone             = errors.New("kubernetes resource version is too old")
+	ErrAlreadyExists    = errors.New("kubernetes resource already exists")
 )
 
 type Options struct {
@@ -97,26 +99,44 @@ func (c *Client) Server() string {
 func (c *Client) Get(ctx context.Context, path string, query url.Values, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	stream, err := c.send(ctx, path, query)
+	stream, err := c.send(ctx, http.MethodGet, path, query, nil)
 	if err != nil {
 		return err
 	}
+	return decode(stream, http.MethodGet, path, out)
+}
+
+func (c *Client) Create(ctx context.Context, path string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return fmt.Errorf("kube api: encode POST %s: %w", path, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	stream, err := c.send(ctx, http.MethodPost, path, nil, body)
+	if err != nil {
+		return err
+	}
+	return decode(stream, http.MethodPost, path, out)
+}
+
+func decode(stream io.ReadCloser, method, path string, out any) error {
 	defer func() { _ = stream.Close() }()
 	body, err := io.ReadAll(io.LimitReader(stream, MaxResponseBytes+1))
 	if err != nil {
-		return fmt.Errorf("kube api: read GET %s: %w", path, err)
+		return fmt.Errorf("kube api: read %s %s: %w", method, path, err)
 	}
 	if len(body) > MaxResponseBytes {
-		return fmt.Errorf("kube api: GET %s: %w (over %d bytes)", path, ErrResponseTooLarge, MaxResponseBytes)
+		return fmt.Errorf("kube api: %s %s: %w (over %d bytes)", method, path, ErrResponseTooLarge, MaxResponseBytes)
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("kube api: decode GET %s: %w", path, err)
+		return fmt.Errorf("kube api: decode %s %s: %w", method, path, err)
 	}
 	return nil
 }
 
 func (c *Client) Stream(ctx context.Context, path string, query url.Values) (io.ReadCloser, error) {
-	stream, err := c.send(ctx, path, query)
+	stream, err := c.send(ctx, http.MethodGet, path, query, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -126,21 +146,28 @@ func (c *Client) Stream(ctx context.Context, path string, query url.Values) (io.
 	}{io.LimitReader(stream, MaxStreamBytes), stream}, nil
 }
 
-func (c *Client) send(ctx context.Context, path string, query url.Values) (io.ReadCloser, error) {
+func (c *Client) send(ctx context.Context, method, path string, query url.Values, body []byte) (io.ReadCloser, error) {
 	u := c.server.JoinPath(path)
 	u.RawQuery = query.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
+	var reader io.Reader = http.NoBody
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), reader)
 	if err != nil {
-		return nil, fmt.Errorf("kube api: GET %s: %w", path, err)
+		return nil, fmt.Errorf("kube api: %s %s: %w", method, path, err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("kube api: GET %s: %w", path, err)
+		return nil, fmt.Errorf("kube api: %s %s: %w", method, path, err)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		defer func() { _ = resp.Body.Close() }()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
-		return nil, ParseStatus(resp.StatusCode, body)
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+		return nil, ParseStatus(resp.StatusCode, errBody)
 	}
 	return resp.Body, nil
 }
@@ -207,6 +234,8 @@ func (e *StatusError) Is(target error) bool {
 		return e.Code == http.StatusUnauthorized || e.Code == http.StatusForbidden
 	case ErrGone:
 		return e.Code == http.StatusGone
+	case ErrAlreadyExists:
+		return e.Code == http.StatusConflict && e.Reason == "AlreadyExists"
 	default:
 		return false
 	}
@@ -218,6 +247,10 @@ func IsNotFound(err error) bool {
 
 func IsForbidden(err error) bool {
 	return errors.Is(err, ErrForbidden)
+}
+
+func IsAlreadyExists(err error) bool {
+	return errors.Is(err, ErrAlreadyExists)
 }
 
 func IsGone(err error) bool {

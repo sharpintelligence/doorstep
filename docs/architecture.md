@@ -38,7 +38,7 @@ flowchart LR
 | GitHub app repositories | reads pushes and CI results; writes commit statuses and GitHub deployments | one [GitHub App](install.md#2-github-app) |
 | GitHub GitOps repository | writes one value (the digest) per deploy, as a commit or a pull request | the same App |
 | Container registry | resolves `image:<full commit sha>` to a digest | anonymous or [registry credentials](configuration.md#registry-credentials) |
-| Kubernetes | reads Argo CD `Application`s; optionally Jobs and pods | its ServiceAccount, read-only |
+| Kubernetes | reads Argo CD `Application`s; optionally Jobs and pods, and starts backups for the [`backup` gate](gates.md#backup) | its ServiceAccount, read-only except the opt-in backup role |
 | Postgres | queue, locks, history, gate results, tokens, sessions, audit log | `DOORSTEP_DATABASE_URL` |
 | Prometheus | optional `prometheus` gates | [`prometheus[]`](configuration.md#prometheus) |
 | Slack, webhooks | notifications | [`notifications[]`](configuration.md#notifications) |

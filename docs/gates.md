@@ -7,7 +7,7 @@ Gates decide whether a deployment may continue. **Before** gates must pass befor
 | [`checks`](#checks) | before | the commit's required checks succeeded | skipped |
 | [`lock`](#lock) | before | no freeze lock covers the app | skipped |
 | [`schedule`](#schedule) | before | inside the deploy windows | skipped unless `apply_to_rollbacks` |
-| [`backup`](#backup) | before | your backup webhook reports done | skipped unless `apply_to_rollbacks` |
+| [`backup`](#backup) | before | the app's backup finished | skipped unless `apply_to_rollbacks` |
 | [`external`](#external) | either | another system posted `passed` | skipped unless `apply_to_rollbacks` |
 | [`health`](#health) | after | the Application is synced and healthy | runs |
 | [`soak`](#soak) | after | it stays healthy for `duration` | skipped |
@@ -113,7 +113,26 @@ curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicatio
 
 ## backup
 
-Asks your webhook to back up the database before the pin, and holds the deploy until it is done. By default it runs only for releases [flagged as containing migrations](operating.md#database-migrations) (`when: migration`); `when: always` runs it for every deploy. It runs after every other before gate has passed, so the backup is taken right before the pin. Whatever takes the backup is yours; doorstep only sends HTTP.
+Takes a database backup right before the pin and holds the deploy until it finishes. By default it runs only for releases [flagged as containing migrations](operating.md#database-migrations) (`when: migration`); `when: always` runs it for every deploy. It runs after every other before gate has passed, so the backup is fresh. It fails when the backup fails or is still running at its `timeout` (`30m`); nothing is pinned either way.
+
+Name the backup the app already has, in one of three forms:
+
+```yaml
+gates:
+  before:
+    - type: backup
+      cronjob: blog/db-backup
+```
+
+- **`cronjob: <namespace>/<name>`** starts a run of an existing CronJob, like `kubectl create job --from=cronjob/<name>`: a Job named `doorstep-<deployment>-<gate>-<run id>` from the CronJob's job template, owned by the CronJob, with the labels `app.kubernetes.io/managed-by: doorstep`, `doorstep/app`, `doorstep/deployment`, `doorstep/gate` and `doorstep/run` (a random run id). `Complete` passes and `Failed` fails with the Job's reason. Keep the CronJob's history limits above 0 and any `ttlSecondsAfterFinished` above a few minutes: a Job removed before doorstep reads its result fails the gate.
+- **`cnpg: <namespace>/<cluster>`** creates a CloudNativePG `Backup` of that cluster with the same name and labels. The method follows the cluster: its WAL archiver plugin (such as Barman Cloud) if it has one, otherwise `barmanObjectStore`, otherwise `volumeSnapshot`; a cluster with none fails the gate. Phase `completed` passes; `failed` fails with the Backup's error.
+- **`webhook`** asks your own endpoint to take it, [below](#backup-webhook), for anything else.
+
+The first two need `components/backup-gate` and a RoleBinding in that namespace ([install.md](install.md#argo-cd-access)). A missing CronJob or cluster, a request Kubernetes rejects (`400`, `422`, such as an admission policy denying the Job), or an existing object with the run's name but another `doorstep/run` label fails the gate at once. Other API errors, `403` and `5xx` included, are retried until the timeout. Old Jobs follow the CronJob's history limits; delete old Backups with your usual retention.
+
+### Backup webhook
+
+doorstep only sends HTTP; whatever takes the backup is yours.
 
 doorstep `POST`s the same JSON on its first call and every poll (at most every 15 seconds, 20 second timeout):
 

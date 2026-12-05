@@ -66,7 +66,15 @@ func registerExternalGateFromDeps(r *gates.Registry, deps gateDeps) error {
 }
 
 func registerBackupGateFromDeps(r *gates.Registry, deps gateDeps) error {
-	return registerBackupGate(r, deps.lookupEnv, userAgent(), time.Now)
+	var runner gates.BackupRunner
+	if catalogRunsBackups(deps.catalog) {
+		var err error
+		runner, err = newBackupRunner(deps.config.Kubernetes, deps.lookupEnv)
+		if err != nil {
+			return err
+		}
+	}
+	return registerBackupGate(r, deps.lookupEnv, userAgent(), time.Now, runner)
 }
 
 func registerJobGateFromDeps(r *gates.Registry, deps gateDeps) error {
