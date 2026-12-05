@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -75,6 +76,7 @@ func (e *batchEnv) rollback(name, app, of string) {
 	d.Source = core.SourceSystem
 	target := e.ids[of]
 	d.RollbackOfID = &target
+	e.apps[name] = app
 	e.record(name, mustCreate(e.t, e.st, d, int(core.PriorityRollback)))
 }
 
@@ -522,6 +524,124 @@ func TestClaimBatchSerialisesAppsSharingAnApplication(t *testing.T) {
 			e := newBatchEnv(t, 10)
 			e.peers = sharing("prometheus", "grafana")
 			tt.run(e)
+		})
+	}
+}
+
+func (e *batchEnv) sharedWaits() map[string]string {
+	e.t.Helper()
+	entries, err := e.st.QueueEntries(e.t.Context(), "")
+	if err != nil {
+		e.t.Fatalf("QueueEntries: %v", err)
+	}
+	if err := e.st.FillSharedWaits(e.t.Context(), entries, e.peers); err != nil {
+		e.t.Fatalf("FillSharedWaits: %v", err)
+	}
+	waits := map[string]string{}
+	for _, entry := range entries {
+		w := entry.WaitingFor
+		if w == nil {
+			continue
+		}
+		holder := e.names[w.DeploymentID]
+		if w.App != e.apps[holder] || w.ArgoCDApplication != "argocd/monitoring" {
+			e.t.Errorf("wait of %s = %+v, want %s of argocd/monitoring", e.names[entry.Deployment.ID], *w, e.apps[holder])
+		}
+		waits[e.names[entry.Deployment.ID]] = holder
+	}
+	return waits
+}
+
+func TestFillSharedWaits(t *testing.T) {
+	t.Parallel()
+
+	const normal = core.PriorityNormal
+	tests := []struct {
+		name  string
+		setup func(e *batchEnv)
+		want  map[string]string
+	}{
+		{
+			name: "a claimed deploy holds the next deploy of the other app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.deploy("g1", "grafana", normal)
+				e.deploy("g2", "grafana", normal)
+				e.claim("p1")
+			},
+			want: map[string]string{"g1": "p1"},
+		},
+		{
+			name: "an in-flight deploy holds the other app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.exec(startEntry, "p1")
+				e.deploy("g1", "grafana", normal)
+			},
+			want: map[string]string{"g1": "p1"},
+		},
+		{
+			name: "a queued rollback holds the other app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.finish("p1")
+				e.deploy("g1", "grafana", normal)
+				e.rollback("r1", "prometheus", "p1")
+			},
+			want: map[string]string{"g1": "r1"},
+		},
+		{
+			name: "queued deploys of both apps wait on nothing",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.deploy("g1", "grafana", normal)
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "a deploy held back by a gate shows no shared wait",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.exec(delayEntry, "g1")
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "a deploy behind one held back by a gate waits for its own app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.deploy("g2", "grafana", core.PriorityUrgent)
+				e.exec(delayEntry, "g2")
+				prometheus := store.AppID(queryInt(e.t, e.st, "SELECT id FROM apps WHERE name = 'prometheus'"))
+				if d, ok, err := store.ClaimExcluding(e.t.Context(), e.st, "w2", testLease, []store.AppID{prometheus}); ok || err != nil {
+					e.t.Fatalf("claim of grafana = %s, %v, %v; want nothing while g2 waits for its gate", e.names[d.ID], ok, err)
+				}
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "an app that shares nothing does not wait",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("w1", "web", normal)
+			},
+			want: map[string]string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newBatchEnv(t, 10)
+			e.peers = sharing("prometheus", "grafana")
+			tt.setup(e)
+			if got := e.sharedWaits(); !maps.Equal(got, tt.want) {
+				t.Errorf("waits = %v, want %v", got, tt.want)
+			}
 		})
 	}
 }

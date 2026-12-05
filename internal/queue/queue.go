@@ -142,6 +142,20 @@ func (q *Queue) Entries(ctx context.Context, app string) ([]core.QueueEntry, err
 	return q.store.QueueEntries(ctx, app)
 }
 
+func (q *Queue) AppEntries(ctx context.Context, app string) ([]core.QueueEntry, error) {
+	entries, err := q.store.QueueEntries(ctx, app)
+	if err != nil || q.shared == nil {
+		return entries, err
+	}
+	if err := q.store.FillSharedWaits(ctx, entries, q.sharedApplication); err != nil {
+		q.logger.WarnContext(ctx, "queue shown without shared Application waits", slog.String("app", app), slog.Any("error", err))
+		for i := range entries {
+			entries[i].WaitingFor = nil
+		}
+	}
+	return entries, nil
+}
+
 func (q *Queue) Depth(ctx context.Context) (int, error) {
 	return q.store.QueueDepth(ctx)
 }

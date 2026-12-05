@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 )
@@ -37,6 +38,17 @@ type QueueEntry struct {
 	AvailableAt    time.Time
 	LeaseExpiresAt *time.Time
 	Attempts       int
+	WaitingFor     *QueueWait
+}
+
+type QueueWait struct {
+	App               string
+	DeploymentID      DeploymentID
+	ArgoCDApplication string
+}
+
+func (w QueueWait) String() string {
+	return fmt.Sprintf("waiting for %s deployment #%d, which shares Argo CD Application %s", w.App, w.DeploymentID, w.ArgoCDApplication)
 }
 
 func (e QueueEntry) InFlight() bool {

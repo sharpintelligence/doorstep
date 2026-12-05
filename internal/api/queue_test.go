@@ -22,7 +22,7 @@ type fakeQueue struct {
 	calls   []string
 }
 
-func (f *fakeQueue) Entries(_ context.Context, app string) ([]core.QueueEntry, error) {
+func (f *fakeQueue) AppEntries(_ context.Context, app string) ([]core.QueueEntry, error) {
 	f.calls = append(f.calls, app)
 	return f.entries[app], f.err
 }
@@ -231,6 +231,25 @@ func TestGetQueueEntryFields(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "lease_owner") {
 		t.Error("response exposes the lease owner")
+	}
+}
+
+func TestGetQueueWaitingForSharedApplication(t *testing.T) {
+	t.Parallel()
+
+	entry := sampleEntries()[1]
+	entry.Position = 1
+	entry.WaitingFor = &core.QueueWait{App: "grafana", DeploymentID: 41, ArgoCDApplication: "argocd/monitoring"}
+	h := api.New(api.Options{
+		Queue: &fakeQueue{entries: map[string][]core.QueueEntry{"web": {entry}}},
+		Apps:  fakeApps{"web": true},
+	})
+	rec, _ := serve(t, h, http.MethodGet, "/api/v1/apps/web/queue")
+	want := `"lease_expires_at":null,"waiting_for":{"reason":"shared_argocd_application","app":"grafana","deployment_id":41,` +
+		`"argocd_application":"argocd/monitoring",` +
+		`"message":"waiting for grafana deployment #41, which shares Argo CD Application argocd/monitoring"}}]}` + "\n"
+	if got := rec.Body.String(); !strings.HasSuffix(got, want) {
+		t.Errorf("body =\n%s\nwant it to end with\n%s", got, want)
 	}
 }
 

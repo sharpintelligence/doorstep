@@ -21,6 +21,7 @@ type History interface {
 
 type Queue interface {
 	Entries(ctx context.Context, app string) ([]core.QueueEntry, error)
+	AppEntries(ctx context.Context, app string) ([]core.QueueEntry, error)
 }
 
 type Locks interface {

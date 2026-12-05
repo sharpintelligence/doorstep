@@ -27,6 +27,14 @@ Behaviour behind each action is in [operating.md](operating.md). A manual deploy
 
 A deployment has `id`, `app`, `environment`, `kind` (`deploy` or `rollback`), `state`, `trigger` (`source`, `requested_by`), `commit`, `image` (`repository`, `tag`, `digest`, `previous_digest`), `gitops.commit_sha` (the pin commit), `argocd.revision`, `failure_reason`, `migration`, `migration_reason`, `skip_reason` (why a `skipped` deployment did not deploy), links (`parent_id` for retries, `rollback_of_id`, `superseded_by_id`) and timestamps. Empty fields are omitted; ignore unknown ones.
 
+## Queue entries
+
+`GET /apps/{app}/queue` returns `app`, `depth` (entries not in flight) and `entries` in run order, each with `position`, `deployment_id`, `environment`, `kind`, `state`, `priority`, `commit_sha`, `source`, `requested_by`, `enqueued_at`, `available_at`, `attempts`, `in_flight` and `lease_expires_at`. An entry next in line that waits for another app sharing its [Argo CD Application](configuration.md#apps-that-share-an-application) also has `waiting_for`:
+
+```json
+{"reason": "shared_argocd_application", "app": "grafana", "deployment_id": 41, "argocd_application": "argocd/monitoring", "message": "waiting for grafana deployment #41, which shares Argo CD Application argocd/monitoring"}
+```
+
 ## Errors
 
 ```json

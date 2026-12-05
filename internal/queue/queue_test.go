@@ -1,12 +1,15 @@
 package queue_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -167,6 +170,58 @@ func TestQueueClaimsOneAppPerSharedApplication(t *testing.T) {
 	}
 	if want := []string{"prometheus", "web"}; !slices.Equal(claimed, want) {
 		t.Errorf("claimed %v, want %v", claimed, want)
+	}
+}
+
+func TestQueueAppEntriesShowAWaitForAnAppSharingTheApplication(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	shared := map[string][]string{"prometheus": {"grafana"}, "grafana": {"prometheus"}}
+	q := queue.New(queue.Options{Store: st, Shared: func(app string) (string, []string) { return "argocd/monitoring", shared[app] }})
+	ctx := t.Context()
+	for _, app := range []string{"prometheus", "grafana"} {
+		if _, err := q.Enqueue(ctx, deployment(t, app), queue.EnqueueOptions{}); err != nil {
+			t.Fatalf("Enqueue(%s): %v", app, err)
+		}
+	}
+	c, ok, err := q.Claim(ctx, "w1")
+	if err != nil || !ok {
+		t.Fatalf("Claim = %v, %v", ok, err)
+	}
+	entries, err := q.AppEntries(ctx, "grafana")
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("Entries = %v, %v; want one entry", entries, err)
+	}
+	want := core.QueueWait{App: "prometheus", DeploymentID: c.Deployment.ID, ArgoCDApplication: "argocd/monitoring"}
+	if got := entries[0].WaitingFor; got == nil || *got != want {
+		t.Errorf("WaitingFor = %+v, want %+v", got, want)
+	}
+	all, err := q.Entries(ctx, "")
+	if err != nil || len(all) != 2 || all[0].WaitingFor != nil || all[1].WaitingFor != nil {
+		t.Errorf("Entries = %+v, %v; want both entries without waits", all, err)
+	}
+}
+
+func TestQueueAppEntriesWithoutWaitsWhenTheLookupFails(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	var logs bytes.Buffer
+	q := queue.New(queue.Options{
+		Store:  st,
+		Shared: func(string) (string, []string) { return "argocd/monitoring", []string{"bad\x00name"} },
+		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	if _, err := q.Enqueue(t.Context(), deployment(t, "grafana"), queue.EnqueueOptions{}); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	entries, err := q.AppEntries(t.Context(), "grafana")
+	if err != nil || len(entries) != 1 || entries[0].WaitingFor != nil {
+		t.Fatalf("AppEntries = %+v, %v; want one entry without a wait", entries, err)
+	}
+	if !strings.Contains(logs.String(), "queue shown without shared Application waits") {
+		t.Errorf("failed lookup not logged: %s", logs.String())
 	}
 }
 
