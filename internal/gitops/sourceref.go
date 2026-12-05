@@ -11,7 +11,10 @@ import (
 
 const refParam = "ref="
 
-var remoteLists = []string{"resources", "components"}
+var (
+	remoteLists     = []string{"resources", "components"}
+	unpinnableLists = []string{"bases", "generators", "transformers"}
+)
 
 type sourceRefEditor struct {
 	host       string
@@ -31,6 +34,9 @@ func (s sourceRefEditor) entries(docs []*yaml.Node) ([]remoteEntry, error) {
 		root := documentRoot(doc)
 		if root == nil || root.Kind != yaml.MappingNode {
 			continue
+		}
+		if err := s.refuseUnpinnable(root); err != nil {
+			return nil, err
 		}
 		for _, key := range remoteLists {
 			_, list, err := mappingValue(root, key)
@@ -62,6 +68,24 @@ func (s sourceRefEditor) entries(docs []*yaml.Node) ([]remoteEntry, error) {
 		return nil, fmt.Errorf("%w: no resources or components entry is a remote URL of %s/%s", ErrPinNotFound, s.host, s.repository)
 	}
 	return out, nil
+}
+
+func (s sourceRefEditor) refuseUnpinnable(root *yaml.Node) error {
+	for _, key := range unpinnableLists {
+		_, list, err := mappingValue(root, key)
+		if err != nil {
+			return err
+		}
+		if list == nil || list.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range list.Content {
+			if item.Kind == yaml.ScalarNode && s.matches(item.Value) {
+				return fmt.Errorf("%w: %s entry %q on line %d cannot be pinned; move it to resources or components", ErrUnsupportedYAML, key, item.Value, item.Line)
+			}
+		}
+	}
+	return nil
 }
 
 func (s sourceRefEditor) value(docs []*yaml.Node) (string, error) {

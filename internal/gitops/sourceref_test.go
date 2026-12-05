@@ -175,6 +175,30 @@ func TestSourceRefWrite(t *testing.T) {
 			wantErr: ErrUnsupportedYAML,
 		},
 		{
+			name:    "source entry under bases",
+			src:     "bases:\n- " + blogBase + "v1\nresources:\n- " + blogBase + "v1\n",
+			value:   appSHA,
+			wantErr: ErrUnsupportedYAML,
+		},
+		{
+			name:    "source entry under generators",
+			src:     "generators:\n- github.com/acme/blog//gen?ref=v1\nresources:\n- " + blogBase + "v1\n",
+			value:   appSHA,
+			wantErr: ErrUnsupportedYAML,
+		},
+		{
+			name:    "source entry under transformers",
+			src:     "transformers:\n- github.com/acme/blog//tr?ref=v1\nresources:\n- " + blogBase + "v1\n",
+			value:   appSHA,
+			wantErr: ErrUnsupportedYAML,
+		},
+		{
+			name:  "other entries under bases, generators and transformers",
+			src:   "bases:\n- github.com/acme/other//b?ref=v1\ngenerators:\n- gen.yaml\ntransformers:\n- tr.yaml\nresources:\n- " + blogBase + "v1\n",
+			value: appSHA,
+			want:  "bases:\n- github.com/acme/other//b?ref=v1\ngenerators:\n- gen.yaml\ntransformers:\n- tr.yaml\nresources:\n- " + blogBase + appSHA + "\n",
+		},
+		{
 			name:    "entry is a block scalar",
 			src:     "resources:\n- >-\n  " + blogBase + "v1\n",
 			value:   appSHA,
@@ -318,18 +342,26 @@ func TestPinSourceRefCommit(t *testing.T) {
 	}
 }
 
-func TestCurrentReadsSourceRef(t *testing.T) {
+func TestCurrentReadsOnlyTheDigest(t *testing.T) {
 	t.Parallel()
 
-	f := newFixture(t, Options{})
-	f.repo.Seed("main", kustomizationPath, overlay(digestA, oldSHA))
-	got, err := f.writer.Current(t.Context(), sourceRefRequest().Target)
-	if err != nil {
-		t.Fatalf("Current() error = %v", err)
-	}
-	want := Pinned{Digest: digestA, Value: string(digestA), Ref: oldSHA, File: kustomizationPath}
-	if got != want {
-		t.Fatalf("Current() = %+v, want %+v", got, want)
+	for name, content := range map[string]string{
+		"with source refs":    overlay(digestA, oldSHA),
+		"without source refs": kustomization(digestA),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, Options{})
+			f.repo.Seed("main", kustomizationPath, content)
+			got, err := f.writer.Current(t.Context(), sourceRefRequest().Target)
+			if err != nil {
+				t.Fatalf("Current() error = %v", err)
+			}
+			want := Pinned{Digest: digestA, Value: string(digestA), File: kustomizationPath}
+			if got != want {
+				t.Fatalf("Current() = %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 

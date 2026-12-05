@@ -21,7 +21,7 @@ A deploy that is not healthy within `argocd.sync_timeout` is retried on the same
 | `version` | the new version fails: crash loops on several nodes, failing sync hooks, bad image names | no |
 | `configuration` | Application missing or forbidden, manual sync, non-Git source | no |
 
-A failed PostSync hook fails a deploy only through a `job` gate, and a failed sync whose resources still end `Synced` and `Healthy` counts as healthy. Reverting a pin by hand fails its deployment (class `unknown`) without an automatic rollback.
+A failed PostSync hook fails a deploy only through a `job` gate, and a failed sync whose resources still end `Synced` and `Healthy` counts as healthy. Reverting a pin's digest by hand fails its deployment (class `unknown`) without an automatic rollback; reverting only a source ref does not.
 
 A retry only waits: doorstep never syncs or deletes pods. Set `syncPolicy.retry` on Applications whose failed syncs should be retried. With the defaults, a deploy that never becomes healthy fails after about 33 minutes.
 

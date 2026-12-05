@@ -6,7 +6,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 
 | ADR | Title | Status | Date |
 | --- | --- | --- | --- |
-| [0001](0001-go-and-core-design.md) | Go, and doorstep's core design | Accepted | 2026-11-30 |
+| [0001](0001-go-and-core-design.md) | Go, and doorstep's core design | Accepted | 2026-12-04 |
 | [0002](0002-rollback-is-a-new-deployment.md) | A rollback is a new deployment | Accepted | 2026-11-23 |
 | [0003](0003-queue-batching-and-urgent.md) | Queue batching and urgent deploys | Accepted | 2026-12-04 |
 | [0004](0004-freeze-locks.md) | Freeze locks stop new deploys, not recovery | Accepted | 2026-11-30 |

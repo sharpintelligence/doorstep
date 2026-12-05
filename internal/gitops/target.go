@@ -79,7 +79,6 @@ type Result struct {
 type Pinned struct {
 	Digest core.Digest
 	Value  string
-	Ref    string
 	File   string
 }
 

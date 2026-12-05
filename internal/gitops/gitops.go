@@ -98,11 +98,13 @@ func (w *Writer) Current(ctx context.Context, t Target) (Pinned, error) {
 	if err != nil {
 		return Pinned{}, err
 	}
-	file, current, err := w.load(ctx, repo, t, t.Branch)
+	digestOnly := t
+	digestOnly.SourceRef = nil
+	file, current, err := w.load(ctx, repo, digestOnly, t.Branch)
 	if err != nil {
 		return Pinned{}, fmt.Errorf("read pin of %s: %w", t.App, err)
 	}
-	return Pinned{Digest: t.digestOf(current.value), Value: current.value, Ref: current.ref, File: file.Path}, nil
+	return Pinned{Digest: t.digestOf(current.value), Value: current.value, File: file.Path}, nil
 }
 
 func (w *Writer) load(ctx context.Context, repo *github.Repo, t Target, ref string) (github.File, pinState, error) {

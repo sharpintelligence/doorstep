@@ -1,7 +1,7 @@
 # 0001: Go, and doorstep's core design
 
 - Status: Accepted
-- Date: 2026-11-30
+- Date: 2026-12-04
 
 ## Context
 
@@ -50,7 +50,7 @@ Trade-off: doorstep cannot repair the cluster, so recovery is bounded by Argo CD
 
 ### 3. Git is the source of truth
 
-The desired version is the image digest pinned in the GitOps repository at the Application's target revision; what runs is read from the Application's status. Images are pinned by digest, not tag. Postgres holds operational state (queue, locks, history, gate results) but the cluster is never reconciled from it.
+The desired version is the image digest pinned in the GitOps repository at the Application's target revision, together with the `?ref=` of the app's remote manifests where `gitops.pin_source_ref` is set ([ADR 0005](0005-pin-commits-and-trailers.md)); what runs is read from the Application's status. Images are pinned by digest, not tag. Postgres holds operational state (queue, locks, history, gate results) but the cluster is never reconciled from it.
 
 Rollback targets and blocks live in Postgres. Blocks are mirrored to git as `Doorstep-Block` and `Doorstep-Unblock` trailers on pin commits, an audit record that git history alone can show ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)); doorstep does not rebuild state from them.
 
