@@ -46,6 +46,7 @@ type BackupDeps struct {
 	Now        func() time.Time
 	UserAgent  string
 	Runner     BackupRunner
+	NewRunID   func() string
 }
 
 func RegisterBackup(r *Registry, deps BackupDeps) error {
@@ -67,6 +68,9 @@ func RegisterBackup(r *Registry, deps BackupDeps) error {
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
+	}
+	if deps.NewRunID == nil {
+		deps.NewRunID = newRunID
 	}
 	if deps.UserAgent == "" {
 		deps.UserAgent = "doorstep"
@@ -114,7 +118,7 @@ func (d BackupDeps) newBackup(app config.App, gate config.Gate) (Gate, error) {
 		if d.Runner == nil {
 			return nil, fmt.Errorf("backup gate %s needs Kubernetes access to run %s %s", gate.Name, source.Kind, source)
 		}
-		return runBackupGate{backupPolicy: policy, app: app.Name, source: source, runner: d.Runner, now: d.Now}, nil
+		return runBackupGate{backupPolicy: policy, app: app.Name, source: source, runner: d.Runner, now: d.Now, newID: d.NewRunID}, nil
 	}
 	endpoint, ok := gate.WebhookEndpoint(app.Name)
 	if !ok {

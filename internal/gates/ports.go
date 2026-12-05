@@ -35,6 +35,8 @@ var (
 	ErrBackupRunNotFound    = errors.New("backup run not found")
 	ErrBackupSourceNotFound = errors.New("backup source not found")
 	ErrBackupNotConfigured  = errors.New("backup source has no backup configured")
+	ErrBackupRejected       = errors.New("kubernetes rejected the backup run")
+	ErrBackupRunForeign     = errors.New("backup run name already used by another run")
 )
 
 type TrackedChecks interface {

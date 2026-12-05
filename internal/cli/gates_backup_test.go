@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -128,22 +129,29 @@ func TestRegisterBackupGateRunsCronJob(t *testing.T) {
 	t.Parallel()
 
 	var (
-		mu    sync.Mutex
-		calls []string
+		mu      sync.Mutex
+		calls   []string
+		created json.RawMessage
 	)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
+		defer mu.Unlock()
 		calls = append(calls, r.Method+" "+r.URL.Path)
-		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		switch r.Method + " " + r.URL.Path {
-		case "GET /apis/batch/v1/namespaces/web/cronjobs/db-backup":
+		switch route := r.Method + " " + r.URL.Path; {
+		case route == "GET /apis/batch/v1/namespaces/web/cronjobs/db-backup":
 			_, _ = io.WriteString(w, `{"metadata":{"uid":"u"},"spec":{"jobTemplate":{"spec":{"template":{"spec":{"restartPolicy":"Never"}}}}}}`)
-		case "POST /apis/batch/v1/namespaces/web/jobs":
+		case route == "POST /apis/batch/v1/namespaces/web/jobs":
+			var job struct {
+				Metadata json.RawMessage `json:"metadata"`
+			}
+			_ = json.Unmarshal(body, &job)
+			created = job.Metadata
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{}`)
-		case "GET /apis/batch/v1/namespaces/web/jobs/doorstep-3-backup-1":
-			_, _ = io.WriteString(w, `{"status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded"}]}}`)
+		case strings.HasPrefix(route, "GET /apis/batch/v1/namespaces/web/jobs/doorstep-3-backup-") && created != nil:
+			_, _ = io.WriteString(w, `{"metadata":`+string(created)+`,"status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded"}]}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"reason":"NotFound","code":404}`)
@@ -180,8 +188,8 @@ func TestRegisterBackupGateRunsCronJob(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := "GET /apis/batch/v1/namespaces/web/cronjobs/db-backup,POST /apis/batch/v1/namespaces/web/jobs,GET /apis/batch/v1/namespaces/web/jobs/doorstep-3-backup-1"
-	if got := strings.Join(calls, ","); got != want {
+	want := "GET /apis/batch/v1/namespaces/web/cronjobs/db-backup,POST /apis/batch/v1/namespaces/web/jobs,GET /apis/batch/v1/namespaces/web/jobs/doorstep-3-backup-"
+	if got := strings.Join(calls, ","); !strings.HasPrefix(got, want) || len(calls) != 3 {
 		t.Errorf("calls = %s, want %s", got, want)
 	}
 }
@@ -196,6 +204,8 @@ func TestBackupRunnerMapsErrors(t *testing.T) {
 		{backups.ErrNotFound, gates.ErrBackupRunNotFound},
 		{backups.ErrSourceNotFound, gates.ErrBackupSourceNotFound},
 		{backups.ErrNoMethod, gates.ErrBackupNotConfigured},
+		{backups.ErrRejected, gates.ErrBackupRejected},
+		{backups.ErrForeign, gates.ErrBackupRunForeign},
 	}
 	for _, tt := range tests {
 		if err := gatesBackupError(tt.err); !errors.Is(err, tt.want) || !errors.Is(err, tt.err) {

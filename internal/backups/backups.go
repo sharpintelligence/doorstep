@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -40,6 +41,8 @@ var (
 	ErrNotFound       = errors.New("backup run not found")
 	ErrSourceNotFound = errors.New("backup source not found")
 	ErrNoMethod       = errors.New("cluster has no backup configured")
+	ErrForeign        = errors.New("name already used by another run")
+	ErrRejected       = errors.New("kubernetes rejected the request")
 )
 
 type Client interface {
@@ -92,6 +95,8 @@ func (r *Runner) Start(ctx context.Context, run Run) (Status, error) {
 	switch {
 	case kube.IsAlreadyExists(err):
 		return r.Status(ctx, run)
+	case rejected(err):
+		return Status{}, fmt.Errorf("create %s: %w: %w", run.describe(), ErrRejected, err)
 	case err != nil:
 		return Status{}, fmt.Errorf("create %s: %w", run.describe(), err)
 	}
@@ -105,17 +110,18 @@ func (r *Runner) Status(ctx context.Context, run Run) (Status, error) {
 	path := run.collection() + "/" + url.PathEscape(run.Name)
 	var (
 		status Status
+		labels map[string]string
 		err    error
 	)
 	switch run.Kind {
 	case KindCronJob:
 		var job jobObject
 		err = r.client.Get(ctx, path, nil, &job)
-		status = job.status()
+		status, labels = job.status(), job.Metadata.Labels
 	case KindCNPG:
 		var backup backupObject
 		err = r.client.Get(ctx, path, nil, &backup)
-		status = backup.status()
+		status, labels = backup.status(), backup.Metadata.Labels
 	}
 	switch {
 	case kube.IsNotFound(err):
@@ -123,7 +129,25 @@ func (r *Runner) Status(ctx context.Context, run Run) (Status, error) {
 	case err != nil:
 		return Status{}, fmt.Errorf("read %s: %w", run.describe(), err)
 	}
+	for key, want := range run.Labels {
+		if labels[key] != want {
+			return Status{}, fmt.Errorf("%s: %w: label %s is %q, want %q", run.describe(), ErrForeign, key, labels[key], want)
+		}
+	}
 	return status, nil
+}
+
+func rejected(err error) bool {
+	status, ok := errors.AsType[*kube.StatusError](err)
+	if !ok || status.Code < http.StatusBadRequest || status.Code >= http.StatusInternalServerError {
+		return false
+	}
+	switch status.Code {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests:
+		return false
+	default:
+		return true
+	}
 }
 
 func (run Run) validate() error {
@@ -223,7 +247,7 @@ func (r *Runner) jobFromCronJob(ctx context.Context, run Run) (jobManifest, erro
 			Annotations: annotations,
 			OwnerReferences: []ownerReference{{
 				APIVersion: "batch/v1", Kind: "CronJob", Name: run.Source, UID: cron.Metadata.UID,
-				Controller: true, BlockOwnerDeletion: true,
+				Controller: true, BlockOwnerDeletion: false,
 			}},
 		},
 		Spec: template.Spec,
@@ -313,8 +337,13 @@ func merged(base, overlay map[string]string) map[string]string {
 	return out
 }
 
+type objectLabels struct {
+	Labels map[string]string `json:"labels"`
+}
+
 type jobObject struct {
-	Status struct {
+	Metadata objectLabels `json:"metadata"`
+	Status   struct {
 		Active     int32 `json:"active"`
 		Failed     int32 `json:"failed"`
 		Conditions []struct {
@@ -342,7 +371,8 @@ func (j jobObject) status() Status {
 }
 
 type backupObject struct {
-	Status struct {
+	Metadata objectLabels `json:"metadata"`
+	Status   struct {
 		Phase string `json:"phase"`
 		Error string `json:"error"`
 	} `json:"status"`

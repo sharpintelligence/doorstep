@@ -1,7 +1,7 @@
 # 0001: Go, and doorstep's core design
 
 - Status: Accepted
-- Date: 2026-12-04
+- Date: 2026-12-05
 
 ## Context
 
@@ -33,7 +33,7 @@ Trade-off: less compile-time safety than Rust and more error-handling boilerplat
 
 ### 2. doorstep sits upstream of Argo CD and never writes deployment state to the cluster
 
-A hard invariant: git is the source of truth for what runs. doorstep never applies manifests, never changes workloads and never triggers or patches Argo CD syncs. Its Kubernetes access is read-only: get, list and watch on Argo CD Applications, plus the opt-in reads recorded in [ADR 0016](0016-validation-job-gate.md) (Jobs) and [ADR 0017](0017-retry-before-rollback.md) (pods). The one opt-in cluster write is starting an app's existing backup before a migration release ([ADR 0015](0015-migration-aware-releases.md)), which changes no deployment state. Its only write targets are:
+A hard invariant: git is the source of truth for what runs. Deployment state is which images run with which manifests and Argo CD sync state; doorstep changes it only through git. It never applies manifests, never changes workloads and never triggers or patches Argo CD syncs. Its Kubernetes access is read-only (get, list and watch on Argo CD Applications, plus the opt-in reads recorded in [ADR 0016](0016-validation-job-gate.md) for Jobs and [ADR 0017](0017-retry-before-rollback.md) for pods) except for one opt-in write ([ADR 0015](0015-migration-aware-releases.md)): before a migration release it may instantiate a backup whose spec is already in git, a Job from a named CronJob's job template or a CloudNativePG Backup of a declared cluster. doorstep never writes a spec of its own and never modifies or deletes existing objects. RBAC cannot restrict `create` to named objects, so that rule is enforced by doorstep's code, and binding the role trusts doorstep with running pods in that namespace. Its only write targets are:
 
 - the GitOps repository (a commit, or a pull request doorstep merges itself),
 - GitHub commit statuses and deployments,

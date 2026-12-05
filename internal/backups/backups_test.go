@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -82,7 +83,9 @@ const (
 	exists      = `{"kind":"Status","reason":"AlreadyExists","code":409,"message":"already exists"}`
 )
 
-var labels = map[string]string{"app.kubernetes.io/managed-by": "doorstep", "doorstep/deployment": "44"}
+var labels = map[string]string{"app.kubernetes.io/managed-by": "doorstep", "doorstep/deployment": "44", "doorstep/run": "abc"}
+
+const ownMetadata = `"metadata":{"labels":{"app":"pg-dump","app.kubernetes.io/managed-by":"doorstep","doorstep/deployment":"44","doorstep/run":"abc"}}`
 
 func cronJobRun() backups.Run {
 	return backups.Run{Kind: backups.KindCronJob, Namespace: "db", Source: "nightly", Name: "doorstep-44-backup-1", Labels: labels}
@@ -123,9 +126,9 @@ func TestStartCreatesJobFromCronJob(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{
 		"apiVersion":"batch/v1","kind":"Job",
 		"metadata":{"name":"doorstep-44-backup-1","namespace":"db",
-			"labels":{"app":"pg-dump","app.kubernetes.io/managed-by":"doorstep","doorstep/deployment":"44"},
+			"labels":{"app":"pg-dump","app.kubernetes.io/managed-by":"doorstep","doorstep/deployment":"44","doorstep/run":"abc"},
 			"annotations":{"note":"kept","cronjob.kubernetes.io/instantiate":"manual"},
-			"ownerReferences":[{"apiVersion":"batch/v1","kind":"CronJob","name":"nightly","uid":"cron-uid","controller":true,"blockOwnerDeletion":true}]},
+			"ownerReferences":[{"apiVersion":"batch/v1","kind":"CronJob","name":"nightly","uid":"cron-uid","controller":true,"blockOwnerDeletion":false}]},
 		"spec":{"backoffLimit":1,"template":{"spec":{"restartPolicy":"Never","containers":[{"name":"dump","image":"postgres:18"}]}}}}`), &want); err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +252,7 @@ func TestStartReadsExistingRun(t *testing.T) {
 	runner, api := newRunner(t, map[string]response{
 		"GET " + cronJobPath:                        {http.StatusOK, `{"spec":{"jobTemplate":{"spec":{}}}}`},
 		"POST " + jobsPath:                          {http.StatusConflict, exists},
-		"GET " + jobsPath + "/doorstep-44-backup-1": {http.StatusOK, `{"status":{"conditions":[{"type":"Complete","status":"True"}]}}`},
+		"GET " + jobsPath + "/doorstep-44-backup-1": {http.StatusOK, `{` + ownMetadata + `,"status":{"conditions":[{"type":"Complete","status":"True"}]}}`},
 	})
 	status, err := runner.Start(t.Context(), cronJobRun())
 	if err != nil {
@@ -293,13 +296,73 @@ func TestStatus(t *testing.T) {
 			if tt.run.Kind == backups.KindCNPG {
 				path = backupsPath
 			}
-			runner, _ := newRunner(t, map[string]response{"GET " + path + "/doorstep-44-backup-1": {http.StatusOK, tt.body}})
+			var object map[string]any
+			if err := json.Unmarshal([]byte(tt.body), &object); err != nil {
+				t.Fatal(err)
+			}
+			object["metadata"] = map[string]any{"labels": labels}
+			body, _ := json.Marshal(object)
+			runner, _ := newRunner(t, map[string]response{"GET " + path + "/doorstep-44-backup-1": {http.StatusOK, string(body)}})
 			got, err := runner.Status(t.Context(), tt.run)
 			if err != nil {
 				t.Fatalf("Status: %v", err)
 			}
 			if got != tt.want {
 				t.Errorf("Status = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStartRefusesAnotherRunsObject(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		metadata string
+	}{
+		{name: "different run id", metadata: `"metadata":{"labels":{"app.kubernetes.io/managed-by":"doorstep","doorstep/deployment":"44","doorstep/run":"old"}}`},
+		{name: "no labels", metadata: `"metadata":{}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			runner, _ := newRunner(t, map[string]response{
+				"GET " + clusterPath:                           {http.StatusOK, `{"spec":{"backup":{"volumeSnapshot":{}}}}`},
+				"POST " + backupsPath:                          {http.StatusConflict, exists},
+				"GET " + backupsPath + "/doorstep-44-backup-1": {http.StatusOK, `{` + tt.metadata + `,"status":{"phase":"completed"}}`},
+			})
+			status, err := runner.Start(t.Context(), cnpgRun())
+			if !errors.Is(err, backups.ErrForeign) {
+				t.Fatalf("Start = %+v, %v; want ErrForeign", status, err)
+			}
+		})
+	}
+}
+
+func TestStartRejectedRequests(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		code     int
+		rejected bool
+	}{
+		{http.StatusBadRequest, true},
+		{http.StatusUnprocessableEntity, true},
+		{http.StatusForbidden, false},
+		{http.StatusTooManyRequests, false},
+		{http.StatusInternalServerError, false},
+	}
+	for _, tt := range tests {
+		t.Run(http.StatusText(tt.code), func(t *testing.T) {
+			t.Parallel()
+			runner, _ := newRunner(t, map[string]response{
+				"GET " + cronJobPath: {http.StatusOK, `{"spec":{"jobTemplate":{"spec":{}}}}`},
+				"POST " + jobsPath:   {tt.code, `{"code":` + strconv.Itoa(tt.code) + `,"message":"denied by policy"}`},
+			})
+			_, err := runner.Start(t.Context(), cronJobRun())
+			if err == nil || errors.Is(err, backups.ErrRejected) != tt.rejected || !strings.Contains(err.Error(), "denied by policy") {
+				t.Errorf("Start error = %v, want rejected %v", err, tt.rejected)
 			}
 		})
 	}

@@ -97,6 +97,10 @@ func gatesBackupError(err error) error {
 		return fmt.Errorf("%w: %w", gates.ErrBackupSourceNotFound, err)
 	case errors.Is(err, backups.ErrNoMethod):
 		return fmt.Errorf("%w: %w", gates.ErrBackupNotConfigured, err)
+	case errors.Is(err, backups.ErrRejected):
+		return fmt.Errorf("%w: %w", gates.ErrBackupRejected, err)
+	case errors.Is(err, backups.ErrForeign):
+		return fmt.Errorf("%w: %w", gates.ErrBackupRunForeign, err)
 	default:
 		return err
 	}

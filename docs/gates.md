@@ -124,11 +124,11 @@ gates:
       cronjob: blog/db-backup
 ```
 
-- **`cronjob: <namespace>/<name>`** starts a run of an existing CronJob, like `kubectl create job --from=cronjob/<name>`: a Job named `doorstep-<deployment>-<gate>-<attempt>` from the CronJob's job template, owned by the CronJob, with the labels `app.kubernetes.io/managed-by: doorstep`, `doorstep/app`, `doorstep/deployment` and `doorstep/gate`. `Complete` passes and `Failed` fails with the Job's reason. Keep the CronJob's history limits above 0 and any `ttlSecondsAfterFinished` above a few minutes: a Job removed before doorstep reads its result fails the gate.
+- **`cronjob: <namespace>/<name>`** starts a run of an existing CronJob, like `kubectl create job --from=cronjob/<name>`: a Job named `doorstep-<deployment>-<gate>-<run id>` from the CronJob's job template, owned by the CronJob, with the labels `app.kubernetes.io/managed-by: doorstep`, `doorstep/app`, `doorstep/deployment`, `doorstep/gate` and `doorstep/run` (a random run id). `Complete` passes and `Failed` fails with the Job's reason. Keep the CronJob's history limits above 0 and any `ttlSecondsAfterFinished` above a few minutes: a Job removed before doorstep reads its result fails the gate.
 - **`cnpg: <namespace>/<cluster>`** creates a CloudNativePG `Backup` of that cluster with the same name and labels. The method follows the cluster: its WAL archiver plugin (such as Barman Cloud) if it has one, otherwise `barmanObjectStore`, otherwise `volumeSnapshot`; a cluster with none fails the gate. Phase `completed` passes; `failed` fails with the Backup's error.
 - **`webhook`** asks your own endpoint to take it, [below](#backup-webhook), for anything else.
 
-The first two need `components/backup-gate` and a RoleBinding in that namespace ([install.md](install.md#argo-cd-access)). A missing CronJob or cluster fails the gate; Kubernetes API errors, `403` included, are retried until the timeout. Re-running the gate starts a new run. Old Jobs follow the CronJob's history limits; delete old Backups with your usual retention.
+The first two need `components/backup-gate` and a RoleBinding in that namespace ([install.md](install.md#argo-cd-access)). A missing CronJob or cluster, a request Kubernetes rejects (`400`, `422`, such as an admission policy denying the Job), or an existing object with the run's name but another `doorstep/run` label fails the gate at once. Other API errors, `403` and `5xx` included, are retried until the timeout. Old Jobs follow the CronJob's history limits; delete old Backups with your usual retention.
 
 ### Backup webhook
 

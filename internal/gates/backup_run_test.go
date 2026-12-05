@@ -57,6 +57,14 @@ func runBackupGate(t *testing.T, runner *fakeRunner, mutate ...func(*config.Gate
 	t.Helper()
 	f := newBackupFixture(t)
 	f.deps.Runner = runner
+	var mu sync.Mutex
+	ids := 0
+	f.deps.NewRunID = func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		ids++
+		return fmt.Sprintf("r%d", ids)
+	}
 	cronJob := func(g *config.Gate) { g.Webhook, g.CronJob = nil, "db/nightly" }
 	return f.plan(t, backupConfig(append([]func(*config.Gate){cronJob}, mutate...)...)).Gate
 }
@@ -73,12 +81,12 @@ func TestRunBackupGateStartsThenWaits(t *testing.T) {
 	d := migrationDeployment(core.KindDeploy)
 
 	first := evaluateGate(t, g, d, nil)
-	if first.Status != core.GatePending || first.Message != "Job db/doorstep-7-backup-1 from CronJob db/nightly running: 1 active, 0 failed" {
+	if first.Status != core.GatePending || first.Message != "Job db/doorstep-7-backup-r1 from CronJob db/nightly running: 1 active, 0 failed" {
 		t.Errorf("first = %s %q", first.Status, first.Message)
 	}
 	runner.set(gates.BackupRunStatus{State: gates.BackupSucceeded}, nil)
 	second := evaluateGate(t, g, d, resultOf(first))
-	if second.Status != core.GatePassed || second.Message != "Job db/doorstep-7-backup-1 from CronJob db/nightly succeeded" {
+	if second.Status != core.GatePassed || second.Message != "Job db/doorstep-7-backup-r1 from CronJob db/nightly succeeded" {
 		t.Errorf("second = %s %q", second.Status, second.Message)
 	}
 
@@ -88,8 +96,8 @@ func TestRunBackupGateStartsThenWaits(t *testing.T) {
 	}
 	want := gates.BackupRun{
 		Source: config.BackupSource{Kind: config.BackupCronJob, Namespace: "db", Name: "nightly"},
-		Name:   "doorstep-7-backup-1",
-		Labels: map[string]string{"app.kubernetes.io/managed-by": "doorstep", "doorstep/app": "web", "doorstep/deployment": "7", "doorstep/gate": "backup"},
+		Name:   "doorstep-7-backup-r1",
+		Labels: map[string]string{"app.kubernetes.io/managed-by": "doorstep", "doorstep/app": "web", "doorstep/deployment": "7", "doorstep/gate": "backup", "doorstep/run": "r1"},
 	}
 	for _, c := range calls {
 		if !reflect.DeepEqual(c.run, want) {
@@ -97,7 +105,7 @@ func TestRunBackupGateStartsThenWaits(t *testing.T) {
 		}
 	}
 	ev := evidenceMap(t, second)
-	if ev["source"] != "cronjob db/nightly" || ev["run"] != "doorstep-7-backup-1" || ev["attempt"] != float64(1) || ev["created"] != true || ev["state"] != "succeeded" || ev["requested_at"] != "2026-11-23T12:00:00Z" {
+	if ev["source"] != "cronjob db/nightly" || ev["run"] != "doorstep-7-backup-r1" || ev["run_id"] != "r1" || ev["created"] != true || ev["state"] != "succeeded" || ev["requested_at"] != "2026-11-23T12:00:00Z" {
 		t.Errorf("evidence = %s", second.Evidence)
 	}
 }
@@ -113,11 +121,13 @@ func TestRunBackupGateVerdicts(t *testing.T) {
 		want    core.GateStatus
 		wantMsg string
 	}{
-		{name: "succeeded", status: gates.BackupRunStatus{State: gates.BackupSucceeded}, want: core.GatePassed, wantMsg: "Job db/doorstep-7-backup-1 from CronJob db/nightly succeeded"},
-		{name: "failed", status: gates.BackupRunStatus{State: gates.BackupFailed, Detail: "BackoffLimitExceeded"}, want: core.GateFailed, wantMsg: "Job db/doorstep-7-backup-1 from CronJob db/nightly failed: BackoffLimitExceeded"},
-		{name: "cnpg running", cnpg: true, status: gates.BackupRunStatus{State: gates.BackupRunning, Detail: "started"}, want: core.GatePending, wantMsg: "Backup db/doorstep-7-backup-1 of cluster db/pg running: started"},
+		{name: "succeeded", status: gates.BackupRunStatus{State: gates.BackupSucceeded}, want: core.GatePassed, wantMsg: "Job db/doorstep-7-backup-r1 from CronJob db/nightly succeeded"},
+		{name: "failed", status: gates.BackupRunStatus{State: gates.BackupFailed, Detail: "BackoffLimitExceeded"}, want: core.GateFailed, wantMsg: "Job db/doorstep-7-backup-r1 from CronJob db/nightly failed: BackoffLimitExceeded"},
+		{name: "cnpg running", cnpg: true, status: gates.BackupRunStatus{State: gates.BackupRunning, Detail: "started"}, want: core.GatePending, wantMsg: "Backup db/doorstep-7-backup-r1 of cluster db/pg running: started"},
 		{name: "source missing", err: fmt.Errorf("%w: CronJob db/nightly", gates.ErrBackupSourceNotFound), want: core.GateFailed, wantMsg: "CronJob db/nightly"},
 		{name: "cluster without backups", cnpg: true, err: fmt.Errorf("%w: cluster db/pg", gates.ErrBackupNotConfigured), want: core.GateFailed, wantMsg: "cluster db/pg"},
+		{name: "rejected by the API", err: fmt.Errorf("%w: 422 Invalid", gates.ErrBackupRejected), want: core.GateFailed, wantMsg: "422 Invalid"},
+		{name: "name used by another run", err: fmt.Errorf("%w: label doorstep/run", gates.ErrBackupRunForeign), want: core.GateFailed, wantMsg: "already used by another run"},
 		{name: "api error retries", err: errors.New("kube api: 403 Forbidden: cannot create jobs"), want: core.GatePending, wantMsg: "kube api: 403 Forbidden: cannot create jobs; retrying"},
 	}
 	for _, tt := range tests {
@@ -161,7 +171,7 @@ func TestRunBackupGateFailsWhenRunDisappears(t *testing.T) {
 	g := runBackupGate(t, runner)
 	d := migrationDeployment(core.KindDeploy)
 	first := evaluateGate(t, g, d, nil)
-	runner.set(gates.BackupRunStatus{}, fmt.Errorf("%w: Job db/doorstep-7-backup-1", gates.ErrBackupRunNotFound))
+	runner.set(gates.BackupRunStatus{}, fmt.Errorf("%w: Job db/doorstep-7-backup-r1", gates.ErrBackupRunNotFound))
 	second := evaluateGate(t, g, d, resultOf(first))
 	if second.Status != core.GateFailed || !strings.Contains(second.Message, "was deleted before doorstep saw it finish") {
 		t.Errorf("second = %s %q", second.Status, second.Message)
@@ -188,8 +198,24 @@ func TestRunBackupGateStartsOverAfterTerminalResult(t *testing.T) {
 		}
 		names = append(names, c.run.Name)
 	}
-	if want := "doorstep-7-backup-1 doorstep-7-backup-2 doorstep-7-backup-3"; strings.Join(names, " ") != want {
+	if want := "doorstep-7-backup-r1 doorstep-7-backup-r2 doorstep-7-backup-r3"; strings.Join(names, " ") != want {
 		t.Errorf("runs = %v, want %s", names, want)
+	}
+}
+
+func TestRunBackupGateDoesNotResumeAFinishedRun(t *testing.T) {
+	t.Parallel()
+
+	runner := &fakeRunner{status: gates.BackupRunStatus{State: gates.BackupSucceeded}}
+	g := runBackupGate(t, runner)
+	d := migrationDeployment(core.KindDeploy)
+	finished := resultOf(evaluateGate(t, g, d, nil))
+	finished.Status = core.GatePending
+	runner.set(running(), nil)
+	evaluateGate(t, g, d, finished)
+	calls := runner.received()
+	if len(calls) != 2 || calls[1].op != "start" || calls[1].run.Name == calls[0].run.Name {
+		t.Errorf("calls = %+v, want a fresh run instead of the finished one", calls)
 	}
 }
 
@@ -216,7 +242,7 @@ func TestRunBackupGateShortensLongNames(t *testing.T) {
 	d.ID = 1234567
 	evaluateGate(t, runBackupGate(t, runner, func(g *config.Gate) { g.Name = name }), d, nil)
 	run := runner.received()[0].run
-	if len(run.Name) > 63 || !strings.HasPrefix(run.Name, "doorstep-1234567-") || !strings.HasSuffix(run.Name, "-1") {
+	if len(run.Name) > 63 || !strings.HasPrefix(run.Name, "doorstep-1234567-") || !strings.HasSuffix(run.Name, "-r1") {
 		t.Errorf("run name = %q", run.Name)
 	}
 	if run.Labels["doorstep/gate"] != name {

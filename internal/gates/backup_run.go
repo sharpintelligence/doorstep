@@ -2,6 +2,7 @@ package gates
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,10 +16,11 @@ import (
 )
 
 const (
-	LabelManagedBy  = "app.kubernetes.io/managed-by"
-	LabelApp        = "doorstep/app"
-	LabelDeployment = "doorstep/deployment"
-	LabelGate       = "doorstep/gate"
+	labelManagedBy  = "app.kubernetes.io/managed-by"
+	labelApp        = "doorstep/app"
+	labelDeployment = "doorstep/deployment"
+	labelGate       = "doorstep/gate"
+	labelRun        = "doorstep/run"
 
 	maxRunName = 63
 )
@@ -29,12 +31,13 @@ type runBackupGate struct {
 	source config.BackupSource
 	runner BackupRunner
 	now    func() time.Time
+	newID  func() string
 }
 
 type runBackupEvidence struct {
 	Source      string `json:"source"`
 	Run         string `json:"run"`
-	Attempt     int    `json:"attempt"`
+	RunID       string `json:"run_id"`
 	RequestedAt string `json:"requested_at"`
 	Created     bool   `json:"created"`
 	State       string `json:"state,omitempty"`
@@ -49,12 +52,13 @@ func (g runBackupGate) Evaluate(ctx context.Context, req Request) (Evaluation, e
 	if ev, skip := g.skip(d); skip {
 		return ev, nil
 	}
-	ev := g.attempt(req.Previous, d.ID)
+	ev := g.resume(req.Previous, d.ID)
 	run := BackupRun{Source: g.source, Name: ev.Run, Labels: map[string]string{
-		LabelManagedBy:  "doorstep",
-		LabelApp:        g.app,
-		LabelDeployment: strconv.FormatInt(int64(d.ID), 10),
-		LabelGate:       g.name,
+		labelManagedBy:  "doorstep",
+		labelApp:        g.app,
+		labelDeployment: strconv.FormatInt(int64(d.ID), 10),
+		labelGate:       g.name,
+		labelRun:        ev.RunID,
 	}}
 	var (
 		st  BackupRunStatus
@@ -76,31 +80,35 @@ func (g runBackupGate) Evaluate(ctx context.Context, req Request) (Evaluation, e
 	return Evaluation{Status: status, Message: clean(message), Evidence: evidence}, nil
 }
 
-func (g runBackupGate) attempt(prev *core.GateResult, id core.DeploymentID) runBackupEvidence {
+func (g runBackupGate) resume(prev *core.GateResult, id core.DeploymentID) runBackupEvidence {
 	var last runBackupEvidence
-	if prev != nil && len(prev.Evidence) > 0 && json.Unmarshal(prev.Evidence, &last) != nil {
-		last = runBackupEvidence{}
-	}
-	if prev != nil && prev.Status == core.GatePending && last.Run != "" {
+	if prev != nil && prev.Status == core.GatePending && len(prev.Evidence) > 0 && json.Unmarshal(prev.Evidence, &last) == nil &&
+		last.Run != "" && last.RunID != "" && last.State != BackupSucceeded && last.State != BackupFailed {
 		return last
 	}
-	attempt := last.Attempt + 1
+	runID := g.newID()
 	return runBackupEvidence{
 		Source:      string(g.source.Kind) + " " + g.source.String(),
-		Run:         runName(id, g.name, attempt),
-		Attempt:     attempt,
+		Run:         runName(id, g.name, runID),
+		RunID:       runID,
 		RequestedAt: timestamp(g.now()),
 	}
 }
 
-func runName(id core.DeploymentID, gate string, attempt int) string {
-	suffix := "-" + strconv.Itoa(attempt)
+func runName(id core.DeploymentID, gate, runID string) string {
+	suffix := "-" + runID
 	prefix := "doorstep-" + strconv.FormatInt(int64(id), 10) + "-"
 	if len(prefix)+len(gate)+len(suffix) > maxRunName {
 		sum := sha256.Sum256([]byte(gate))
 		gate = hex.EncodeToString(sum[:4])
 	}
 	return prefix + gate + suffix
+}
+
+func newRunID() string {
+	b := make([]byte, 5)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 func (g runBackupGate) judge(ev *runBackupEvidence, st BackupRunStatus, err error) (core.GateStatus, string) {
@@ -110,7 +118,7 @@ func (g runBackupGate) judge(ev *runBackupEvidence, st BackupRunStatus, err erro
 	case errors.Is(err, ErrBackupRunNotFound) && ev.Created:
 		ev.State = BackupFailed
 		return core.GateFailed, what + " was deleted before doorstep saw it finish"
-	case errors.Is(err, ErrBackupSourceNotFound), errors.Is(err, ErrBackupNotConfigured):
+	case errors.Is(err, ErrBackupSourceNotFound), errors.Is(err, ErrBackupNotConfigured), errors.Is(err, ErrBackupRejected), errors.Is(err, ErrBackupRunForeign):
 		ev.State = BackupFailed
 		return core.GateFailed, err.Error()
 	default:
