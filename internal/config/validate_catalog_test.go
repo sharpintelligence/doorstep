@@ -928,6 +928,17 @@ func TestCatalogValidate(t *testing.T) {
 		},
 		{name: "backup gate from a cronjob", mutate: withBackup(func(g *Gate) { g.Webhook, g.CronJob = nil, "blog/db-backup" })},
 		{name: "backup gate from a cloudnativepg cluster", mutate: withBackup(func(g *Gate) { g.Webhook, g.CNPG = nil, "blog/db" })},
+		{name: "backup gate keeping every backup", mutate: withBackup(func(g *Gate) { g.Webhook, g.CNPG, g.Keep = nil, "blog/db", new(0) })},
+		{
+			name:    "backup gate keep must not be negative",
+			mutate:  withBackup(func(g *Gate) { g.Webhook, g.CNPG, g.Keep = nil, "blog/db", new(-1) }),
+			wantErr: []string{"gates.before[1].keep: must be 0 or more"},
+		},
+		{
+			name:    "backup gate keep needs cnpg",
+			mutate:  withBackup(func(g *Gate) { g.Webhook, g.CronJob, g.Keep = nil, "blog/db-backup", new(2) }),
+			wantErr: []string{"gates.before[1].keep: only allowed with cnpg"},
+		},
 		{
 			name:    "backup gate with two sources",
 			mutate:  withBackup(func(g *Gate) { g.CronJob = "blog/db-backup" }),
@@ -1020,8 +1031,9 @@ func TestCatalogValidate(t *testing.T) {
 			mutate: func(c *Catalog) {
 				c.Apps[0].Gates.Before[0].CronJob = "blog/db-backup"
 				c.Apps[0].Gates.Before[0].CNPG = "blog/db"
+				c.Apps[0].Gates.Before[0].Keep = new(1)
 			},
-			wantErr: []string{"gates.before[0].cronjob: not allowed for type checks", "gates.before[0].cnpg: not allowed for type checks"},
+			wantErr: []string{"gates.before[0].cronjob: not allowed for type checks", "gates.before[0].cnpg: not allowed for type checks", "gates.before[0].keep: not allowed for type checks"},
 		},
 		{
 			name:   "retry defaults",

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -90,7 +91,7 @@ func TestRegisterBackupGate(t *testing.T) {
 			}
 			r := gates.NewRegistry()
 			now := func() time.Time { return time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC) }
-			if err := registerBackupGate(r, mapEnv(env), "doorstep/test", now, nil); err != nil {
+			if err := registerBackupGate(r, mapEnv(env), "doorstep/test", now, nil, nil); err != nil {
 				t.Fatalf("registerBackupGate: %v", err)
 			}
 			app := config.App{Name: "web", Gates: config.Gates{Before: []config.Gate{{
@@ -167,7 +168,7 @@ func TestRegisterBackupGateRunsCronJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := gates.NewRegistry()
-	if err := registerBackupGate(r, mapEnv(nil), "doorstep/test", time.Now, backupRunner{runner: runner}); err != nil {
+	if err := registerBackupGate(r, mapEnv(nil), "doorstep/test", time.Now, backupRunner{runner: runner}, nil); err != nil {
 		t.Fatalf("registerBackupGate: %v", err)
 	}
 	gate := config.Gate{Type: config.GateBackup, Name: "backup", When: config.GateWhenAlways, CronJob: "web/db-backup"}
@@ -191,6 +192,112 @@ func TestRegisterBackupGateRunsCronJob(t *testing.T) {
 	want := "GET /apis/batch/v1/namespaces/web/cronjobs/db-backup,POST /apis/batch/v1/namespaces/web/jobs,GET /apis/batch/v1/namespaces/web/jobs/doorstep-3-backup-"
 	if got := strings.Join(calls, ","); !strings.HasPrefix(got, want) || len(calls) != 3 {
 		t.Errorf("calls = %s, want %s", got, want)
+	}
+}
+
+func TestRegisterBackupGatePrunesOlderCNPGBackups(t *testing.T) {
+	t.Parallel()
+
+	const backupsPath = "/apis/postgresql.cnpg.io/v1/namespaces/web/backups"
+	var (
+		mu       sync.Mutex
+		calls    []string
+		selector string
+		current  struct {
+			Metadata struct {
+				Name   string            `json:"name"`
+				Labels map[string]string `json:"labels"`
+			} `json:"metadata"`
+		}
+	)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		route := r.Method + " " + r.URL.Path
+		calls = append(calls, route)
+		w.Header().Set("Content-Type", "application/json")
+		labels, _ := json.Marshal(current.Metadata.Labels)
+		item := func(name, created, labels string) string {
+			return `{"metadata":{"name":"` + name + `","uid":"uid-` + name + `","creationTimestamp":"` + created + `","labels":` + labels + `},"spec":{"cluster":{"name":"pg"},"method":"barmanObjectStore"},"status":{"phase":"completed"}}`
+		}
+		switch {
+		case route == "GET /apis/postgresql.cnpg.io/v1/namespaces/web/clusters/pg":
+			_, _ = io.WriteString(w, `{"spec":{"backup":{"barmanObjectStore":{"destinationPath":"s3://b"}}}}`)
+		case route == "POST "+backupsPath:
+			_ = json.Unmarshal(body, &current)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{}`)
+		case route == "GET "+backupsPath:
+			selector = r.URL.Query().Get("labelSelector")
+			_, _ = io.WriteString(w, `{"items":[`+strings.Join([]string{
+				item(current.Metadata.Name, "2026-12-05T00:00:00Z", string(labels)),
+				item("doorstep-1-backup-old", "2026-11-01T00:00:00Z", `{"app.kubernetes.io/managed-by":"doorstep","doorstep/app":"web"}`),
+				item("nightly-20261101", "2026-10-01T00:00:00Z", `{}`),
+			}, ",")+`]}`)
+		case route == "DELETE "+backupsPath+"/doorstep-1-backup-old":
+			_, _ = io.WriteString(w, `{}`)
+		case current.Metadata.Name != "" && route == "GET "+backupsPath+"/"+current.Metadata.Name:
+			_, _ = io.WriteString(w, `{"metadata":{"labels":`+string(labels)+`},"status":{"phase":"completed"}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"reason":"NotFound","code":404}`)
+		}
+	}))
+	t.Cleanup(api.Close)
+	client, err := kube.New(kube.Config{Server: api.URL}, kube.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := backups.New(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := gates.NewRegistry()
+	if err := registerBackupGate(r, mapEnv(nil), "doorstep/test", time.Now, backupRunner{runner: runner}, nil); err != nil {
+		t.Fatalf("registerBackupGate: %v", err)
+	}
+	gate := config.Gate{Type: config.GateBackup, Name: "backup", When: config.GateWhenAlways, CNPG: "web/pg", Keep: new(1)}
+	plan, err := r.Plan(config.App{Name: "web", Gates: config.Gates{Before: []config.Gate{gate}}})
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	d := core.Deployment{ID: 3, Target: core.AppTarget("web"), Kind: core.KindDeploy}
+	first, err := plan.Before[0].Gate.Evaluate(t.Context(), gates.Request{Deployment: d, Phase: core.GatePhaseBefore})
+	if err != nil || first.Status != core.GatePending {
+		t.Fatalf("first = %+v, %v; want pending", first, err)
+	}
+	prev := core.GateResult{Status: first.Status, Evidence: first.Evidence}
+	second, err := plan.Before[0].Gate.Evaluate(t.Context(), gates.Request{Deployment: d, Phase: core.GatePhaseBefore, Previous: &prev})
+	if err != nil || second.Status != core.GatePassed || !strings.HasSuffix(second.Message, "succeeded; deleted 1 older Backup") {
+		t.Fatalf("second = %+v, %v; want passed after pruning one Backup", second, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if selector != "app.kubernetes.io/managed-by=doorstep,doorstep/app=web" {
+		t.Errorf("labelSelector = %q", selector)
+	}
+	var deletes []string
+	for _, c := range calls {
+		if strings.HasPrefix(c, "DELETE ") {
+			deletes = append(deletes, c)
+		}
+	}
+	if want := []string{"DELETE " + backupsPath + "/doorstep-1-backup-old"}; !slices.Equal(deletes, want) {
+		t.Errorf("deletes = %v, want %v", deletes, want)
+	}
+}
+
+func TestBackupRunnerPrunesOnlyCNPG(t *testing.T) {
+	t.Parallel()
+
+	runner, err := backups.New(&kube.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prune := gates.BackupPrune{Source: config.BackupSource{Kind: config.BackupCronJob, Namespace: "web", Name: "db-backup"}, Current: "x", Keep: 1}
+	if _, err := (backupRunner{runner: runner}).PruneBackups(t.Context(), prune); err == nil {
+		t.Fatal("PruneBackups of a CronJob succeeded")
 	}
 }
 

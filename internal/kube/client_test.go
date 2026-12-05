@@ -112,6 +112,35 @@ func TestClientCreatePostsJSONAndDecodes(t *testing.T) {
 	}
 }
 
+func TestClientDeleteSendsOptions(t *testing.T) {
+	t.Parallel()
+
+	bodies := make(chan []byte, 1)
+	srv := newAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies <- body
+		writeJSON(w, http.StatusOK, `{"metadata":{"name":"backup"}}`)
+	}, nil)
+	client, err := New(Config{Server: srv.URL, CAData: srv.ca.pem, Token: StaticToken("t0ken")}, Options{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	options := map[string]any{"preconditions": map[string]string{"uid": "u-1"}}
+	if err := client.Delete(t.Context(), "/apis/postgresql.cnpg.io/v1/namespaces/db/backups/old", options); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	reqs := srv.received()
+	if len(reqs) != 1 {
+		t.Fatalf("requests = %d, want 1", len(reqs))
+	}
+	if req := reqs[0]; req.Method != http.MethodDelete || req.URL.Path != "/apis/postgresql.cnpg.io/v1/namespaces/db/backups/old" {
+		t.Errorf("request = %s %s", req.Method, req.URL.Path)
+	}
+	if got := string(<-bodies); got != `{"preconditions":{"uid":"u-1"}}` {
+		t.Errorf("body = %s", got)
+	}
+}
+
 func TestClientServerPathPrefix(t *testing.T) {
 	t.Parallel()
 

@@ -35,6 +35,7 @@ const (
 	pluginMethod          = "plugin"
 	barmanMethod          = "barmanObjectStore"
 	snapshotMethod        = "volumeSnapshot"
+	phaseCompleted        = "completed"
 )
 
 var (
@@ -48,6 +49,7 @@ var (
 type Client interface {
 	Get(ctx context.Context, path string, query url.Values, out any) error
 	Create(ctx context.Context, path string, in, out any) error
+	Delete(ctx context.Context, path string, options any) error
 }
 
 type Runner struct {
@@ -380,7 +382,7 @@ type backupObject struct {
 
 func (b backupObject) status() Status {
 	switch phase := b.Status.Phase; phase {
-	case "completed":
+	case phaseCompleted:
 		return Status{State: StateSucceeded}
 	case "failed", "walArchivingFailing":
 		return Status{State: StateFailed, Detail: joinDetail(phase, b.Status.Error)}
