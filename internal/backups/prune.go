@@ -63,7 +63,7 @@ func (r *Runner) Prune(ctx context.Context, p Prune) (PruneResult, error) {
 			continue
 		}
 		path := collection + "/" + url.PathEscape(b.Metadata.Name)
-		err := r.client.Delete(ctx, path, deleteOptions{Preconditions: preconditions{UID: b.Metadata.UID}})
+		err := r.client.Delete(ctx, path, deleteOptions{PropagationPolicy: "Orphan", Preconditions: preconditions{UID: b.Metadata.UID}})
 		switch {
 		case kube.IsNotFound(err):
 		case err != nil:
@@ -146,7 +146,8 @@ type listedBackup struct {
 }
 
 type deleteOptions struct {
-	Preconditions preconditions `json:"preconditions"`
+	PropagationPolicy string        `json:"propagationPolicy"`
+	Preconditions     preconditions `json:"preconditions"`
 }
 
 type preconditions struct {

@@ -51,7 +51,8 @@ func deletes(api *fakeAPI) ([]string, []string) {
 		names = append(names, strings.TrimPrefix(req.path, backupsPath+"/"))
 		pre, _ := req.body["preconditions"].(map[string]any)
 		uid, _ := pre["uid"].(string)
-		uids = append(uids, uid)
+		policy, _ := req.body["propagationPolicy"].(string)
+		uids = append(uids, uid+" "+policy)
 	}
 	return names, uids
 }
@@ -101,8 +102,8 @@ func TestPruneDeletesOwnCompletedBackupsBeyondKeep(t *testing.T) {
 	if want := []string{"plugin-old", "oldest"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("DELETE requests = %v, want %v", names, want)
 	}
-	if want := []string{"uid-plugin-old", "uid-oldest"}; !reflect.DeepEqual(uids, want) {
-		t.Errorf("preconditions = %v, want %v", uids, want)
+	if want := []string{"uid-plugin-old Orphan", "uid-oldest Orphan"}; !reflect.DeepEqual(uids, want) {
+		t.Errorf("delete options = %v, want %v", uids, want)
 	}
 	query, _ := url.ParseQuery(api.received()[0].query)
 	if got := query.Get("labelSelector"); got != "app.kubernetes.io/managed-by=doorstep,doorstep/app=blog" {
