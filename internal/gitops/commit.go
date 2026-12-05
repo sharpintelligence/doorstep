@@ -34,7 +34,7 @@ func (w *Writer) pinCommit(ctx context.Context, repo *github.Repo, req Request) 
 		if err != nil {
 			return err
 		}
-		sha, err := repo.PutFile(ctx, github.PutFileRequest{
+		sha, err := repo.PutFile(context.WithoutCancel(ctx), github.PutFileRequest{
 			Path:    file.Path,
 			Branch:  t.Branch,
 			Message: subject + "\n\n" + body,
