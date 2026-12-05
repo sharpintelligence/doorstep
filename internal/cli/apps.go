@@ -119,6 +119,11 @@ func (c catalogApps) byTarget(t core.Target) (appWiring, bool) {
 	return a, true
 }
 
+func (c catalogApps) PinsSourceRef(t core.Target) bool {
+	a, ok := c.byTarget(t)
+	return ok && a.app.GitOps.PinSourceRef
+}
+
 func (c catalogApps) SyncTimeout(t core.Target) (time.Duration, bool) {
 	a, ok := c.byTarget(t)
 	if !ok {

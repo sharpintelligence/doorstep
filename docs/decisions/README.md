@@ -14,7 +14,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0006](0006-notifications-are-best-effort.md) | Notifications are best effort | Accepted | 2026-11-23 |
 | [0007](0007-authentication-and-roles.md) | Authentication and roles | Accepted | 2026-11-30 |
 | [0008](0008-kubernetes-rest-client.md) | A small Kubernetes REST client, one get and watch per wait | Accepted | 2026-11-30 |
-| [0009](0009-blocks-in-postgres-mirrored-to-git.md) | Blocks live in Postgres and are mirrored to git | Accepted | 2026-11-24 |
+| [0009](0009-blocks-in-postgres-mirrored-to-git.md) | Blocks live in Postgres and are mirrored to git | Accepted | 2026-12-04 |
 | [0010](0010-webhooks-and-polling-safety-net.md) | Webhooks plus a polling safety net | Accepted | 2026-11-24 |
 | [0011](0011-built-in-gates-and-deploy-schedules.md) | Built-in gates and deploy schedules | Accepted | 2026-11-30 |
 | [0012](0012-deployment-engine.md) | The deployment engine | Accepted | 2026-11-30 |
@@ -25,7 +25,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0017](0017-retry-before-rollback.md) | Retry before rollback | Accepted | 2026-11-24 |
 | [0018](0018-server-rendered-web-ui.md) | Server-rendered web UI | Accepted | 2026-11-24 |
 | [0019](0019-manual-deploys-and-cancellation.md) | Manual deploys and cancellation | Accepted | 2026-11-24 |
-| [0020](0020-automatic-rollback.md) | Automatic rollback | Accepted | 2026-11-24 |
+| [0020](0020-automatic-rollback.md) | Automatic rollback | Accepted | 2026-12-04 |
 | [0021](0021-mvp-acceptance-evidence.md) | MVP acceptance evidence | Accepted | 2026-11-30 |
 | [0022](0022-self-hosting-follows-main.md) | Self-hosting follows main | Accepted | 2026-12-04 |
 | [0023](0023-one-release-schema-compatibility.md) | One-release schema compatibility | Accepted | 2026-11-24 |

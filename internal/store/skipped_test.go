@@ -52,7 +52,7 @@ func TestSkippedDeploymentIsNeitherQueuedNorABaseline(t *testing.T) {
 	if current, err := st.CurrentDeployment(t.Context(), target); err != nil || current.ID != released.ID {
 		t.Errorf("CurrentDeployment = %d, %v, want %d", current.ID, err, released.ID)
 	}
-	if to, err := st.LastSuccessfulDeployment(t.Context(), target, ""); err != nil || to.ID != released.ID {
+	if to, err := st.LastSuccessfulDeployment(t.Context(), target, store.SuccessFilter{}); err != nil || to.ID != released.ID {
 		t.Errorf("LastSuccessfulDeployment = %d, %v, want %d", to.ID, err, released.ID)
 	}
 	if c, found, err := st.LastDeployCommit(t.Context(), target); err != nil || !found || c.SHA != released.Commit.SHA {
