@@ -307,3 +307,74 @@ apps:
 		})
 	}
 }
+
+func TestCatalogAppsPeers(t *testing.T) {
+	t.Parallel()
+
+	apps := newCatalogApps(loadCatalog(t, `
+apps:
+  - name: prometheus
+    source:
+      repo: example-user/prometheus
+    image:
+      repository: ghcr.io/example-user/prometheus
+    gitops:
+      repo: example-user/homelab
+      path: apps/monitoring
+      branch: main
+    pin:
+      yaml:
+        file: values.yaml
+        path: prometheus.image.digest
+    argocd:
+      application: monitoring
+  - name: grafana
+    source:
+      repo: example-user/grafana
+    image:
+      repository: ghcr.io/example-user/grafana
+    gitops:
+      repo: example-user/homelab
+      path: apps/monitoring
+    pin:
+      yaml:
+        file: values.yaml
+        path: grafana.image.digest
+    argocd:
+      application: monitoring
+  - name: alertmanager
+    source:
+      repo: example-user/alertmanager
+    image:
+      repository: ghcr.io/example-user/alertmanager
+    gitops:
+      repo: example-user/homelab
+      path: apps/alertmanager
+    argocd:
+      application: monitoring
+      namespace: other
+  - name: monitoring
+    source:
+      repo: example-user/monitoring
+    image:
+      repository: ghcr.io/example-user/monitoring
+    gitops:
+      repo: example-user/homelab
+      path: apps/stack
+`))
+	tests := []struct {
+		app  string
+		want []string
+	}{
+		{app: "prometheus", want: []string{"grafana", "monitoring"}},
+		{app: "grafana", want: []string{"monitoring", "prometheus"}},
+		{app: "monitoring", want: []string{"grafana", "prometheus"}},
+		{app: "alertmanager"},
+		{app: "unknown"},
+	}
+	for _, tt := range tests {
+		if got := apps.Peers(tt.app); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("Peers(%s) = %v, want %v", tt.app, got, tt.want)
+		}
+	}
+}

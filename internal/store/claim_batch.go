@@ -88,14 +88,14 @@ SET lease_owner = $2,
 WHERE deployment_id = $1
 RETURNING attempts, lease_expires_at`
 
-func (s *Store) ClaimBatch(ctx context.Context, workerID string, lease time.Duration, limit BatchLimit) (ClaimedBatch, bool, error) {
+func (s *Store) ClaimBatch(ctx context.Context, workerID string, lease time.Duration, limit BatchLimit, peers Peers) (ClaimedBatch, bool, error) {
 	if err := validateClaimArgs(workerID, lease); err != nil {
 		return ClaimedBatch{}, false, fmt.Errorf("claim batch: %w", err)
 	}
 	if limit == nil {
 		limit = func(core.Target) int { return 1 }
 	}
-	r, err := s.claimRetrying(ctx, workerID, lease, limit)
+	r, err := s.claimRetrying(ctx, workerID, lease, limit, peers)
 	if err != nil || !r.found {
 		return ClaimedBatch{}, false, err
 	}

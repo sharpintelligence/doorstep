@@ -15,6 +15,7 @@ type Options struct {
 	Store    *store.Store
 	Lease    time.Duration
 	MaxBatch func(app string) int
+	Peers    func(app string) []string
 	Logger   *slog.Logger
 }
 
@@ -22,6 +23,7 @@ type Queue struct {
 	store    *store.Store
 	lease    time.Duration
 	maxBatch func(app string) int
+	peers    func(app string) []string
 	logger   *slog.Logger
 }
 
@@ -47,6 +49,7 @@ func New(opts Options) *Queue {
 		store:    opts.Store,
 		lease:    opts.Lease,
 		maxBatch: opts.MaxBatch,
+		peers:    opts.Peers,
 		logger:   opts.Logger,
 	}
 	if q.lease <= 0 {
@@ -91,7 +94,7 @@ func (q *Queue) Expedite(ctx context.Context, id core.DeploymentID, actor string
 func (q *Queue) Claim(ctx context.Context, workerID string) (Claimed, bool, error) {
 	got, ok, err := q.store.ClaimBatch(ctx, workerID, q.lease, func(t core.Target) int {
 		return q.maxBatch(t.App)
-	})
+	}, q.peerTargets)
 	if err != nil || !ok {
 		return Claimed{}, false, err
 	}
@@ -109,6 +112,17 @@ func (q *Queue) Claim(ctx context.Context, workerID string) (Claimed, bool, erro
 		Priority:       got.Claim.Priority,
 		Superseded:     got.Superseded,
 	}, true, nil
+}
+
+func (q *Queue) peerTargets(t core.Target) []core.Target {
+	if q.peers == nil {
+		return nil
+	}
+	var peers []core.Target
+	for _, app := range q.peers(t.App) {
+		peers = append(peers, core.Target{App: app, Environment: t.Environment})
+	}
+	return peers
 }
 
 func (q *Queue) Heartbeat(ctx context.Context, id core.DeploymentID, workerID string) (time.Time, error) {

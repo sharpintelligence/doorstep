@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -138,6 +139,34 @@ func TestQueueBatchesPerApp(t *testing.T) {
 	depth, err := q.Depth(ctx)
 	if err != nil || depth != 4 {
 		t.Errorf("Depth = %d, %v; want 4", depth, err)
+	}
+}
+
+func TestQueueClaimsOneAppPerSharedApplication(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	shared := map[string][]string{"prometheus": {"grafana"}, "grafana": {"prometheus"}}
+	q := queue.New(queue.Options{Store: st, Peers: func(app string) []string { return shared[app] }})
+	ctx := t.Context()
+	for _, app := range []string{"prometheus", "grafana", "web"} {
+		if _, err := q.Enqueue(ctx, deployment(t, app), queue.EnqueueOptions{}); err != nil {
+			t.Fatalf("Enqueue(%s): %v", app, err)
+		}
+	}
+	var claimed []string
+	for {
+		c, ok, err := q.Claim(ctx, "w1")
+		if err != nil {
+			t.Fatalf("Claim: %v", err)
+		}
+		if !ok {
+			break
+		}
+		claimed = append(claimed, c.Deployment.Target.App)
+	}
+	if want := []string{"prometheus", "web"}; !slices.Equal(claimed, want) {
+		t.Errorf("claimed %v, want %v", claimed, want)
 	}
 }
 
