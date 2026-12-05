@@ -184,7 +184,7 @@ func (s *Service) planAutomatic(ctx context.Context, tx Repository, bad core.Dep
 	if err != nil {
 		return Plan{}, err
 	}
-	to, err := tx.LastSuccessfulDeployment(ctx, bad.Target, core.Version{})
+	to, err := tx.LastSuccessfulDeployment(ctx, bad.Target, s.successFilter(bad.Target, core.Version{}))
 	if errors.Is(err, core.ErrNotFound) {
 		return Plan{Outcome: OutcomeNoTarget}, nil
 	}

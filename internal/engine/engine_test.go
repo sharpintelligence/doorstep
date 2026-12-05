@@ -1553,6 +1553,7 @@ func TestVerifyAcceptsTheSourceRefThisDeployPinned(t *testing.T) {
 		name          string
 		refs          map[string]string
 		pinsRef       bool
+		noPinCommit   bool
 		wantRevisions []string
 	}{
 		{name: "app does not pin the source ref", wantRevisions: []string{""}},
@@ -1569,6 +1570,13 @@ func TestVerifyAcceptsTheSourceRefThisDeployPinned(t *testing.T) {
 			refs:          map[string]string{"": "v1.0.0", pinSHA: ""},
 			wantRevisions: []string{"", pinSHA},
 		},
+		{
+			name:          "no pin commit",
+			pinsRef:       true,
+			noPinCommit:   true,
+			refs:          map[string]string{"": "v1.0.0"},
+			wantRevisions: []string{""},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1579,7 +1587,11 @@ func TestVerifyAcceptsTheSourceRefThisDeployPinned(t *testing.T) {
 				revisions = append(revisions, revision)
 				return tt.refs[revision], tt.pinsRef, nil
 			}
-			d := h.store.add(in(core.StateVerifying, deploy()))
+			d := in(core.StateVerifying, deploy())
+			if tt.noPinCommit {
+				d.PinCommitSHA = ""
+			}
+			d = h.store.add(d)
 			if _, err := h.run(t, t.Context(), d.ID); err != nil {
 				t.Fatalf("Handle: %v", err)
 			}

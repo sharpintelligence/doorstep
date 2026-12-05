@@ -259,10 +259,14 @@ func (s *Service) version(d core.Deployment) core.Version {
 	return v
 }
 
+func (s *Service) successFilter(t core.Target, exclude core.Version) store.SuccessFilter {
+	return store.SuccessFilter{Exclude: exclude, CommitBlocks: s.pinsSourceRef(t)}
+}
+
 func (s *Service) selectTarget(ctx context.Context, tx Repository, req Request, bad core.Deployment) (core.Deployment, error) {
 	running := s.version(bad)
 	if req.ToDeployment == nil && req.ToDigest == "" {
-		to, err := tx.LastSuccessfulDeployment(ctx, req.Target, running)
+		to, err := tx.LastSuccessfulDeployment(ctx, req.Target, s.successFilter(req.Target, running))
 		if errors.Is(err, core.ErrNotFound) {
 			return core.Deployment{}, fmt.Errorf("%w: no earlier successful deployment of %s with another unblocked version", core.ErrNoRollbackTarget, req.Target)
 		}
@@ -306,7 +310,11 @@ func (s *Service) selectTarget(ctx context.Context, tx Repository, req Request, 
 	case to.ID == bad.ID, running.Matches(to):
 		return core.Deployment{}, fmt.Errorf("%w: %s is what deployment %d runs; pick an earlier version", core.ErrInvalidRollback, s.version(to), bad.ID)
 	}
-	block, found, err := tx.ActiveBlock(ctx, req.Target, core.BlockRef{Digest: to.Digest})
+	ref := core.BlockRef{Digest: to.Digest}
+	if s.pinsSourceRef(req.Target) {
+		ref.CommitSHA = to.Commit.SHA
+	}
+	block, found, err := tx.ActiveBlock(ctx, req.Target, ref)
 	if err != nil {
 		return core.Deployment{}, err
 	}

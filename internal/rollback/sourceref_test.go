@@ -62,6 +62,30 @@ func TestRollbackWithSourceRefTellsCommitsWithOneDigestApart(t *testing.T) {
 	}
 }
 
+func TestAutomaticWithSourceRefSkipsCommitBlockedTargets(t *testing.T) {
+	t.Parallel()
+
+	for _, pins := range []bool{true, false} {
+		f := newFakeRepo()
+		v1 := f.add(deployment(blog, core.StateSucceeded, sha1, digestA))
+		v2 := f.add(deployment(blog, core.StateSucceeded, sha2, digestB))
+		f.addBlock(core.Block{Target: blog, Commit: core.Commit{SHA: sha2}, CreatedBy: "user:bob"})
+		bad := f.add(failing(sha3, digestC))
+		want := v2.ID
+		if pins {
+			want = v1.ID
+		}
+
+		got, err := newSourceRefService(t, f, pins).Automatic(t.Context(), automaticRequest(bad, (&failRecorder{}).fail(bad)))
+		if err != nil {
+			t.Fatalf("Automatic: %v", err)
+		}
+		if got.Plan.To == nil || got.Plan.To.ID != want {
+			t.Errorf("pins source ref %t: plan.To = %+v, want deployment %d", pins, got.Plan.To, want)
+		}
+	}
+}
+
 func TestAutomaticWithSourceRefTellsCommitsWithOneDigestApart(t *testing.T) {
 	t.Parallel()
 

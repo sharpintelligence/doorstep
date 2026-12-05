@@ -344,17 +344,15 @@ func (e *Engine) confirmStillPinned(ctx context.Context, d core.Deployment) (cor
 	if err != nil {
 		return e.readPinFailed(ctx, d, err, "read the current source ref")
 	}
-	if !pinsRef || ref == d.Commit.SHA {
+	if !pinsRef || ref == d.Commit.SHA || d.PinCommitSHA == "" {
 		return e.succeed(ctx, d)
 	}
-	if d.PinCommitSHA != "" {
-		written, _, err := e.pins.SourceRef(ctx, d, d.PinCommitSHA)
-		if err != nil {
-			return e.readPinFailed(ctx, d, err, "read the source ref of pin commit "+d.PinCommitSHA)
-		}
-		if written != d.Commit.SHA {
-			return e.succeed(ctx, d)
-		}
+	written, _, err := e.pins.SourceRef(ctx, d, d.PinCommitSHA)
+	if err != nil {
+		return e.readPinFailed(ctx, d, err, "read the source ref of pin commit "+d.PinCommitSHA)
+	}
+	if written != d.Commit.SHA {
+		return e.succeed(ctx, d)
 	}
 	return e.pinReplaced(ctx, d, "source ref "+d.Commit.SHA, ref, "no single source ref")
 }

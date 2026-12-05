@@ -31,6 +31,11 @@ type DeploymentFilter struct {
 	Limit       int
 }
 
+type SuccessFilter struct {
+	Exclude      core.Version
+	CommitBlocks bool
+}
+
 type DeploymentPage struct {
 	Items []core.Deployment
 	Next  core.DeploymentID
@@ -83,7 +88,8 @@ WHERE a.name = $1
   AND ($3::text = '' OR d.image_digest IS DISTINCT FROM $3 OR ($4::text <> '' AND d.commit_sha IS DISTINCT FROM $4))
   AND NOT EXISTS (
       SELECT 1 FROM blocks b
-      WHERE b.app_id = d.app_id AND b.digest = d.image_digest AND b.cleared_at IS NULL
+      WHERE b.app_id = d.app_id AND b.cleared_at IS NULL
+        AND (b.digest = d.image_digest OR ($5::boolean AND b.commit_sha = d.commit_sha))
   )
 ORDER BY d.finished_at DESC, d.id DESC
 LIMIT 1`
@@ -260,11 +266,11 @@ func (s *Store) gateResults(ctx context.Context, id core.DeploymentID) ([]core.G
 	return gates, nil
 }
 
-func (s *Store) LastSuccessfulDeployment(ctx context.Context, t core.Target, exclude core.Version) (core.Deployment, error) {
-	if err := errors.Join(t.Validate(), exclude.Validate()); err != nil {
+func (s *Store) LastSuccessfulDeployment(ctx context.Context, t core.Target, f SuccessFilter) (core.Deployment, error) {
+	if err := errors.Join(t.Validate(), f.Exclude.Validate()); err != nil {
 		return core.Deployment{}, fmt.Errorf("last successful deployment: %w", err)
 	}
-	d, err := scanDeployment(s.db.QueryRow(ctx, lastSuccessfulDeploymentSQL, t.App, t.Environment, exclude.Digest, exclude.CommitSHA))
+	d, err := scanDeployment(s.db.QueryRow(ctx, lastSuccessfulDeploymentSQL, t.App, t.Environment, f.Exclude.Digest, f.Exclude.CommitSHA, f.CommitBlocks))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.Deployment{}, fmt.Errorf("last successful deployment of %s: %w", t, core.ErrNotFound)
 	}

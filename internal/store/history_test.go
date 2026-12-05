@@ -407,7 +407,7 @@ func TestLastSuccessfulDeployment(t *testing.T) {
 		return got
 	}
 
-	if _, err := st.LastSuccessfulDeployment(t.Context(), web, core.Version{}); !errors.Is(err, core.ErrNotFound) {
+	if _, err := st.LastSuccessfulDeployment(t.Context(), web, store.SuccessFilter{}); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("no history: error = %v, want ErrNotFound", err)
 	}
 
@@ -451,7 +451,7 @@ func TestLastSuccessfulDeployment(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
-				got, err := st.LastSuccessfulDeployment(t.Context(), tt.target, tt.exclude)
+				got, err := st.LastSuccessfulDeployment(t.Context(), tt.target, store.SuccessFilter{Exclude: tt.exclude})
 				if tt.want == 0 {
 					if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
 						t.Errorf("error = %v, want %v", err, tt.wantErr)
@@ -473,12 +473,12 @@ func TestLastSuccessfulDeployment(t *testing.T) {
 		pinned := succeed(mustCreate(t, st, ref, 0), testDigest)
 		mustCreateIn(t, st, ref, core.StateSucceeded)
 		for _, exclude := range []core.Version{{}, {Digest: otherDigest}} {
-			got, err := st.LastSuccessfulDeployment(t.Context(), ref.Target, exclude)
+			got, err := st.LastSuccessfulDeployment(t.Context(), ref.Target, store.SuccessFilter{Exclude: exclude})
 			if err != nil || got.ID != pinned.ID {
 				t.Errorf("exclude %q: got %d, %v; want %d, the latest with a digest", exclude, got.ID, err, pinned.ID)
 			}
 		}
-		if _, err := st.LastSuccessfulDeployment(t.Context(), ref.Target, core.Version{Digest: testDigest}); !errors.Is(err, core.ErrNotFound) {
+		if _, err := st.LastSuccessfulDeployment(t.Context(), ref.Target, store.SuccessFilter{Exclude: core.Version{Digest: testDigest}}); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("excluding the only digest: error = %v, want ErrNotFound", err)
 		}
 	})

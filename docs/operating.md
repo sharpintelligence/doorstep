@@ -21,7 +21,7 @@ A deploy that is not healthy within `argocd.sync_timeout` is retried on the same
 | `version` | the new version fails: crash loops on several nodes, failing sync hooks, bad image names | no |
 | `configuration` | Application missing or forbidden, manual sync, non-Git source | no |
 
-A failed PostSync hook fails a deploy only through a `job` gate, and a failed sync whose resources still end `Synced` and `Healthy` counts as healthy. Reverting a pin by hand fails its deployment (class `unknown`) without an automatic rollback. With [`gitops.pin_source_ref`](configuration.md#pinning-the-source-ref) that includes reverting only a source ref, or removing the remote entries, unless the deployment's pin commit did not set the ref (the option was turned on after it pinned).
+A failed PostSync hook fails a deploy only through a `job` gate, and a failed sync whose resources still end `Synced` and `Healthy` counts as healthy. Reverting a pin by hand fails its deployment (class `unknown`) without an automatic rollback. With [`gitops.pin_source_ref`](configuration.md#pinning-the-source-ref) that includes reverting only a source ref, or removing the remote entries, unless the deployment's own pin commit did not set the ref: it wrote none because the pin was already in place, or the option was turned on after it pinned.
 
 A retry only waits: doorstep never syncs or deletes pods. Set `syncPolicy.retry` on Applications whose failed syncs should be retried. With the defaults, a deploy that never becomes healthy fails after about 33 minutes.
 
@@ -38,7 +38,7 @@ A rollback is a new deployment that re-pins an earlier digest, ahead of everythi
 - **blocks** the replaced version so it is not deployed again automatically (only its commit when the target has the same digest);
 - leaves newer queued deploys in place: they run after it. [Freeze the app](#freezing-deploys) to stop them.
 
-Only one rollback per app runs at a time. Rolling back twice in a row skips blocked digests, so it lands on the version before both.
+Only one rollback per app runs at a time. Rolling back twice in a row skips blocked digests (with `gitops.pin_source_ref`, also deployments of blocked commits), so it lands on the version before both. `--to` refuses a blocked target the same way.
 
 ### Automatic rollback
 
