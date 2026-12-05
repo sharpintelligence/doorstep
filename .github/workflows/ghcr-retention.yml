@@ -34,5 +34,5 @@ jobs:
           PACKAGE: doorstep
           KEEP: "20"
           DAYS: "90"
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+          DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
         run: .github/scripts/prune-ghcr.sh
