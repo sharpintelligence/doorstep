@@ -17,6 +17,7 @@ apps:
     gitops:
       repo: example-user/homelab
       path: apps/doorstep
+      pin_source_ref: true
     argocd:
       sync_timeout: 15m
     migrations:
@@ -29,11 +30,13 @@ apps:
     auto_rollback: true
 ```
 
-The Argo CD Application for the overlay needs automated sync with self-heal, so the escape hatch below works without doorstep. doorstep pins only the image digest; a change to `deploy/kustomize/base` also needs the overlay's `?ref=` bumped by hand.
+In your copy of the overlay, point `resources` and `components` at the repository, at a commit of `main`: `github.com/sharpintelligence/doorstep//deploy/kustomize/base?ref=<full commit SHA>`. With `pin_source_ref`, each self-deploy sets every such `?ref=` to the deployed commit in the same pin commit as the digest ([configuration.md](configuration.md#pinning-the-source-ref)), so a change to `deploy/kustomize` ships with the image and a rollback or a reverted pin commit restores both.
+
+The Argo CD Application for the overlay needs automated sync with self-heal, so the escape hatch below works without doorstep.
 
 ## What happens during a self-deploy
 
-1. The running doorstep pins the new digest and waits for Argo CD.
+1. The running doorstep pins the new digest and manifests and waits for Argo CD.
 2. The rolling update starts a new pod next to the old one. It migrates the database and only then becomes ready; the old version keeps working on the migrated schema.
 3. The old pod stops and hands over; the new one resumes the deployment from Postgres and runs `health` and the 10-minute `soak`.
 

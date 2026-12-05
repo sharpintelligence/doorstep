@@ -88,7 +88,7 @@ Rolling back across a release that migrated the database puts old code on a new 
 | --- | --- |
 | A merge does not deploy | Check its CI against `required_checks`; a red head blocks everything until a green commit follows. Check for a freeze, a block, or a `skipped` deployment in the app's history, whose reason says what changed. To deploy it anyway, `doorstep deploy <app> <sha>`. |
 | Deploy waits in `resolving`, then fails after 15 minutes | The image `<repository>:<full sha>` is not in the registry yet, or credentials are wrong. Try `doorstep image resolve`. |
-| `ErrPinNotFound` | No `images` entry named `pin.kustomize.image`, or nothing at `pin.yaml.path`. Add it, even as `digest: ""`. |
+| `ErrPinNotFound` | No `images` entry named `pin.kustomize.image`, or nothing at `pin.yaml.path`. Add it, even as `digest: ""`. With `gitops.pin_source_ref`, also no remote entry of `source.repo` with a `?ref=` in `resources` or `components`. |
 | `ErrUnsupportedYAML` | The pinned value is a block scalar, anchor, null or multi-line. Make it a single-line string. |
 | `ErrBranchProtected` | Add the GitHub App to the GitOps branch's bypass list, or use `deploy.mode: pull_request`. |
 | `ErrMergeTimeout` | The pin pull request was not mergeable in 30 minutes: check required checks and reviews on the GitOps repository. |

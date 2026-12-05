@@ -39,6 +39,11 @@ type YAMLValue struct {
 	Format Format
 }
 
+type SourceRef struct {
+	Host       string
+	Repository string
+}
+
 type Target struct {
 	App             string
 	Owner           string
@@ -48,6 +53,7 @@ type Target struct {
 	ImageRepository string
 	Kustomize       *KustomizeImage
 	YAML            *YAMLValue
+	SourceRef       *SourceRef
 	Mode            Mode
 }
 
@@ -73,6 +79,7 @@ type Result struct {
 type Pinned struct {
 	Digest core.Digest
 	Value  string
+	Ref    string
 	File   string
 }
 
@@ -105,6 +112,9 @@ func (t Target) Validate() error {
 	default:
 		errs = append(errs, t.YAML.validate())
 	}
+	if t.SourceRef != nil {
+		errs = append(errs, t.SourceRef.validate(t.YAML != nil))
+	}
 	if t.Mode != ModeCommit && t.Mode != ModePullRequest {
 		errs = append(errs, fmt.Errorf("unknown mode %q", t.Mode))
 	}
@@ -128,6 +138,20 @@ func (y YAMLValue) validate() error {
 	}
 	if y.Format != FormatDigest && y.Format != FormatReference {
 		errs = append(errs, fmt.Errorf("unknown yaml format %q", y.Format))
+	}
+	return errors.Join(errs...)
+}
+
+func (s SourceRef) validate(yamlTarget bool) error {
+	var errs []error
+	if yamlTarget {
+		errs = append(errs, errors.New("the source ref can only be pinned with a kustomize target"))
+	}
+	if s.Host == "" || strings.ContainsFunc(s.Host, isSpaceOrControl) || strings.ContainsAny(s.Host, "/@:") {
+		errs = append(errs, fmt.Errorf("source host %q must be a host name", s.Host))
+	}
+	if err := validateRepoName(s.Repository); err != nil {
+		errs = append(errs, fmt.Errorf("source: %w", err))
 	}
 	return errors.Join(errs...)
 }
@@ -165,6 +189,14 @@ func (r Request) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (r Request) desired() pinState {
+	p := pinState{value: r.Target.desiredValue(r.Digest)}
+	if r.Target.SourceRef != nil {
+		p.ref = r.AppCommit.SHA
+	}
+	return p
 }
 
 func (r Request) headBranch() string {

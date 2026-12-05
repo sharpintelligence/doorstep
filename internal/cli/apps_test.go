@@ -89,6 +89,7 @@ apps:
       repo: example-user/homelab
       branch: deploy
       path: apps/shop
+      pin_source_ref: true
     pin:
       kustomize:
         image: shop
@@ -116,6 +117,7 @@ apps:
 				Dir:             "apps/shop",
 				ImageRepository: "ghcr.io/example-user/shop",
 				Kustomize:       &gitops.KustomizeImage{Name: "shop"},
+				SourceRef:       &gitops.SourceRef{Host: "github.com", Repository: "example-user/shop"},
 				Mode:            gitops.ModePullRequest,
 			},
 			wantArgoCD: argocd.Application{
@@ -229,7 +231,7 @@ apps:
 			if got := w.intake(); !reflect.DeepEqual(got, tt.wantIntake) {
 				t.Errorf("intake() = %+v, want %+v", got, tt.wantIntake)
 			}
-			got := w.gitops()
+			got := w.gitops("github.com")
 			if !reflect.DeepEqual(got, tt.wantGitOps) {
 				t.Errorf("gitops() = %+v, want %+v", got, tt.wantGitOps)
 			}

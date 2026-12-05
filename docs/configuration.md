@@ -246,6 +246,7 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `gitops.repo` | required | Repository Argo CD syncs from. |
 | `gitops.branch` | `main` | Branch for pins. |
 | `gitops.path` | repository root | Directory of the app's manifests. |
+| `gitops.pin_source_ref` | `false` | Also pin the `?ref=` of remote resources and components from `source.repo` to the deployed commit ([below](#pinning-the-source-ref)). Kustomize pins only. |
 | `pin.kustomize.image` | `image.repository` | `images` entry whose `digest` is set in the kustomization in `gitops.path`. |
 | `pin.yaml.file` | | YAML file under `gitops.path`. |
 | `pin.yaml.path` | | Dot path to the value; numbers index lists (`spec.template.spec.containers.0.image`). |
@@ -266,6 +267,12 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `notify` | none | Names from `notifications[]`. |
 
 A pin target must already exist: an `images` entry with that name, or a string at the YAML path (`digest: ""` is enough). Only that value changes; the rest of the file is kept byte for byte. Two apps must not write the same pin. Pin commits carry `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Digest` and `Doorstep-Previous-Digest` trailers. On a protected GitOps branch, add the App to the bypass list or use `pull_request` mode; required reviews there would stall it.
+
+#### Pinning the source ref
+
+Some overlays take their manifests from the app's own repository, such as `github.com/example-user/blog//deploy/base?ref=<sha>`. With `gitops.pin_source_ref: true`, every pin also sets `ref` to the full commit SHA of the deployment, so manifests change with the image and a rollback restores both. Every `resources` and `components` entry that is a remote URL of `source.repo` on your GitHub host is rewritten, in the same commit as the digest; other query parameters, other repositories and local paths are left alone. All URL forms kustomize accepts work (`https://`, `ssh://`, `git@host:`, with or without `//`, with or without `.git`).
+
+At least one such entry must exist and each must already have a `ref` query parameter (`?ref=main` is enough to start); otherwise the pin fails with `ErrPinNotFound`. A change to the manifests then deploys like any other merge, behind the same gates. Only one app per kustomization may set it, and a `pin.yaml` app cannot.
 
 #### Required checks
 

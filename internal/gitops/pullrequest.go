@@ -25,14 +25,14 @@ type pullRun struct {
 	repo    *github.Repo
 	req     Request
 	head    string
-	desired string
+	desired pinState
 	path    string
 }
 
 func (w *Writer) pinPullRequest(ctx context.Context, repo *github.Repo, req Request) (Result, error) {
 	runCtx, cancel := context.WithTimeoutCause(ctx, w.opts.MergeTimeout, ErrMergeTimeout)
 	defer cancel()
-	run := &pullRun{w: w, repo: repo, req: req, head: req.headBranch(), desired: req.Target.desiredValue(req.Digest)}
+	run := &pullRun{w: w, repo: repo, req: req, head: req.headBranch(), desired: req.desired()}
 	for restarts := 0; ; restarts++ {
 		result, err := run.once(runCtx)
 		switch {
@@ -71,12 +71,12 @@ func (r *pullRun) once(ctx context.Context) (Result, error) {
 	if existing != nil && existing.Merged {
 		if !r.req.Repin {
 			return Result{}, fmt.Errorf("%w: #%d was merged as %s, but %s no longer holds %s",
-				ErrPinOverwritten, existing.Number, existing.MergeCommitSHA, t.Branch, r.desired)
+				ErrPinOverwritten, existing.Number, existing.MergeCommitSHA, t.Branch, r.req.Digest)
 		}
 		existing = nil
 	}
-	previous := t.digestOf(current)
-	expected, err := writeValue(editorFor(t), base.Content, r.desired)
+	previous := t.digestOf(current.value)
+	expected, err := writePin(t, base.Content, r.desired)
 	if err != nil {
 		return Result{}, err
 	}
@@ -241,11 +241,11 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 	if current == r.desired {
 		return Result{}, false, fmt.Errorf("%s already holds the pin: %w", t.Branch, errRestart)
 	}
-	expected, err := writeValue(editorFor(t), base.Content, r.desired)
+	expected, err := writePin(t, base.Content, r.desired)
 	if err != nil {
 		return Result{}, false, err
 	}
-	previous := t.digestOf(current)
+	previous := t.digestOf(current.value)
 	subject, body, err := r.w.message(r.req, previous)
 	if err != nil {
 		return Result{}, false, err
