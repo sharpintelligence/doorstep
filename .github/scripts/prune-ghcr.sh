@@ -91,39 +91,50 @@ registry_get() {
   return 1
 }
 
-surviving=$(jq -r --arg doomed "$doomed_ids" '
-  ($doomed | split(" ") | map(select(length > 0) | tonumber)) as $gone
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+referenced_file="${work}/referenced"
+visited_file="${work}/visited"
+printf '%s\n' "$doomed_ids" | tr ' ' '\n' | sed '/^$/d' >"${work}/gone"
+: >"$referenced_file"
+: >"$visited_file"
+max_depth=5
+
+collect() {
+  local digest=$1 depth=$2 manifest children subject referrers
+  grep -qxF "$digest" "$visited_file" && return 0
+  if [[ "$depth" -gt "$max_depth" ]]; then
+    echo "index nesting deeper than ${max_depth} at ${digest}" >&2
+    return 1
+  fi
+  echo "$digest" >>"$visited_file"
+  echo "$digest" >>"$referenced_file"
+  manifest=$(registry_get "${registry}/v2/${repo}/manifests/${digest}") || return 1
+  children=$(jq -r '.manifests[]?.digest' <<<"$manifest") || return 1
+  referrers=$(registry_get "${registry}/v2/${repo}/referrers/${digest}") || return 1
+  jq -r '.manifests[]?.digest' <<<"$referrers" >>"$referenced_file" || return 1
+  for subject in $children; do
+    collect "$subject" $((depth + 1)) || return 1
+  done
+}
+
+surviving=$(jq -r --rawfile gone "${work}/gone" '
+  ($gone | split("\n") | map(select(length > 0) | tonumber)) as $gone
   | .[]
   | select((.metadata.container.tags | length) > 0)
   | select(.id as $id | $gone | index($id) | not)
   | .name
 ' <<<"$versions")
 
-referenced=""
-fetch_failed=0
 while read -r digest; do
   [[ -n "$digest" ]] || continue
-  if ! manifest=$(registry_get "${registry}/v2/${repo}/manifests/${digest}"); then
-    fetch_failed=1
-    break
+  if ! collect "$digest" 0; then
+    echo "skipping orphan deletion: a manifest fetch failed" >&2
+    exit 1
   fi
-  children=$(jq -r '.manifests[]?.digest' <<<"$manifest")
-  referenced="${referenced}"$'\n'"${digest}"$'\n'"${children}"
-  for subject in $digest $children; do
-    if ! referrers=$(registry_get "${registry}/v2/${repo}/referrers/${subject}"); then
-      fetch_failed=1
-      break 2
-    fi
-    referenced="${referenced}"$'\n'"$(jq -r '.manifests[]?.digest' <<<"$referrers")"
-  done
 done <<<"$surviving"
 
-if [[ "$fetch_failed" -ne 0 ]]; then
-  echo "skipping orphan deletion: a manifest fetch failed" >&2
-  exit 1
-fi
-
-orphans=$(jq -r --argjson days "$days" --arg referenced "$referenced" '
+candidates=$(jq -r --argjson days "$days" --rawfile referenced "$referenced_file" '
   ($referenced | split("\n") | map(select(length > 0))) as $keepers
   | .[]
   | select((.metadata.container.tags | length) == 0)
@@ -132,12 +143,27 @@ orphans=$(jq -r --argjson days "$days" --arg referenced "$referenced" '
   | "\(.id) \(.name) \(.created_at)"
 ' <<<"$versions")
 
+orphans=""
+while read -r id name created; do
+  [[ -n "$id" ]] || continue
+  if ! manifest=$(registry_get "${registry}/v2/${repo}/manifests/${name}"); then
+    echo "skipping orphan deletion: could not read ${name}" >&2
+    exit 1
+  fi
+  if jq -e '(.mediaType // "" | test("index|manifest\\.list")) or has("manifests")' <<<"$manifest" >/dev/null; then
+    echo "keeping untagged index ${name} (version ${id})"
+    continue
+  fi
+  orphans="${orphans}${id} ${name} ${created}"$'\n'
+done <<<"$candidates"
+
 if [[ -z "$orphans" ]]; then
   echo "no orphaned manifests to delete"
   exit 0
 fi
 
 while read -r id name created; do
+  [[ -n "$id" ]] || continue
   if [[ "$dry_run" == "true" ]]; then
     echo "would delete orphan version ${id} (${name}, created ${created})"
   else
