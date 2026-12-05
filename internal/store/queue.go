@@ -58,7 +58,8 @@ FOR NO KEY UPDATE OF q`
 
 const releaseSQL = `
 UPDATE queue_entries
-SET lease_owner = NULL,
+SET last_lease_owner = lease_owner,
+    lease_owner = NULL,
     lease_expires_at = NULL,
     available_at = now() + $3::interval
 WHERE deployment_id = $1

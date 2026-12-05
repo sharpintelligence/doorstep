@@ -5,13 +5,17 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"regexp"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/logging/logtest"
 	"github.com/sharpintelligence/doorstep/internal/queue"
+	"github.com/sharpintelligence/doorstep/internal/store"
 	"github.com/sharpintelligence/doorstep/internal/store/storetest"
 )
 
@@ -323,8 +327,72 @@ func TestRunnerRecoversCrashedWorker(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if got.Deployment.ID != r.Deployment.ID || got.Attempt != 2 {
-		t.Errorf("survivor handled %d at attempt %d, want %d at attempt 2", got.Deployment.ID, got.Attempt, r.Deployment.ID)
+	if got.Deployment.ID != r.Deployment.ID || got.Attempt != 2 || got.PreviousHolder != "crashed" {
+		t.Errorf("survivor handled %d at attempt %d from %q, want %d at attempt 2 from crashed", got.Deployment.ID, got.Attempt, got.PreviousHolder, r.Deployment.ID)
+	}
+}
+
+func TestQueueLogsClaimsAndHandovers(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	logger, logs := logtest.New()
+	q := queue.New(queue.Options{Store: st, Lease: time.Minute, Logger: logger})
+	ctx := t.Context()
+	r, err := q.Enqueue(ctx, deployment(t, "web"), queue.EnqueueOptions{})
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	id := r.Deployment.ID
+	claimAndRelease := func(worker string) {
+		t.Helper()
+		if _, ok, err := q.Claim(ctx, worker); err != nil || !ok {
+			t.Fatalf("Claim(%s) = %v, %v", worker, ok, err)
+		}
+		if err := q.Release(ctx, id, worker, 0); err != nil {
+			t.Fatalf("Release(%s): %v", worker, err)
+		}
+	}
+	claimAndRelease("old-pod")
+	claimAndRelease("old-pod")
+	if _, err := st.TransitionDeployment(ctx, store.Transition{ID: id, From: core.StateQueued, To: core.StateResolving, Actor: "test"}); err != nil {
+		t.Fatalf("TransitionDeployment: %v", err)
+	}
+	claimAndRelease("new-pod")
+	claimAndRelease("new-pod")
+	claimAndRelease("old-pod")
+	claimAndRelease("new-pod")
+
+	claimed := logs.Find("deployment claimed")
+	if len(claimed) != 1 || claimed[0].Attrs["holder"] != "old-pod" || claimed[0].Attrs["app"] != "web" || claimed[0].Attrs["state"] != "queued" {
+		t.Errorf("deployment claimed records = %+v, want one by old-pod", claimed)
+	}
+	var resumed, switches []logtest.Record
+	for _, r := range logs.Find("deployment resumed") {
+		if r.Level == slog.LevelInfo {
+			resumed = append(resumed, r)
+		} else {
+			switches = append(switches, r)
+		}
+	}
+	if len(resumed) != 1 {
+		t.Fatalf("deployment resumed records at INFO = %+v, want one", resumed)
+	}
+	if len(switches) != 2 || switches[0].Level != slog.LevelDebug || switches[0].Attrs["holder"] != "old-pod" || switches[1].Attrs["holder"] != "new-pod" {
+		t.Errorf("later switches between replicas = %+v, want two at DEBUG", switches)
+	}
+	want := map[string]string{
+		"deployment_id":   strconv.FormatInt(int64(id), 10),
+		"app":             "web",
+		"state":           "resolving",
+		"holder":          "new-pod",
+		"previous_holder": "old-pod",
+		"attempt":         "3",
+	}
+	for k, v := range want {
+		if got := resumed[0].Attrs[k]; got != v {
+			t.Errorf("deployment resumed %s = %q, want %q", k, got, v)
+		}
 	}
 }
 
