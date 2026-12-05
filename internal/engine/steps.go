@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,13 @@ func (e *Engine) admit(ctx context.Context, d core.Deployment) (core.Deployment,
 	default:
 		return d, Result{}, fmt.Errorf("before gates returned unknown status %q", outcome.Status)
 	}
+	unhealthy, err := e.unhealthyAfterPeerFailure(ctx, d)
+	if err != nil {
+		return d, Result{}, err
+	}
+	if unhealthy != "" {
+		return e.fail(ctx, d, Failure{Class: core.FailureTransient, Reason: unhealthy})
+	}
 	started, err := e.transition(ctx, d, core.StateResolving, "before gates passed", core.Lineage{})
 	if err != nil {
 		return d, Result{}, err
@@ -39,6 +47,32 @@ func (e *Engine) admit(ctx context.Context, d core.Deployment) (core.Deployment,
 	e.metrics.DeploymentStarted(started.Target.App)
 	e.notify(ctx, core.NotificationDeployStarted, started, "")
 	return started, Result{}, nil
+}
+
+func (e *Engine) unhealthyAfterPeerFailure(ctx context.Context, d core.Deployment) (string, error) {
+	if e.shared == nil || d.Kind != core.KindDeploy {
+		return "", nil
+	}
+	failed, err := e.shared.FailedPins(ctx, d.Target)
+	if err != nil {
+		return "", fmt.Errorf("read failed deploys of apps sharing the Argo CD Application: %w", err)
+	}
+	if len(failed) == 0 || slices.ContainsFunc(failed, func(f core.Deployment) bool { return f.Target == d.Target }) {
+		return "", nil
+	}
+	health, err := e.sync.Health(ctx, d.Target)
+	if err != nil {
+		return "", fmt.Errorf("read the health of the Argo CD Application: %w", err)
+	}
+	if health.Status == core.HealthHealthy {
+		return "", nil
+	}
+	if health.Status == "" {
+		health.Status = core.HealthUnknown
+	}
+	last := failed[0]
+	return fmt.Sprintf("Argo CD Application already %s (last failure: app %s, deployment %d); roll back or fix %s, then deploy again",
+		health.Status, last.Target.App, last.ID, last.Target.App), nil
 }
 
 func (e *Engine) resolve(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {

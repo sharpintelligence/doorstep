@@ -271,7 +271,9 @@ A pin target must already exist: an `images` entry with that name, or a string a
 
 Argo CD reports sync and health for a whole Application, so apps with the same `argocd.namespace` and `argocd.application` deploy one at a time: while one of them has a deploy in flight, the others' deploys wait in `queued`. A queued rollback of one that is ready to start goes before new deploys of the others. A deploy or rollback held in `queued` by a `before` gate, such as a closed deploy window or a pending external approval, does not hold the others, so another app may deploy while a rollback waits for its gate. Each app still has its own queue, batching, gates and `auto_rollback`.
 
-Waiting means a failure or automatic rollback is never blamed on another app's deploy that was running at the same time. It does not help when a deploy fails and stays pinned: the Application stays unhealthy, so the next deploy of any app that shares it fails too, and with `auto_rollback` that app rolls back without fixing anything. Roll back the app whose deploy failed first, and consider `auto_rollback: true` on every app that shares the Application so a bad version is undone before the next deploy starts.
+Waiting means a failure or automatic rollback is never blamed on another app's deploy that was running at the same time.
+
+A deploy that fails and stays pinned leaves the Application unhealthy after it finishes. Until that app is rolled back or fixed, or the Application is healthy again, deploys of the other apps fail as soon as their `before` gates pass, before anything is pinned and without an automatic rollback, with a reason such as `Argo CD Application already degraded (last failure: app prometheus, deployment 42)`. Deploys and rollbacks of the app that failed still go ahead. Roll back or fix the app named in the reason, then deploy the others again. With `auto_rollback: true` on every app that shares the Application, a bad version is usually undone before the next deploy starts.
 
 #### Required checks
 

@@ -479,3 +479,59 @@ func TestLastSuccessfulDeployment(t *testing.T) {
 		}
 	})
 }
+
+func TestFailedPins(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	failPinned := func(d core.Deployment) core.Deployment {
+		t.Helper()
+		d = mustAdvance(t, st, mustCreate(t, st, d, 0), core.StateSyncing)
+		got, err := st.TransitionDeployment(t.Context(), store.Transition{
+			ID: d.ID, From: core.StateSyncing, To: core.StateFailed, FailureReason: "degraded",
+		})
+		if err != nil {
+			t.Fatalf("fail %d: %v", d.ID, err)
+		}
+		return got
+	}
+	rollBack := func(failed core.Deployment) {
+		t.Helper()
+		rb := newDeployment(failed.Target.App)
+		rb.Kind = core.KindRollback
+		rb.RollbackOfID = &failed.ID
+		mustAdvance(t, st, mustCreate(t, st, rb, 100), core.StateSucceeded)
+	}
+
+	mustCreateIn(t, st, newDeployment("prometheus"), core.StateSucceeded)
+	prometheus := failPinned(newDeployment("prometheus"))
+	mustCreateIn(t, st, newDeployment("prometheus"), core.StateFailed)
+	rollBack(failPinned(newDeployment("grafana")))
+	mustCreateIn(t, st, newDeployment("alertmanager"), core.StateSucceeded)
+	mustCreateIn(t, st, newDeployment("alertmanager"), core.StateFailed)
+	failPinned(newDeployment("web"))
+	staging := newDeployment("loki")
+	staging.Target.Environment = "staging"
+	failPinned(staging)
+	loki := failPinned(newDeployment("loki"))
+
+	var group []core.Target
+	for _, app := range []string{"prometheus", "grafana", "alertmanager", "loki", "tempo"} {
+		group = append(group, core.Target{App: app, Environment: "prod"})
+	}
+	got, err := st.FailedPins(t.Context(), group)
+	if err != nil {
+		t.Fatalf("FailedPins: %v", err)
+	}
+	if want := []core.DeploymentID{loki.ID, prometheus.ID}; !slices.Equal(ids(got), want) {
+		t.Fatalf("FailedPins = %v, want %v", ids(got), want)
+	}
+	if got[0].Target.App != "loki" || got[0].FailureReason != "degraded" {
+		t.Errorf("FailedPins[0] = %s %q, want loki %q", got[0].Target, got[0].FailureReason, "degraded")
+	}
+
+	none, err := st.FailedPins(t.Context(), nil)
+	if err != nil || len(none) != 0 {
+		t.Errorf("FailedPins(nil) = %v, %v; want none", ids(none), err)
+	}
+}

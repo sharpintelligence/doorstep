@@ -98,6 +98,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 			targets: targets,
 		},
 		Sync:      in.watcher,
+		Shared:    sharedApplications{apps: in.apps, failures: in.store},
 		Gates:     evaluator,
 		Blocks:    in.blocks,
 		Rollbacks: autoRollbacks{apps: in.apps, rollbacks: in.rollbacks},
@@ -186,6 +187,27 @@ func (s engineStore) RetryState(ctx context.Context, id core.DeploymentID) (engi
 		return engine.RetryState{}, err
 	}
 	return engine.RetryState{Retries: state.Retries, Delay: state.Delay, MaxAttempts: state.MaxAttempts}, nil
+}
+
+type failedPins interface {
+	FailedPins(ctx context.Context, targets []core.Target) ([]core.Deployment, error)
+}
+
+type sharedApplications struct {
+	apps     catalogApps
+	failures failedPins
+}
+
+func (s sharedApplications) FailedPins(ctx context.Context, t core.Target) ([]core.Deployment, error) {
+	_, peers := s.apps.SharedApplication(t.App)
+	if len(peers) == 0 {
+		return nil, nil
+	}
+	group := []core.Target{t}
+	for _, app := range peers {
+		group = append(group, core.Target{App: app, Environment: t.Environment})
+	}
+	return s.failures.FailedPins(ctx, group)
 }
 
 type automaticRollbacker interface {
