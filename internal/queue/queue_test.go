@@ -193,7 +193,7 @@ func TestQueueAppEntriesShowAWaitForAnAppSharingTheApplication(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("Entries = %v, %v; want one entry", entries, err)
 	}
-	want := core.QueueWait{App: "prometheus", DeploymentID: c.Deployment.ID, ArgoCDApplication: "argocd/monitoring"}
+	want := core.QueueWait{Reason: core.WaitSharedApplication, App: "prometheus", DeploymentID: c.Deployment.ID, ArgoCDApplication: "argocd/monitoring"}
 	if got := entries[0].WaitingFor; got == nil || *got != want {
 		t.Errorf("WaitingFor = %+v, want %+v", got, want)
 	}
@@ -220,8 +220,43 @@ func TestQueueAppEntriesWithoutWaitsWhenTheLookupFails(t *testing.T) {
 	if err != nil || len(entries) != 1 || entries[0].WaitingFor != nil {
 		t.Fatalf("AppEntries = %+v, %v; want one entry without a wait", entries, err)
 	}
-	if !strings.Contains(logs.String(), "queue shown without shared Application waits") {
+	if !strings.Contains(logs.String(), "queue shown without wait reasons") {
 		t.Errorf("failed lookup not logged: %s", logs.String())
+	}
+}
+
+func TestQueueDeploymentWait(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	q := queue.New(queue.Options{Store: st})
+	ctx := t.Context()
+	first, err := q.Enqueue(ctx, deployment(t, "web"), queue.EnqueueOptions{})
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	second, err := q.Enqueue(ctx, deployment(t, "web"), queue.EnqueueOptions{})
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if w := q.DeploymentWait(ctx, first.Deployment); w != nil {
+		t.Errorf("DeploymentWait before the freeze = %+v, want none", *w)
+	}
+	expires := time.Now().Add(time.Hour).Truncate(time.Second)
+	if _, _, err := st.AcquireFreeze(ctx, core.LockRequest{Owner: "alice", Reason: "release", ExpiresAt: &expires}); err != nil {
+		t.Fatalf("AcquireFreeze: %v", err)
+	}
+	w := q.DeploymentWait(ctx, first.Deployment)
+	if w == nil || w.Reason != core.WaitGlobalFreeze || w.Lock.Owner != "alice" || w.Lock.ExpiresAt == nil || !w.Lock.ExpiresAt.Equal(expires) {
+		t.Fatalf("DeploymentWait = %+v, want the global freeze by alice until %s", w, expires)
+	}
+	if w := q.DeploymentWait(ctx, second.Deployment); w != nil {
+		t.Errorf("DeploymentWait of the second deploy = %+v, want none", *w)
+	}
+	done := first.Deployment
+	done.State = core.StateSucceeded
+	if w := q.DeploymentWait(ctx, done); w != nil {
+		t.Errorf("DeploymentWait of a finished deploy = %+v, want none", *w)
 	}
 }
 

@@ -144,16 +144,37 @@ func (q *Queue) Entries(ctx context.Context, app string) ([]core.QueueEntry, err
 
 func (q *Queue) AppEntries(ctx context.Context, app string) ([]core.QueueEntry, error) {
 	entries, err := q.store.QueueEntries(ctx, app)
-	if err != nil || q.shared == nil {
-		return entries, err
+	if err != nil {
+		return nil, err
 	}
-	if err := q.store.FillSharedWaits(ctx, entries, q.sharedApplication); err != nil {
-		q.logger.WarnContext(ctx, "queue shown without shared Application waits", slog.String("app", app), slog.Any("error", err))
+	var shared store.Shared
+	if q.shared != nil {
+		shared = q.sharedApplication
+	}
+	if err := q.store.FillWaits(ctx, entries, shared); err != nil {
+		q.logger.WarnContext(ctx, "queue shown without wait reasons", slog.String("app", app), slog.Any("error", err))
 		for i := range entries {
 			entries[i].WaitingFor = nil
 		}
 	}
 	return entries, nil
+}
+
+func (q *Queue) DeploymentWait(ctx context.Context, d core.Deployment) *core.QueueWait {
+	if d.State != core.StateQueued {
+		return nil
+	}
+	entries, err := q.AppEntries(ctx, d.Target.App)
+	if err != nil {
+		q.logger.WarnContext(ctx, "deployment shown without wait reason", slog.Int64("deployment_id", int64(d.ID)), slog.Any("error", err))
+		return nil
+	}
+	for _, e := range entries {
+		if e.Deployment.ID == d.ID {
+			return e.WaitingFor
+		}
+	}
+	return nil
 }
 
 func (q *Queue) Depth(ctx context.Context) (int, error) {

@@ -21,6 +21,7 @@ type deploymentDetail struct {
 	Gates           []gate       `json:"gates"`
 	Rollbacks       []deployment `json:"rollbacks"`
 	Retries         []deployment `json:"retries"`
+	WaitingFor      *queueWait   `json:"waiting_for,omitempty"`
 }
 
 type deployment struct {

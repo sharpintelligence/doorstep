@@ -8,6 +8,7 @@
 <h2>Summary</h2>
 <dl class="facts">
 <dt>State</dt><dd>{{template "state" $d.State}}</dd>
+{{with .Content.WaitingFor}}<dt>Waiting</dt><dd>{{template "wait" .}}</dd>{{end}}
 <dt>Kind</dt><dd>{{$d.Kind}}{{with $d.RollbackOfID}}, rolling back <a href="/deployments/{{.}}">#{{.}}</a>{{end}}{{with $d.ParentID}}, retry of <a href="/deployments/{{.}}">#{{.}}</a>{{end}}</dd>
 {{with $d.SupersededByID}}<dt>Superseded by</dt><dd><a href="/deployments/{{.}}">#{{.}}</a></dd>{{end}}
 <dt>Requested</dt><dd>{{$d.RequestedBy}} via {{$d.Source}}, {{template "time" $d.CreatedAt}}</dd>

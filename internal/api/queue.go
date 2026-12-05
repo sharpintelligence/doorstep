@@ -12,6 +12,7 @@ const queuePath = Prefix + "apps/{app}/queue"
 
 type QueueReader interface {
 	AppEntries(ctx context.Context, app string) ([]core.QueueEntry, error)
+	DeploymentWait(ctx context.Context, d core.Deployment) *core.QueueWait
 }
 
 type AppCatalog interface {
@@ -43,10 +44,16 @@ type queueEntry struct {
 }
 
 type queueWait struct {
-	Reason            string            `json:"reason"`
-	App               string            `json:"app"`
-	DeploymentID      core.DeploymentID `json:"deployment_id"`
-	ArgoCDApplication string            `json:"argocd_application"`
+	Reason            core.WaitReason   `json:"reason"`
+	App               string            `json:"app,omitempty"`
+	DeploymentID      core.DeploymentID `json:"deployment_id,omitempty"`
+	ArgoCDApplication string            `json:"argocd_application,omitempty"`
+	Owner             string            `json:"owner,omitempty"`
+	LockReason        string            `json:"lock_reason,omitempty"`
+	ExpiresAt         *time.Time        `json:"expires_at,omitempty"`
+	Gate              string            `json:"gate,omitempty"`
+	GateMessage       string            `json:"gate_message,omitempty"`
+	RetryAt           *time.Time        `json:"retry_at,omitempty"`
 	Message           string            `json:"message"`
 }
 
@@ -54,13 +61,22 @@ func newQueueWait(w *core.QueueWait) *queueWait {
 	if w == nil {
 		return nil
 	}
-	return &queueWait{
-		Reason:            "shared_argocd_application",
+	out := &queueWait{
+		Reason:            w.Reason,
 		App:               w.App,
 		DeploymentID:      w.DeploymentID,
 		ArgoCDApplication: w.ArgoCDApplication,
+		Gate:              w.Gate,
+		GateMessage:       w.GateMessage,
+		RetryAt:           utc(w.RetryAt),
 		Message:           w.String(),
 	}
+	if w.Reason == core.WaitAppLocked || w.Reason == core.WaitGlobalFreeze {
+		out.Owner = w.Lock.Owner
+		out.LockReason = w.Lock.Reason
+		out.ExpiresAt = utc(w.Lock.ExpiresAt)
+	}
+	return out
 }
 
 func (a *api) registerQueue(mux *http.ServeMux) {

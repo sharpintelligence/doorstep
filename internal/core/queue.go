@@ -41,14 +41,70 @@ type QueueEntry struct {
 	WaitingFor     *QueueWait
 }
 
+type WaitReason string
+
+const (
+	WaitSharedApplication WaitReason = "shared_argocd_application"
+	WaitAppLocked         WaitReason = "app_locked"
+	WaitGlobalFreeze      WaitReason = "global_freeze"
+	WaitGatePending       WaitReason = "gate_pending"
+)
+
 type QueueWait struct {
+	Reason            WaitReason
 	App               string
 	DeploymentID      DeploymentID
 	ArgoCDApplication string
+	Lock              Lock
+	Gate              string
+	GateMessage       string
+	RetryAt           *time.Time
 }
 
 func (w QueueWait) String() string {
-	return fmt.Sprintf("waiting for %s deployment #%d, which shares Argo CD Application %s", w.App, w.DeploymentID, w.ArgoCDApplication)
+	switch w.Reason {
+	case WaitSharedApplication:
+		return fmt.Sprintf("waiting for %s deployment #%d, which shares Argo CD Application %s", w.App, w.DeploymentID, w.ArgoCDApplication)
+	case WaitAppLocked, WaitGlobalFreeze:
+		s := "waiting for the lock on " + w.App
+		if w.Reason == WaitGlobalFreeze {
+			s = "waiting for the global freeze"
+		}
+		s += " held by " + w.Lock.Owner
+		if w.Lock.Reason != "" {
+			s += ": " + w.Lock.Reason
+		}
+		if w.Lock.ExpiresAt != nil {
+			s += ", until " + w.Lock.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		return s
+	case WaitGatePending:
+		s := "waiting for before gate " + w.Gate
+		if w.GateMessage != "" {
+			s += ": " + w.GateMessage
+		}
+		if w.RetryAt != nil {
+			s += ", retried at " + w.RetryAt.UTC().Format(time.RFC3339)
+		}
+		return s
+	default:
+		return "waiting"
+	}
+}
+
+func BindingLock(locks []Lock) (Lock, bool) {
+	if len(locks) == 0 {
+		return Lock{}, false
+	}
+	binding := locks[0]
+	for _, l := range locks[1:] {
+		switch {
+		case binding.ExpiresAt == nil:
+		case l.ExpiresAt == nil || l.ExpiresAt.After(*binding.ExpiresAt):
+			binding = l
+		}
+	}
+	return binding, true
 }
 
 func (e QueueEntry) InFlight() bool {
