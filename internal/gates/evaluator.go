@@ -243,7 +243,7 @@ func logProgress(ctx context.Context, log *slog.Logger, b Binding, previous *cor
 			attrs = append(attrs, slog.Duration("duration", stored.FinishedAt.Sub(stored.StartedAt)))
 		}
 		log.InfoContext(ctx, "gate finished", attrs...)
-	case stored.Status == core.GatePending && previous == nil:
+	case stored.Status == core.GatePending && (previous == nil || previous.Status.Terminal()):
 		attrs := []any{slog.String("message", stored.Message)}
 		if b.Timeout > 0 {
 			attrs = append(attrs, slog.Duration("timeout", b.Timeout), slog.Time("deadline", stored.StartedAt.Add(b.Timeout)))

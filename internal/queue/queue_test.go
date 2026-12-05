@@ -360,14 +360,26 @@ func TestQueueLogsClaimsAndHandovers(t *testing.T) {
 	}
 	claimAndRelease("new-pod")
 	claimAndRelease("new-pod")
+	claimAndRelease("old-pod")
+	claimAndRelease("new-pod")
 
 	claimed := logs.Find("deployment claimed")
 	if len(claimed) != 1 || claimed[0].Attrs["holder"] != "old-pod" || claimed[0].Attrs["app"] != "web" || claimed[0].Attrs["state"] != "queued" {
 		t.Errorf("deployment claimed records = %+v, want one by old-pod", claimed)
 	}
-	resumed := logs.Find("deployment resumed")
+	var resumed, switches []logtest.Record
+	for _, r := range logs.Find("deployment resumed") {
+		if r.Level == slog.LevelInfo {
+			resumed = append(resumed, r)
+		} else {
+			switches = append(switches, r)
+		}
+	}
 	if len(resumed) != 1 {
-		t.Fatalf("deployment resumed records = %+v, want one", resumed)
+		t.Fatalf("deployment resumed records at INFO = %+v, want one", resumed)
+	}
+	if len(switches) != 2 || switches[0].Level != slog.LevelDebug || switches[0].Attrs["holder"] != "old-pod" || switches[1].Attrs["holder"] != "new-pod" {
+		t.Errorf("later switches between replicas = %+v, want two at DEBUG", switches)
 	}
 	want := map[string]string{
 		"deployment_id":   strconv.FormatInt(int64(id), 10),
@@ -381,9 +393,6 @@ func TestQueueLogsClaimsAndHandovers(t *testing.T) {
 		if got := resumed[0].Attrs[k]; got != v {
 			t.Errorf("deployment resumed %s = %q, want %q", k, got, v)
 		}
-	}
-	if resumed[0].Level != slog.LevelInfo {
-		t.Errorf("deployment resumed level = %s, want INFO", resumed[0].Level)
 	}
 }
 

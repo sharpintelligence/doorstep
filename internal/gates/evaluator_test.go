@@ -239,6 +239,14 @@ func TestReevaluateRerunsEveryGate(t *testing.T) {
 	if !reset.StartedAt.After(firstPassed.StartedAt) || reset.FinishedAt != nil {
 		t.Errorf("terminal to pending kept StartedAt %v (was %v) or FinishedAt %v", reset.StartedAt, firstPassed.StartedAt, reset.FinishedAt)
 	}
+	started := h.logs.Find("gate started")
+	if len(started) != 1 || started[0].Attrs["gate"] != "passed" || started[0].Attrs["message"] != "pending" {
+		t.Errorf("gate started records = %+v, want one for the gate sent back to pending", started)
+	}
+	finished := h.logs.Find("gate finished")
+	if len(finished) != 3 || finished[2].Attrs["gate"] != "failed" || finished[2].Attrs["verdict"] != "passed" {
+		t.Errorf("gate finished records = %+v, want both first verdicts and the changed one", finished)
+	}
 }
 
 func TestEvaluateDoesNotShortCircuit(t *testing.T) {

@@ -32,9 +32,9 @@ Each step of a deployment logs one line at `info`, carrying `app` and `deploymen
 | Message | When | Also carries |
 | --- | --- | --- |
 | `deployment claimed` | a replica picks up a queued deployment | `holder` |
-| `deployment resumed` | a replica takes over a deployment another one started, after a restart, upgrade or lost lease | `holder`, `previous_holder` (when known), `state` |
+| `deployment resumed` | a replica takes over a deployment another one held, after a restart, upgrade or lost lease; with several replicas, the first time each one picks it up (later switches log at `debug`) | `holder`, `previous_holder` (when known), `state` |
 | `deployment started`, `deployment pinned; waiting for Argo CD`, `deployment synced and healthy; running after gates` | before gates passed, the pin is written, Argo CD reports the pin synced and healthy | `digest`, `pin_commit` |
-| `gate started` | a gate's first check does not settle it | `gate`, `phase`, `message`, `timeout` and `deadline` when the gate has a timeout |
+| `gate started` | a gate's first check does not settle it, or a re-check sends a settled gate back to waiting | `gate`, `phase`, `message`, `timeout` and `deadline` when the gate has a timeout |
 | `soak started` | the app is healthy and the soak clock starts, again after each degradation | `gate`, `deadline` (when the soak passes if the app stays healthy) |
 | `gate finished` | a gate passes, fails or is skipped | `gate`, `phase`, `verdict`, `message`, `duration` |
 | `deployment succeeded` | the deployment finished | `digest` |
