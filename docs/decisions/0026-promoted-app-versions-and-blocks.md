@@ -19,21 +19,24 @@ The question is what a block holds back, and what identifies a rollback target, 
 
 ### Version identity
 
-A promoted app's version is the content of its paths at a `main` commit: the git tree (or blob) at each path in `promote.paths`, in configuration order. Two deployments run the same version when those objects are identical, whatever their `main` commits. This is the comparison used for:
+A promoted app's version is the content of its paths at a `main` commit: every file under the paths in `promote.paths`, by path and blob SHA, leaving out files that match the app's ignore paths ([ADR 0024](0024-skip-commits-that-change-nothing-deployable.md)). Two deployments run the same version when those files are identical, whatever their `main` commits, so a documentation-only difference does not make a new version. This is the comparison used for:
 
-- the rollback target: `LastSuccessfulDeployment` is the newest succeeded deployment of the app that wrote or confirmed a promotion and is not blocked; a manual rollback skips deployments with the current content to reach the previous distinct content;
-- automatic rollback's `same_version` outcome, when the target's content equals the failing deployment's ([ADR 0020](0020-automatic-rollback.md));
-- the skip baseline, as [ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md) describes.
+- the rollback target: `LastSuccessfulDeployment` is the newest succeeded deployment of the app that is not blocked; every succeeded deployment of a promoted app has a promoted `main` commit, whether it wrote a promotion commit or, as a rollback to the content already carried, wrote none. A manual rollback skips deployments with the current version to reach the previous distinct version;
+- automatic rollback's `same_version` outcome, when the target's version equals the failing deployment's ([ADR 0020](0020-automatic-rollback.md));
+- candidacy and the claim-time skip, as [ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md) describes.
 
 ### What a block holds
 
-A rollback of a promoted app blocks the change it reverted, not a commit or a whole tree. The block records, for every file under the app's paths that differs between the rollback target's content and the reverted deployment's content, the file's path and its blob SHA in the reverted content, with an absent marker for a file the reverted content deleted. It also records the reverted `main` commit for display and for the git mirror.
+A block of a promoted app holds back a change, not a commit or a whole tree. It names a blocked `main` commit and records, for every file of the version that differs between the content doorstep keeps running and the blocked commit's content, the file's path and its blob SHA in the blocked content, with an absent marker for a file the blocked content deleted. Files matching the ignore paths are never part of the set.
 
-A candidate is blocked while every one of those files still has its blocked content. Changing any of them, by a revert on `main`, a newer version or an edit, makes a new version that promotes and is gated as usual. A merge that leaves all of them untouched, such as an unrelated values change beside a rolled-back chart bump, is refused.
+- A rollback blocks the `main` commit of the deployment it reverts; the content kept running is the rollback target's.
+- An operator blocks a `main` commit; the content kept running is what `deploy/<app>` carries when the block is created. Blocking a commit whose version equals the carried one is refused, since there is no change to hold.
 
-The block is checked where a promotion's content becomes known: in `resolving`, after reading the candidate `main` commit. A blocked candidate fails there with a reason naming the blocking rollback and the files, and rollbacks are never refused, as for image apps ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)). Intake does not check content blocks, since it knows only the commit.
+A candidate is blocked while every one of those files still has its blocked content. Changing any of them, by a revert on `main`, a newer version or an edit, makes a new version that promotes and is gated as usual. A merge that leaves all of them untouched, such as an unrelated values change beside a rolled-back chart bump, is held back.
 
-Blocks of promoted apps live in the `blocks` table beside digest and commit blocks, and are created, cleared and audited the same way: in the rollback's transaction, or by an operator. Their git mirror is a `Doorstep-Block: owner/repo@<sha>` trailer naming the reverted `main` commit, and `Doorstep-Unblock` with the same value when the block is cleared, both riding on the app's next promotion commit. The file list is recomputed from git when needed: it is the difference between the blocking rollback commit's tree and the reverted commit's tree under the app's paths.
+The block is checked at intake, in the settle transaction where commit blocks are checked: a blocked candidate stays tracked and open and is not enqueued, so merges that carry a blocked change leave no failed deployments. The engine checks again in `resolving`, after reading the candidate's tree, and fails a blocked candidate there with a reason naming the block and the files, for a deploy that was queued before the block existed or was requested manually. Rollbacks are never refused ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)).
+
+Blocks of promoted apps live in the `blocks` table beside digest and commit blocks, and are created, cleared and audited the same way: in the rollback's transaction, or by an operator. Their git mirror is a `Doorstep-Block: owner/repo@<sha>` trailer naming the blocked `main` commit, and `Doorstep-Unblock` with the same value when the block is cleared, both riding on the app's next promotion commit. The file set is recomputed from git when blocks are rebuilt after losing Postgres ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)): it is the difference, under the app's paths and without ignored files, between the content kept running and the blocked commit's tree, where the content kept running is the tree of the commit that carries the `Doorstep-Block` trailer when that commit is the rollback that created the block, and the tree of its parent otherwise.
 
 ## Options considered
 
@@ -63,7 +66,7 @@ Pros:
 
 - Follows the change itself: as long as `main` still has the reverted files exactly, the version is held back, whatever else merges beside it.
 - A fix (a newer chart, a revert, an edited value) unblocks by itself, so a block never needs an operator just because a fix merged.
-- Git-native: paths and blob SHAs, comparable from one tree read per candidate.
+- Git-native: paths and blob SHAs, comparable from the compare intake already makes per candidate.
 
 Cons:
 
@@ -93,7 +96,8 @@ Cons:
 ## Consequences
 
 - After a rollback, `main` and the cluster diverge on purpose: the app runs the target content while `main` still holds the change. Promotions of the app resume when `main` changes one of the blocked files or an operator clears the block.
-- A blocked candidate is a failed deployment with a clear reason, not a silent drop, so each merge that tries to carry a blocked change is visible in the history.
-- Because intake does not check content blocks, a blocked candidate is queued and fails in `resolving`, costing one deployment row per attempt.
+- A merge that carries a blocked change stays an open tracked commit at intake, as a blocked commit of an image app does, and the app's page shows the block that holds it. Only a deploy queued before the block or requested manually fails in `resolving`.
+- A promotion can carry several merges (batching, or a change to a shared path such as `kubernetes/app-baseline` beside the app's own), and a rollback cannot tell which file caused the failure, so all of them join the block's file set. Under the hold-while-all rule a later change to any of them, including another app's change to a shared path, unblocks the rest; the next attempt is gated and, with `auto_rollback`, rolled back again.
+- Ignored files never make a version distinct, never join a block and never unblock one.
 - Promoted app blocks reach git as `Doorstep-Block` and `Doorstep-Unblock` trailers whose values name a `main` commit (`owner/repo@<sha>`), a second value form beside digests, and only with the app's next promotion commit.
 - Content identity makes a rollback whose target content equals the current content a no-op that writes no commit, and an automatic rollback to identical content ends `same_version` without blocking.
