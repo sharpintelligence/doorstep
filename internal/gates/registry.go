@@ -50,6 +50,14 @@ func (r *Registry) Register(t config.GateType, d Definition) error {
 	return nil
 }
 
+func (r *Registry) Kinds() []metrics.GateKind {
+	kinds := make([]metrics.GateKind, 0, len(r.definitions))
+	for _, d := range r.definitions {
+		kinds = append(kinds, d.Kind)
+	}
+	return kinds
+}
+
 func (r *Registry) Plan(app config.App) (Plan, error) {
 	before, beforeErr := r.bindings(app, core.GatePhaseBefore, app.Gates.Before)
 	after, afterErr := r.bindings(app, core.GatePhaseAfter, app.Gates.After)
