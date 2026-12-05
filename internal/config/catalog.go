@@ -51,6 +51,11 @@ func (c Catalog) SecretRefs() []SecretRef {
 		if secret, ok := n.SigningSecret(); ok {
 			refs = append(refs, secret)
 		}
+		for _, h := range n.Headers {
+			if h.secret() {
+				refs = append(refs, n.HeaderValue(h))
+			}
+		}
 	}
 	for _, s := range c.Prometheus {
 		if token, ok := s.BearerToken(); ok {
@@ -450,6 +455,8 @@ type Notification struct {
 	URLFile        string           `yaml:"url_file"`
 	SecretEnv      string           `yaml:"secret_env"`
 	SecretFile     string           `yaml:"secret_file"`
+	Headers        []Header         `yaml:"headers"`
+	AllowHTTPAuth  bool             `yaml:"allow_http_auth"`
 	Events         []string         `yaml:"events"`
 }
 

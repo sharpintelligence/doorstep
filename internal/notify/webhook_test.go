@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -222,6 +223,74 @@ func TestWebhookSecretErrorIsRetried(t *testing.T) {
 	}
 	reqs := srv.captured()
 	if len(reqs) != 1 || reqs[0].header.Get(HeaderDelivery) != testDeliveryID {
+		t.Errorf("requests = %+v", reqs)
+	}
+}
+
+func TestWebhookHeaders(t *testing.T) {
+	t.Parallel()
+
+	srv := newCaptureServer(t, http.StatusBadGateway, http.StatusOK)
+	var tokenReads atomic.Int32
+	sink, err := NewWebhook(WebhookOptions{
+		Name: "ntfy",
+		URL:  func() (string, error) { return srv.URL, nil },
+		Headers: []WebhookHeader{
+			{Name: "Authorization", Value: func() (string, error) { return "Bearer tk_" + strconv.Itoa(int(tokenReads.Add(1))), nil }},
+			{Name: "x-title", Value: func() (string, error) { return "doorstep", nil }},
+			{Name: "User-Agent", Value: func() (string, error) { return "custom/1", nil }},
+			{Name: HeaderEvent, Value: func() (string, error) { return "forged", nil }},
+			{Name: "Content-Type", Value: func() (string, error) { return "text/plain", nil }},
+		},
+		UserAgent: "doorstep/test",
+	})
+	if err != nil {
+		t.Fatalf("NewWebhook: %v", err)
+	}
+	if _, err := fastPolicy().Do(t.Context(), sink.Prepare(sampleNamed(t, "deploy-failed"))); err != nil {
+		t.Fatalf("delivery: %v", err)
+	}
+	reqs := srv.captured()
+	if len(reqs) != 2 {
+		t.Fatalf("got %d requests, want 2", len(reqs))
+	}
+	for i, r := range reqs {
+		if got, want := r.header.Get("Authorization"), "Bearer tk_"+strconv.Itoa(i+1); got != want {
+			t.Errorf("attempt %d Authorization = %q, want %q (re-read per attempt)", i, got, want)
+		}
+		if r.header.Get("X-Title") != "doorstep" || r.header.Get("User-Agent") != "custom/1" {
+			t.Errorf("custom headers = %v", r.header)
+		}
+		if r.header.Get(HeaderEvent) != "deploy.failed" || r.header.Get("Content-Type") != "application/json" {
+			t.Errorf("doorstep headers overridden: %v", r.header)
+		}
+	}
+}
+
+func TestWebhookHeaderErrorIsRetried(t *testing.T) {
+	t.Parallel()
+
+	srv := newCaptureServer(t)
+	var calls atomic.Int32
+	sink, err := NewWebhook(WebhookOptions{
+		Name: "ntfy",
+		URL:  func() (string, error) { return srv.URL, nil },
+		Headers: []WebhookHeader{{Name: "Authorization", Value: func() (string, error) {
+			if calls.Add(1) == 1 {
+				return "", errors.New("notification ntfy header Authorization: file /t is empty")
+			}
+			return "Bearer tk_late", nil
+		}}},
+	})
+	if err != nil {
+		t.Fatalf("NewWebhook: %v", err)
+	}
+	attempts, err := fastPolicy().Do(t.Context(), sink.Prepare(sampleNamed(t, "deploy-started")))
+	if err != nil || attempts != 2 {
+		t.Fatalf("Do() = %d, %v; want success on the second attempt", attempts, err)
+	}
+	reqs := srv.captured()
+	if len(reqs) != 1 || reqs[0].header.Get("Authorization") != "Bearer tk_late" {
 		t.Errorf("requests = %+v", reqs)
 	}
 }
