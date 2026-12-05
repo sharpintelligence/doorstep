@@ -4,7 +4,7 @@ doorstep can deploy its own upgrades like any other app: every merge into `main`
 
 ## Setup
 
-CI pushes `ghcr.io/sharpintelligence/doorstep:<commit sha>` for every commit on `main`, and its `image` check passes only after the push. `deploy/kustomize/examples/self-hosted` is a complete overlay; its app entry is:
+CI pushes `ghcr.io/sharpintelligence/doorstep:<commit sha>` for every commit on `main`, and its `image` check passes only after the push. A weekly job deletes image versions tagged only with a commit SHA once they are older than 90 days, always keeping the 20 newest; versions with a release tag or any other tag are never deleted, so a pin on a recent commit or a release still rolls back. Untagged manifest children are left alone. `deploy/kustomize/examples/self-hosted` is a complete overlay; its app entry is:
 
 ```yaml kubernetes
 apps:
