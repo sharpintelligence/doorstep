@@ -128,7 +128,15 @@ gates:
 - **`cnpg: <namespace>/<cluster>`** creates a CloudNativePG `Backup` of that cluster with the same name and labels. The method follows the cluster: its WAL archiver plugin (such as Barman Cloud) if it has one, otherwise `barmanObjectStore`, otherwise `volumeSnapshot`; a cluster with none fails the gate. Phase `completed` passes; `failed` fails with the Backup's error.
 - **`webhook`** asks your own endpoint to take it, [below](#backup-webhook), for anything else.
 
-The first two need `components/backup-gate` and a RoleBinding in that namespace ([install.md](install.md#argo-cd-access)). A missing CronJob or cluster, a request Kubernetes rejects (`400`, `422`, such as an admission policy denying the Job), or an existing object with the run's name but another `doorstep/run` label fails the gate at once. Other API errors, `403` and `5xx` included, are retried until the timeout. Old Jobs follow the CronJob's history limits; delete old Backups with your usual retention.
+The first two need `components/backup-gate` and a RoleBinding in that namespace ([install.md](install.md#argo-cd-access)). A missing CronJob or cluster, a request Kubernetes rejects (`400`, `422`, such as an admission policy denying the Job), or an existing object with the run's name but another `doorstep/run` label fails the gate at once. Other API errors, `403` and `5xx` included, are retried until the timeout. Old Jobs follow the CronJob's history limits. doorstep never deletes anything, so each run leaves one `Backup` object in the cluster's namespace.
+
+To keep them from piling up, prune them with your own retention and select only doorstep's, by label, so Backups you created are untouched:
+
+```sh
+kubectl get backups.postgresql.cnpg.io -n <namespace> -l app.kubernetes.io/managed-by=doorstep,doorstep/app=<app> --sort-by=.metadata.creationTimestamp
+```
+
+Check what deleting a `Backup` does for your backup method before automating it. For `barmanObjectStore` and plugin backups, the objects in the object store are governed by the cluster's `retentionPolicy`, not by the `Backup` resource. For `volumeSnapshot` backups, a `Backup` may own its `VolumeSnapshot` objects, so deleting it can delete the snapshots you would restore from. Keep the newest few Backups, and never prune the one a release's rollback might need.
 
 ### Backup webhook
 
