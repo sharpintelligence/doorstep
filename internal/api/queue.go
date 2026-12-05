@@ -11,7 +11,7 @@ import (
 const queuePath = Prefix + "apps/{app}/queue"
 
 type QueueReader interface {
-	Entries(ctx context.Context, app string) ([]core.QueueEntry, error)
+	AppEntries(ctx context.Context, app string) ([]core.QueueEntry, error)
 }
 
 type AppCatalog interface {
@@ -70,7 +70,7 @@ func (a *api) registerQueue(mux *http.ServeMux) {
 
 func (a *api) getQueue(w http.ResponseWriter, r *http.Request) {
 	app := r.PathValue("app")
-	entries, err := a.queue.Entries(r.Context(), app)
+	entries, err := a.queue.AppEntries(r.Context(), app)
 	if err != nil {
 		a.internalError(w, r, err)
 		return

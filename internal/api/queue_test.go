@@ -22,7 +22,7 @@ type fakeQueue struct {
 	calls   []string
 }
 
-func (f *fakeQueue) Entries(_ context.Context, app string) ([]core.QueueEntry, error) {
+func (f *fakeQueue) AppEntries(_ context.Context, app string) ([]core.QueueEntry, error) {
 	f.calls = append(f.calls, app)
 	return f.entries[app], f.err
 }

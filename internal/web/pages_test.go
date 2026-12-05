@@ -551,8 +551,8 @@ func TestOverviewQueriesDoNotGrowWithApps(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	if !slices.Equal(f.queue.apps, []string{""}) {
-		t.Errorf("queue reads = %q, want one read of every app", f.queue.apps)
+	if !slices.Equal(f.queue.apps, []string{""}) || len(f.queue.appApps) != 0 {
+		t.Errorf("queue reads = %q and with waits %q, want one read of every app without waits", f.queue.apps, f.queue.appApps)
 	}
 	if f.history.bulk != 2 || len(f.history.filters) != 0 {
 		t.Errorf("history reads = %d bulk and %d per app, want 2 bulk and none per app", f.history.bulk, len(f.history.filters))

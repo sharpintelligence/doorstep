@@ -609,6 +609,21 @@ func TestFillSharedWaits(t *testing.T) {
 			want: map[string]string{},
 		},
 		{
+			name: "a deploy behind one held back by a gate waits for its own app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.deploy("g2", "grafana", core.PriorityUrgent)
+				e.exec(delayEntry, "g2")
+				prometheus := store.AppID(queryInt(e.t, e.st, "SELECT id FROM apps WHERE name = 'prometheus'"))
+				if d, ok, err := store.ClaimExcluding(e.t.Context(), e.st, "w2", testLease, []store.AppID{prometheus}); ok || err != nil {
+					e.t.Fatalf("claim of grafana = %s, %v, %v; want nothing while g2 waits for its gate", e.names[d.ID], ok, err)
+				}
+			},
+			want: map[string]string{},
+		},
+		{
 			name: "an app that shares nothing does not wait",
 			setup: func(e *batchEnv) {
 				e.deploy("p1", "prometheus", normal)

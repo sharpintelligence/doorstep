@@ -28,4 +28,7 @@ func TestAppQueueShowsAWaitForAnAppSharingTheApplication(t *testing.T) {
 	if body := rec.Body.String(); !strings.Contains(body, want) {
 		t.Errorf("app page lacks %q:\n%s", want, body)
 	}
+	if len(f.queue.apps) != 0 || len(f.queue.appApps) != 1 {
+		t.Errorf("queue reads = %q, with waits %q; want one read with waits", f.queue.apps, f.queue.appApps)
+	}
 }

@@ -114,12 +114,20 @@ type fakeQueue struct {
 	mu      sync.Mutex
 	entries []core.QueueEntry
 	apps    []string
+	appApps []string
 }
 
 func (f *fakeQueue) Entries(_ context.Context, app string) ([]core.QueueEntry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.apps = append(f.apps, app)
+	return f.entries, nil
+}
+
+func (f *fakeQueue) AppEntries(_ context.Context, app string) ([]core.QueueEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.appApps = append(f.appApps, app)
 	return f.entries, nil
 }
 

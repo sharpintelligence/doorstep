@@ -170,7 +170,7 @@ func TestLockRoutesNeedEveryDependency(t *testing.T) {
 
 type emptyQueue struct{}
 
-func (emptyQueue) Entries(context.Context, string) ([]core.QueueEntry, error) { return nil, nil }
+func (emptyQueue) AppEntries(context.Context, string) ([]core.QueueEntry, error) { return nil, nil }
 
 type knownApps map[string]bool
 
