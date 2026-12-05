@@ -1,11 +1,11 @@
 # 0005: Pin commits, byte-preserving edits and trailers
 
 - Status: Accepted
-- Date: 2026-11-30
+- Date: 2026-12-04
 
 ## Context
 
-[ADR 0001](0001-go-and-core-design.md) makes git the record of what is deployed: doorstep writes digests into the GitOps repository (direct commit or a pull request it merges) and its trailers record what each pin replaced and which digests are blocked. Four things end up in other people's repositories and are expensive to change:
+[ADR 0001](0001-go-and-core-design.md) makes git the record of what is deployed: doorstep writes digests into the GitOps repository (direct commit or a pull request it merges) and its trailers record what each pin replaced and which digests are blocked. Some overlays also take their manifests from the app's own repository through a kustomize remote URL with `?ref=`, so what is deployed is the digest and that ref together. Four things end up in other people's repositories and are expensive to change:
 
 - how the file is written through the GitHub API;
 - how a hand-maintained YAML file is edited;
@@ -21,6 +21,10 @@ A pin is one file, read with `GET /repos/{owner}/{repo}/contents/{path}?ref={bra
 ### Edits splice bytes; the parser only locates
 
 The yaml v3 `Node` API finds the target scalar and its position. doorstep replaces exactly that scalar's characters in the original bytes (or inserts one `digest:` line in a kustomize `images` entry), keeping its quote style, then re-parses and requires the desired value at the same place and an unchanged node count. The document is never re-encoded. Shapes that cannot be spliced with certainty (block and multi-line scalars, anchors, aliases, merge keys, explicit tags, nulls, a flow mapping that needs an insert) are refused with `ErrUnsupportedYAML`. The pin location must already exist; doorstep never appends an `images` entry or creates a YAML path.
+
+### The source ref is pinned in the same commit, on request
+
+With `gitops.pin_source_ref` (kustomize pins only), the same edit also sets the `ref` query value of every `resources` and `components` entry that is a remote URL of the app's `source.repo` on the configured GitHub host to the full commit SHA of the deployment. Each entry is spliced like the digest: only that scalar changes, its quote style and the other query parameters are kept, and the re-parse must find the new ref in every entry, the digest in place and the node count unchanged. At least one such entry must exist and each must already carry `ref`; doorstep never adds an entry or a parameter (`ErrPinNotFound`). A pin counts as already written only when both the digest and every ref match, and the pull request check compares the whole file, so a head branch with the right digest and another ref is rewritten. A rollback pins the commit of the deployment it returns to.
 
 ### The trailer vocabulary is fixed
 
@@ -44,6 +48,10 @@ Re-encoding keeps comments but drops blank lines, re-indents sequences, normalis
 
 Would make a first deploy work without preparing the repository, but kustomize silently ignores an `images` entry that matches no container, so a typo would look like a successful deploy that changes nothing. Requiring the location surfaces mistakes as `ErrPinNotFound`.
 
+### Pinning the source ref: in the same commit (chosen), a second pin target, or flagging the change
+
+An overlay that references the app repository's manifests at a fixed `?ref=` needs that ref bumped by hand whenever those manifests change, and nothing else notices. A CI check or pull request label in the app repository only serves one repository and leaves the bump manual. A notification naming the deploy whose commit range touched the manifests is general but best effort ([ADR 0006](0006-notifications-are-best-effort.md)), needs a new event type and still leaves the bump manual. A configured list of paths that need manual follow-up is a new concept that only nags. Pinning `ref` removes the manual step: the ref and the digest live in one `kustomization.yaml`, so one Contents API write keeps one commit per pin, and reverting that commit or rolling back restores manifests and image together. Cost: more editor code and URL parsing, and manifest changes in the app repository deploy on every merge behind the same gates, which is why it is opt-in. Rewriting only entries of `source.repo` keeps the edit from moving references to other repositories.
+
 ### Squash (chosen), merge commit or rebase
 
 The commit landing on the GitOps branch must carry doorstep's trailers, because that log is the audit record of previous digests and blocks. Squash gives exactly one commit with doorstep's message, whose SHA Argo CD syncs. A merge commit adds a second parent and the branch commit; rebase does not let doorstep set the message at merge time.
@@ -56,6 +64,8 @@ Trusting the branch name would let anyone with push access add commits to a door
 
 - Trailer names and the `doorstep/<app>-<id>` branch name are now part of users' repositories; renaming them needs a path that still parses old history.
 - Pin files must be regular files of at most 1 MiB with the pinned value as a single-line string. Unusual YAML around the pin is an error.
+- With `gitops.pin_source_ref`, kustomize remote URL forms are part of what doorstep parses. An entry written in a form doorstep does not recognise as `source.repo` stays unpinned; when none is recognised, the pin fails with `ErrPinNotFound`. Only one app per kustomization may pin the source ref, because two apps would move the same entries to different commits. A source entry under `bases`, `generators` or `transformers` is refused with `ErrUnsupportedYAML` rather than left behind.
+- Everything after the pin stays keyed on the digest: confirming that a deploy is still pinned reads only the digest, so a ref reverted by hand does not fail the deployment, and rollback targeting and the automatic rollback's `same_version` outcome compare digests. Two deployments with the same digest and different manifests (a manifest-only merge with a reproducible build) are one version to rollback.
 - Pull request mode needs *Allow squash merging*, and the App on a bypass list where approving reviews are required.
 - Postgres stores nothing about a pin beyond the commit SHA and previous digest; a crashed pin resumes from what GitHub shows.
 - A rollback whose target digest is already pinned writes no commit, and an unblock is not a pin. [ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md) carries those trailers on the app's next pin commit instead of writing empty commits.

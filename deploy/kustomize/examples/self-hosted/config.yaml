@@ -19,6 +19,7 @@ apps:
     gitops:
       repo: example-user/homelab
       path: apps/doorstep
+      pin_source_ref: true
     argocd:
       sync_timeout: 15m
     migrations:

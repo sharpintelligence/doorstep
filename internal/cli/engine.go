@@ -77,9 +77,14 @@ func newEngine(in engineInput) (engineWiring, error) {
 	if path := in.config.Registry.CredentialsFile; path != "" {
 		resolverOpts.Credentials = registry.FileCredentials{Path: path}
 	}
+	api, err := github.ParseBaseURL(in.config.GitHub.APIURL)
+	if err != nil {
+		return engineWiring{}, err
+	}
+	githubHost := github.WebBaseURL(api).Hostname()
 	targets := make(map[core.Target]gitops.Target, len(in.apps))
 	for _, a := range in.apps {
-		target := a.gitops()
+		target := a.gitops(githubHost)
 		if err := target.Validate(); err != nil {
 			return engineWiring{}, fmt.Errorf("app %s: gitops target: %w", a.app.Name, err)
 		}

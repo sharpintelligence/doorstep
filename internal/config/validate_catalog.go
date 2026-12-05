@@ -104,6 +104,7 @@ func (c Catalog) Validate() error {
 
 	firstApp := make(map[string]int, len(c.Apps))
 	pinOwners := make(map[string]int, len(c.Apps))
+	sourceRefOwners := make(map[string]int, len(c.Apps))
 	for i, a := range c.Apps {
 		r := newReporter(&errs, "apps", i, a.Name)
 		if first, dup := firstApp[a.Name]; dup && a.Name != "" {
@@ -118,6 +119,13 @@ func (c Catalog) Validate() error {
 				r.addf("pin", "writes the same image pin as apps[%d] (%s) in %s on branch %s", first, other.Name, a.GitOps.Repo, a.GitOps.Branch)
 			} else {
 				pinOwners[target] = i
+			}
+		}
+		if dir, ok := a.kustomizationDir(); ok && a.GitOps.PinSourceRef && a.Pin.Strategy() == PinKustomize {
+			if first, dup := sourceRefOwners[dir]; dup {
+				r.addf("gitops.pin_source_ref", "apps[%d] (%s) already pins the source ref in this kustomization", first, c.Apps[first].Name)
+			} else {
+				sourceRefOwners[dir] = i
 			}
 		}
 		if dir, ok := a.kustomizationDir(); ok && a.Pin.Strategy() == PinYAML {
@@ -246,6 +254,9 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 	r.check("gitops.path", validateRelativePath(a.GitOps.Path))
 
 	validatePin(r, a.Pin)
+	if a.GitOps.PinSourceRef && a.Pin.Strategy() == PinYAML {
+		r.addf("gitops.pin_source_ref", "needs a kustomize pin; a yaml pin cannot rewrite remote resources")
+	}
 
 	switch a.Deploy.Mode {
 	case DeployCommit, DeployPullRequest:

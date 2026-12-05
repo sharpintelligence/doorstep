@@ -4,7 +4,7 @@ A deployment engine for Argo CD homelabs. Merge to `main`, and doorstep waits fo
 
 ## Why
 
-On Argo CD, deploying usually means editing an image tag by hand or letting CI push it. Nothing serialises deploys of one app, waits for CI, checks the new version, or rolls back, and mutable tags make it hard to say what is running. doorstep adds those steps without taking over from Argo CD: it only writes the digest to git and reads the `Application`.
+On Argo CD, deploying usually means editing an image tag by hand or letting CI push it. Nothing serialises deploys of one app, waits for CI, checks the new version, or rolls back, and mutable tags make it hard to say what is running. doorstep adds those steps without taking over from Argo CD: it only writes the digest to git (optionally with the `?ref=` of the app's own manifests) and reads the `Application`.
 
 ## What you get
 
