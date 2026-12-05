@@ -64,11 +64,8 @@ func (e *Engine) unhealthyAfterPeerFailure(ctx context.Context, d core.Deploymen
 	if err != nil {
 		return "", fmt.Errorf("read the health of the Argo CD Application: %w", err)
 	}
-	if health.Status == core.HealthHealthy {
+	if !slices.Contains([]core.HealthStatus{core.HealthDegraded, core.HealthMissing, core.HealthSuspended}, health.Status) {
 		return "", nil
-	}
-	if health.Status == "" {
-		health.Status = core.HealthUnknown
 	}
 	last := failed[0]
 	return fmt.Sprintf("Argo CD Application already %s (last failure: app %s, deployment %d); roll back or fix %s, then deploy again",

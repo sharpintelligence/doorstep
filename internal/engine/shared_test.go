@@ -64,6 +64,29 @@ func TestHandleRefusesToDeployIntoAnApplicationAnotherAppLeftUnhealthy(t *testin
 	}
 }
 
+func TestHandleRefusesOnEveryLastingUnhealthyStatus(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []core.HealthStatus{core.HealthMissing, core.HealthSuspended} {
+		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness()
+			h.sync.health = []core.Health{{Status: status}}
+			h.options.Shared = &fakeShared{failed: []core.Deployment{failedPin(41, "prometheus")}}
+			d := h.store.add(deploy())
+
+			if _, err := h.run(t, t.Context(), d.ID); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			got := h.store.deployment(d.ID)
+			if want := "Argo CD Application already " + string(status) + " "; got.State != core.StateFailed || !strings.HasPrefix(got.FailureReason, want) {
+				t.Errorf("deployment = %s %q, want failed starting %q", got.State, got.FailureReason, want)
+			}
+		})
+	}
+}
+
 func TestHandleDeploysIntoASharedApplication(t *testing.T) {
 	t.Parallel()
 
@@ -80,6 +103,8 @@ func TestHandleDeploysIntoASharedApplication(t *testing.T) {
 	}{
 		{name: "no failed peer", deployment: deploy(), health: core.HealthDegraded, wantAsked: true},
 		{name: "healthy again", deployment: deploy(), failed: []core.Deployment{failedPin(41, "prometheus")}, health: core.HealthHealthy, wantAsked: true, wantChecked: true},
+		{name: "progressing", deployment: deploy(), failed: []core.Deployment{failedPin(41, "prometheus")}, health: core.HealthProgressing, wantAsked: true, wantChecked: true},
+		{name: "unknown", deployment: deploy(), failed: []core.Deployment{failedPin(41, "prometheus")}, health: core.HealthUnknown, wantAsked: true, wantChecked: true},
 		{name: "fix of the failed app", deployment: deploy(), failed: []core.Deployment{failedPin(41, "prometheus"), failedPin(40, "blog")}, health: core.HealthDegraded, wantAsked: true},
 		{name: "rollback", deployment: rollback, failed: []core.Deployment{failedPin(41, "prometheus")}, health: core.HealthDegraded},
 	}

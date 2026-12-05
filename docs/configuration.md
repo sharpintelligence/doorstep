@@ -273,7 +273,7 @@ Argo CD reports sync and health for a whole Application, so apps with the same `
 
 Waiting means a failure or automatic rollback is never blamed on another app's deploy that was running at the same time.
 
-A deploy that fails and stays pinned leaves the Application unhealthy after it finishes. Until that app is rolled back or fixed, or the Application is healthy again, deploys of the other apps fail as soon as their `before` gates pass, before anything is pinned and without an automatic rollback, with a reason such as `Argo CD Application already degraded (last failure: app prometheus, deployment 42)`. Deploys and rollbacks of the app that failed still go ahead. Roll back or fix the app named in the reason, then deploy the others again. With `auto_rollback: true` on every app that shares the Application, a bad version is usually undone before the next deploy starts.
+A deploy that fails, or is cancelled after it pinned, leaves its version pinned and can leave the Application unhealthy after it finishes. Until that app is rolled back or fixed, while the Application is degraded, missing or suspended, deploys of the other apps fail as soon as their `before` gates pass, before anything is pinned and without an automatic rollback, with a reason such as `Argo CD Application already degraded (last failure: app prometheus, deployment 42)`. Deploys and rollbacks of the app that failed still go ahead, and a progressing or unknown Application does not stop a deploy. Roll back or fix the app named in the reason, then deploy the others again. With `auto_rollback: true` on every app that shares the Application, a bad version is usually undone before the next deploy starts.
 
 #### Required checks
 

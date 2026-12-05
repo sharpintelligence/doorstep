@@ -88,19 +88,19 @@ WHERE a.name = $1
 ORDER BY d.finished_at DESC, d.id DESC
 LIMIT 1`
 
-const failedPinsSQL = `SELECT` + deploymentColumns + deploymentTables + `
-JOIN unnest($1::text[], $2::text[]) AS p (name, environment)
-    ON a.name = p.name AND a.environment = p.environment
-WHERE d.state = 'failed'
-  AND d.id = (
-      SELECT max(l.id)
-      FROM deployments l
-      WHERE l.app_id = d.app_id
-        AND EXISTS (
-            SELECT 1 FROM deployment_events e
-            WHERE e.deployment_id = l.id AND e.type = 'transition' AND e.to_state = 'syncing'
-        )
-  )
+const failedPinsSQL = `
+WITH latest AS (
+    SELECT DISTINCT ON (e.app_id) e.deployment_id
+    FROM deployment_events e
+    JOIN apps a ON a.id = e.app_id
+    JOIN unnest($1::text[], $2::text[]) AS p (name, environment)
+        ON a.name = p.name AND a.environment = p.environment
+    WHERE e.type = 'transition' AND e.to_state = 'syncing'
+    ORDER BY e.app_id, e.id DESC
+)
+SELECT` + deploymentColumns + deploymentTables + `
+WHERE d.id IN (SELECT deployment_id FROM latest)
+  AND d.state IN ('failed', 'cancelled')
 ORDER BY d.finished_at DESC NULLS LAST, d.id DESC`
 
 const currentDeploymentSQL = `SELECT` + deploymentColumns + deploymentTables + `
