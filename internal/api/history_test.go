@@ -110,6 +110,7 @@ func TestListDeploymentsQuery(t *testing.T) {
 		{name: "no parameters", want: store.DeploymentFilter{App: "web"}},
 		{name: "environment", query: "environment=prod", want: store.DeploymentFilter{App: "web", Environment: "prod"}},
 		{name: "one state", query: "state=failed", want: store.DeploymentFilter{App: "web", States: []core.State{core.StateFailed}}},
+		{name: "skipped state", query: "state=skipped", want: store.DeploymentFilter{App: "web", States: []core.State{core.StateSkipped}}},
 		{name: "repeated states", query: "state=failed&state=succeeded", want: store.DeploymentFilter{App: "web", States: []core.State{core.StateFailed, core.StateSucceeded}}},
 		{name: "comma separated states", query: "state=queued,resolving&state=queued", want: store.DeploymentFilter{App: "web", States: []core.State{core.StateQueued, core.StateResolving}}},
 		{name: "kinds", query: "kind=rollback,deploy", want: store.DeploymentFilter{App: "web", Kinds: []core.Kind{core.KindRollback, core.KindDeploy}}},

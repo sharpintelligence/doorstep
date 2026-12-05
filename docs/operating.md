@@ -7,6 +7,7 @@ Everything here works from the web UI, the CLI ([commands](configuration.md#cli)
 A green commit at the head of the followed branch is queued automatically. Each app runs one deployment at a time:
 
 - **Batching.** When a deploy starts, the newest of the first `deploy.max_batch` queued commits runs and the older ones become `superseded`.
+- **Skips.** A commit that changes only documentation or repository files ends as `skipped` instead of deploying ([details](configuration.md#commits-that-change-nothing-deployable)).
 - **Manual deploys.** `doorstep deploy blog <sha>` queues a commit on the app's branch, for example to redeploy an older one. A commit already queued or running returns that deployment.
 - **Urgent.** `--urgent` runs next, ahead of normal deploys, and supersedes older queued ones so a hotfix is not followed by a deploy that reverts it. Nothing is ever interrupted mid-flight.
 - **Cancel.** `doorstep cancel <id>` stops an unfinished deployment. A digest already pinned stays pinned until a rollback or newer deploy replaces it.
@@ -79,13 +80,13 @@ Rolling back across a release that migrated the database puts old code on a new 
 
 ## Web UI
 
-`/` lists every app with what it runs; `/apps/<app>` shows the queue, blocks and history (including commits skipped because they changed only ignored paths) and has the deploy, rollback, block and lock forms; `/deployments/<id>` shows gates, retry attempts with their diagnosis, events and lineage; `/locks`, `/audit` and `/tokens` (admins) cover the rest. Pages refresh every 5 seconds. Everything works without JavaScript.
+`/` lists every app with what it runs; `/apps/<app>` shows the queue, blocks and history and has the deploy, rollback, block and lock forms; `/deployments/<id>` shows gates, retry attempts with their diagnosis, events and lineage; `/locks`, `/audit` and `/tokens` (admins) cover the rest. Pages refresh every 5 seconds. Everything works without JavaScript.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| A merge does not deploy | Check its CI against `required_checks`; a red head blocks everything until a green commit follows. Check for a freeze, a block, or a skipped commit (a `skipped` row in the app's history, or `doorstep deployments <app> --skipped`). |
+| A merge does not deploy | Check its CI against `required_checks`; a red head blocks everything until a green commit follows. Check for a freeze, a block, or a `skipped` deployment in the app's history, whose reason says what changed. To deploy it anyway, `doorstep deploy <app> <sha>`. |
 | Deploy waits in `resolving`, then fails after 15 minutes | The image `<repository>:<full sha>` is not in the registry yet, or credentials are wrong. Try `doorstep image resolve`. |
 | `ErrPinNotFound` | No `images` entry named `pin.kustomize.image`, or nothing at `pin.yaml.path`. Add it, even as `digest: ""`. |
 | `ErrUnsupportedYAML` | The pinned value is a block scalar, anchor, null or multi-line. Make it a single-line string. |

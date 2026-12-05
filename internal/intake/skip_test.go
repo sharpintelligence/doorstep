@@ -2,6 +2,7 @@ package intake_test
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -251,8 +252,18 @@ func TestSkipDecision(t *testing.T) {
 			if (row.SkippedAt != nil) != tt.wantSkipped || row.Open() {
 				t.Errorf("tracked commit = %+v, want skipped %v and closed", row, tt.wantSkipped)
 			}
-			if tt.wantSkipped && !strings.HasPrefix(row.SkipReason, "only ignored paths changed since "+shaBase[:7]) {
+			if tt.wantSkipped && !strings.HasPrefix(row.SkipReason, "No code changes since #7, which is already running. ") {
 				t.Errorf("skip reason = %q", row.SkipReason)
+			}
+			if tt.wantSkipped {
+				skipped := h.commits.skipped()
+				want := core.Deployment{
+					Target: app.Target, Kind: core.KindDeploy, Source: core.SourceWebhook, RequestedBy: row.PushedBy,
+					Commit: row.Commit, Image: core.ImageRef{Repository: app.ImageRepository, Tag: shaA},
+				}
+				if len(skipped) != 1 || !reflect.DeepEqual(skipped[0], want) || row.DeploymentID == nil || row.EnqueuedAt == nil {
+					t.Errorf("skipped deployments = %+v, tracked commit = %+v, want %+v linked", skipped, row, want)
+				}
 			}
 			if got := h.observer.skipped(); len(got) != boolCount(tt.wantSkipped) {
 				t.Errorf("observed skips %v, want %d", got, boolCount(tt.wantSkipped))

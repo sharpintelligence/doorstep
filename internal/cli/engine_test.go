@@ -8,9 +8,11 @@ import (
 	"maps"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -269,8 +271,16 @@ func TestClassifyPinError(t *testing.T) {
 type recordingAnnouncer struct {
 	mu        sync.Mutex
 	queued    []core.DeploymentID
+	skipped   []string
 	cancelled []core.DeploymentID
 	expired   bool
+}
+
+func (a *recordingAnnouncer) Skipped(ctx context.Context, id core.DeploymentID, reason string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.skipped = append(a.skipped, strconv.FormatInt(int64(id), 10)+": "+reason)
+	a.expired = a.expired || ctx.Err() != nil
 }
 
 func (a *recordingAnnouncer) Queued(ctx context.Context, id core.DeploymentID) {
@@ -291,10 +301,14 @@ type settleCommits struct {
 	intake.Commits
 	settled  core.TrackedCommit
 	enqueued bool
+	decided  error
 	err      error
 }
 
-func (c settleCommits) Settle(context.Context, core.TrackedCommitID, core.ChecksEvaluation, intake.EnqueueFunc) (core.TrackedCommit, bool, error) {
+func (c settleCommits) Settle(ctx context.Context, _ core.TrackedCommitID, _ core.ChecksEvaluation, enqueue intake.EnqueueFunc) (core.TrackedCommit, bool, error) {
+	if c.decided != nil {
+		_, _ = enqueue(ctx, nil, nil)
+	}
 	return c.settled, c.enqueued, c.err
 }
 
@@ -302,17 +316,28 @@ func TestAnnouncingCommits(t *testing.T) {
 	t.Parallel()
 
 	id := core.DeploymentID(9)
+	skippedAt := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	tests := []struct {
-		name     string
-		commits  settleCommits
-		want     []core.DeploymentID
-		wantErr  bool
-		cancelFn bool
+		name        string
+		commits     settleCommits
+		want        []core.DeploymentID
+		wantSkipped []string
+		wantErr     bool
+		cancelFn    bool
 	}{
 		{name: "enqueued", commits: settleCommits{settled: core.TrackedCommit{DeploymentID: &id}, enqueued: true}, want: []core.DeploymentID{9}},
 		{name: "enqueued after the caller gave up", commits: settleCommits{settled: core.TrackedCommit{DeploymentID: &id}, enqueued: true}, want: []core.DeploymentID{9}, cancelFn: true},
 		{name: "already enqueued", commits: settleCommits{settled: core.TrackedCommit{DeploymentID: &id}}},
 		{name: "pending", commits: settleCommits{settled: core.TrackedCommit{}}},
+		{
+			name:        "skipped",
+			commits:     settleCommits{settled: core.TrackedCommit{DeploymentID: &id, SkippedAt: &skippedAt, SkipReason: "No code changes."}, decided: &core.SkippedError{Reason: "No code changes."}},
+			wantSkipped: []string{"9: No code changes."},
+		},
+		{
+			name:    "skipped earlier",
+			commits: settleCommits{settled: core.TrackedCommit{DeploymentID: &id, SkippedAt: &skippedAt, SkipReason: "No code changes."}},
+		},
 		{name: "error", commits: settleCommits{settled: core.TrackedCommit{DeploymentID: &id}, enqueued: true, err: errors.New("boom")}, wantErr: true},
 	}
 	for _, tt := range tests {
@@ -325,12 +350,15 @@ func TestAnnouncingCommits(t *testing.T) {
 			if tt.cancelFn {
 				cancel()
 			}
-			_, _, err := c.Settle(ctx, 1, core.ChecksEvaluation{}, nil)
+			decide := func(context.Context, intake.Queue, intake.Blocks) (core.DeploymentID, error) {
+				return 0, tt.commits.decided
+			}
+			_, _, err := c.Settle(ctx, 1, core.ChecksEvaluation{}, decide)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Settle() error = %v", err)
 			}
-			if !reflect.DeepEqual(a.queued, tt.want) || a.cancelled != nil {
-				t.Errorf("queued = %v, cancelled = %v, want queued %v", a.queued, a.cancelled, tt.want)
+			if !reflect.DeepEqual(a.queued, tt.want) || a.cancelled != nil || !reflect.DeepEqual(a.skipped, tt.wantSkipped) {
+				t.Errorf("queued = %v, skipped = %v, cancelled = %v, want queued %v skipped %v", a.queued, a.skipped, a.cancelled, tt.want, tt.wantSkipped)
 			}
 			if a.expired {
 				t.Errorf("announcement ran on a cancelled context")

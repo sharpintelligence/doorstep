@@ -1,7 +1,7 @@
 # 0003: Queue batching and urgent deploys
 
 - Status: Accepted
-- Date: 2026-11-30
+- Date: 2026-12-04
 
 ## Context
 
@@ -11,7 +11,7 @@ Deploys of one app run one at a time. A burst of merges should collapse into one
 
 1. **Batching happens at claim time.** Claiming a `queued` deploy takes the first `max_batch` queued deploys of the app at the head's priority, by deployment id. The newest commit runs; the rest become `superseded` (with `superseded_by_id`, `finished_at`, an event, and their queue entries deleted) in the same transaction. `max_batch` is per app, default 10, range 1 to 100; 1 disables batching within a priority. Commit order is first-enqueue order (lowest deployment id for that SHA), so a redeploy of an older commit keeps its place.
 2. **Urgent is a priority.** Priorities are `normal` (0), `urgent` (100) and `rollback` (200). A claimed urgent deploy also supersedes every queued lower-priority deploy of the app with a lower id whose commit was first seen before the urgent commit, not bounded by `max_batch` (so `max_batch: 1` does not disable it). Newer deploys and newer commits stay queued.
-3. **One rule:** batch within the head's priority, then supersede older lower-priority deploys. Nothing supersedes a commit first seen after the winner's. Rollbacks never batch, are never superseded and never supersede anything in the queue. Outside the queue, the engine also supersedes a queued automatic deploy that changes nothing deployable since the last succeeded deployment, naming that deployment even when it is older or a rollback ([ADR 0024](0024-skip-commits-that-change-nothing-deployable.md)).
+3. **One rule:** batch within the head's priority, then supersede older lower-priority deploys. Nothing supersedes a commit first seen after the winner's. Rollbacks never batch, are never superseded and never supersede. `superseded` means only this queue replacement; a queued deploy that turns out to change nothing deployable ends as `skipped` instead ([ADR 0024](0024-skip-commits-that-change-nothing-deployable.md)).
 4. **No preemption.** An active deployment outranks queued entries of its app, even after its lease expires. Urgent means next, not now.
 5. **Enqueue is idempotent per app and commit.** A request for a commit that already has a queued or in-flight deploy returns it; an urgent request raises a queued one to urgent.
 

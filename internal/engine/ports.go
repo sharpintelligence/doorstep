@@ -160,6 +160,7 @@ const (
 	OutcomeRollbackFailed Outcome = "rollback_failed"
 	OutcomeCancelled      Outcome = "cancelled"
 	OutcomeSuperseded     Outcome = "superseded"
+	OutcomeSkipped        Outcome = "skipped"
 )
 
 type nopNotifier struct{}

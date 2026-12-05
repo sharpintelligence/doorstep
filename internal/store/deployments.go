@@ -26,6 +26,8 @@ INSERT INTO deployments (
 )
 RETURNING id`
 
+const skipActor = "doorstep"
+
 const insertQueueEntrySQL = `
 INSERT INTO queue_entries (deployment_id, app_id, priority) VALUES ($1, $2, $3)`
 
@@ -40,6 +42,12 @@ const deploymentColumns = `
     COALESCE(d.gitops_repository, ''), COALESCE(d.argocd_revision, ''),
     d.parent_id, d.rollback_of_id, d.superseded_by_id, d.failure_reason,
     d.migration, d.migration_reason,
+    CASE WHEN d.state = 'skipped' THEN COALESCE((
+        SELECT e.message FROM deployment_events e
+        WHERE e.deployment_id = d.id AND e.type = 'transition' AND e.to_state = 'skipped'
+        ORDER BY e.id DESC
+        LIMIT 1
+    ), '') ELSE '' END,
     d.created_at, d.updated_at, d.started_at, d.finished_at`
 
 const deploymentTables = `
@@ -58,6 +66,7 @@ func deploymentFields(d *core.Deployment) []any {
 		&d.GitOpsRepository, &d.ArgoCDRevision,
 		&d.ParentID, &d.RollbackOfID, &d.SupersededByID, &d.FailureReason,
 		&d.Migration, &d.MigrationReason,
+		&d.SkipReason,
 		&d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt,
 	}
 }
@@ -124,34 +133,12 @@ func (s *Store) CreateDeployment(ctx context.Context, d core.Deployment, priorit
 
 	var created core.Deployment
 	err = s.InTx(ctx, func(tx *Store) error {
-		appID, err := tx.EnsureApp(ctx, d.Target)
+		id, appID, err := tx.insertDeployment(ctx, d)
 		if err != nil {
 			return err
-		}
-		var id core.DeploymentID
-		err = tx.db.QueryRow(ctx, insertDeploymentSQL,
-			appID, d.Kind, d.State, d.Source, d.RequestedBy,
-			d.Commit.Repository, d.Commit.SHA, d.Image.Repository, d.Image.Tag,
-			d.Digest, d.PreviousDigest, d.PinCommitSHA,
-			d.ParentID, d.RollbackOfID, d.FailureReason,
-			d.Migration, d.MigrationReason,
-		).Scan(&id)
-		if err != nil {
-			return fmt.Errorf("insert deployment: %w", err)
 		}
 		if _, err := tx.db.Exec(ctx, insertQueueEntrySQL, id, appID, priority); err != nil {
 			return fmt.Errorf("enqueue deployment %d: %w", id, err)
-		}
-		err = tx.insertEvent(ctx, event{
-			deploymentID: id,
-			appID:        appID,
-			typ:          core.EventTransition,
-			to:           d.State,
-			actor:        d.RequestedBy,
-			message:      "queued from " + string(d.Source),
-		})
-		if err != nil {
-			return err
 		}
 		created, err = tx.GetDeployment(ctx, id)
 		return err
@@ -160,6 +147,66 @@ func (s *Store) CreateDeployment(ctx context.Context, d core.Deployment, priorit
 		return core.Deployment{}, fmt.Errorf("create deployment for %s: %w", d.Target, err)
 	}
 	return created, nil
+}
+
+func (s *Store) CreateSkippedDeployment(ctx context.Context, d core.Deployment, reason string) (core.Deployment, error) {
+	d, err := newDeployment(d)
+	if err != nil {
+		return core.Deployment{}, fmt.Errorf("create skipped deployment: %w", err)
+	}
+	reason = core.CleanSkipReason(reason)
+	if reason == "" {
+		return core.Deployment{}, errors.New("create skipped deployment: a reason is required")
+	}
+	var skipped core.Deployment
+	err = s.InTx(ctx, func(tx *Store) error {
+		id, _, err := tx.insertDeployment(ctx, d)
+		if err != nil {
+			return err
+		}
+		skipped, err = tx.TransitionDeployment(ctx, Transition{
+			ID:      id,
+			From:    core.StateQueued,
+			To:      core.StateSkipped,
+			Actor:   skipActor,
+			Message: reason,
+		})
+		return err
+	})
+	if err != nil {
+		return core.Deployment{}, fmt.Errorf("create skipped deployment for %s: %w", d.Target, err)
+	}
+	return skipped, nil
+}
+
+func (s *Store) insertDeployment(ctx context.Context, d core.Deployment) (core.DeploymentID, AppID, error) {
+	appID, err := s.EnsureApp(ctx, d.Target)
+	if err != nil {
+		return 0, 0, err
+	}
+	var id core.DeploymentID
+	err = s.db.QueryRow(ctx, insertDeploymentSQL,
+		appID, d.Kind, d.State, d.Source, d.RequestedBy,
+		d.Commit.Repository, d.Commit.SHA, d.Image.Repository, d.Image.Tag,
+		d.Digest, d.PreviousDigest, d.PinCommitSHA,
+		d.ParentID, d.RollbackOfID, d.FailureReason,
+		d.Migration, d.MigrationReason,
+	).Scan(&id)
+	if err != nil {
+		return 0, 0, fmt.Errorf("insert deployment: %w", err)
+	}
+	err = s.insertEvent(ctx, event{
+		deploymentID: id,
+		appID:        appID,
+		typ:          core.EventTransition,
+		to:           d.State,
+		actor:        d.RequestedBy,
+		message:      "queued from " + string(d.Source),
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return id, appID, nil
 }
 
 func (s *Store) GetDeployment(ctx context.Context, id core.DeploymentID) (core.Deployment, error) {

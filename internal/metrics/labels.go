@@ -11,11 +11,12 @@ const (
 	OutcomeRollbackFailed Outcome = "rollback_failed"
 	OutcomeCancelled      Outcome = "cancelled"
 	OutcomeSuperseded     Outcome = "superseded"
+	OutcomeSkipped        Outcome = "skipped"
 )
 
 func (o Outcome) label() string {
 	switch o {
-	case OutcomeSucceeded, OutcomeFailed, OutcomeRolledBack, OutcomeRollbackFailed, OutcomeCancelled, OutcomeSuperseded:
+	case OutcomeSucceeded, OutcomeFailed, OutcomeRolledBack, OutcomeRollbackFailed, OutcomeCancelled, OutcomeSuperseded, OutcomeSkipped:
 		return string(o)
 	default:
 		return unknownLabel
@@ -211,7 +212,7 @@ func (r PollResult) label() string {
 }
 
 var (
-	allOutcomes = []Outcome{OutcomeSucceeded, OutcomeFailed, OutcomeRolledBack, OutcomeRollbackFailed, OutcomeCancelled, OutcomeSuperseded}
+	allOutcomes = []Outcome{OutcomeSucceeded, OutcomeFailed, OutcomeRolledBack, OutcomeRollbackFailed, OutcomeCancelled, OutcomeSuperseded, OutcomeSkipped}
 	allReasons  = []RollbackReason{RollbackReasonGateFailed, RollbackReasonSyncFailed, RollbackReasonManual}
 	allPhases   = []Phase{PhaseDeploy, PhaseRollback}
 	allResults  = []GateResult{GateResultPassed, GateResultFailed, GateResultError}

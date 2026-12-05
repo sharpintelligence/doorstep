@@ -90,6 +90,8 @@ type fakeBaselines struct {
 	deployedErr   error
 }
 
+const baselineDeploymentID core.DeploymentID = 7
+
 func (f *fakeBaselines) DeployBaseline(_ context.Context, t core.Target) (core.Deployment, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -97,7 +99,7 @@ func (f *fakeBaselines) DeployBaseline(_ context.Context, t core.Target) (core.D
 		return core.Deployment{}, false, f.deployedErr
 	}
 	c, ok := f.deployed[t]
-	return core.Deployment{Target: t, Commit: c}, ok, nil
+	return core.Deployment{ID: baselineDeploymentID, Target: t, Commit: c}, ok, nil
 }
 
 func (f *fakeBaselines) UnreleasedMigrations(_ context.Context, t core.Target) ([]core.DeploymentID, error) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -71,7 +72,7 @@ func (c checker) NothingDeployable(ctx context.Context, d core.Deployment, log *
 	if !ok {
 		return engine.Skip{}, false
 	}
-	return engine.Skip{Baseline: skip.Baseline, Reason: skip.Reason(), Files: skip.Files}, true
+	return engine.Skip{Baseline: skip.Baseline, Reason: skip.Reason(), Files: skip.Files()}, true
 }
 
 func skipHarness() (*harness, *fakeCompare) {
@@ -113,8 +114,8 @@ func TestQueuedDocsDeploySkippedOnceItsPredecessorSucceeds(t *testing.T) {
 		t.Fatalf("Handle docs deploy = %+v, %v", result, err)
 	}
 	got := h.store.deployment(docs.ID)
-	if got.State != core.StateSuperseded || got.SupersededByID == nil || *got.SupersededByID != code.ID {
-		t.Fatalf("docs deploy = %s superseded by %v, want superseded by %d", got.State, got.SupersededByID, code.ID)
+	if got.State != core.StateSkipped || got.SupersededByID != nil {
+		t.Fatalf("docs deploy = %s superseded by %v, want skipped", got.State, got.SupersededByID)
 	}
 	if got.Digest != "" || got.PinCommitSHA != "" {
 		t.Errorf("docs deploy lineage = digest %q pin %q, want none", got.Digest, got.PinCommitSHA)
@@ -123,18 +124,18 @@ func TestQueuedDocsDeploySkippedOnceItsPredecessorSucceeds(t *testing.T) {
 		t.Errorf("docs deploy resolved or pinned: resolves %d -> %d, pins %d", resolved, h.resolver.calls(), len(h.pins.pinRequests()))
 	}
 	last := h.store.recorded()[len(h.store.recorded())-1]
-	wantReason := "only ignored paths changed since bbbbbbb (2 files)"
-	if last.ID != docs.ID || last.From != core.StateQueued || last.To != core.StateSuperseded || last.Message != wantReason || last.Actor != engine.Actor {
-		t.Errorf("last transition = %+v, want queued -> superseded %q", last, wantReason)
+	wantReason := "No code changes since #" + strconv.FormatInt(int64(code.ID), 10) + ", which is already running. 2 files changed: README.md, docs/setup.md."
+	if last.ID != docs.ID || last.From != core.StateQueued || last.To != core.StateSkipped || last.Message != wantReason || last.Actor != engine.Actor || last.SupersededByID != nil {
+		t.Errorf("last transition = %+v, want queued -> skipped %q", last, wantReason)
 	}
 	added := h.notifier.all()[notes:]
-	if len(added) != 1 || added[0].Kind != core.NotificationDeploySuperseded || added[0].Message != wantReason || added[0].Deployment.ID != docs.ID {
-		t.Errorf("docs notifications = %+v, want one superseded with the reason", added)
+	if len(added) != 1 || added[0].Kind != core.NotificationDeploySkipped || added[0].Message != wantReason || added[0].Deployment.ID != docs.ID {
+		t.Errorf("docs notifications = %+v, want one skipped with the reason", added)
 	}
 	if got := h.metrics.skippedApps(); !slices.Equal(got, []string{"blog"}) {
 		t.Errorf("skipped metrics = %v, want [blog]", got)
 	}
-	if got := h.metrics.outcomes(); !slices.Equal(got, []engine.Outcome{engine.OutcomeSucceeded, engine.OutcomeSuperseded}) {
+	if got := h.metrics.outcomes(); !slices.Equal(got, []engine.Outcome{engine.OutcomeSucceeded, engine.OutcomeSkipped}) {
 		t.Errorf("finished metrics = %v", got)
 	}
 	if got := h.metrics.startedApps(); !slices.Equal(got, []string{"blog"}) {

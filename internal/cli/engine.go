@@ -365,7 +365,7 @@ func (c changeChecker) NothingDeployable(ctx context.Context, d core.Deployment,
 	if !ok {
 		return engine.Skip{}, false
 	}
-	return engine.Skip{Baseline: skip.Baseline, Reason: skip.Reason(), Files: skip.Files}, true
+	return engine.Skip{Baseline: skip.Baseline, Reason: skip.Reason(), Files: skip.Files()}, true
 }
 
 type engineMetrics struct {
@@ -390,6 +390,7 @@ func (m engineMetrics) CommitSkipped(app string) {
 
 type announcer interface {
 	Queued(ctx context.Context, id core.DeploymentID)
+	Skipped(ctx context.Context, id core.DeploymentID, reason string)
 	Cancelled(ctx context.Context, ids ...core.DeploymentID)
 }
 
@@ -403,11 +404,25 @@ type announcingCommits struct {
 }
 
 func (c announcingCommits) Settle(ctx context.Context, id core.TrackedCommitID, eval core.ChecksEvaluation, enqueue intake.EnqueueFunc) (core.TrackedCommit, bool, error) {
-	settled, enqueued, err := c.Commits.Settle(ctx, id, eval, enqueue)
-	if err == nil && enqueued && settled.DeploymentID != nil {
+	var skipped bool
+	decide := func(ctx context.Context, q intake.Queue, b intake.Blocks) (core.DeploymentID, error) {
+		id, err := enqueue(ctx, q, b)
+		skipped = errors.Is(err, core.ErrSkipped)
+		return id, err
+	}
+	settled, enqueued, err := c.Commits.Settle(ctx, id, eval, decide)
+	if err != nil || settled.DeploymentID == nil {
+		return settled, enqueued, err
+	}
+	switch {
+	case enqueued:
 		ctx, cancel := announceContext(ctx)
 		defer cancel()
 		c.announcer.Queued(ctx, *settled.DeploymentID)
+	case skipped && settled.SkippedAt != nil:
+		ctx, cancel := announceContext(ctx)
+		defer cancel()
+		c.announcer.Skipped(ctx, *settled.DeploymentID, settled.SkipReason)
 	}
 	return settled, enqueued, err
 }

@@ -25,6 +25,7 @@ func TestNotificationKinds(t *testing.T) {
 		{kind: NotificationDeployRolledBack, deploy: true, byDefault: true},
 		{kind: NotificationDeployCancelled, deploy: true},
 		{kind: NotificationDeploySuperseded, deploy: true},
+		{kind: NotificationDeploySkipped, deploy: true},
 		{kind: NotificationLockChanged, lock: true, byDefault: true},
 		{kind: NotificationLockReminder, lock: true, byDefault: true},
 	}

@@ -62,6 +62,7 @@ type Deployment struct {
 	FailureReason    string
 	Migration        bool
 	MigrationReason  string
+	SkipReason       string
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	StartedAt        *time.Time

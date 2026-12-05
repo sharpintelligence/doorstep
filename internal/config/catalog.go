@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/deployable"
 )
 
 const (
@@ -177,21 +178,7 @@ type Source struct {
 
 const MaxIgnorePaths = 50
 
-var BuiltinIgnorePaths = []string{
-	"**/*.md",
-	"**/*.markdown",
-	"docs/**",
-	"LICENSE",
-	"LICENSE.*",
-	"NOTICE",
-	"CODEOWNERS",
-	".github/CODEOWNERS",
-	".github/ISSUE_TEMPLATE/**",
-	".github/PULL_REQUEST_TEMPLATE*",
-	".gitignore",
-	".gitattributes",
-	".editorconfig",
-}
+var BuiltinIgnorePaths = deployable.BuiltinIgnorePaths
 
 func (s Source) DefaultIgnorePathsEnabled() bool {
 	return s.DefaultIgnorePaths == nil || *s.DefaultIgnorePaths

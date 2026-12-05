@@ -33,7 +33,6 @@ type Options struct {
 	Now          func() time.Time
 	Apps         []App
 	History      History
-	Skipped      SkippedCommits
 	Queue        Queue
 	Locks        Locks
 	LockEvents   LockEvents
@@ -54,7 +53,6 @@ type Handler struct {
 	apps         []App
 	byName       map[string]App
 	history      History
-	skipped      SkippedCommits
 	queue        Queue
 	locks        Locks
 	lockEvents   LockEvents
@@ -78,7 +76,6 @@ func New(opts Options) (*Handler, error) {
 		present bool
 	}{
 		{"history", opts.History != nil},
-		{"skipped commits", opts.Skipped != nil},
 		{"queue", opts.Queue != nil},
 		{"locks", opts.Locks != nil},
 		{"lock events", opts.LockEvents != nil},
@@ -98,7 +95,6 @@ func New(opts Options) (*Handler, error) {
 		now:          opts.Now,
 		byName:       make(map[string]App, len(opts.Apps)),
 		history:      opts.History,
-		skipped:      opts.Skipped,
 		queue:        opts.Queue,
 		locks:        opts.Locks,
 		lockEvents:   opts.LockEvents,

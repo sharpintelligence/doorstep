@@ -19,26 +19,24 @@ func (e *Engine) skipIfNothingDeployable(ctx context.Context, d core.Deployment)
 	if !ok || skip.Baseline.ID == d.ID || skip.Baseline.ID == 0 {
 		return d, nil
 	}
-	baseline := skip.Baseline.ID
 	reason := skip.Reason
-	superseded, err := e.store.Transition(ctx, Transition{
-		ID:             d.ID,
-		From:           core.StateQueued,
-		To:             core.StateSuperseded,
-		Actor:          Actor,
-		Message:        reason,
-		SupersededByID: &baseline,
+	skipped, err := e.store.Transition(ctx, Transition{
+		ID:      d.ID,
+		From:    core.StateQueued,
+		To:      core.StateSkipped,
+		Actor:   Actor,
+		Message: reason,
 	})
 	if err != nil {
 		return d, err
 	}
 	log.InfoContext(ctx, "commit changes nothing deployable; not deployed",
 		slog.String("baseline", skip.Baseline.Commit.SHA),
-		slog.Int64("baseline_deployment_id", int64(baseline)),
+		slog.Int64("baseline_deployment_id", int64(skip.Baseline.ID)),
 		slog.Int("files", skip.Files),
 	)
-	e.metrics.CommitSkipped(superseded.Target.App)
-	e.metrics.DeploymentFinished(superseded.Target.App, OutcomeSuperseded, runDuration(superseded))
-	e.notify(ctx, core.NotificationDeploySuperseded, superseded, reason)
-	return superseded, nil
+	e.metrics.CommitSkipped(skipped.Target.App)
+	e.metrics.DeploymentFinished(skipped.Target.App, OutcomeSkipped, runDuration(skipped))
+	e.notify(ctx, core.NotificationDeploySkipped, skipped, reason)
+	return skipped, nil
 }

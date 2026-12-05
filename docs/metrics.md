@@ -18,7 +18,7 @@ spec:
 | Metric | Labels | Meaning |
 | --- | --- | --- |
 | `doorstep_deployments_started_total` | `app` | deployments started |
-| `doorstep_deployment_duration_seconds` | `app`, `outcome` | start to `succeeded`, `failed`, `rolled_back`, `rollback_failed`, `cancelled` or `superseded`; `_count` counts outcomes |
+| `doorstep_deployment_duration_seconds` | `app`, `outcome` | start to `succeeded`, `failed`, `rolled_back`, `rollback_failed`, `cancelled`, `superseded` or `skipped`; `_count` counts outcomes |
 | `doorstep_deployment_retries_total` | `app`, `class` | retries on the same version, `transient` or `unknown` |
 | `doorstep_rollbacks_total` | `app`, `reason` | rollbacks queued: `manual`, `gate_failed`, `sync_failed` |
 | `doorstep_gate_evaluation_duration_seconds` | `app`, `gate`, `phase`, `result` | gate start to verdict |

@@ -16,6 +16,7 @@ func TestLabels(t *testing.T) {
 		{"outcome rollback failed", OutcomeRollbackFailed.label(), "rollback_failed"},
 		{"outcome cancelled", OutcomeCancelled.label(), "cancelled"},
 		{"outcome superseded", OutcomeSuperseded.label(), "superseded"},
+		{"outcome skipped", OutcomeSkipped.label(), "skipped"},
 		{"outcome unknown", Outcome("exploded").label(), "unknown"},
 		{"outcome empty", Outcome("").label(), "unknown"},
 		{"class transient", FailureClassTransient.label(), "transient"},

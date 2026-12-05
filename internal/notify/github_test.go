@@ -287,6 +287,41 @@ func TestGitHubSinkRollback(t *testing.T) {
 	}
 }
 
+func TestGitHubSinkEndsAQueuedDeploymentAsSkipped(t *testing.T) {
+	t.Parallel()
+
+	f := newGitHubFixture(t)
+	sink := f.sink(t)
+	for _, name := range []string{"deploy-queued", "deploy-skipped"} {
+		if err := deliver(t, sink, sampleNamed(t, name)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	deployments, statuses, _, creates := f.api.snapshot()
+	if creates != 1 || len(deployments) != 1 || len(statuses) != 2 {
+		t.Fatalf("creates = %d, deployments = %d, statuses = %+v", creates, len(deployments), statuses)
+	}
+	if last := statuses[1]; last.State != "inactive" || last.Description != "Skipped: no code changes" || last.deploymentID != deployments[0].ID {
+		t.Errorf("skipped status = %+v", last)
+	}
+	if sink.cacheLen() != 0 {
+		t.Errorf("cache holds %d entries after a terminal status", sink.cacheLen())
+	}
+}
+
+func TestGitHubSinkCreatesNoDeploymentForAnIntakeSkip(t *testing.T) {
+	t.Parallel()
+
+	f := newGitHubFixture(t)
+	if err := deliver(t, f.sink(t), sampleNamed(t, "deploy-skipped")); err != nil {
+		t.Fatalf("deliver: %v", err)
+	}
+	deployments, statuses, lists, creates := f.api.snapshot()
+	if creates != 0 || len(deployments) != 0 || len(statuses) != 0 || lists != 1 {
+		t.Errorf("creates = %d, lists = %d, deployments = %+v, statuses = %+v; want one lookup and nothing created", creates, lists, deployments, statuses)
+	}
+}
+
 func TestGitHubSinkInactiveStates(t *testing.T) {
 	t.Parallel()
 
@@ -542,6 +577,7 @@ func TestGitHubState(t *testing.T) {
 		core.NotificationDeployFailed:     github.DeploymentFailure,
 		core.NotificationDeployCancelled:  github.DeploymentInactive,
 		core.NotificationDeploySuperseded: github.DeploymentInactive,
+		core.NotificationDeploySkipped:    github.DeploymentInactive,
 	}
 	for _, kind := range core.NotificationKinds() {
 		got, ok := githubState(kind)
