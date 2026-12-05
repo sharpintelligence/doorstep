@@ -17,6 +17,7 @@ import (
 const (
 	maxRestarts       = 3
 	mergeWriteTimeout = 30 * time.Second
+	recheckTimeout    = 30 * time.Second
 	supersededMarker  = "Closed by doorstep: the pin conflicted with the base branch, so doorstep opened it again from the current base."
 )
 
@@ -175,8 +176,18 @@ func (r *pullRun) syncHead(ctx context.Context, expected []byte, message string)
 			Content: expected,
 			SHA:     file.SHA,
 		})
+		if outcomeUnknown(err) && r.headHolds(ctx, expected) {
+			return nil
+		}
 		return err
 	})
+}
+
+func (r *pullRun) headHolds(ctx context.Context, expected []byte) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recheckTimeout)
+	defer cancel()
+	file, err := r.repo.GetFile(ctx, r.path, r.head)
+	return err == nil && bytes.Equal(file.Content, expected)
 }
 
 func (r *pullRun) poll(ctx context.Context, number int) (Result, error) {
@@ -273,6 +284,9 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 		r.w.logger.DebugContext(ctx, "pin pull request not mergeable yet", slog.Int("pull_request", pr.Number), slog.Any("error", err))
 		return Result{}, false, nil
 	}
+	if outcomeUnknown(err) {
+		sha, err = r.mergedAs(ctx, pr.Number, err)
+	}
 	if err != nil {
 		return Result{}, false, err
 	}
@@ -283,6 +297,23 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 		Changed:     true,
 		PullRequest: pr.Number,
 	}, true, nil
+}
+
+func (r *pullRun) mergedAs(ctx context.Context, number int, mergeErr error) (string, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recheckTimeout)
+	defer cancel()
+	pr, err := r.repo.GetPullRequest(ctx, number)
+	if err != nil || !pr.Merged || pr.MergeCommitSHA == "" {
+		return "", mergeErr
+	}
+	r.w.logger.InfoContext(ctx, "pin pull request merged despite the merge request failing",
+		slog.Int("pull_request", number), slog.Any("error", mergeErr))
+	return pr.MergeCommitSHA, nil
+}
+
+func outcomeUnknown(err error) bool {
+	var apiErr *github.APIError
+	return err != nil && !errors.As(err, &apiErr)
 }
 
 func (r *pullRun) supersede(ctx context.Context, pr github.PullRequest) {

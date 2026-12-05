@@ -578,3 +578,91 @@ func (f *fixture) leaveOpenPullRequest(t *testing.T) {
 		t.Fatalf("Pin() error = %v, want context.Canceled", err)
 	}
 }
+
+var errResponseLost = errors.New("connection reset")
+
+type loseResponse struct {
+	method  string
+	path    string
+	forward bool
+	cancel  context.CancelFunc
+	lost    atomic.Bool
+}
+
+func (l *loseResponse) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != l.method || !strings.HasPrefix(req.URL.Path, l.path) || l.lost.Swap(true) {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	if l.forward {
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			return nil, err
+		}
+		_ = resp.Body.Close()
+	}
+	if l.cancel != nil {
+		l.cancel()
+		return nil, req.Context().Err()
+	}
+	return nil, errResponseLost
+}
+
+func TestPinPullRequestRechecksWhenResponseIsLost(t *testing.T) {
+	t.Parallel()
+
+	const (
+		mergePath   = "/repos/acme/gitops/pulls/1/merge"
+		contentPath = "/repos/acme/gitops/contents/"
+	)
+	tests := []struct {
+		name    string
+		path    string
+		forward bool
+		cancel  bool
+		wantErr error
+	}{
+		{name: "merge landed", path: mergePath, forward: true},
+		{name: "merge landed and caller cancelled", path: mergePath, forward: true, cancel: true},
+		{name: "merge never sent", path: mergePath, wantErr: errResponseLost},
+		{name: "head commit landed", path: contentPath, forward: true},
+		{name: "head commit never sent", path: contentPath, wantErr: errResponseLost},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			transport := &loseResponse{method: http.MethodPut, path: tt.path, forward: tt.forward}
+			if tt.cancel {
+				transport.cancel = cancel
+			}
+			f := newFixtureWithTransport(t, Options{}, transport)
+			f.repo.Seed("main", kustomizationPath, kustomization(digestA))
+
+			got, err := f.writer.Pin(ctx, pullRequestRequest())
+			if !transport.lost.Load() {
+				t.Fatal("no response was lost")
+			}
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("Pin() error = %v, want %v", err, tt.wantErr)
+				}
+				if content := f.mainFile(t, kustomizationPath); content != kustomization(digestA) {
+					t.Fatalf("main changed after a failed pin:\n%s", content)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Pin() error = %v", err)
+			}
+			if tt.cancel {
+				if head := f.mainSHA(t); got.Commit.SHA != head || !got.Changed || got.PullRequest != 1 {
+					t.Fatalf("Pin() = %+v, want merge commit %s of #1", got, head)
+				}
+				return
+			}
+			f.assertMerged(t, got, 1, digestA)
+		})
+	}
+}
