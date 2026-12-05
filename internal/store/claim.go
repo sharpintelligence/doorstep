@@ -266,7 +266,7 @@ func (s *Store) sharedHolder(ctx context.Context, id core.DeploymentID, priority
 		names = append(names, p.App)
 		environments = append(environments, p.Environment)
 	}
-	w := core.QueueWait{ArgoCDApplication: shared.Key}
+	w := core.QueueWait{Reason: core.WaitSharedApplication, ArgoCDApplication: shared.Key}
 	err := s.db.QueryRow(ctx, sharedHolderSQL, names, environments, core.ActiveStates(),
 		core.StateQueued, core.KindRollback, priority, id).Scan(&w.DeploymentID, &w.App)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -278,14 +278,14 @@ func (s *Store) sharedHolder(ctx context.Context, id core.DeploymentID, priority
 	return w, true, nil
 }
 
-func (s *Store) FillSharedWaits(ctx context.Context, entries []core.QueueEntry, shared Shared) error {
+func (s *Store) FillWaits(ctx context.Context, entries []core.QueueEntry, shared Shared) error {
 	now := time.Now()
 	for i := range entries {
 		e := &entries[i]
-		if e.Position != 1 || e.InFlight() || e.Deployment.State != core.StateQueued || e.AvailableAt.After(now) {
+		if e.Position != 1 || e.InFlight() || e.Deployment.State != core.StateQueued {
 			continue
 		}
-		w, held, err := s.sharedHolder(ctx, e.Deployment.ID, e.Priority, shared(e.Deployment.Target))
+		w, held, err := s.wait(ctx, *e, now, shared)
 		if err != nil {
 			return fmt.Errorf("wait of deployment %d: %w", e.Deployment.ID, err)
 		}
@@ -294,4 +294,41 @@ func (s *Store) FillSharedWaits(ctx context.Context, entries []core.QueueEntry, 
 		}
 	}
 	return nil
+}
+
+func (s *Store) wait(ctx context.Context, e core.QueueEntry, now time.Time, shared Shared) (core.QueueWait, bool, error) {
+	d := e.Deployment
+	if d.Kind != core.KindRollback {
+		locks, err := s.BlockingFreezes(ctx, d.Target)
+		if err != nil {
+			return core.QueueWait{}, false, err
+		}
+		if l, ok := core.BindingLock(locks); ok {
+			if l.Global {
+				return core.QueueWait{Reason: core.WaitGlobalFreeze, Lock: l}, true, nil
+			}
+			return core.QueueWait{Reason: core.WaitAppLocked, App: l.Target.App, Lock: l}, true, nil
+		}
+	}
+	if e.AvailableAt.After(now) {
+		return s.gateWait(ctx, e)
+	}
+	if shared == nil {
+		return core.QueueWait{}, false, nil
+	}
+	return s.sharedHolder(ctx, d.ID, e.Priority, shared(d.Target))
+}
+
+func (s *Store) gateWait(ctx context.Context, e core.QueueEntry) (core.QueueWait, bool, error) {
+	results, err := s.ListGateResults(ctx, e.Deployment.ID)
+	if err != nil {
+		return core.QueueWait{}, false, err
+	}
+	for _, g := range results {
+		if g.Phase == core.GatePhaseBefore && g.Status == core.GatePending {
+			retry := e.AvailableAt
+			return core.QueueWait{Reason: core.WaitGatePending, Gate: g.Name, GateMessage: g.Message, RetryAt: &retry}, true, nil
+		}
+	}
+	return core.QueueWait{}, false, nil
 }

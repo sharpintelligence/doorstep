@@ -172,6 +172,8 @@ type emptyQueue struct{}
 
 func (emptyQueue) AppEntries(context.Context, string) ([]core.QueueEntry, error) { return nil, nil }
 
+func (emptyQueue) DeploymentWait(context.Context, core.Deployment) *core.QueueWait { return nil }
+
 type knownApps map[string]bool
 
 func (k knownApps) Known(app string) bool { return k[app] }

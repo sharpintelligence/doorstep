@@ -23,6 +23,7 @@ type deploymentView struct {
 	Attempts     []attemptView
 	CanCancel    bool
 	CancelReason string
+	WaitingFor   *core.QueueWait
 }
 
 func (h *Handler) deploymentPage(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +61,7 @@ func (h *Handler) renderDeployment(w http.ResponseWriter, r *http.Request, id co
 		}
 	}
 	view.Attempts = attemptsFrom(history.Events)
+	view.WaitingFor = h.queue.DeploymentWait(r.Context(), d)
 	p := h.newPage(r, "Deployment "+strconv.FormatInt(int64(d.ID), 10), "apps", nil)
 	view.CanCancel = h.deploys != nil && p.CanOperate() && !d.State.Terminal()
 	p.Content = view
