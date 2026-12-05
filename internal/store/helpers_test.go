@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -172,6 +173,15 @@ func queryInt(t *testing.T, st *store.Store, sql string, args ...any) int {
 		t.Fatalf("query %q: %v", sql, err)
 	}
 	return n
+}
+
+func dbNow(t *testing.T, st *store.Store) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := store.QueryRowSQL(t.Context(), st, "SELECT now()").Scan(&now); err != nil {
+		t.Fatalf("read the database clock: %v", err)
+	}
+	return now
 }
 
 func countApps(t *testing.T, st *store.Store, name string) int {

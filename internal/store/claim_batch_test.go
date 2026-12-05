@@ -84,6 +84,7 @@ func (e *batchEnv) exec(sql, name string) {
 
 func (e *batchEnv) claim(want string, wantSuperseded ...string) {
 	e.t.Helper()
+	before := dbNow(e.t, e.st)
 	got, ok, err := e.st.ClaimBatch(e.t.Context(), "w1", testLease, func(core.Target) int { return e.limit })
 	if err != nil {
 		e.t.Fatalf("ClaimBatch: %v", err)
@@ -100,7 +101,7 @@ func (e *batchEnv) claim(want string, wantSuperseded ...string) {
 	if got.Deployment.ID != e.ids[want] {
 		e.t.Fatalf("ClaimBatch returned %s, want %s", e.names[got.Deployment.ID], want)
 	}
-	if got.Claim.Attempt < 1 || got.Claim.LeaseExpiresAt.Before(time.Now().Add(testLease/2)) {
+	if got.Claim.Attempt < 1 || got.Claim.LeaseExpiresAt.Before(before.Add(testLease/2)) {
 		e.t.Errorf("claim = %+v, want a live lease", got.Claim)
 	}
 	var superseded []string
