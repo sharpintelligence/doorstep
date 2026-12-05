@@ -30,6 +30,8 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0022](0022-self-hosting-follows-main.md) | Self-hosting follows main | Accepted | 2026-11-28 |
 | [0023](0023-one-release-schema-compatibility.md) | One-release schema compatibility | Accepted | 2026-11-24 |
 | [0024](0024-skip-commits-that-change-nothing-deployable.md) | Skip commits that change nothing deployable | Accepted | 2026-12-04 |
+| [0025](0025-promoted-apps-deploy-through-forward-only-branches.md) | Promoted apps deploy through forward-only deploy branches | Proposed | 2026-12-04 |
+| [0026](0026-promoted-app-versions-and-blocks.md) | A promoted app's version is the content of its paths | Proposed | 2026-12-04 |
 
 ## When to write one
 
