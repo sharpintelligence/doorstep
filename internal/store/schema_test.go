@@ -335,25 +335,25 @@ func TestSchemaMaintainsUpdatedAt(t *testing.T) {
 		{
 			name:   "deployments",
 			update: "UPDATE deployments SET failure_reason = 'boom', updated_at = '2000-01-01' WHERE id = $1",
-			read:   "SELECT updated_at > created_at AND updated_at > now() - interval '1 minute' FROM deployments WHERE id = $1",
+			read:   "SELECT updated_at >= $2 FROM deployments WHERE id = $1",
 		},
 		{
 			name:   "tracked_commits",
 			setup:  "INSERT INTO tracked_commits (app_id, repository, branch, commit_sha, source) SELECT app_id, 'acme/web', 'main', commit_sha, 'webhook' FROM deployments WHERE id = $1",
 			update: "UPDATE tracked_commits SET checks_state = 'success', updated_at = '2000-01-01' WHERE app_id = (SELECT app_id FROM deployments WHERE id = $1)",
-			read:   "SELECT updated_at > created_at AND updated_at > now() - interval '1 minute' FROM tracked_commits WHERE app_id = (SELECT app_id FROM deployments WHERE id = $1)",
+			read:   "SELECT updated_at >= $2 FROM tracked_commits WHERE app_id = (SELECT app_id FROM deployments WHERE id = $1)",
 		},
 		{
 			name:   "gate_results",
 			setup:  "INSERT INTO gate_results (deployment_id, name, type, phase, status) VALUES ($1, 'health', 'health', 'after', 'pending')",
 			update: "UPDATE gate_results SET status = 'passed', updated_at = '2000-01-01' WHERE deployment_id = $1",
-			read:   "SELECT updated_at > started_at AND updated_at > now() - interval '1 minute' FROM gate_results WHERE deployment_id = $1",
+			read:   "SELECT updated_at >= $2 FROM gate_results WHERE deployment_id = $1",
 		},
 		{
 			name:   "gate_reports",
-			setup:  "INSERT INTO gate_reports (deployment_id, gate, status, reported_by, created_at) VALUES ($1, 'e2e', 'pending', 'token:ci', now() - interval '1 hour')",
+			setup:  "INSERT INTO gate_reports (deployment_id, gate, status, reported_by) VALUES ($1, 'e2e', 'pending', 'token:ci')",
 			update: "UPDATE gate_reports SET status = 'passed', updated_at = '2000-01-01' WHERE deployment_id = $1",
-			read:   "SELECT updated_at > created_at AND updated_at > now() - interval '1 minute' FROM gate_reports WHERE deployment_id = $1",
+			read:   "SELECT updated_at >= $2 FROM gate_reports WHERE deployment_id = $1",
 		},
 	}
 	for _, tt := range tests {
@@ -364,9 +364,10 @@ func TestSchemaMaintainsUpdatedAt(t *testing.T) {
 			if tt.setup != "" {
 				mustExec(t, st, tt.setup, d.ID)
 			}
+			before := dbNow(t, st)
 			mustExec(t, st, tt.update, d.ID)
 			var refreshed bool
-			if err := store.QueryRowSQL(t.Context(), st, tt.read, d.ID).Scan(&refreshed); err != nil {
+			if err := store.QueryRowSQL(t.Context(), st, tt.read, d.ID, before).Scan(&refreshed); err != nil {
 				t.Fatalf("read updated_at: %v", err)
 			}
 			if !refreshed {
