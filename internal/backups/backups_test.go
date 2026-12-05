@@ -27,6 +27,7 @@ type response struct {
 type request struct {
 	method string
 	path   string
+	query  string
 	body   map[string]any
 }
 
@@ -41,7 +42,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	_ = json.Unmarshal(data, &body)
 	f.mu.Lock()
-	f.requests = append(f.requests, request{method: r.Method, path: r.URL.Path, body: body})
+	f.requests = append(f.requests, request{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, body: body})
 	resp, ok := f.responses[r.Method+" "+r.URL.Path]
 	f.mu.Unlock()
 	if !ok {

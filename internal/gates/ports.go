@@ -93,6 +93,7 @@ type Job struct {
 type BackupRunner interface {
 	StartBackup(ctx context.Context, run BackupRun) (BackupRunStatus, error)
 	BackupRunStatus(ctx context.Context, run BackupRun) (BackupRunStatus, error)
+	PruneBackups(ctx context.Context, prune BackupPrune) (BackupPruneResult, error)
 }
 
 type BackupRun struct {
@@ -104,4 +105,16 @@ type BackupRun struct {
 type BackupRunStatus struct {
 	State  string
 	Detail string
+}
+
+type BackupPrune struct {
+	Source   config.BackupSource
+	Current  string
+	Selector map[string]string
+	Keep     int
+}
+
+type BackupPruneResult struct {
+	Deleted []string
+	Skipped string
 }

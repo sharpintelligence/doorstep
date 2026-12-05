@@ -167,6 +167,10 @@ apps:
         - type: backup
           name: snapshot
           cnpg: blog/db
+        - type: backup
+          name: unpruned
+          cnpg: blog/db
+          keep: 0
 `)
 	if err := c.Validate(); err != nil {
 		t.Fatalf("Validate() = %v", err)
@@ -188,6 +192,19 @@ apps:
 		}
 		if tt.gate.When != GateWhenMigration || tt.gate.Timeout == nil || tt.gate.Timeout.Std() != DefaultBackupTimeout {
 			t.Errorf("gate %s defaults = when %q timeout %v", tt.gate.Name, tt.gate.When, tt.gate.Timeout)
+		}
+	}
+	keeps := []struct {
+		gate Gate
+		want *int
+	}{
+		{c.Apps[0].Gates.Before[0], nil},
+		{c.Apps[0].Gates.Before[1], new(DefaultBackupKeep)},
+		{c.Apps[0].Gates.Before[2], new(0)},
+	}
+	for _, tt := range keeps {
+		if (tt.gate.Keep == nil) != (tt.want == nil) || tt.gate.Keep != nil && *tt.gate.Keep != *tt.want {
+			t.Errorf("gate %s keep = %v, want %v", tt.gate.Name, tt.gate.Keep, tt.want)
 		}
 	}
 	if _, ok := (Gate{Type: GateBackup, Webhook: &GateWebhook{URL: "https://b.example"}}).BackupSource(); ok {

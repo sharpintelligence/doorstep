@@ -153,7 +153,7 @@ subjects:
     namespace: doorstep
 ```
 
-A `backup` gate with `cronjob` or `cnpg` needs `components/backup-gate` plus a RoleBinding to `doorstep-backup-runner` in the namespace of each CronJob or cluster it names. The role can read CronJobs and CloudNativePG clusters and create Jobs and Backups there. Creating a Job is as powerful as running a pod with that namespace's ServiceAccounts and Secrets, so bind it only where a backup lives:
+A `backup` gate with `cronjob` or `cnpg` needs `components/backup-gate` plus a RoleBinding to `doorstep-backup-runner` in the namespace of each CronJob or cluster it names. The role can read CronJobs and CloudNativePG clusters, create Jobs and Backups, and list and delete Backups there, which doorstep uses only to [prune its own older Backups](gates.md#backup). Creating a Job is as powerful as running a pod with that namespace's ServiceAccounts and Secrets, so bind it only where a backup lives:
 
 ```yaml kubernetes
 apiVersion: rbac.authorization.k8s.io/v1

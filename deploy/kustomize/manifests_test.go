@@ -431,7 +431,7 @@ func TestBackupRunnerRoleIsNarrow(t *testing.T) {
 		{"apiGroups": {"batch"}, "resources": {"cronjobs"}, "verbs": {"get"}},
 		{"apiGroups": {"batch"}, "resources": {"jobs"}, "verbs": {"get", "create"}},
 		{"apiGroups": {"postgresql.cnpg.io"}, "resources": {"clusters"}, "verbs": {"get"}},
-		{"apiGroups": {"postgresql.cnpg.io"}, "resources": {"backups"}, "verbs": {"get", "create"}},
+		{"apiGroups": {"postgresql.cnpg.io"}, "resources": {"backups"}, "verbs": {"get", "list", "create", "delete"}},
 	}
 	rules := findDocument(t, file, "ClusterRole", "doorstep-backup-runner").lookup(t, "rules").([]any)
 	if len(rules) != len(want) {
