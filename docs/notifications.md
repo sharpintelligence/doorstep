@@ -16,7 +16,7 @@ doorstep reports to Slack, signed webhooks and GitHub deployments. Targets are d
 | `deploy.skipped` | not deployed because the commit changes nothing deployable, with the reason | no |
 | `lock.changed`, `lock.reminder` | a freeze was taken, released or expired; still held | yes |
 
-Set `server.public_url` so messages link to the deployment.
+Set `server.public_url` so messages link to the deployment. Releases before `deploy.skipped` existed reject it in `events`, so enabling it rules out rolling doorstep back to one of them without removing it first.
 
 ## Slack
 

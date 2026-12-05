@@ -1,7 +1,7 @@
 # 0003: Queue batching and urgent deploys
 
 - Status: Accepted
-- Date: 2026-11-30
+- Date: 2026-12-04
 
 ## Context
 
