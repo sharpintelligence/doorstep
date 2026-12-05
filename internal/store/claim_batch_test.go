@@ -84,7 +84,7 @@ func (e *batchEnv) exec(sql, name string) {
 
 func (e *batchEnv) claim(want string, wantSuperseded ...string) {
 	e.t.Helper()
-	before := time.Now()
+	before := dbNow(e.t, e.st)
 	got, ok, err := e.st.ClaimBatch(e.t.Context(), "w1", testLease, func(core.Target) int { return e.limit })
 	if err != nil {
 		e.t.Fatalf("ClaimBatch: %v", err)
