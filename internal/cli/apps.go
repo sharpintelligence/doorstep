@@ -109,10 +109,10 @@ func (c catalogApps) MaxBatch(app string) int {
 	return a.app.Deploy.BatchLimit()
 }
 
-func (c catalogApps) Peers(app string) []string {
+func (c catalogApps) SharedApplication(app string) (string, []string) {
 	a, ok := c[app]
 	if !ok {
-		return nil
+		return "", nil
 	}
 	var peers []string
 	for name, other := range c {
@@ -121,7 +121,7 @@ func (c catalogApps) Peers(app string) []string {
 		}
 	}
 	slices.Sort(peers)
-	return peers
+	return a.app.ArgoCD.Namespace + "/" + a.app.ArgoCD.Application, peers
 }
 
 func (c catalogApps) byTarget(t core.Target) (appWiring, bool) {

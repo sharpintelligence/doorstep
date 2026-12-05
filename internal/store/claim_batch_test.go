@@ -20,7 +20,7 @@ type batchEnv struct {
 	shas  map[string]string
 	apps  map[string]string
 	limit int
-	peers store.Peers
+	peers store.Shared
 }
 
 func newBatchEnv(t *testing.T, limit int) *batchEnv {
@@ -389,19 +389,29 @@ func TestClaimBatch(t *testing.T) {
 	}
 }
 
-func sharing(apps ...string) store.Peers {
-	return func(t core.Target) []core.Target {
+func sharing(apps ...string) store.Shared {
+	return func(t core.Target) store.SharedApplication {
 		if !slices.Contains(apps, t.App) {
-			return nil
+			return store.SharedApplication{Key: "argocd/" + t.App}
 		}
-		var peers []core.Target
+		shared := store.SharedApplication{Key: "argocd/monitoring"}
 		for _, app := range apps {
 			if app != t.App {
-				peers = append(peers, core.Target{App: app, Environment: t.Environment})
+				shared.Peers = append(shared.Peers, core.Target{App: app, Environment: t.Environment})
 			}
 		}
-		return peers
+		return shared
 	}
+}
+
+func (e *batchEnv) claimWithout(app string) (store.SkipReason, bool) {
+	e.t.Helper()
+	appID := queryInt(e.t, e.st, "SELECT id FROM apps WHERE name = $1", app)
+	d, ok, err := store.ClaimSharedExcluding(e.t.Context(), e.st, "w1", testLease, []store.AppID{store.AppID(appID)}, e.peers)
+	if ok {
+		e.t.Fatalf("claim without %s returned %s, want a rejection", app, e.names[d.ID])
+	}
+	return store.ClaimRejectReason(err)
 }
 
 func TestClaimBatchSerialisesAppsSharingAnApplication(t *testing.T) {
@@ -457,11 +467,22 @@ func TestClaimBatchSerialisesAppsSharingAnApplication(t *testing.T) {
 				e.finish("p1")
 				e.deploy("g1", "grafana", normal)
 				e.rollback("r1", "prometheus", "p1")
-				e.exec(delayEntry, "r1")
-				e.claim("")
-				e.exec(releaseEntry, "r1")
+				if reason, rejected := e.claimWithout("prometheus"); !rejected || reason != store.SkipShared {
+					e.t.Fatalf("claim of g1 = %q, %v; want rejected as shared", reason, rejected)
+				}
 				e.claim("r1")
 				e.exec(completeEntry, "r1")
+				e.claim("g1")
+			},
+		},
+		{
+			name: "a rollback held by a gate does not hold the other apps",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.finish("p1")
+				e.deploy("g1", "grafana", normal)
+				e.rollback("r1", "prometheus", "p1")
+				e.exec(delayEntry, "r1")
 				e.claim("g1")
 			},
 		},
@@ -474,9 +495,9 @@ func TestClaimBatchSerialisesAppsSharingAnApplication(t *testing.T) {
 				e.finish("g1")
 				e.rollback("r1", "prometheus", "p1")
 				e.rollback("r2", "grafana", "g1")
-				e.exec(delayEntry, "r1")
-				e.claim("")
-				e.exec(releaseEntry, "r1")
+				if reason, rejected := e.claimWithout("prometheus"); !rejected || reason != store.SkipShared {
+					e.t.Fatalf("claim of r2 = %q, %v; want rejected as shared", reason, rejected)
+				}
 				e.claim("r1")
 				e.exec(completeEntry, "r1")
 				e.claim("r2")
@@ -508,44 +529,56 @@ func TestClaimBatchSerialisesAppsSharingAnApplication(t *testing.T) {
 func TestClaimBatchWaitsForAClaimOfAnAppSharingTheApplication(t *testing.T) {
 	t.Parallel()
 
-	st := storetest.Open(t)
-	peers := sharing("prometheus", "grafana")
-	prometheus := mustCreate(t, st, deploymentOf("prometheus", randomSHA(t)), 0)
-	mustCreate(t, st, deploymentOf("grafana", randomSHA(t)), 0)
-	type claimed struct {
-		ok  bool
-		err error
+	tests := []struct {
+		name          string
+		first, second store.Shared
+	}{
+		{name: "same configuration", first: sharing("prometheus", "grafana"), second: sharing("prometheus", "grafana")},
+		{name: "second replica knows another app", first: sharing("prometheus", "grafana"), second: sharing("prometheus", "grafana", "alertmanager")},
+		{name: "first replica knows only its own app", first: sharing("prometheus"), second: sharing("prometheus", "grafana")},
 	}
-	second := make(chan claimed, 1)
-	err := st.InTx(t.Context(), func(tx *store.Store) error {
-		got, ok, err := tx.ClaimBatch(t.Context(), "w1", testLease, nil, peers)
-		if err != nil || !ok || got.Deployment.ID != prometheus.ID {
-			t.Fatalf("ClaimBatch = %d, %v, %v; want deployment %d", got.Deployment.ID, ok, err, prometheus.ID)
-		}
-		go func() {
-			_, ok, err := st.ClaimBatch(t.Context(), "w2", testLease, nil, peers)
-			second <- claimed{ok: ok, err: err}
-		}()
-		deadline := time.Now().Add(10 * time.Second)
-		for {
-			n, err := store.SharedApplicationWaiters(t.Context(), st)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			st := storetest.Open(t)
+			prometheus := mustCreate(t, st, deploymentOf("prometheus", randomSHA(t)), 0)
+			mustCreate(t, st, deploymentOf("grafana", randomSHA(t)), 0)
+			type claimed struct {
+				ok  bool
+				err error
+			}
+			second := make(chan claimed, 1)
+			err := st.InTx(t.Context(), func(tx *store.Store) error {
+				got, ok, err := tx.ClaimBatch(t.Context(), "w1", testLease, nil, tt.first)
+				if err != nil || !ok || got.Deployment.ID != prometheus.ID {
+					t.Fatalf("ClaimBatch = %d, %v, %v; want deployment %d", got.Deployment.ID, ok, err, prometheus.ID)
+				}
+				go func() {
+					_, ok, err := st.ClaimBatch(t.Context(), "w2", testLease, nil, tt.second)
+					second <- claimed{ok: ok, err: err}
+				}()
+				deadline := time.Now().Add(10 * time.Second)
+				for {
+					n, err := store.SharedApplicationWaiters(t.Context(), st)
+					if err != nil {
+						t.Fatalf("SharedApplicationWaiters: %v", err)
+					}
+					if n > 0 {
+						return nil
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("the second claim did not wait for the first")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			})
 			if err != nil {
-				t.Fatalf("SharedApplicationWaiters: %v", err)
+				t.Fatalf("InTx: %v", err)
 			}
-			if n > 0 {
-				return nil
+			if got := <-second; got.err != nil || got.ok {
+				t.Errorf("second ClaimBatch = %v, %v; want nothing while prometheus is claimed", got.ok, got.err)
 			}
-			if time.Now().After(deadline) {
-				t.Fatal("the second claim did not wait for the first")
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	})
-	if err != nil {
-		t.Fatalf("InTx: %v", err)
-	}
-	if got := <-second; got.err != nil || got.ok {
-		t.Errorf("second ClaimBatch = %v, %v; want nothing while prometheus is claimed", got.ok, got.err)
+		})
 	}
 }
 

@@ -40,6 +40,11 @@ func ClaimExcluding(ctx context.Context, s *Store, workerID string, lease time.D
 	return r.deployment, r.found, err
 }
 
+func ClaimSharedExcluding(ctx context.Context, s *Store, workerID string, lease time.Duration, excluded []AppID, shared Shared) (core.Deployment, bool, error) {
+	r, err := s.claimOnce(ctx, workerID, lease, excluded, nil, shared)
+	return r.deployment, r.found, err
+}
+
 const globalFreezeWaitersSQL = `
 SELECT count(*)
 FROM pg_locks

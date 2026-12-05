@@ -308,7 +308,7 @@ apps:
 	}
 }
 
-func TestCatalogAppsPeers(t *testing.T) {
+func TestCatalogAppsSharedApplication(t *testing.T) {
 	t.Parallel()
 
 	apps := newCatalogApps(loadCatalog(t, `
@@ -363,18 +363,20 @@ apps:
       path: apps/stack
 `))
 	tests := []struct {
-		app  string
-		want []string
+		app         string
+		application string
+		peers       []string
 	}{
-		{app: "prometheus", want: []string{"grafana", "monitoring"}},
-		{app: "grafana", want: []string{"monitoring", "prometheus"}},
-		{app: "monitoring", want: []string{"grafana", "prometheus"}},
-		{app: "alertmanager"},
+		{app: "prometheus", application: "argocd/monitoring", peers: []string{"grafana", "monitoring"}},
+		{app: "grafana", application: "argocd/monitoring", peers: []string{"monitoring", "prometheus"}},
+		{app: "monitoring", application: "argocd/monitoring", peers: []string{"grafana", "prometheus"}},
+		{app: "alertmanager", application: "other/monitoring"},
 		{app: "unknown"},
 	}
 	for _, tt := range tests {
-		if got := apps.Peers(tt.app); !reflect.DeepEqual(got, tt.want) {
-			t.Errorf("Peers(%s) = %v, want %v", tt.app, got, tt.want)
+		application, peers := apps.SharedApplication(tt.app)
+		if application != tt.application || !reflect.DeepEqual(peers, tt.peers) {
+			t.Errorf("SharedApplication(%s) = %q, %v; want %q, %v", tt.app, application, peers, tt.application, tt.peers)
 		}
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -28,7 +27,12 @@ const (
 	SkipShared SkipReason = "shared"
 )
 
-type Peers func(core.Target) []core.Target
+type SharedApplication struct {
+	Key   string
+	Peers []core.Target
+}
+
+type Shared func(core.Target) SharedApplication
 
 type SkippedTarget struct {
 	AppID  AppID
@@ -129,6 +133,7 @@ SELECT
               OR (
                   d.state = $4
                   AND d.kind = $5
+                  AND q.available_at <= now()
                   AND (q.priority, -q.deployment_id) > ($6::integer, -$7::bigint)
               )
           )
@@ -169,11 +174,11 @@ func validateClaimArgs(workerID string, lease time.Duration) error {
 	return nil
 }
 
-func (s *Store) claimRetrying(ctx context.Context, workerID string, lease time.Duration, limit BatchLimit, peers Peers) (claimResult, error) {
+func (s *Store) claimRetrying(ctx context.Context, workerID string, lease time.Duration, limit BatchLimit, shared Shared) (claimResult, error) {
 	excluded := []AppID{}
 	var skipped []SkippedTarget
 	for {
-		r, err := s.claimOnce(ctx, workerID, lease, excluded, limit, peers)
+		r, err := s.claimOnce(ctx, workerID, lease, excluded, limit, shared)
 		if rejected, ok := errors.AsType[*claimRejectedError](err); ok {
 			excluded = append(excluded, r.appID)
 			skipped = append(skipped, SkippedTarget{AppID: r.appID, Reason: rejected.reason})
@@ -184,7 +189,7 @@ func (s *Store) claimRetrying(ctx context.Context, workerID string, lease time.D
 	}
 }
 
-func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Duration, excluded []AppID, limit BatchLimit, peers Peers) (claimResult, error) {
+func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Duration, excluded []AppID, limit BatchLimit, shared Shared) (claimResult, error) {
 	var r claimResult
 	err := s.InTx(ctx, func(tx *Store) error {
 		if _, err := tx.db.Exec(ctx, lockGlobalFreezeSharedSQL); err != nil {
@@ -218,8 +223,8 @@ func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Durat
 		if err != nil {
 			return err
 		}
-		if peers != nil && r.deployment.State == core.StateQueued {
-			busy, err := tx.peerBusy(ctx, r.deployment, r.claim.Priority, peers(r.deployment.Target))
+		if shared != nil && r.deployment.State == core.StateQueued {
+			busy, err := tx.peerBusy(ctx, r.deployment, r.claim.Priority, shared(r.deployment.Target))
 			if err != nil {
 				return err
 			}
@@ -242,27 +247,27 @@ func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Durat
 	return r, nil
 }
 
-func (s *Store) peerBusy(ctx context.Context, d core.Deployment, priority core.Priority, peers []core.Target) (bool, error) {
-	if len(peers) == 0 {
+func (s *Store) peerBusy(ctx context.Context, d core.Deployment, priority core.Priority, shared SharedApplication) (bool, error) {
+	if shared.Key == "" {
 		return false, nil
 	}
-	members := []string{d.Target.String()}
-	names := make([]string, 0, len(peers))
-	environments := make([]string, 0, len(peers))
-	for _, p := range peers {
-		members = append(members, p.String())
+	if _, err := s.db.Exec(ctx, lockSharedApplicationSQL, shared.Key); err != nil {
+		return false, fmt.Errorf("wait for apps sharing application %s: %w", shared.Key, err)
+	}
+	if len(shared.Peers) == 0 {
+		return false, nil
+	}
+	names := make([]string, 0, len(shared.Peers))
+	environments := make([]string, 0, len(shared.Peers))
+	for _, p := range shared.Peers {
 		names = append(names, p.App)
 		environments = append(environments, p.Environment)
-	}
-	slices.Sort(members)
-	if _, err := s.db.Exec(ctx, lockSharedApplicationSQL, strings.Join(members, ",")); err != nil {
-		return false, fmt.Errorf("wait for apps sharing an application with %s: %w", d.Target, err)
 	}
 	var busy bool
 	err := s.db.QueryRow(ctx, peerBusySQL, names, environments, core.ActiveStates(),
 		core.StateQueued, core.KindRollback, priority, d.ID).Scan(&busy)
 	if err != nil {
-		return false, fmt.Errorf("check apps sharing an application with %s: %w", d.Target, err)
+		return false, fmt.Errorf("check apps sharing application %s: %w", shared.Key, err)
 	}
 	return busy, nil
 }

@@ -147,7 +147,7 @@ func TestQueueClaimsOneAppPerSharedApplication(t *testing.T) {
 
 	st := storetest.Open(t)
 	shared := map[string][]string{"prometheus": {"grafana"}, "grafana": {"prometheus"}}
-	q := queue.New(queue.Options{Store: st, Peers: func(app string) []string { return shared[app] }})
+	q := queue.New(queue.Options{Store: st, Shared: func(app string) (string, []string) { return "argocd/monitoring", shared[app] }})
 	ctx := t.Context()
 	for _, app := range []string{"prometheus", "grafana", "web"} {
 		if _, err := q.Enqueue(ctx, deployment(t, app), queue.EnqueueOptions{}); err != nil {
