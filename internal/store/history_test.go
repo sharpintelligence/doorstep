@@ -407,7 +407,7 @@ func TestLastSuccessfulDeployment(t *testing.T) {
 		return got
 	}
 
-	if _, err := st.LastSuccessfulDeployment(t.Context(), web, ""); !errors.Is(err, core.ErrNotFound) {
+	if _, err := st.LastSuccessfulDeployment(t.Context(), web, core.Version{}); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("no history: error = %v, want ErrNotFound", err)
 	}
 
@@ -431,16 +431,20 @@ func TestLastSuccessfulDeployment(t *testing.T) {
 	tests := []struct {
 		name    string
 		target  core.Target
-		exclude core.Digest
+		exclude core.Version
 		want    core.DeploymentID
 		wantErr error
 	}{
 		{name: "latest finish wins over latest id", target: web, want: slowDone.ID},
-		{name: "exclude the bad digest finds the rollback", target: web, exclude: otherDigest, want: rollback.ID},
-		{name: "exclude the rollback digest", target: web, exclude: testDigest, want: slowDone.ID},
+		{name: "exclude the bad digest finds the rollback", target: web, exclude: core.Version{Digest: otherDigest}, want: rollback.ID},
+		{name: "exclude the rollback digest", target: web, exclude: core.Version{Digest: testDigest}, want: slowDone.ID},
 		{name: "unknown target", target: core.Target{App: "nope", Environment: "prod"}, wantErr: core.ErrNotFound},
 		{name: "invalid target", target: core.Target{App: "web"}},
-		{name: "invalid digest", target: web, exclude: "latest", wantErr: core.ErrInvalidDigest},
+		{name: "exclude the digest at another commit", target: web, exclude: core.Version{Digest: otherDigest, CommitSHA: otherSHA}, want: slowDone.ID},
+		{name: "exclude the digest at its commit", target: web, exclude: core.Version{Digest: otherDigest, CommitSHA: slowDone.Commit.SHA}, want: rollback.ID},
+		{name: "invalid digest", target: web, exclude: core.Version{Digest: "latest"}, wantErr: core.ErrInvalidDigest},
+		{name: "invalid commit", target: web, exclude: core.Version{Digest: otherDigest, CommitSHA: "main"}, wantErr: core.ErrInvalidCommitSHA},
+		{name: "commit without digest", target: web, exclude: core.Version{CommitSHA: slowDone.Commit.SHA}},
 	}
 	t.Run("lookups", func(t *testing.T) {
 		t.Parallel()
@@ -468,13 +472,13 @@ func TestLastSuccessfulDeployment(t *testing.T) {
 		ref := newDeployment("nodigest")
 		pinned := succeed(mustCreate(t, st, ref, 0), testDigest)
 		mustCreateIn(t, st, ref, core.StateSucceeded)
-		for _, exclude := range []core.Digest{"", otherDigest} {
+		for _, exclude := range []core.Version{{}, {Digest: otherDigest}} {
 			got, err := st.LastSuccessfulDeployment(t.Context(), ref.Target, exclude)
 			if err != nil || got.ID != pinned.ID {
 				t.Errorf("exclude %q: got %d, %v; want %d, the latest with a digest", exclude, got.ID, err, pinned.ID)
 			}
 		}
-		if _, err := st.LastSuccessfulDeployment(t.Context(), ref.Target, testDigest); !errors.Is(err, core.ErrNotFound) {
+		if _, err := st.LastSuccessfulDeployment(t.Context(), ref.Target, core.Version{Digest: testDigest}); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("excluding the only digest: error = %v, want ErrNotFound", err)
 		}
 	})

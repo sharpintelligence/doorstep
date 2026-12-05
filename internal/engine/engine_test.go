@@ -230,6 +230,66 @@ func TestHandleOutcomes(t *testing.T) {
 			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
 		},
 		{
+			name:  "source ref reverted outside doorstep",
+			start: core.StateVerifying,
+			setup: func(h *harness) {
+				h.pins.refs = func(_ core.Deployment, revision string) (string, bool, error) {
+					if revision == pinSHA {
+						return appSHA, true, nil
+					}
+					return "v1.0.0", true, nil
+				}
+			},
+			wantStates: []core.State{core.StateFailed},
+			wantStage:  core.StateVerifying,
+			wantClass:  core.FailureUnknown,
+			wantReason: []string{"no longer pins source ref " + appSHA, "it pins v1.0.0", "reverted or replaced outside doorstep"},
+			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
+		},
+		{
+			name:  "source ref entries removed outside doorstep",
+			start: core.StateVerifying,
+			setup: func(h *harness) {
+				h.pins.refs = func(_ core.Deployment, revision string) (string, bool, error) {
+					if revision == pinSHA {
+						return appSHA, true, nil
+					}
+					return "", true, nil
+				}
+			},
+			wantStates: []core.State{core.StateFailed},
+			wantStage:  core.StateVerifying,
+			wantClass:  core.FailureUnknown,
+			wantReason: []string{"it pins no single source ref"},
+			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
+		},
+		{
+			name:  "source ref unreadable",
+			start: core.StateVerifying,
+			setup: func(h *harness) {
+				h.pins.refs = func(core.Deployment, string) (string, bool, error) { return "", true, transient }
+			},
+			wantErr: true,
+		},
+		{
+			name:  "source ref of the pin commit unreadable past the deadline",
+			start: core.StateVerifying,
+			setup: func(h *harness) {
+				h.pins.refs = func(_ core.Deployment, revision string) (string, bool, error) {
+					if revision == pinSHA {
+						return "", true, transient
+					}
+					return "v1.0.0", true, nil
+				}
+				h.clock.Advance(engine.DefaultVerifyTimeout)
+			},
+			wantStates: []core.State{core.StateFailed},
+			wantStage:  core.StateVerifying,
+			wantClass:  core.FailureTransient,
+			wantReason: []string{"read the source ref of pin commit " + pinSHA, "connection reset"},
+			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
+		},
+		{
 			name:  "current pin unreadable",
 			start: core.StateVerifying,
 			setup: func(h *harness) {
@@ -1481,6 +1541,53 @@ func TestFailureReasonIsCleaned(t *testing.T) {
 			}
 			if got != want {
 				t.Errorf("reason = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestVerifyAcceptsTheSourceRefThisDeployPinned(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		refs          map[string]string
+		pinsRef       bool
+		wantRevisions []string
+	}{
+		{name: "app does not pin the source ref", wantRevisions: []string{""}},
+		{name: "ref still pinned", pinsRef: true, refs: map[string]string{"": appSHA}, wantRevisions: []string{""}},
+		{
+			name:          "pin commit did not pin the ref",
+			pinsRef:       true,
+			refs:          map[string]string{"": "v1.0.0", pinSHA: "v1.0.0"},
+			wantRevisions: []string{"", pinSHA},
+		},
+		{
+			name:          "pin commit had no source ref",
+			pinsRef:       true,
+			refs:          map[string]string{"": "v1.0.0", pinSHA: ""},
+			wantRevisions: []string{"", pinSHA},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			var revisions []string
+			h.pins.refs = func(_ core.Deployment, revision string) (string, bool, error) {
+				revisions = append(revisions, revision)
+				return tt.refs[revision], tt.pinsRef, nil
+			}
+			d := h.store.add(in(core.StateVerifying, deploy()))
+			if _, err := h.run(t, t.Context(), d.ID); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			if got := h.store.deployment(d.ID); got.State != core.StateSucceeded {
+				t.Fatalf("state = %s (%s), want succeeded", got.State, got.FailureReason)
+			}
+			if !slices.Equal(revisions, tt.wantRevisions) {
+				t.Errorf("source ref reads = %q, want %q", revisions, tt.wantRevisions)
 			}
 		})
 	}

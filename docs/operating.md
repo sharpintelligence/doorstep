@@ -21,7 +21,7 @@ A deploy that is not healthy within `argocd.sync_timeout` is retried on the same
 | `version` | the new version fails: crash loops on several nodes, failing sync hooks, bad image names | no |
 | `configuration` | Application missing or forbidden, manual sync, non-Git source | no |
 
-A failed PostSync hook fails a deploy only through a `job` gate, and a failed sync whose resources still end `Synced` and `Healthy` counts as healthy. Reverting a pin's digest by hand fails its deployment (class `unknown`) without an automatic rollback; reverting only a source ref does not.
+A failed PostSync hook fails a deploy only through a `job` gate, and a failed sync whose resources still end `Synced` and `Healthy` counts as healthy. Reverting a pin by hand fails its deployment (class `unknown`) without an automatic rollback. With [`gitops.pin_source_ref`](configuration.md#pinning-the-source-ref) that includes reverting only a source ref, or removing the remote entries, unless the deployment's pin commit did not set the ref (the option was turned on after it pinned).
 
 A retry only waits: doorstep never syncs or deletes pods. Set `syncPolicy.retry` on Applications whose failed syncs should be retried. With the defaults, a deploy that never becomes healthy fails after about 33 minutes.
 
@@ -32,17 +32,17 @@ doorstep rollback blog
 doorstep rollback blog --to 41 --reason "checkout errors"
 ```
 
-A rollback is a new deployment that re-pins an earlier digest, ahead of everything else in the queue. Without `--to` the target is the last succeeded deployment with a different, unblocked digest. It also:
+A rollback is a new deployment that re-pins an earlier digest, ahead of everything else in the queue. Without `--to` the target is the last succeeded deployment with a different, unblocked digest. With `gitops.pin_source_ref`, a different commit with the same digest also counts as a different version, since its manifests differ. It also:
 
 - cancels the deployment it replaces if still running, and queued deploys of the same commit;
-- **blocks** the replaced version so it is not deployed again automatically;
+- **blocks** the replaced version so it is not deployed again automatically (only its commit when the target has the same digest);
 - leaves newer queued deploys in place: they run after it. [Freeze the app](#freezing-deploys) to stop them.
 
 Only one rollback per app runs at a time. Rolling back twice in a row skips blocked digests, so it lands on the version before both.
 
 ### Automatic rollback
 
-With `auto_rollback: true`, a deploy that fails after its pin (retries exhausted, a `version` failure, or a failed after gate) is rolled back to the last succeeded, unblocked digest, and the failed version is blocked. It does not happen when the target has the same digest, when no target exists, for a failed rollback (no loops), or across a [migration](#database-migrations). The `deploy.failed` notification always says what was done or why not.
+With `auto_rollback: true`, a deploy that fails after its pin (retries exhausted, a `version` failure, or a failed after gate) is rolled back to the last succeeded, unblocked digest, and the failed version is blocked. It does not happen when the target is the same version (the same digest, and with `gitops.pin_source_ref` the same commit), when no target exists, for a failed rollback (no loops), or across a [migration](#database-migrations). The `deploy.failed` notification always says what was done or why not.
 
 ### Blocks
 

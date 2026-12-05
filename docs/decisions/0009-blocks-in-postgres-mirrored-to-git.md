@@ -1,7 +1,7 @@
 # 0009: Blocks live in Postgres and are mirrored to git
 
 - Status: Accepted
-- Date: 2026-11-24
+- Date: 2026-12-04
 
 ## Context
 
@@ -14,7 +14,7 @@ A block also needs a key. ADR 0001 blocks digests, but intake knows only the com
 
 ## Decision
 
-- **Postgres is the operational source of truth.** A `blocks` row records a block per app with a digest, a commit SHA (with its source repository), or both. A rollback blocks the replaced deployment's digest and, unless the target was built from the same commit, its commit. Lookups match either key. The row is written in the same transaction as the rollback request (cancel, enqueue, block, audit), or as a manual block or unblock with its audit row, and takes effect at once.
+- **Postgres is the operational source of truth.** A `blocks` row records a block per app with a digest, a commit SHA (with its source repository), or both. A rollback blocks the replaced deployment's digest and, unless the target was built from the same commit, its commit. When the target has the same digest, which only an app with `gitops.pin_source_ref` rolls back to ([ADR 0005](0005-pin-commits-and-trailers.md)), only the commit is blocked. Lookups match either key. The row is written in the same transaction as the rollback request (cancel, enqueue, block, audit), or as a manual block or unblock with its audit row, and takes effect at once.
 - **Intake refuses blocked commits** where it enqueues, inside the settle transaction, under the app row lock that rollback requests also take. **The engine refuses blocked digests** right after resolving a deploy. The queue and store do not refuse enqueues, and rollbacks are never refused.
 - **Git is an eventually consistent mirror.** A digest block not yet in git, and a cleared digest block whose block reached git but whose unblock did not, are the app's *pending trailers*. The engine adds them to the app's next pin commit as `Doorstep-Block` and `Doorstep-Unblock` and then records that commit's SHA on the rows. A rollback that writes a pin commit therefore carries its own block, as ADR 0001 describes.
 - **No empty commits and no Git Data API.** A block or unblock with no pin commit to ride on waits for the next one.

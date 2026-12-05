@@ -173,13 +173,13 @@ func (f *fakeRepo) CurrentDeployment(_ context.Context, t core.Target) (core.Dep
 	return candidates[0], nil
 }
 
-func (f *fakeRepo) LastSuccessfulDeployment(_ context.Context, t core.Target, exclude core.Digest) (core.Deployment, error) {
+func (f *fakeRepo) LastSuccessfulDeployment(_ context.Context, t core.Target, exclude core.Version) (core.Deployment, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ds := slices.Clone(f.state.deployments)
 	newestFirst(ds)
 	for _, d := range ds {
-		if d.Target != t || d.State != core.StateSucceeded || d.Digest == "" || d.Digest == exclude {
+		if d.Target != t || d.State != core.StateSucceeded || d.Digest == "" || exclude.Matches(d) {
 			continue
 		}
 		blocked := slices.ContainsFunc(f.state.blocks, func(b core.Block) bool {

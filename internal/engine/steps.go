@@ -334,23 +334,45 @@ func (e *Engine) verify(ctx context.Context, d core.Deployment) (core.Deployment
 
 func (e *Engine) confirmStillPinned(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
 	current, err := e.pins.Current(ctx, d)
-	switch {
-	case err == nil:
-	case ctx.Err() == nil && errors.Is(err, ErrPermanent):
-		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "read the current pin: " + err.Error()})
-	default:
-		return e.retryUntilDeadline(ctx, d, e.verifyTimeout, err, "read the current pin")
+	if err != nil {
+		return e.readPinFailed(ctx, d, err, "read the current pin")
 	}
-	if current == d.Digest {
+	if current != d.Digest {
+		return e.pinReplaced(ctx, d, string(d.Digest), string(current), "no digest")
+	}
+	ref, pinsRef, err := e.pins.SourceRef(ctx, d, "")
+	if err != nil {
+		return e.readPinFailed(ctx, d, err, "read the current source ref")
+	}
+	if !pinsRef || ref == d.Commit.SHA {
 		return e.succeed(ctx, d)
 	}
-	pinned := string(current)
-	if pinned == "" {
-		pinned = "no digest"
+	if d.PinCommitSHA != "" {
+		written, _, err := e.pins.SourceRef(ctx, d, d.PinCommitSHA)
+		if err != nil {
+			return e.readPinFailed(ctx, d, err, "read the source ref of pin commit "+d.PinCommitSHA)
+		}
+		if written != d.Commit.SHA {
+			return e.succeed(ctx, d)
+		}
+	}
+	return e.pinReplaced(ctx, d, "source ref "+d.Commit.SHA, ref, "no single source ref")
+}
+
+func (e *Engine) readPinFailed(ctx context.Context, d core.Deployment, err error, action string) (core.Deployment, Result, error) {
+	if ctx.Err() == nil && errors.Is(err, ErrPermanent) {
+		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: action + ": " + err.Error()})
+	}
+	return e.retryUntilDeadline(ctx, d, e.verifyTimeout, err, action)
+}
+
+func (e *Engine) pinReplaced(ctx context.Context, d core.Deployment, want, got, none string) (core.Deployment, Result, error) {
+	if got == "" {
+		got = none
 	}
 	return e.fail(ctx, d, Failure{
 		Class:  core.FailureUnknown,
-		Reason: fmt.Sprintf("the GitOps repository no longer pins %s (it pins %s); the pin was reverted or replaced outside doorstep, so the release is not recorded as succeeded", d.Digest, pinned),
+		Reason: fmt.Sprintf("the GitOps repository no longer pins %s (it pins %s); the pin was reverted or replaced outside doorstep, so the release is not recorded as succeeded", want, got),
 	})
 }
 

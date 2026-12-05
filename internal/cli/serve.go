@@ -178,9 +178,10 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	probeAuth(probeCtx, &background, logger, authService)
 
 	rollbacks, err := rollback.New(rollback.Options{
-		Repository: rollback.NewRepository(st),
-		Observer:   rollbackMetrics{recorder: m.Recorder()},
-		Logger:     logger,
+		Repository:    rollback.NewRepository(st),
+		Observer:      rollbackMetrics{recorder: m.Recorder()},
+		PinsSourceRef: apps.PinsSourceRef,
+		Logger:        logger,
 	})
 	if err != nil {
 		return err
