@@ -61,6 +61,16 @@ func (c Catalog) CheckSecrets(lookupEnv func(string) (string, bool), readFile fu
 			errs = append(errs, err)
 		}
 	}
+	for _, n := range c.Notifications {
+		if n.Type != NotifyWebhook {
+			continue
+		}
+		if endpoint, err := n.Endpoint().Read(lookupEnv, readFile); err == nil {
+			if err := n.CheckEndpoint(endpoint); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
 	return errors.Join(errs...)
 }
 
