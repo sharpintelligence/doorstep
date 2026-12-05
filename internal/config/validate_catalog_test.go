@@ -922,9 +922,36 @@ func TestCatalogValidate(t *testing.T) {
 			wantErr: []string{"gates.before[1].webhook.secret_env, gates.before[1].webhook.secret_file: set exactly one"},
 		},
 		{
-			name:    "backup gate needs a webhook",
+			name:    "backup gate needs a source",
 			mutate:  withBackup(func(g *Gate) { g.Webhook = nil }),
-			wantErr: []string{"gates.before[1].webhook: is required for type backup"},
+			wantErr: []string{"gates.before[1]: set exactly one of webhook, cronjob or cnpg for type backup"},
+		},
+		{name: "backup gate from a cronjob", mutate: withBackup(func(g *Gate) { g.Webhook, g.CronJob = nil, "blog/db-backup" })},
+		{name: "backup gate from a cloudnativepg cluster", mutate: withBackup(func(g *Gate) { g.Webhook, g.CNPG = nil, "blog/db" })},
+		{
+			name:    "backup gate with two sources",
+			mutate:  withBackup(func(g *Gate) { g.CronJob = "blog/db-backup" }),
+			wantErr: []string{"gates.before[1]: set exactly one of webhook, cronjob or cnpg for type backup"},
+		},
+		{
+			name:    "backup gate cronjob needs a namespace",
+			mutate:  withBackup(func(g *Gate) { g.Webhook, g.CronJob = nil, "db-backup" }),
+			wantErr: []string{`gates.before[1].cronjob: "db-backup" must be <namespace>/<name>`},
+		},
+		{
+			name:    "backup gate cronjob name too long",
+			mutate:  withBackup(func(g *Gate) { g.Webhook, g.CronJob = nil, "blog/"+strings.Repeat("a", 53) }),
+			wantErr: []string{"gates.before[1].cronjob: name", "must be at most 52 characters"},
+		},
+		{
+			name:    "backup gate cnpg namespace must be a DNS label",
+			mutate:  withBackup(func(g *Gate) { g.Webhook, g.CNPG = nil, "Blog/db" }),
+			wantErr: []string{`gates.before[1].cnpg: namespace "Blog" must be a DNS label`},
+		},
+		{
+			name:    "backup gate cnpg name must be a DNS subdomain",
+			mutate:  withBackup(func(g *Gate) { g.Webhook, g.CNPG = nil, "blog/db/x" }),
+			wantErr: []string{`gates.before[1].cnpg: name "db/x"`},
 		},
 		{
 			name:    "backup gate needs exactly one url source",
@@ -987,6 +1014,14 @@ func TestCatalogValidate(t *testing.T) {
 				c.Apps[0].Gates.Before[0].Webhook = &GateWebhook{URL: "https://example.com"}
 			},
 			wantErr: []string{"gates.before[0].when: not allowed for type checks", "gates.before[0].webhook: not allowed for type checks"},
+		},
+		{
+			name: "other gates reject backup sources",
+			mutate: func(c *Catalog) {
+				c.Apps[0].Gates.Before[0].CronJob = "blog/db-backup"
+				c.Apps[0].Gates.Before[0].CNPG = "blog/db"
+			},
+			wantErr: []string{"gates.before[0].cronjob: not allowed for type checks", "gates.before[0].cnpg: not allowed for type checks"},
 		},
 		{
 			name:   "retry defaults",

@@ -7,6 +7,7 @@ doorstep ships a kustomize base. You write an overlay that sets the namespace, p
 | `deploy/kustomize/base` | ServiceAccount, read-only RBAC on Argo CD Applications, ConfigMap, Deployment, Service (`http` 8080, `metrics` 9090) |
 | `components/registry-credentials` | mounts the `doorstep-registry` Secret for private images |
 | `components/job-gate` | `get` on Jobs, for the [`job` gate](gates.md#job) |
+| `components/backup-gate` | a role that starts backups from a CronJob or CloudNativePG cluster, for the [`backup` gate](gates.md#backup); bind it per namespace |
 | `components/pod-diagnostics` | a pod-reading role and `DOORSTEP_KUBE_POD_DIAGNOSTICS=true`; bind it per namespace |
 | `components/pod-diagnostics-cluster-wide` | the same binding in every namespace |
 | `examples/homelab` | namespace, config, registry credentials, pod diagnostics |
@@ -146,6 +147,24 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: doorstep-pods-reader
+subjects:
+  - kind: ServiceAccount
+    name: doorstep
+    namespace: doorstep
+```
+
+A `backup` gate with `cronjob` or `cnpg` needs `components/backup-gate` plus a RoleBinding to `doorstep-backup-runner` in the namespace of each CronJob or cluster it names. The role can read CronJobs and CloudNativePG clusters and create Jobs and Backups there. Creating a Job is as powerful as running a pod with that namespace's ServiceAccounts and Secrets, so bind it only where a backup lives:
+
+```yaml kubernetes
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: doorstep-backup-runner
+  namespace: blog
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: doorstep-backup-runner
 subjects:
   - kind: ServiceAccount
     name: doorstep

@@ -420,6 +420,36 @@ func TestClusterRolesAreReadOnly(t *testing.T) {
 	}
 }
 
+func TestBackupRunnerRoleIsNarrow(t *testing.T) {
+	t.Parallel()
+
+	file := "components/backup-gate/rbac.yaml"
+	if documents := readDocuments(t, file); len(documents) != 1 {
+		t.Errorf("%s holds %d documents, want only the ClusterRole; it is bound per namespace", file, len(documents))
+	}
+	want := []map[string][]string{
+		{"apiGroups": {"batch"}, "resources": {"cronjobs"}, "verbs": {"get"}},
+		{"apiGroups": {"batch"}, "resources": {"jobs"}, "verbs": {"get", "create"}},
+		{"apiGroups": {"postgresql.cnpg.io"}, "resources": {"clusters"}, "verbs": {"get"}},
+		{"apiGroups": {"postgresql.cnpg.io"}, "resources": {"backups"}, "verbs": {"get", "create"}},
+	}
+	rules := findDocument(t, file, "ClusterRole", "doorstep-backup-runner").lookup(t, "rules").([]any)
+	if len(rules) != len(want) {
+		t.Fatalf("got %d rules, want %d", len(rules), len(want))
+	}
+	for i, item := range rules {
+		rule := item.(map[string]any)
+		if len(rule) != len(want[i]) {
+			t.Errorf("rule %d has keys %v, want only %v", i, rule, want[i])
+		}
+		for key, values := range want[i] {
+			if got := namesFromStrings(rule[key]); !slices.Equal(got, values) {
+				t.Errorf("rule %d %s = %v, want %v", i, key, got, values)
+			}
+		}
+	}
+}
+
 func namesFromStrings(value any) []string {
 	list, _ := value.([]any)
 	var out []string

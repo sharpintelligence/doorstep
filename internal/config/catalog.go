@@ -353,7 +353,38 @@ type Gate struct {
 	Reporters        []string     `yaml:"reporters"`
 	When             GateWhen     `yaml:"when"`
 	Webhook          *GateWebhook `yaml:"webhook"`
+	CronJob          string       `yaml:"cronjob"`
+	CNPG             string       `yaml:"cnpg"`
 	Job              *JobGate     `yaml:"job"`
+}
+
+type BackupSourceKind string
+
+const (
+	BackupCronJob BackupSourceKind = "cronjob"
+	BackupCNPG    BackupSourceKind = "cnpg"
+)
+
+type BackupSource struct {
+	Kind      BackupSourceKind
+	Namespace string
+	Name      string
+}
+
+func (s BackupSource) String() string {
+	return s.Namespace + "/" + s.Name
+}
+
+func (g Gate) BackupSource() (BackupSource, bool) {
+	kind, ref := BackupCronJob, g.CronJob
+	if ref == "" {
+		kind, ref = BackupCNPG, g.CNPG
+	}
+	namespace, name, ok := strings.Cut(ref, "/")
+	if !ok {
+		return BackupSource{}, false
+	}
+	return BackupSource{Kind: kind, Namespace: namespace, Name: name}, true
 }
 
 type GateWebhook struct {
@@ -407,7 +438,7 @@ type gateSpec struct {
 	allowsRollbackOptIn bool
 	prometheus          bool
 	allowsReporters     bool
-	webhook             bool
+	backup              bool
 	requiresJob         bool
 }
 
@@ -420,7 +451,7 @@ func gateSpecs() map[GateType]gateSpec {
 		GateSoak:       {phase: PhaseAfter, allowsTimeout: true, defaultTimeout: soakTimeout, requiresDuration: true},
 		GatePrometheus: {phase: PhaseAfter, allowsTimeout: true, defaultTimeout: prometheusTimeout, prometheus: true},
 		GateExternal:   {allowsTimeout: true, defaultTimeout: fixedTimeout(DefaultExternalGateTimeout), allowsRollbackOptIn: true, allowsReporters: true},
-		GateBackup:     {phase: PhaseBefore, allowsTimeout: true, defaultTimeout: fixedTimeout(DefaultBackupTimeout), allowsRollbackOptIn: true, webhook: true},
+		GateBackup:     {phase: PhaseBefore, allowsTimeout: true, defaultTimeout: fixedTimeout(DefaultBackupTimeout), allowsRollbackOptIn: true, backup: true},
 		GateJob:        {phase: PhaseAfter, allowsTimeout: true, defaultTimeout: fixedTimeout(10 * time.Minute), requiresJob: true},
 	}
 }
@@ -578,7 +609,7 @@ func gatesWithDefaults(gates, fallback []Gate, specs map[GateType]gateSpec) []Ga
 			g.Timezone = orDefault(g.Timezone, DefaultScheduleZone)
 		}
 		g.Reporters = slices.Clone(g.Reporters)
-		if known && spec.webhook {
+		if known && spec.backup {
 			g.When = orDefault(g.When, GateWhenMigration)
 		}
 		if g.Webhook != nil {
