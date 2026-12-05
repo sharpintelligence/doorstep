@@ -3,6 +3,7 @@ package gates
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/config"
@@ -55,7 +56,8 @@ func (r *Registry) Kinds() []metrics.GateKind {
 	for _, d := range r.definitions {
 		kinds = append(kinds, d.Kind)
 	}
-	return kinds
+	slices.Sort(kinds)
+	return slices.Compact(kinds)
 }
 
 func (r *Registry) Plan(app config.App) (Plan, error) {

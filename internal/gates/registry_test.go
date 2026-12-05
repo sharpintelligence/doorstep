@@ -317,13 +317,8 @@ func TestEveryRegisteredGateKindIsPrimed(t *testing.T) {
 		}
 	}
 	primed := metrics.GateKinds()
-	kinds := r.Kinds()
-	if len(kinds) != 9 {
-		t.Fatalf("registered %d gate types, want 9; register the new type here", len(kinds))
-	}
-	for _, kind := range kinds {
-		if !slices.Contains(primed, kind) {
-			t.Errorf("gate kind %q is registered but not primed in metrics", kind)
-		}
+	slices.Sort(primed)
+	if kinds := r.Kinds(); !slices.Equal(kinds, primed) {
+		t.Errorf("registered gate kinds = %v, primed gate kinds = %v; they must match", kinds, primed)
 	}
 }
