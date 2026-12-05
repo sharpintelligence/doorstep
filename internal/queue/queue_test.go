@@ -260,6 +260,40 @@ func TestQueueDeploymentWait(t *testing.T) {
 	}
 }
 
+func TestQueueDeploymentWaitLooksUpOnlyTheHead(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	var mu sync.Mutex
+	lookups := 0
+	q := queue.New(queue.Options{Store: st, Shared: func(string) (string, []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		lookups++
+		return "argocd/monitoring", []string{"prometheus"}
+	}})
+	ctx := t.Context()
+	var queued []core.Deployment
+	for _, app := range []string{"grafana", "grafana", "prometheus"} {
+		got, err := q.Enqueue(ctx, deployment(t, app), queue.EnqueueOptions{})
+		if err != nil {
+			t.Fatalf("Enqueue(%s): %v", app, err)
+		}
+		queued = append(queued, got.Deployment)
+	}
+	count := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return lookups
+	}
+	if w := q.DeploymentWait(ctx, queued[1]); w != nil || count() != 0 {
+		t.Errorf("DeploymentWait of the second deploy = %+v after %d lookups, want none after none", w, count())
+	}
+	if w := q.DeploymentWait(ctx, queued[0]); w != nil || count() != 1 {
+		t.Errorf("DeploymentWait of the head = %+v after %d lookups, want none after one", w, count())
+	}
+}
+
 func TestQueueEnqueueUrgentAndExpedite(t *testing.T) {
 	t.Parallel()
 

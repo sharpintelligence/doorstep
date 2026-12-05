@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -147,6 +148,29 @@ func (q *Queue) AppEntries(ctx context.Context, app string) ([]core.QueueEntry, 
 	if err != nil {
 		return nil, err
 	}
+	q.fillWaits(ctx, app, entries)
+	return entries, nil
+}
+
+func (q *Queue) DeploymentWait(ctx context.Context, d core.Deployment) *core.QueueWait {
+	if d.State != core.StateQueued {
+		return nil
+	}
+	entries, err := q.store.QueueEntries(ctx, d.Target.App)
+	if err != nil {
+		q.logger.WarnContext(ctx, "deployment shown without wait reason", slog.Int64("deployment_id", int64(d.ID)), slog.Any("error", err))
+		return nil
+	}
+	i := slices.IndexFunc(entries, func(e core.QueueEntry) bool { return e.Deployment.ID == d.ID })
+	if i < 0 || entries[i].Position != 1 || entries[i].InFlight() || entries[i].Deployment.State != core.StateQueued {
+		return nil
+	}
+	head := entries[i : i+1]
+	q.fillWaits(ctx, d.Target.App, head)
+	return head[0].WaitingFor
+}
+
+func (q *Queue) fillWaits(ctx context.Context, app string, entries []core.QueueEntry) {
 	var shared store.Shared
 	if q.shared != nil {
 		shared = q.sharedApplication
@@ -157,24 +181,6 @@ func (q *Queue) AppEntries(ctx context.Context, app string) ([]core.QueueEntry, 
 			entries[i].WaitingFor = nil
 		}
 	}
-	return entries, nil
-}
-
-func (q *Queue) DeploymentWait(ctx context.Context, d core.Deployment) *core.QueueWait {
-	if d.State != core.StateQueued {
-		return nil
-	}
-	entries, err := q.AppEntries(ctx, d.Target.App)
-	if err != nil {
-		q.logger.WarnContext(ctx, "deployment shown without wait reason", slog.Int64("deployment_id", int64(d.ID)), slog.Any("error", err))
-		return nil
-	}
-	for _, e := range entries {
-		if e.Deployment.ID == d.ID {
-			return e.WaitingFor
-		}
-	}
-	return nil
 }
 
 func (q *Queue) Depth(ctx context.Context) (int, error) {
