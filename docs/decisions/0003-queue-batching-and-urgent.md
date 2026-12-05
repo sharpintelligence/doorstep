@@ -5,7 +5,7 @@
 
 ## Context
 
-Deploys of one app run one at a time. A burst of merges should collapse into one deploy rather than many that each wait for Argo CD and soak, but one deploy should not carry an unbounded change set. Operators also need to ship a hotfix ahead of routine work. The engine, intake and UI build on these rules.
+Deploys of one app run one at a time. A burst of merges should collapse into one deploy rather than many that each wait for Argo CD and soak, but one deploy should not carry an unbounded change set. Operators also need to ship a hotfix ahead of routine work. Several apps may share one Argo CD Application (the images of one Helm chart, such as kube-prometheus-stack), and Argo CD reports sync and health only for the whole Application, so a deploy of one app running beside a deploy of another would see the other's failure as its own and, with automatic rollback ([ADR 0020](0020-automatic-rollback.md)), roll back a version that was not at fault. The engine, intake and UI build on these rules.
 
 ## Decision
 
@@ -14,6 +14,7 @@ Deploys of one app run one at a time. A burst of merges should collapse into one
 3. **One rule:** batch within the head's priority, then supersede older lower-priority deploys. Nothing supersedes a commit first seen after the winner's. Rollbacks never batch, are never superseded and never supersede. `superseded` means only this queue replacement; a queued deploy that turns out to change nothing deployable ends as `skipped` instead ([ADR 0024](0024-skip-commits-that-change-nothing-deployable.md)).
 4. **No preemption.** An active deployment outranks queued entries of its app, even after its lease expires. Urgent means next, not now.
 5. **Enqueue is idempotent per app and commit.** A request for a commit that already has a queued or in-flight deploy returns it; an urgent request raises a queued one to urgent.
+6. **Apps that share an Application start one at a time.** Apps with the same Argo CD namespace and Application name form a group, derived from configuration. A claim does not start a queued deploy while another app of the group has a deployment in flight, a leased queue entry, or a queued rollback that is available to claim and outranks it (rollbacks of the group run oldest first). A rollback a before gate is holding (`apply_to_rollbacks`) is not available and does not hold the group, since the gate may stay closed for hours. A claim takes a transaction-scoped advisory lock keyed on the Application's namespace and name before that check, so two replicas cannot start two of its apps at once, even while they run different configurations during a rolling update. A deployment already in flight always resumes, so the rule cannot wedge two deploys that were in flight together before the apps were grouped. Queues, batching, priorities and gates stay per app; a deploy held in `queued` by a before gate does not hold the group.
 
 ## Options considered
 
@@ -29,6 +30,14 @@ One bound, but a hotfix `c5` that jumped `c1`…`c4` with a limit of one would b
 
 Saves a few minutes, but the cancelled deploy may already have pinned, leaving git and the cluster mid-change, and the one-active-deployment index rejects the new one until the old is terminal. Rejected; rollbacks take over by having the engine make the failing deployment terminal first ([ADR 0002](0002-rollback-is-a-new-deployment.md)).
 
+### Rejecting apps that share an Application at config load
+
+Simplest and safe, but one app is one image, so a chart with several images (kube-prometheus-stack) could not be deployed through doorstep at all. A warning would leave the misattribution in place. Rejected for serialising the group.
+
+### Serialising by a group key stored in Postgres
+
+A column on `apps` would let the claim query exclude busy groups in one statement, but needs a migration and keeping the column in step with configuration on every start. The group is derived from configuration in each replica and checked after the head is picked, as freezes and leases already are. Rejected.
+
 ### Ancestry-aware batching
 
 Asking GitHub whether one commit contains another would be exact for out-of-order merges, but the queue has no GitHub access and the round trip would sit on the claim path. Enqueue order is close enough for merges to one branch. Rejected.
@@ -40,4 +49,8 @@ Asking GitHub whether one commit contains another would be exact for out-of-orde
 - An urgent deploy ships everything older than it; to skip work in between, cancel it.
 - An urgent redeploy of an older commit runs first and leaves newer queued commits to run after it, so the newest commit is never dropped.
 - Batching adds a window select and a supersede update to the claim transaction, on rows of one already-locked app.
+- Apps that share an Application deploy strictly one after another; a busy group delays its other apps' deploys by one sync and soak each, and a rollback in the group goes first.
+- A peer may start while a rollback waits for its before gate; the rollback then waits for that deploy to finish.
+- A replica whose configuration does not yet list an app as part of the Application cannot hold that app back; the lock on the Application only orders replicas that agree the apps share it.
+- Serialising does not repair an Application left unhealthy by a failed deploy that stays pinned: the next deploy of any app in the group fails its health checks too.
 - Accepted risk: a commit doorstep has never seen that is enqueued out of order (a late webhook for an older commit) is treated as newer. Intake enqueues in merge order, so this needs out-of-order webhook delivery.

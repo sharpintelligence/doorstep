@@ -24,7 +24,15 @@ type SkipReason string
 const (
 	SkipLeased SkipReason = "leased"
 	SkipFrozen SkipReason = "frozen"
+	SkipShared SkipReason = "shared"
 )
+
+type SharedApplication struct {
+	Key   string
+	Peers []core.Target
+}
+
+type Shared func(core.Target) SharedApplication
 
 type SkippedTarget struct {
 	AppID  AppID
@@ -99,6 +107,38 @@ SELECT
           )
     )`
 
+const lockSharedApplicationSQL = `SELECT pg_advisory_xact_lock(hashtext('doorstep:shared-application:' || current_schema()), hashtext($1))`
+
+const peerBusySQL = `
+WITH peers AS (
+    SELECT a.id
+    FROM apps a
+    JOIN unnest($1::text[], $2::text[]) AS p (name, environment)
+        ON a.name = p.name AND a.environment = p.environment
+)
+SELECT
+    EXISTS (
+        SELECT 1
+        FROM deployments d
+        WHERE d.app_id IN (SELECT id FROM peers)
+          AND d.state = ANY($3::text[])
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM queue_entries q
+        JOIN deployments d ON d.id = q.deployment_id
+        WHERE q.app_id IN (SELECT id FROM peers)
+          AND (
+              q.lease_expires_at > now()
+              OR (
+                  d.state = $4
+                  AND d.kind = $5
+                  AND q.available_at <= now()
+                  AND (q.priority, -q.deployment_id) > ($6::integer, -$7::bigint)
+              )
+          )
+    )`
+
 type claimRejectedError struct {
 	reason SkipReason
 }
@@ -120,7 +160,7 @@ func (s *Store) Claim(ctx context.Context, workerID string, lease time.Duration)
 		return core.Deployment{}, Claim{}, false, fmt.Errorf("claim: %w", err)
 	}
 
-	r, err := s.claimRetrying(ctx, workerID, lease, nil)
+	r, err := s.claimRetrying(ctx, workerID, lease, nil, nil)
 	return r.deployment, r.claim, r.found, err
 }
 
@@ -134,11 +174,11 @@ func validateClaimArgs(workerID string, lease time.Duration) error {
 	return nil
 }
 
-func (s *Store) claimRetrying(ctx context.Context, workerID string, lease time.Duration, limit BatchLimit) (claimResult, error) {
+func (s *Store) claimRetrying(ctx context.Context, workerID string, lease time.Duration, limit BatchLimit, shared Shared) (claimResult, error) {
 	excluded := []AppID{}
 	var skipped []SkippedTarget
 	for {
-		r, err := s.claimOnce(ctx, workerID, lease, excluded, limit)
+		r, err := s.claimOnce(ctx, workerID, lease, excluded, limit, shared)
 		if rejected, ok := errors.AsType[*claimRejectedError](err); ok {
 			excluded = append(excluded, r.appID)
 			skipped = append(skipped, SkippedTarget{AppID: r.appID, Reason: rejected.reason})
@@ -149,7 +189,7 @@ func (s *Store) claimRetrying(ctx context.Context, workerID string, lease time.D
 	}
 }
 
-func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Duration, excluded []AppID, limit BatchLimit) (claimResult, error) {
+func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Duration, excluded []AppID, limit BatchLimit, shared Shared) (claimResult, error) {
 	var r claimResult
 	err := s.InTx(ctx, func(tx *Store) error {
 		if _, err := tx.db.Exec(ctx, lockGlobalFreezeSharedSQL); err != nil {
@@ -183,6 +223,15 @@ func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Durat
 		if err != nil {
 			return err
 		}
+		if shared != nil && r.deployment.State == core.StateQueued {
+			busy, err := tx.peerBusy(ctx, r.deployment, r.claim.Priority, shared(r.deployment.Target))
+			if err != nil {
+				return err
+			}
+			if busy {
+				return &claimRejectedError{reason: SkipShared}
+			}
+		}
 		r.found = true
 		if limit == nil {
 			return nil
@@ -196,4 +245,29 @@ func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Durat
 		return claimResult{}, err
 	}
 	return r, nil
+}
+
+func (s *Store) peerBusy(ctx context.Context, d core.Deployment, priority core.Priority, shared SharedApplication) (bool, error) {
+	if shared.Key == "" {
+		return false, nil
+	}
+	if _, err := s.db.Exec(ctx, lockSharedApplicationSQL, shared.Key); err != nil {
+		return false, fmt.Errorf("wait for apps sharing application %s: %w", shared.Key, err)
+	}
+	if len(shared.Peers) == 0 {
+		return false, nil
+	}
+	names := make([]string, 0, len(shared.Peers))
+	environments := make([]string, 0, len(shared.Peers))
+	for _, p := range shared.Peers {
+		names = append(names, p.App)
+		environments = append(environments, p.Environment)
+	}
+	var busy bool
+	err := s.db.QueryRow(ctx, peerBusySQL, names, environments, core.ActiveStates(),
+		core.StateQueued, core.KindRollback, priority, d.ID).Scan(&busy)
+	if err != nil {
+		return false, fmt.Errorf("check apps sharing application %s: %w", shared.Key, err)
+	}
+	return busy, nil
 }

@@ -15,6 +15,7 @@ type Options struct {
 	Store    *store.Store
 	Lease    time.Duration
 	MaxBatch func(app string) int
+	Shared   func(app string) (application string, peers []string)
 	Logger   *slog.Logger
 }
 
@@ -22,6 +23,7 @@ type Queue struct {
 	store    *store.Store
 	lease    time.Duration
 	maxBatch func(app string) int
+	shared   func(app string) (application string, peers []string)
 	logger   *slog.Logger
 }
 
@@ -47,6 +49,7 @@ func New(opts Options) *Queue {
 		store:    opts.Store,
 		lease:    opts.Lease,
 		maxBatch: opts.MaxBatch,
+		shared:   opts.Shared,
 		logger:   opts.Logger,
 	}
 	if q.lease <= 0 {
@@ -91,7 +94,7 @@ func (q *Queue) Expedite(ctx context.Context, id core.DeploymentID, actor string
 func (q *Queue) Claim(ctx context.Context, workerID string) (Claimed, bool, error) {
 	got, ok, err := q.store.ClaimBatch(ctx, workerID, q.lease, func(t core.Target) int {
 		return q.maxBatch(t.App)
-	})
+	}, q.sharedApplication)
 	if err != nil || !ok {
 		return Claimed{}, false, err
 	}
@@ -109,6 +112,18 @@ func (q *Queue) Claim(ctx context.Context, workerID string) (Claimed, bool, erro
 		Priority:       got.Claim.Priority,
 		Superseded:     got.Superseded,
 	}, true, nil
+}
+
+func (q *Queue) sharedApplication(t core.Target) store.SharedApplication {
+	if q.shared == nil {
+		return store.SharedApplication{}
+	}
+	application, apps := q.shared(t.App)
+	shared := store.SharedApplication{Key: application}
+	for _, app := range apps {
+		shared.Peers = append(shared.Peers, core.Target{App: app, Environment: t.Environment})
+	}
+	return shared
 }
 
 func (q *Queue) Heartbeat(ctx context.Context, id core.DeploymentID, workerID string) (time.Time, error) {

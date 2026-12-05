@@ -48,7 +48,7 @@ Git is the only thing doorstep writes that changes what runs. It never syncs Arg
 ## A deploy
 
 1. **Intake.** A push to the followed branch arrives by webhook or the poller. doorstep waits until the commit's required checks are green, then queues it. Commits that only change documentation end as `skipped` deployments without deploying ([details](configuration.md#commits-that-change-nothing-deployable)), here or when a queued one's turn comes.
-2. **Queue.** One deploy per app at a time. Several queued commits collapse into the newest; urgent deploys and rollbacks jump ahead.
+2. **Queue.** One deploy per app at a time, and one per Argo CD Application when apps share one. Several queued commits collapse into the newest; urgent deploys and rollbacks jump ahead.
 3. **Before gates.** CI, freeze locks, deploy windows, backups, external approvals ([gates.md](gates.md)).
 4. **Resolve.** `image.repository:<commit sha>` becomes a digest. A blocked digest stops here.
 5. **Pin.** The digest is written to the kustomization or YAML file in the GitOps repository, with trailers naming the app, deployment and previous digest.

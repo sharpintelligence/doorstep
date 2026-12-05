@@ -229,7 +229,7 @@ apps:
 
 ### `apps[]`
 
-One app is one image, one place in a GitOps repository and one Argo CD Application. Model environments as separate apps (`blog-staging`, `blog-prod`).
+One app is one image, one place in a GitOps repository and one Argo CD Application. Model environments as separate apps (`blog-staging`, `blog-prod`). Several apps may share an Application, such as the images of one Helm chart ([below](#apps-that-share-an-application)).
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -252,7 +252,7 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `pin.yaml.format` | `digest` | `digest` writes `sha256:...`; `reference` writes `repository@sha256:...`. |
 | `deploy.mode` | `commit` | `commit` pushes to `gitops.branch`; `pull_request` opens a pull request and squash-merges it once its checks pass. |
 | `deploy.max_batch` | `10` | Queued deploys collapsed into the newest, 1 to 100. |
-| `argocd.application` | app name | Application to wait for. |
+| `argocd.application` | app name | Application to wait for. Apps that share one deploy one at a time. |
 | `argocd.namespace` | `argocd` | Its namespace. |
 | `argocd.sync_timeout` | `10m` | Wait for synced and healthy, per attempt. With a `job` gate, must cover the Job too. |
 | `gates.before`, `gates.after` | `[checks]`, `[health]` | See [gates.md](gates.md); `[]` runs none. |
@@ -266,6 +266,12 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `notify` | none | Names from `notifications[]`. |
 
 A pin target must already exist: an `images` entry with that name, or a string at the YAML path (`digest: ""` is enough). Only that value changes; the rest of the file is kept byte for byte. Two apps must not write the same pin. Pin commits carry `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Digest` and `Doorstep-Previous-Digest` trailers. On a protected GitOps branch, add the App to the bypass list or use `pull_request` mode; required reviews there would stall it.
+
+#### Apps that share an Application
+
+Argo CD reports sync and health for a whole Application, so apps with the same `argocd.namespace` and `argocd.application` deploy one at a time: while one of them has a deploy in flight, the others' deploys wait in `queued`. A queued rollback of one that is ready to start goes before new deploys of the others. A deploy or rollback held in `queued` by a `before` gate, such as a closed deploy window or a pending external approval, does not hold the others, so another app may deploy while a rollback waits for its gate. Each app still has its own queue, batching, gates and `auto_rollback`.
+
+Waiting means a failure or automatic rollback is never blamed on another app's deploy that was running at the same time. It does not help when a deploy fails and stays pinned: the Application stays unhealthy, so the next deploy of any app that shares it fails too, and with `auto_rollback` that app rolls back without fixing anything. Roll back the app whose deploy failed first, and consider `auto_rollback: true` on every app that shares the Application so a bad version is undone before the next deploy starts.
 
 #### Required checks
 

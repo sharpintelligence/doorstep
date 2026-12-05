@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
@@ -106,6 +107,21 @@ func (c catalogApps) MaxBatch(app string) int {
 		return 1
 	}
 	return a.app.Deploy.BatchLimit()
+}
+
+func (c catalogApps) SharedApplication(app string) (string, []string) {
+	a, ok := c[app]
+	if !ok {
+		return "", nil
+	}
+	var peers []string
+	for name, other := range c {
+		if name != app && other.app.ArgoCD.Namespace == a.app.ArgoCD.Namespace && other.app.ArgoCD.Application == a.app.ArgoCD.Application {
+			peers = append(peers, name)
+		}
+	}
+	slices.Sort(peers)
+	return a.app.ArgoCD.Namespace + "/" + a.app.ArgoCD.Application, peers
 }
 
 func (c catalogApps) byTarget(t core.Target) (appWiring, bool) {
