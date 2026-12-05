@@ -100,7 +100,7 @@ func (w *Webhook) Prepare(n core.Notification) Delivery {
 		if err != nil {
 			return fmt.Errorf("read webhook URL: %w", err)
 		}
-		header := http.Header{"User-Agent": {w.userAgent}}
+		header := http.Header{}
 		for _, h := range w.headers {
 			value, err := h.Value()
 			if err != nil {
@@ -109,6 +109,7 @@ func (w *Webhook) Prepare(n core.Notification) Delivery {
 			header.Set(h.Name, value)
 		}
 		header.Set("Content-Type", "application/json")
+		header.Set("User-Agent", w.userAgent)
 		header.Set(HeaderEvent, n.Kind.String())
 		header.Set(HeaderDelivery, id)
 		if w.secret != nil {

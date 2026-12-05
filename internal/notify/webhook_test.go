@@ -258,10 +258,10 @@ func TestWebhookHeaders(t *testing.T) {
 		if got, want := r.header.Get("Authorization"), "Bearer tk_"+strconv.Itoa(i+1); got != want {
 			t.Errorf("attempt %d Authorization = %q, want %q (re-read per attempt)", i, got, want)
 		}
-		if r.header.Get("X-Title") != "doorstep" || r.header.Get("User-Agent") != "custom/1" {
+		if r.header.Get("X-Title") != "doorstep" {
 			t.Errorf("custom headers = %v", r.header)
 		}
-		if r.header.Get(HeaderEvent) != "deploy.failed" || r.header.Get("Content-Type") != "application/json" {
+		if r.header.Get(HeaderEvent) != "deploy.failed" || r.header.Get("Content-Type") != "application/json" || r.header.Get("User-Agent") != "doorstep/test" {
 			t.Errorf("doorstep headers overridden: %v", r.header)
 		}
 	}

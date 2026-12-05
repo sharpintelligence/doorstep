@@ -313,8 +313,8 @@ Each gate has `type`, an optional `name` (default: the type, unique per app) and
 | `url` / `url_env` / `url_file` | Webhook endpoint. Use `_env` or `_file` when the URL carries a token. |
 | `secret_env` / `secret_file` | Sign webhook payloads ([notifications.md](notifications.md#webhooks)). |
 | `headers` | Extra webhook request headers ([notifications.md](notifications.md#headers)). |
-| `headers[].name` | Header name; not `Content-Type` or `X-Doorstep-*`. |
-| `headers[].value` / `headers[].value_env` / `headers[].value_file` | Header value, set exactly one; `_env` and `_file` are re-read for each delivery. Values are never logged. |
+| `headers[].name` | Header name; not `Content-Type`, `X-Doorstep-*` or a header the HTTP client sets, such as `Host` or `Connection`. |
+| `headers[].value` / `headers[].value_env` / `headers[].value_file` | Header value, set exactly one. Put tokens in `_env` or `_file`, which are re-read for each delivery; `value` is stored in the config file. Values are never logged. |
 | `allow_http_auth` | Allow headers from `value_env` or `value_file` over plain `http` to a non-loopback host. |
 | `events` | Subset of events; default all except `deploy.queued`, `deploy.cancelled`, `deploy.superseded`, `deploy.skipped`. |
 

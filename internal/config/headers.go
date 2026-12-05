@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
 
 const reservedHeaderPrefix = "X-Doorstep-"
+
+var clientHeaders = []string{"Host", "Content-Length", "Transfer-Encoding", "Connection", "Upgrade", "Keep-Alive", "Proxy-Connection", "TE", "Trailer"}
 
 var errCleartextHeaders = errors.New("plain http would send the headers from value_env or value_file unencrypted; use https, or set allow_http_auth: true if the network path is trusted")
 
@@ -62,6 +65,8 @@ func validateHeaderName(name string) error {
 		return fmt.Errorf("%q is not a valid HTTP header name", name)
 	case strings.EqualFold(name, "Content-Type"):
 		return fmt.Errorf("%q is set by doorstep", name)
+	case slices.ContainsFunc(clientHeaders, func(h string) bool { return strings.EqualFold(h, name) }):
+		return fmt.Errorf("%q is set by the HTTP client", name)
 	case len(name) >= len(reservedHeaderPrefix) && strings.EqualFold(name[:len(reservedHeaderPrefix)], reservedHeaderPrefix):
 		return fmt.Errorf("%q uses the %s prefix that doorstep reserves for its own headers", name, reservedHeaderPrefix)
 	}
