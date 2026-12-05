@@ -24,6 +24,8 @@ type Evaluation struct {
 	Status   core.GateStatus
 	Message  string
 	Evidence json.RawMessage
+	Progress string
+	Deadline time.Time
 }
 
 type Binding struct {

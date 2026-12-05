@@ -35,7 +35,7 @@ The Argo CD Application for the overlay needs automated sync with self-heal, so 
 
 1. The running doorstep pins the new digest and waits for Argo CD.
 2. The rolling update starts a new pod next to the old one. It migrates the database and only then becomes ready; the old version keeps working on the migrated schema.
-3. The old pod stops and hands over; the new one resumes the deployment from Postgres and runs `health` and the 10-minute `soak`.
+3. The old pod stops and hands over; the new one resumes the deployment from Postgres and runs `health` and the 10-minute `soak`. Its log shows `deployment resumed` with the old pod as `previous_holder`, then `soak started` with the soak's `deadline` ([log lines](operating.md#following-a-deploy-in-the-logs)).
 
 Only the new version can finish the soak, so `succeeded` proves the new engine works. A new version that never becomes ready leaves the old pod serving, and the old engine fails and rolls back the deploy. Automatic rollback is withheld for releases with migrations; take a database backup before merging one.
 

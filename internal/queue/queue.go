@@ -39,6 +39,7 @@ type Claimed struct {
 	Attempt        int
 	LeaseExpiresAt time.Time
 	Priority       core.Priority
+	PreviousHolder string
 	Superseded     []core.DeploymentID
 }
 
@@ -95,20 +96,42 @@ func (q *Queue) Claim(ctx context.Context, workerID string) (Claimed, bool, erro
 	if err != nil || !ok {
 		return Claimed{}, false, err
 	}
+	log := q.logger.With(
+		slog.Int64("deployment_id", int64(got.Deployment.ID)),
+		slog.String("app", got.Deployment.Target.App),
+		slog.String("target", got.Deployment.Target.String()),
+	)
 	if len(got.Superseded) > 0 {
-		q.logger.InfoContext(ctx, "deployments superseded",
-			slog.Int64("deployment_id", int64(got.Deployment.ID)),
-			slog.String("target", got.Deployment.Target.String()),
-			slog.Any("superseded", got.Superseded),
-		)
+		log.InfoContext(ctx, "deployments superseded", slog.Any("superseded", got.Superseded))
 	}
+	logClaim(ctx, log, got.Deployment, got.Claim, workerID)
 	return Claimed{
 		Deployment:     got.Deployment,
 		Attempt:        got.Claim.Attempt,
 		LeaseExpiresAt: got.Claim.LeaseExpiresAt,
 		Priority:       got.Claim.Priority,
+		PreviousHolder: got.Claim.PreviousHolder,
 		Superseded:     got.Superseded,
 	}, true, nil
+}
+
+func logClaim(ctx context.Context, log *slog.Logger, d core.Deployment, c store.Claim, workerID string) {
+	attrs := []any{
+		slog.String("state", string(d.State)),
+		slog.String("holder", workerID),
+		slog.Int("attempt", c.Attempt),
+	}
+	switch c.PreviousHolder {
+	case workerID:
+	case "":
+		if d.State != core.StateQueued {
+			log.InfoContext(ctx, "deployment resumed", attrs...)
+			return
+		}
+		log.InfoContext(ctx, "deployment claimed", attrs...)
+	default:
+		log.InfoContext(ctx, "deployment resumed", append(attrs, slog.String("previous_holder", c.PreviousHolder))...)
+	}
 }
 
 func (q *Queue) Heartbeat(ctx context.Context, id core.DeploymentID, workerID string) (time.Time, error) {

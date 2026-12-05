@@ -22,12 +22,13 @@ var (
 )
 
 type appStep struct {
-	advance     time.Duration
-	app         gates.Application
-	err         error
-	wantStatus  core.GateStatus
-	wantMessage string
-	wantFields  map[string]any
+	advance      time.Duration
+	app          gates.Application
+	err          error
+	wantStatus   core.GateStatus
+	wantMessage  string
+	wantFields   map[string]any
+	wantProgress string
 }
 
 func runAppSteps(t *testing.T, f *builtinFakes, g gates.Gate, steps []appStep) {
@@ -43,6 +44,12 @@ func runAppSteps(t *testing.T, f *builtinFakes, g gates.Gate, steps []appStep) {
 			t.Fatalf("step %d: Evaluate = %s %q, want %s containing %q", i, ev.Status, ev.Message, step.wantStatus, step.wantMessage)
 		}
 		evidence := evidenceMap(t, ev)
+		if ev.Progress != step.wantProgress {
+			t.Errorf("step %d: Progress = %q, want %q", i, ev.Progress, step.wantProgress)
+		}
+		if ev.Progress != "" && ev.Deadline.UTC().Format(time.RFC3339) != evidence["until"] {
+			t.Errorf("step %d: Deadline = %s, want the evidence's until %v", i, ev.Deadline, evidence["until"])
+		}
 		for k, want := range step.wantFields {
 			if got := evidence[k]; fmt.Sprint(got) != fmt.Sprint(want) {
 				t.Errorf("step %d: evidence %s = %v, want %v (%s)", i, k, got, want, ev.Evidence)
