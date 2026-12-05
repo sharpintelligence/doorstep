@@ -123,6 +123,7 @@ apps:
     gitops: {repo: example-user/homelab, path: apps/blog}
     migrations:
       labels: [db-migration]
+      paths: [db/migrations/**]
     gates:
       before:
         - type: checks
@@ -139,7 +140,7 @@ apps:
 		t.Fatalf("Validate() = %v", err)
 	}
 	app := c.Apps[0]
-	if !reflect.DeepEqual(app.Migrations, &Migrations{Labels: []string{"db-migration"}, Trailer: new(true)}) {
+	if !reflect.DeepEqual(app.Migrations, &Migrations{Labels: []string{"db-migration"}, Trailer: new(true), Paths: []string{"db/migrations/**"}}) {
 		t.Errorf("Migrations = %+v", app.Migrations)
 	}
 	want := Gate{

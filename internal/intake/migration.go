@@ -10,11 +10,13 @@ import (
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/pathglob"
 )
 
 const (
 	MaxMigrationRange  = 50
 	maxMigrationLabels = 10
+	maxMigrationPaths  = 50
 	maxReasonsListed   = 3
 	shortSHALength     = 7
 )
@@ -24,12 +26,13 @@ var trailerPattern = regexp.MustCompile(`(?im)^[ \t*>-]*doorstep-migration[ \t]*
 type MigrationPolicy struct {
 	Labels  []string
 	Trailer bool
+	Paths   []string
 }
 
 func (p MigrationPolicy) validate() error {
 	var errs []error
-	if len(p.Labels) == 0 && !p.Trailer {
-		errs = append(errs, errors.New("migration policy needs at least one label or the trailer"))
+	if len(p.Labels) == 0 && !p.Trailer && len(p.Paths) == 0 {
+		errs = append(errs, errors.New("migration policy needs at least one label, path or the trailer"))
 	}
 	if len(p.Labels) > maxMigrationLabels {
 		errs = append(errs, fmt.Errorf("migration policy has %d labels, more than %d", len(p.Labels), maxMigrationLabels))
@@ -39,12 +42,25 @@ func (p MigrationPolicy) validate() error {
 			errs = append(errs, fmt.Errorf("migration label %d must not be empty", i))
 		}
 	}
+	if len(p.Paths) > maxMigrationPaths {
+		errs = append(errs, fmt.Errorf("migration policy has %d paths, more than %d", len(p.Paths), maxMigrationPaths))
+	}
+	for i, path := range p.Paths {
+		if err := pathglob.Validate(path); err != nil {
+			errs = append(errs, fmt.Errorf("migration path %d: %w", i, err))
+		}
+	}
 	return errors.Join(errs...)
 }
 
 func (p MigrationPolicy) clone() *MigrationPolicy {
 	p.Labels = append([]string(nil), p.Labels...)
+	p.Paths = append([]string(nil), p.Paths...)
 	return &p
+}
+
+func (p MigrationPolicy) readsCommits() bool {
+	return p.Trailer || len(p.Labels) > 0
 }
 
 func (p MigrationPolicy) label(labels []string) (string, bool) {
@@ -89,7 +105,7 @@ func HasMigrationTrailer(message string) bool {
 	return trailerPattern.MatchString(message)
 }
 
-func detectMigration(policy MigrationPolicy, branch string, commits []github.CommitInfo, pulls map[string][]github.CommitPullRequest) MigrationFlag {
+func commitReasons(policy MigrationPolicy, branch string, commits []github.CommitInfo, pulls map[string][]github.CommitPullRequest) []string {
 	var reasons []string
 	for _, c := range commits {
 		for _, pr := range pulls[c.SHA] {
@@ -104,6 +120,10 @@ func detectMigration(policy MigrationPolicy, branch string, commits []github.Com
 			reasons = append(reasons, "trailer Doorstep-Migration in "+shortSHA(c.SHA))
 		}
 	}
+	return reasons
+}
+
+func flagFor(reasons []string) MigrationFlag {
 	if len(reasons) == 0 {
 		return MigrationFlag{}
 	}
@@ -114,11 +134,29 @@ func detectMigration(policy MigrationPolicy, branch string, commits []github.Com
 	return MigrationFlag{Flagged: true, Reason: core.CleanMigrationReason(reason)}
 }
 
-func tooManyCommits(total int) MigrationFlag {
-	return MigrationFlag{
-		Flagged: true,
-		Reason:  core.CleanMigrationReason(strconv.Itoa(total) + " commits since the last release, too many to inspect"),
+func tooManyCommits(total int) string {
+	return strconv.Itoa(total) + " commits since the last release, too many to inspect"
+}
+
+func pathReasons(patterns []string, base string, cmp github.FileComparison) []string {
+	switch cmp.Status {
+	case github.ComparisonBehind, github.ComparisonIdentical:
+		return nil
+	case github.ComparisonAhead, github.ComparisonDiverged:
 	}
+	if cmp.Truncated {
+		return []string{"at least " + strconv.Itoa(len(cmp.Files)) + " files changed since " + shortSHA(base) + ", too many to inspect"}
+	}
+	var reasons []string
+	for _, f := range cmp.Files {
+		switch {
+		case pathglob.MatchAny(patterns, f.Path):
+			reasons = append(reasons, "changed "+f.Path)
+		case f.PreviousPath != "" && pathglob.MatchAny(patterns, f.PreviousPath):
+			reasons = append(reasons, "changed "+f.PreviousPath)
+		}
+	}
+	return reasons
 }
 
 func shortSHA(sha string) string {
@@ -138,7 +176,7 @@ type commitKey struct {
 
 type rangeRead struct {
 	commits []github.CommitInfo
-	flag    *MigrationFlag
+	reason  string
 	err     error
 }
 
@@ -149,14 +187,16 @@ type pullsRead struct {
 
 type migrationReader struct {
 	source  MigrationSource
+	changes *changeReader
 	ranges  map[rangeKey]rangeRead
 	pulls   map[commitKey]pullsRead
 	commits map[commitKey]rangeRead
 }
 
-func newMigrationReader(source MigrationSource) *migrationReader {
+func newMigrationReader(source MigrationSource, changes *changeReader) *migrationReader {
 	return &migrationReader{
 		source:  source,
+		changes: changes,
 		ranges:  map[rangeKey]rangeRead{},
 		pulls:   map[commitKey]pullsRead{},
 		commits: map[commitKey]rangeRead{},
@@ -180,28 +220,67 @@ func (s *Service) detect(ctx context.Context, reader *migrationReader, app App, 
 	if err != nil {
 		return MigrationFlag{}, fmt.Errorf("read the last enqueued deploy of %s: %w", app.Target, err)
 	}
+	comparable := found && strings.EqualFold(baseline.Repository, commit.Repository)
 	var base string
-	if found && baseline.SHA != commit.SHA && strings.EqualFold(baseline.Repository, commit.Repository) {
+	if comparable && baseline.SHA != commit.SHA {
 		base = baseline.SHA
 	}
+	var reasons []string
+	if len(app.Migrations.Paths) > 0 {
+		paths, err := s.changedMigrationPaths(ctx, reader, app, commit, base, comparable)
+		if err != nil {
+			return MigrationFlag{}, err
+		}
+		reasons = append(reasons, paths...)
+	}
+	if app.Migrations.readsCommits() {
+		commits, err := s.commitMigrations(ctx, reader, app, commit, base)
+		if err != nil {
+			return MigrationFlag{}, err
+		}
+		reasons = append(reasons, commits...)
+	}
+	return flagFor(reasons), nil
+}
+
+func (s *Service) changedMigrationPaths(ctx context.Context, reader *migrationReader, app App, commit core.Commit, base string, comparable bool) ([]string, error) {
+	switch {
+	case !comparable:
+		return []string{"no earlier deploy from " + commit.Repository + " to compare changed files with"}, nil
+	case base == "":
+		return nil, nil
+	}
+	cmp, err := reader.changes.files(ctx, commit.Repository, base, commit.SHA)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		s.logger.WarnContext(ctx, "reading the changed files failed; flagging the release as a migration",
+			"app", app.Target.String(), "repository", commit.Repository, "base", base, "sha", commit.SHA, "error", err)
+		return []string{"changed files since " + shortSHA(base) + " unreadable"}, nil
+	}
+	return pathReasons(app.Migrations.Paths, base, cmp), nil
+}
+
+func (s *Service) commitMigrations(ctx context.Context, reader *migrationReader, app App, commit core.Commit, base string) ([]string, error) {
 	read := reader.commitsSince(ctx, commit.Repository, base, commit.SHA)
 	if read.err != nil {
-		return MigrationFlag{}, read.err
+		return nil, read.err
 	}
-	if read.flag != nil {
-		return *read.flag, nil
+	if read.reason != "" {
+		return []string{read.reason}, nil
 	}
 	pulls := map[string][]github.CommitPullRequest{}
 	if len(app.Migrations.Labels) > 0 {
 		for _, c := range read.commits {
 			p := reader.pullRequests(ctx, commit.Repository, c.SHA)
 			if p.err != nil {
-				return MigrationFlag{}, p.err
+				return nil, p.err
 			}
 			pulls[c.SHA] = p.pulls
 		}
 	}
-	return detectMigration(*app.Migrations, app.Branch, read.commits, pulls), nil
+	return commitReasons(*app.Migrations, app.Branch, read.commits, pulls), nil
 }
 
 func (r *migrationReader) commitsSince(ctx context.Context, repository, base, head string) rangeRead {
@@ -231,8 +310,7 @@ func (r *migrationReader) readRange(ctx context.Context, repository, base, head 
 	case github.ComparisonAhead, github.ComparisonDiverged:
 	}
 	if commits.Total > MaxMigrationRange {
-		flag := tooManyCommits(commits.Total)
-		return rangeRead{flag: &flag}
+		return rangeRead{reason: tooManyCommits(commits.Total)}
 	}
 	if len(commits.Commits) == 0 {
 		return r.headOnly(ctx, repository, head)
@@ -276,5 +354,5 @@ func (s *Service) MigrationFlag(ctx context.Context, t core.Target, commit core.
 	if app.Migrations == nil {
 		return MigrationFlag{}, nil
 	}
-	return s.migration(ctx, newMigrationReader(s.migrations), app, commit)
+	return s.migration(ctx, newMigrationReader(s.migrations, newChangeReader(s.changes)), app, commit)
 }

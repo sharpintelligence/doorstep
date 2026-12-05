@@ -237,7 +237,7 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 		}
 		checks[check] = true
 	}
-	validateIgnorePaths(r, a.Source.IgnorePaths)
+	validatePatterns(r, "source.ignore_paths", a.Source.IgnorePaths, MaxIgnorePaths)
 
 	r.check("image.repository", validateImageRepository(a.Image.Repository))
 
@@ -462,19 +462,19 @@ func forbidWebhookFields(r reporter, field string, g Gate) {
 	}
 }
 
-func validateIgnorePaths(r reporter, patterns []string) {
-	if len(patterns) > MaxIgnorePaths {
-		r.addf("source.ignore_paths", "has %d patterns, more than the limit of %d", len(patterns), MaxIgnorePaths)
+func validatePatterns(r reporter, name string, patterns []string, limit int) {
+	if len(patterns) > limit {
+		r.addf(name, "has %d patterns, more than the limit of %d", len(patterns), limit)
 	}
 	seen := make(map[string]int, len(patterns))
 	for i, p := range patterns {
-		field := fmt.Sprintf("source.ignore_paths[%d]", i)
+		field := fmt.Sprintf("%s[%d]", name, i)
 		if err := pathglob.Validate(p); err != nil {
 			r.check(field, err)
 			continue
 		}
 		if first, dup := seen[p]; dup {
-			r.addf(field, "duplicate of source.ignore_paths[%d]", first)
+			r.addf(field, "duplicate of %s[%d]", name, first)
 			continue
 		}
 		seen[p] = i
@@ -485,9 +485,10 @@ func validateMigrations(r reporter, m *Migrations) {
 	if m == nil {
 		return
 	}
-	if len(m.Labels) == 0 && !m.TrailerEnabled() {
-		r.addf("migrations", "set at least one label or enable trailer")
+	if len(m.Labels) == 0 && len(m.Paths) == 0 && !m.TrailerEnabled() {
+		r.addf("migrations", "set at least one label or path, or enable trailer")
 	}
+	validatePatterns(r, "migrations.paths", m.Paths, MaxMigrationPaths)
 	if len(m.Labels) > MaxMigrationLabels {
 		r.addf("migrations.labels", "has %d labels, more than the limit of %d", len(m.Labels), MaxMigrationLabels)
 	}

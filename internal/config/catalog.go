@@ -154,11 +154,13 @@ const (
 	MigrationTrailer        = "Doorstep-Migration"
 	MaxMigrationLabels      = 10
 	MaxMigrationLabelLength = 50
+	MaxMigrationPaths       = 50
 )
 
 type Migrations struct {
 	Labels  []string `yaml:"labels"`
 	Trailer *bool    `yaml:"trailer"`
+	Paths   []string `yaml:"paths"`
 }
 
 func (m Migrations) TrailerEnabled() bool {
@@ -501,7 +503,7 @@ func (a App) withDefaults() App {
 	a.Gates = a.Gates.withDefaults()
 	a.Notify = slices.Clone(a.Notify)
 	if a.Migrations != nil {
-		m := Migrations{Labels: slices.Clone(a.Migrations.Labels), Trailer: new(a.Migrations.TrailerEnabled())}
+		m := Migrations{Labels: slices.Clone(a.Migrations.Labels), Trailer: new(a.Migrations.TrailerEnabled()), Paths: slices.Clone(a.Migrations.Paths)}
 		a.Migrations = &m
 	}
 	if a.Retry != nil {

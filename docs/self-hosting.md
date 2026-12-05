@@ -20,6 +20,7 @@ apps:
     argocd:
       sync_timeout: 15m
     migrations:
+      paths: [internal/store/migrations/**]
       trailer: true
     gates:
       after:

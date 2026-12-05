@@ -35,7 +35,7 @@ func migrationPolicy(m *config.Migrations) *intake.MigrationPolicy {
 	if m == nil {
 		return nil
 	}
-	return &intake.MigrationPolicy{Labels: m.Labels, Trailer: m.TrailerEnabled()}
+	return &intake.MigrationPolicy{Labels: m.Labels, Trailer: m.TrailerEnabled(), Paths: m.Paths}
 }
 
 func (w appWiring) gitops() gitops.Target {

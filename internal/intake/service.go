@@ -106,6 +106,10 @@ func New(opts Options) (*Service, error) {
 				errs = append(errs, fmt.Errorf("apps[%d] (%s): migration detection needs a migration source and baselines", i, app.Target))
 				continue
 			}
+			if len(app.Migrations.Paths) > 0 && opts.Changes == nil {
+				errs = append(errs, fmt.Errorf("apps[%d] (%s): migration paths need a change source", i, app.Target))
+				continue
+			}
 			app.Migrations = app.Migrations.clone()
 		}
 		if len(app.IgnorePaths) > 0 {
@@ -285,8 +289,8 @@ func (s *Service) evaluate(ctx context.Context, commits []core.TrackedCommit) ([
 	}
 
 	reads := map[snapshotKey]readSnapshot{}
-	migrations := newMigrationReader(s.migrations)
 	changes := newChangeReader(s.changes)
+	migrations := newMigrationReader(s.migrations, changes)
 	var errs []error
 	results := make([]Result, 0, len(commits))
 	for _, c := range commits {
