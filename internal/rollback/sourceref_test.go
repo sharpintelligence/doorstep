@@ -17,6 +17,26 @@ func newSourceRefService(t *testing.T, f *fakeRepo, pins bool) *rollback.Service
 	return svc
 }
 
+func TestAutomaticHasNoTargetForAPromotedDeploymentAfterImageDeployments(t *testing.T) {
+	t.Parallel()
+
+	for _, pins := range []bool{false, true} {
+		f := newFakeRepo()
+		f.add(deployment(blog, core.StateSucceeded, sha1, digestA))
+		bad := f.add(failing(sha2, ""))
+		bad.Image = core.ImageRef{}
+		rec := &failRecorder{}
+
+		got, err := newSourceRefService(t, f, pins).Automatic(t.Context(), automaticRequest(bad, rec.fail(bad)))
+		if err != nil {
+			t.Fatalf("pins=%t: Automatic: %v", pins, err)
+		}
+		if got.Plan.Outcome != rollback.OutcomeNoTarget || got.Plan.Rollback != nil || got.Block != nil {
+			t.Errorf("pins=%t: plan = %+v, block = %+v, want %s and no rollback or block", pins, got.Plan, got.Block, rollback.OutcomeNoTarget)
+		}
+	}
+}
+
 func TestRollbackWithSourceRefTellsCommitsWithOneDigestApart(t *testing.T) {
 	t.Parallel()
 

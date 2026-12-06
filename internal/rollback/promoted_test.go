@@ -187,6 +187,22 @@ func TestRollbackPromotedAppSkipsTheCurrentContent(t *testing.T) {
 	}
 }
 
+func TestRollbackOfAnImageDeploymentReadsNoContent(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeRepo()
+	f.add(deployment(ntfy, core.StateSucceeded, sha1, digestA))
+	f.add(deployment(ntfy, core.StateSucceeded, sha2, digestB))
+	contents := &fakeContents{err: errors.New("content store is down")}
+	svc := newPromotedService(t, f, contents)
+	if _, err := svc.Rollback(t.Context(), rollback.Request{Target: ntfy, Actor: alice}); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if contents.reads != 0 {
+		t.Errorf("content reads = %d, want none for a deployment of an image", contents.reads)
+	}
+}
+
 func TestRollbackPromotedAppNeedsItsContent(t *testing.T) {
 	t.Parallel()
 

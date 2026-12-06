@@ -1,7 +1,7 @@
 # 0026: A promoted app's version is the content of its paths
 
 - Status: Accepted
-- Date: 2026-12-05
+- Date: 2026-12-06
 
 ## Context
 
@@ -21,7 +21,7 @@ The question is what a block holds back, and what identifies a rollback target, 
 
 A promoted app's version is the content of its paths at a `main` commit: every file under the paths in `promote.paths`, by path and blob SHA, leaving out files that match the app's ignore paths ([ADR 0024](0024-skip-commits-that-change-nothing-deployable.md)). Two deployments run the same version when those files are identical, whatever their `main` commits, so a documentation-only difference does not make a new version. This is the comparison used for:
 
-- the rollback target: `LastSuccessfulDeployment` is the newest succeeded deployment of the app that is not blocked; every succeeded deployment of a promoted app has a promoted `main` commit, whether it wrote a promotion commit or, as a rollback to the content already carried, wrote none. A manual rollback skips deployments with the current version to reach the previous distinct version;
+- the rollback target: the newest succeeded promotion of the app with content different from the current deployment's, whose `main` commit is not blocked; every succeeded deployment of a promoted app has a promoted `main` commit, whether it wrote a promotion commit or, as a rollback to the content already carried, wrote none. A manual rollback skips deployments with the current version to reach the previous distinct version;
 - automatic rollback's `same_version` outcome, when the target's version equals the failing deployment's ([ADR 0020](0020-automatic-rollback.md));
 - candidacy and the claim-time skip, as [ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md) describes.
 

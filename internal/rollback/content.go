@@ -33,7 +33,7 @@ func (s *Service) prepareContent(ctx context.Context, t core.Target, pick func(R
 		return nil, nil
 	}
 	bad, to, ok := pick(s.repo)
-	if !ok {
+	if !ok || !bad.Promoted() {
 		return nil, nil
 	}
 	files, err := s.changedContent(ctx, t, to.Commit, bad.Commit)
@@ -140,8 +140,6 @@ func (s *Service) lastSuccessful(ctx context.Context, tx Repository, bad core.De
 	return tx.LastSuccessfulDeployment(ctx, bad.Target, s.successFilter(bad.Target, core.Version{}))
 }
 
-// sameVersion tells whether two deployments run the same version: the content
-// version for a promoted app, the digest (and pinned commit) for an image app.
 func (s *Service) sameVersion(bad, to core.Deployment) bool {
 	if bad.Promoted() {
 		return to.SameVersion(bad)
