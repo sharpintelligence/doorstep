@@ -61,6 +61,7 @@ func (h *Handler) deploy(w http.ResponseWriter, r *http.Request) {
 		CommitSHA:    strings.TrimSpace(r.PostFormValue("commit_sha")),
 		Urgent:       r.PostFormValue("urgent") != "",
 		DeployReason: r.PostFormValue("reason"),
+		Failed:       "deploy",
 	}
 	result, err := h.deploys.Deploy(r.Context(), deploys.Request{
 		Target:    app.Target,
@@ -151,7 +152,7 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	toRaw := strings.TrimSpace(r.PostFormValue("to_deployment_id"))
-	form := appForm{RollbackTo: toRaw, RollbackReason: r.PostFormValue("reason")}
+	form := appForm{RollbackTo: toRaw, RollbackReason: r.PostFormValue("reason"), Failed: "rollback"}
 	req := rollback.Request{
 		Target:           app.Target,
 		Reason:           form.RollbackReason,
@@ -215,7 +216,7 @@ func (h *Handler) block(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	values := appForm{BlockRef: r.PostFormValue("ref"), BlockReason: r.PostFormValue("reason")}
+	values := appForm{BlockRef: r.PostFormValue("ref"), BlockReason: r.PostFormValue("reason"), Failed: "block"}
 	ref, err := core.ParseBlockRef(strings.ToLower(strings.TrimSpace(values.BlockRef)))
 	if err != nil {
 		h.renderApp(w, r, app, 0, http.StatusBadRequest, "Not blocked: name a sha256 digest or a full commit SHA.", values)
@@ -268,7 +269,7 @@ func (h *Handler) unblock(w http.ResponseWriter, r *http.Request) {
 }
 
 func lockRequest(r *http.Request, principal auth.Principal, target *core.Target) (locks.Request, lockForm, string) {
-	form := lockForm{Reason: r.PostFormValue("reason"), ExpiresIn: strings.TrimSpace(r.PostFormValue("expires_in"))}
+	form := lockForm{Reason: r.PostFormValue("reason"), ExpiresIn: strings.TrimSpace(r.PostFormValue("expires_in")), Failed: true}
 	req := locks.Request{Target: target, Reason: form.Reason, Actor: principal.Actor, Role: principal.Role}
 	if form.ExpiresIn != "" {
 		d, err := time.ParseDuration(form.ExpiresIn)
@@ -305,7 +306,7 @@ func (h *Handler) lockApp(w http.ResponseWriter, r *http.Request) {
 	}
 	target := app.Target
 	req, form, message := lockRequest(r, principal, &target)
-	values := appForm{LockReason: form.Reason, LockExpiresIn: form.ExpiresIn}
+	values := appForm{LockReason: form.Reason, LockExpiresIn: form.ExpiresIn, Failed: "lock"}
 	if message != "" {
 		h.renderApp(w, r, app, 0, http.StatusBadRequest, message, values)
 		return

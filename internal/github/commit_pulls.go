@@ -46,6 +46,7 @@ type CommitChanges struct {
 
 type CommitPullRequest struct {
 	Number  int
+	URL     string
 	Merged  bool
 	BaseRef string
 	Labels  []string
@@ -207,6 +208,7 @@ func (c *Client) CommitPullRequests(ctx context.Context, owner, repo, sha string
 	}
 	var out []struct {
 		Number   int     `json:"number"`
+		HTMLURL  string  `json:"html_url"`
 		Merged   bool    `json:"merged"`
 		MergedAt *string `json:"merged_at"`
 		Base     struct {
@@ -225,7 +227,7 @@ func (c *Client) CommitPullRequests(ctx context.Context, owner, repo, sha string
 	}
 	pulls := make([]CommitPullRequest, 0, len(out))
 	for _, p := range out {
-		pr := CommitPullRequest{Number: p.Number, Merged: p.Merged || p.MergedAt != nil, BaseRef: p.Base.Ref}
+		pr := CommitPullRequest{Number: p.Number, URL: p.HTMLURL, Merged: p.Merged || p.MergedAt != nil, BaseRef: p.Base.Ref}
 		for _, l := range p.Labels {
 			pr.Labels = append(pr.Labels, l.Name)
 		}

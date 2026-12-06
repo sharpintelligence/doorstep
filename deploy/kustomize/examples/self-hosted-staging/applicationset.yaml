@@ -1,0 +1,57 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: doorstep-staging-doorstep
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/example-user/homelab.git
+        revision: doorstep-staging
+        files:
+          - path: "staging/doorstep/*.json"
+  template:
+    metadata:
+      name: "{{.environment}}"
+      labels:
+        doorstep-app: "{{.app}}"
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: staging
+      sources:
+        - repoURL: https://github.com/{{.source.repository}}.git
+          targetRevision: "{{.source.commit}}"
+          path: deploy/kustomize/base
+          kustomize:
+            namespace: "{{.namespace}}"
+            images:
+              - "{{.image.repository}}@{{.image.digest}}"
+            components:
+              - ../components/staged-doorstep
+              - ../components/staging-safety
+            patches:
+              - target: {kind: NetworkPolicy}
+                patch: |-
+                  apiVersion: networking.k8s.io/v1
+                  kind: NetworkPolicy
+                  metadata:
+                    name: staging-network-policies
+                    annotations:
+                      argocd.argoproj.io/sync-wave: "-2"
+        - repoURL: https://github.com/{{.overlay.repository}}.git
+          targetRevision: "{{.overlay.revision}}"
+          path: "{{.overlay.path}}"
+          kustomize:
+            namespace: "{{.namespace}}"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{.namespace}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - FailOnSharedResource=true

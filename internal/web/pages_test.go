@@ -144,7 +144,7 @@ func TestPagesRender(t *testing.T) {
 				`action="/apps/blog/unblock"`,
 				`name="ref" value="` + string(digestB) + `"`,
 				`action="/apps/blog/unlock"`,
-				`<select id="rollback_to" name="to_deployment_id">`,
+				`<select id="rollback_to" name="to_deployment_id" aria-describedby="rollback_hint">`,
 				"blog is locked by user:oidc:carol: db work",
 				`hx-get="/apps/blog"`,
 			},

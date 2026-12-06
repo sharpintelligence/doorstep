@@ -32,7 +32,7 @@
 <h2 id="create-token-heading">Create a token</h2>
 {{template "csrf" .}}
 <label for="token_name">Name</label>
-<input id="token_name" name="name" required maxlength="63" pattern="[a-z0-9][a-z0-9._-]*" autocomplete="off" aria-describedby="token_name_hint" value="{{.Content.Form.Name}}">
+<input id="token_name" name="name" required maxlength="63" pattern="[a-z0-9][a-z0-9._-]*" autocomplete="off" aria-describedby="{{describedBy "token_name_hint" (and $.Error .Content.Form.Name "form-error")}}" value="{{.Content.Form.Name}}">
 <p id="token_name_hint" class="hint">Lowercase letters, digits, dots, dashes and underscores, starting with a letter or digit, such as ci or renovate.</p>
 <label for="token_role">Role</label>
 <select id="token_role" name="role">
