@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	StagingNonceEventKey = "staging_nonce"
 	StagingNonceLength   = 6
 	stagingInfix         = "-stage-"
 	stagingIDDigits      = 12

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
@@ -53,7 +52,7 @@ func registerBuiltinGates(r *gates.Registry, deps gateDeps) error {
 		Tracked:      deps.store,
 		Live:         intake.LiveChecks{Source: intake.GitHub{Clients: deps.githubApp}},
 		Freezes:      deps.locks,
-		Applications: newArgoApplications(deps.watcher, deps.catalog),
+		Applications: newArgoApplications(deps.watcher),
 	})
 }
 
@@ -77,12 +76,12 @@ func registerJobGateFromDeps(r *gates.Registry, deps gateDeps) error {
 	if err != nil {
 		return err
 	}
-	return registerJobGate(r, client, newArgoApplications(deps.watcher, deps.catalog))
+	return registerJobGate(r, client, newArgoApplications(deps.watcher))
 }
 
 func catalogUsesGate(catalog config.Catalog, gateType config.GateType) bool {
 	for _, app := range catalog.Apps {
-		for _, gate := range slices.Concat(app.Gates.Before, app.Gates.After) {
+		for _, gate := range app.Gates.All() {
 			if gate.Type == gateType {
 				return true
 			}
@@ -111,32 +110,20 @@ func newGateEvaluator(deps gateDeps) (*gates.Evaluator, error) {
 	})
 }
 
-type syncStatusReader interface {
-	Status(ctx context.Context, t core.Target) (core.SyncStatus, error)
+type applicationInspector interface {
+	Inspect(ctx context.Context, namespace, name string) (core.SyncStatus, error)
 }
 
 type argoApplications struct {
-	watcher syncStatusReader
-	targets map[string]core.Target
+	watcher applicationInspector
 }
 
-func newArgoApplications(watcher syncStatusReader, catalog config.Catalog) argoApplications {
-	targets := make(map[string]core.Target, len(catalog.Apps))
-	for _, a := range catalog.Apps {
-		w := appWiring{app: a}
-		app := w.argocd()
-		targets[app.String()] = w.target()
-	}
-	return argoApplications{watcher: watcher, targets: targets}
+func newArgoApplications(watcher applicationInspector) argoApplications {
+	return argoApplications{watcher: watcher}
 }
 
 func (a argoApplications) Application(ctx context.Context, namespace, name string) (gates.Application, error) {
-	key := argocd.Application{Namespace: namespace, Name: name}.String()
-	t, ok := a.targets[key]
-	if !ok {
-		return gates.Application{}, fmt.Errorf("%w: %s is not configured for any app", gates.ErrApplicationNotFound, key)
-	}
-	status, err := a.watcher.Status(ctx, t)
+	status, err := a.watcher.Inspect(ctx, namespace, name)
 	if errors.Is(err, core.ErrSyncTargetNotFound) {
 		return gates.Application{}, fmt.Errorf("%w: %w", gates.ErrApplicationNotFound, err)
 	}
@@ -144,11 +131,12 @@ func (a argoApplications) Application(ctx context.Context, namespace, name strin
 		return gates.Application{}, err
 	}
 	return gates.Application{
-		SyncStatus:     gateSyncStatus(status.State),
-		Revision:       status.Revision,
-		Health:         gateHealth(status.Health.Status),
-		HealthMessage:  status.Health.Message,
-		OperationPhase: status.OperationPhase,
+		SyncStatus:         gateSyncStatus(status.State),
+		Revision:           status.Revision,
+		Health:             gateHealth(status.Health.Status),
+		HealthMessage:      status.Health.Message,
+		OperationPhase:     status.OperationPhase,
+		OperationStartedAt: status.OperationStartedAt,
 	}, nil
 }
 

@@ -1,0 +1,130 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/sharpintelligence/doorstep/internal/config"
+	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/engine"
+	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/gitops"
+)
+
+func stagedCatalogApps(t *testing.T) catalogApps {
+	t.Helper()
+	return newCatalogApps(loadCatalog(t, `
+apps:
+  - name: blog
+    source:
+      repo: example-user/blog
+    image:
+      repository: ghcr.io/example-user/blog
+    gitops:
+      repo: example-user/homelab
+      path: apps/blog
+    argocd:
+      namespace: gitops
+    staging:
+      enabled: true
+      path: apps/blog-staging
+  - name: api
+    source:
+      repo: example-org/api
+    image:
+      repository: ghcr.io/example-org/api
+    gitops:
+      repo: example-org/platform
+      path: apps/api
+`))
+}
+
+func TestStagerReady(t *testing.T) {
+	t.Parallel()
+
+	run := core.StagingRun{App: "blog", Deployment: 42, Nonce: "a1b2c3"}
+	tests := []struct {
+		name      string
+		status    core.SyncStatus
+		err       error
+		wantReady bool
+		wantErr   error
+		want      string
+	}{
+		{name: "synced", status: core.SyncStatus{State: core.SyncSynced, Health: core.Health{Status: core.HealthProgressing}}, wantReady: true, want: "is synced"},
+		{name: "missing", err: fmt.Errorf("get: %w", core.ErrSyncTargetNotFound), want: "does not exist yet"},
+		{name: "out of sync", status: core.SyncStatus{State: core.SyncOutOfSync}, want: "is out of sync"},
+		{name: "operation running", status: core.SyncStatus{State: core.SyncSynced, OperationPhase: core.OperationRunning}, want: "with an operation Running"},
+		{name: "forbidden", err: core.ErrSyncForbidden, wantErr: engine.ErrPermanent},
+		{name: "unreachable", err: errors.New("connection refused"), wantErr: errors.New("")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			reader := &fakeStatusReader{status: tt.status, err: tt.err}
+			s := stager{applications: reader, apps: stagedCatalogApps(t)}
+			got, err := s.Ready(t.Context(), core.Deployment{Target: core.AppTarget("blog")}, run)
+			switch {
+			case tt.wantErr != nil && err == nil:
+				t.Fatalf("Ready() = %+v, want an error", got)
+			case tt.wantErr != nil && tt.wantErr.Error() != "" && !errors.Is(err, tt.wantErr):
+				t.Fatalf("Ready() error = %v, want %v", err, tt.wantErr)
+			case tt.wantErr == nil && err != nil:
+				t.Fatalf("Ready() error = %v", err)
+			}
+			if got.Ready != tt.wantReady || !strings.Contains(got.Detail, tt.want) {
+				t.Errorf("Ready() = %+v, want ready %t and %q", got, tt.wantReady, tt.want)
+			}
+			if reader.asked[0] != "gitops/blog-stage-42-a1b2c3" {
+				t.Errorf("asked for %s", reader.asked[0])
+			}
+		})
+	}
+
+	s := stager{applications: &fakeStatusReader{}, apps: stagedCatalogApps(t)}
+	if _, err := s.Ready(t.Context(), core.Deployment{Target: core.AppTarget("api")}, run); !errors.Is(err, engine.ErrPermanent) {
+		t.Errorf("Ready() for an app without staging error = %v", err)
+	}
+}
+
+func TestStagerTargetsAndBranches(t *testing.T) {
+	t.Parallel()
+
+	apps := stagedCatalogApps(t)
+	if got := apps.Staging(core.AppTarget("blog")); !got.Enabled || got.Timeout != config.DefaultStagingTimeout {
+		t.Errorf("Staging(blog) = %+v", got)
+	}
+	if got := apps.Staging(core.AppTarget("api")); got.Enabled {
+		t.Errorf("Staging(api) = %+v", got)
+	}
+	want := gitops.StagingTarget{
+		StagingBranch:   gitops.StagingBranch{Owner: "example-user", Repo: "homelab", Branch: config.DefaultStagingBranch},
+		GitOpsBranch:    "main",
+		Overlay:         "apps/blog-staging",
+		ImageRepository: "ghcr.io/example-user/blog",
+	}
+	if got := apps["blog"].stagingTarget(); got != want {
+		t.Errorf("stagingTarget() = %+v, want %+v", got, want)
+	}
+	if got := (stager{apps: apps}).branches(); len(got) != 1 || got[0] != want.StagingBranch {
+		t.Errorf("branches() = %+v", got)
+	}
+}
+
+func TestClassifyStagingError(t *testing.T) {
+	t.Parallel()
+
+	for _, err := range []error{gitops.ErrInvalidStagingRequest, gitops.ErrBranchProtected, github.ErrFileTooLarge} {
+		if got := classifyStagingError(fmt.Errorf("stage: %w", err)); !errors.Is(got, engine.ErrPermanent) {
+			t.Errorf("classifyStagingError(%v) = %v, want permanent", err, got)
+		}
+	}
+	if got := classifyStagingError(gitops.ErrConflict); errors.Is(got, engine.ErrPermanent) {
+		t.Errorf("classifyStagingError(conflict) = %v, want transient", got)
+	}
+	if classifyStagingError(nil) != nil {
+		t.Error("classifyStagingError(nil) != nil")
+	}
+}

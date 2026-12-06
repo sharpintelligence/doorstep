@@ -154,6 +154,17 @@ apps:
     pin:
       kustomize:
         image: ghcr.io/example-user/blog
+    staging:
+      enabled: true
+      path: apps/blog-staging
+    gates:
+      staging:
+        - type: health
+          name: staging-health
+        - type: job
+          name: staging-smoke
+          job:
+            name: blog-smoke-test
     notify: [ops]
 
   - name: api
@@ -258,6 +269,11 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `argocd.namespace` | `argocd` | Its namespace. |
 | `argocd.sync_timeout` | `10m` | Wait for synced and healthy, per attempt. With a `job` gate, must cover the Job too. |
 | `gates.before`, `gates.after` | `[checks]`, `[health]` | See [gates.md](gates.md); `[]` runs none. |
+| `gates.staging` | `[{name: staging-health, type: health}]` with staging enabled | Gates run against the staging environment ([gates.md](gates.md#staging-gates)). Needs `staging.enabled`. |
+| `staging.enabled` | `false` | Run each deploy in a temporary namespace before the pin ([staging.md](staging.md)). Rollbacks never stage. The app name must be at most 37 characters. |
+| `staging.path` | required with staging | Staging overlay in `gitops.repo`; must differ from `gitops.path`. |
+| `staging.branch` | `doorstep-staging` | Branch of `gitops.repo` that holds the staging parameter files. Must differ from `gitops.branch` and not be under `deploy/`. |
+| `staging.timeout` | `30m` | Limit for the Application to appear, sync and pass its staging gates. |
 | `retry.enabled` | `true` | Retry a deploy that does not become healthy on the same pin. |
 | `retry.max_attempts` | `3` | 1 to 10, including the first. |
 | `retry.backoff` | `1m` | Before the second attempt, doubling. |
@@ -298,7 +314,7 @@ Built-in patterns: `**/*.md`, `**/*.markdown`, `docs/**`, `LICENSE`, `LICENSE.*`
 
 ### Gate settings
 
-Each gate has `type`, an optional `name` (default: the type, unique per app) and the settings below. What each gate does is in [gates.md](gates.md).
+Each gate has `type`, an optional `name` (default: the type, unique per app across all phases; `staging-lock` is reserved) and the settings below. What each gate does is in [gates.md](gates.md). In `gates.staging`, a gate without `timeout` runs until `staging.timeout` runs out instead of using the default below.
 
 | Gate | Settings |
 | --- | --- |
@@ -308,7 +324,7 @@ Each gate has `type`, an optional `name` (default: the type, unique per app) and
 | `health` | `timeout` (`10m`) |
 | `soak` | `duration` (required), `timeout` (`duration` + `10m`) |
 | `prometheus` | `server`, `query`, `condition`, `interval` (`1m`), `initial_delay` (`0s`), `success_threshold` (`5`), `failure_threshold` (`3`), `no_data` (`pending` or `fail`), `baseline`, `timeout` |
-| `job` | `job.namespace`, `job.name` (required), `job.logs_url`, `timeout` (`10m`) |
+| `job` | `job.namespace` (required except in `gates.staging`, where it defaults to the staging namespace), `job.name` (required), `job.logs_url`, `timeout` (`10m`) |
 | `external` | `reporters`, `timeout` (`24h`), `apply_to_rollbacks` (`false`) |
 | `backup` | `webhook.url` / `webhook.url_env` / `webhook.url_file`, `webhook.secret_env` / `webhook.secret_file` (required), `when` (`migration` or `always`), `timeout` (`30m`), `apply_to_rollbacks` (`false`) |
 

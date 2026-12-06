@@ -1,0 +1,210 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/sharpintelligence/doorstep/internal/config"
+	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/engine"
+	"github.com/sharpintelligence/doorstep/internal/gates"
+	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/gitops"
+	"github.com/sharpintelligence/doorstep/internal/metrics"
+	"github.com/sharpintelligence/doorstep/internal/store"
+)
+
+func (w appWiring) staging() engine.StagingSettings {
+	return engine.StagingSettings{Enabled: w.app.Staging.Enabled, Timeout: w.app.Staging.TimeoutOrDefault()}
+}
+
+func (w appWiring) stagingTarget() gitops.StagingTarget {
+	a := w.app
+	return gitops.StagingTarget{
+		StagingBranch:   gitops.StagingBranch{Owner: a.GitOps.Repo.Owner(), Repo: a.GitOps.Repo.Name(), Branch: a.Staging.Branch},
+		GitOpsBranch:    a.GitOps.Branch,
+		Overlay:         a.Staging.Path,
+		ImageRepository: a.Image.Repository,
+	}
+}
+
+func (c catalogApps) Staging(t core.Target) engine.StagingSettings {
+	a, ok := c.byTarget(t)
+	if !ok {
+		return engine.StagingSettings{}
+	}
+	return a.staging()
+}
+
+func (c catalogApps) staged() []appWiring {
+	var out []appWiring
+	for _, name := range slices.Sorted(maps.Keys(c)) {
+		if c[name].app.Staging.Enabled {
+			out = append(out, c[name])
+		}
+	}
+	return out
+}
+
+type stagingWriter interface {
+	Stage(ctx context.Context, t gitops.StagingTarget, run core.StagingRun, digest core.Digest) (gitops.Staged, error)
+	Unstage(ctx context.Context, b gitops.StagingBranch, path string) (bool, error)
+	StagingFiles(ctx context.Context, b gitops.StagingBranch) ([]gitops.StagedFile, error)
+}
+
+type stager struct {
+	writer       stagingWriter
+	applications applicationInspector
+	apps         catalogApps
+}
+
+func (s stager) app(d core.Deployment) (appWiring, error) {
+	a, ok := s.apps.byTarget(d.Target)
+	if !ok || !a.app.Staging.Enabled {
+		return appWiring{}, fmt.Errorf("%w: staging is not configured for %s", engine.ErrPermanent, d.Target)
+	}
+	return a, nil
+}
+
+func (s stager) Stage(ctx context.Context, d core.Deployment, run core.StagingRun) error {
+	a, err := s.app(d)
+	if err != nil {
+		return err
+	}
+	_, err = s.writer.Stage(ctx, a.stagingTarget(), run, d.Digest)
+	return classifyStagingError(err)
+}
+
+func (s stager) Unstage(ctx context.Context, d core.Deployment, run core.StagingRun) error {
+	a, ok := s.apps.byTarget(d.Target)
+	if !ok {
+		return fmt.Errorf("%w: %s is not configured; the sweep cannot reach its staging branch either", engine.ErrPermanent, d.Target)
+	}
+	_, err := s.writer.Unstage(ctx, a.stagingTarget().StagingBranch, gitops.StagingPath(run))
+	return classifyStagingError(err)
+}
+
+func (s stager) Ready(ctx context.Context, d core.Deployment, run core.StagingRun) (engine.StagingStatus, error) {
+	a, err := s.app(d)
+	if err != nil {
+		return engine.StagingStatus{}, err
+	}
+	name := a.app.ArgoCD.Namespace + "/" + run.Environment()
+	status, err := s.applications.Inspect(ctx, a.app.ArgoCD.Namespace, run.Environment())
+	switch {
+	case errors.Is(err, core.ErrSyncTargetNotFound):
+		return engine.StagingStatus{Detail: "Argo CD Application " + name + " does not exist yet; waiting for the ApplicationSet to render it"}, nil
+	case errors.Is(err, core.ErrSyncForbidden):
+		return engine.StagingStatus{}, fmt.Errorf("%w: %w", engine.ErrPermanent, err)
+	case err != nil:
+		return engine.StagingStatus{}, err
+	case status.State != core.SyncSynced || status.OperationInProgress():
+		detail := fmt.Sprintf("Argo CD Application %s is %s", name, orUnknownState(string(status.State)))
+		if status.OperationInProgress() {
+			detail += " with an operation " + status.OperationPhase
+		}
+		return engine.StagingStatus{Detail: detail}, nil
+	}
+	return engine.StagingStatus{Ready: true, Detail: "Argo CD Application " + name + " is synced"}, nil
+}
+
+func orUnknownState(s string) string {
+	if s == "" {
+		return "in an unknown sync state"
+	}
+	return strings.ReplaceAll(s, "_", " ")
+}
+
+func (s stager) branches() []gitops.StagingBranch {
+	var out []gitops.StagingBranch
+	for _, a := range s.apps.staged() {
+		b := a.stagingTarget().StagingBranch
+		if !slices.Contains(out, b) {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func (s stager) Live(ctx context.Context) ([]engine.StagedFile, error) {
+	var (
+		out  []engine.StagedFile
+		errs []error
+	)
+	for _, b := range s.branches() {
+		files, err := s.writer.StagingFiles(ctx, b)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, f := range files {
+			out = append(out, engine.StagedFile{Repository: b.Owner + "/" + b.Repo, Branch: b.Branch, Path: f.Path, Run: f.Run, Valid: f.Valid})
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+func (s stager) Remove(ctx context.Context, f engine.StagedFile) error {
+	repo := config.RepoName(f.Repository)
+	_, err := s.writer.Unstage(ctx, gitops.StagingBranch{Owner: repo.Owner(), Repo: repo.Name(), Branch: f.Branch}, f.Path)
+	return classifyStagingError(err)
+}
+
+func classifyStagingError(err error) error {
+	if err == nil {
+		return nil
+	}
+	for _, sentinel := range []error{gitops.ErrInvalidStagingRequest, gitops.ErrBranchProtected, github.ErrFileTooLarge, github.ErrNotAFile} {
+		if errors.Is(err, sentinel) {
+			return fmt.Errorf("%w: %w", engine.ErrPermanent, err)
+		}
+	}
+	return err
+}
+
+type stagingRecorder interface {
+	Recorded(ctx context.Context, d core.Deployment, kind metrics.GateKind, r core.GateResult)
+}
+
+type stagingLockStore interface {
+	ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error)
+	ReleaseStaging(ctx context.Context, r store.StagingRelease) (store.StagingReleased, error)
+}
+
+type stagingLock struct {
+	store    stagingLockStore
+	recorder stagingRecorder
+}
+
+func (l stagingLock) Held(ctx context.Context, id core.DeploymentID) (bool, error) {
+	results, err := l.store.ListGateResults(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(results, func(r core.GateResult) bool {
+		return r.Name == config.StagingLockGate && r.Phase == core.GatePhaseStaging
+	}), nil
+}
+
+func (l stagingLock) Release(ctx context.Context, d core.Deployment, t engine.Transition) (core.Deployment, bool, error) {
+	released, err := l.store.ReleaseStaging(ctx, store.StagingRelease{
+		Transition: storeTransition(t),
+		Gate:       core.GateResult{DeploymentID: d.ID, Name: config.StagingLockGate, Type: string(config.GateLock), Phase: core.GatePhaseStaging},
+		Judge: func(locks []core.Lock) (core.GateStatus, string, json.RawMessage, error) {
+			ev, err := gates.LockVerdict(locks)
+			return ev.Status, ev.Message, ev.Evidence, err
+		},
+	})
+	if err != nil {
+		return d, false, err
+	}
+	if released.Changed {
+		l.recorder.Recorded(ctx, released.Deployment, metrics.GateKindLock, released.Gate)
+	}
+	return released.Deployment, released.Released, nil
+}

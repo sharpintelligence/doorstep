@@ -107,7 +107,19 @@ func (d JobGateDeps) newJob(app config.App, gate config.Gate) (Gate, error) {
 	}, nil
 }
 
+func (g jobGate) forRequest(req Request) jobGate {
+	if req.Staging == nil {
+		return g
+	}
+	g.application = g.application.forRequest(req)
+	if g.ref.namespace == "" {
+		g.ref.namespace = req.Staging.Environment()
+	}
+	return g
+}
+
 func (g jobGate) Evaluate(ctx context.Context, req Request) (Evaluation, error) {
+	g = g.forRequest(req)
 	app, err := g.applications.Application(ctx, g.application.namespace, g.application.name)
 	if errors.Is(err, ErrApplicationNotFound) {
 		ev := jobEvidence{Job: g.ref.String(), Application: g.application.String(), State: jobStateNoApplication}

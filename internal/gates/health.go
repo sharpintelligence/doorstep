@@ -27,12 +27,13 @@ func (b Builtins) newHealth(app config.App, _ config.Gate) (Gate, error) {
 
 func (g healthGate) Evaluate(ctx context.Context, req Request) (Evaluation, error) {
 	previous := pendingState[healthEvidence](req.Previous)
-	o, err := observe(ctx, g.reader, g.ref)
+	ref := g.ref.forRequest(req)
+	o, err := observe(ctx, g.reader, ref)
 	if err != nil {
 		return Evaluation{}, err
 	}
 	now := g.now()
-	ev := healthEvidence{appEvidence: o.evidence(g.ref), PinCommit: clean(req.Deployment.PinCommitSHA)}
+	ev := healthEvidence{appEvidence: o.evidence(ref), PinCommit: clean(req.Deployment.PinCommitSHA)}
 	status := core.GatePending
 	message := o.message
 	switch o.condition {

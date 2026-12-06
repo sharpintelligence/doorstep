@@ -1,0 +1,177 @@
+# Staging
+
+An app with `staging.enabled: true` runs every deploy in a temporary namespace before production is pinned. After the merge and the before gates, doorstep resolves the candidate digest, asks Argo CD for a staging environment, runs the app's staging gates against it, tears it down, and only then pins production. A candidate that fails to start, fails a migration or fails its staging gates never reaches production. Settings are in [configuration.md](configuration.md#apps); the design is [ADR 0027](decisions/0027-ephemeral-staging-before-the-prod-pin.md).
+
+```text
+queued → resolving → staging → pinning → syncing → verifying → succeeded
+```
+
+Rollbacks never stage. Manual and urgent deploys stage like any deploy. Staging applies to image apps only, and not to cluster-scoped components (Argo CD, CRDs, ingress controllers, operators), which cannot run twice in one cluster.
+
+## How it works
+
+doorstep never writes to the cluster. For each run it commits one parameter file to a branch of the app's GitOps repository, and an ApplicationSet you own turns that file into an Argo CD Application:
+
+1. On entering `staging`, doorstep commits `staging/<app>/<environment>.json` to `staging.branch` (default `doorstep-staging`). It creates the branch on first use as an orphan with no files, so it never contains your production manifests. Staging commits go straight to this branch, also for apps with `deploy.mode: pull_request`.
+2. Your ApplicationSet's git files generator sees the file and creates an Application named after the environment, which deploys `staging.path` at the recorded commit, with the candidate image, into a namespace of the same name.
+3. doorstep waits until that Application exists, is synced and has no operation running, then evaluates `gates.staging` (default: `staging-health`, a [`health`](gates.md#health) gate on the staging Application).
+4. When the gates pass, doorstep moves the deployment to `pinning` and deletes the file. The ApplicationSet deletes the Application and Argo CD prunes everything in it, the namespace included. When they fail or time out, doorstep fails the deployment and deletes the file the same way.
+
+The environment name is `<app>-stage-<deployment id>-<nonce>`, for example `blog-stage-42-a1b2c3`, where the nonce is six random hex characters picked when the deployment enters `staging`. Every run gets a fresh namespace, so several apps can stage at once and a run never collides with an earlier one whose namespace is still terminating. App names are limited to 37 characters so the name fits in 63.
+
+Time in `staging` is limited by `staging.timeout` (default `30m`). It covers the ApplicationSet noticing the file, any database recovery, the sync and the staging gates. A staging gate without its own `timeout` runs until that limit.
+
+## The parameter file
+
+The file is data for your template, nothing else. Its fields:
+
+| Field | Example | Meaning |
+| --- | --- | --- |
+| `app` | `blog` | App name. |
+| `deployment` | `42` | Deployment id. |
+| `environment` | `blog-stage-42-a1b2c3` | Name for the Application and the namespace. |
+| `nonce` | `a1b2c3` | Random part of the name. |
+| `namespace` | `blog-stage-42-a1b2c3` | Namespace to deploy into. |
+| `image.repository` | `ghcr.io/example-user/blog` | `image.repository` of the app. |
+| `image.digest` | `sha256:…` | Candidate digest. |
+| `image.reference` | `ghcr.io/example-user/blog@sha256:…` | Both together. |
+| `overlay.repository` | `example-user/homelab` | `gitops.repo` of the app. |
+| `overlay.path` | `apps/blog-staging` | `staging.path` of the app. |
+| `overlay.revision` | `0123…` | Commit of `gitops.branch` when the run started. |
+
+Commits on the staging branch have subjects like `stage(blog): ghcr.io/example-user/blog@sha256:2222…` and `unstage(blog): …`, with `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Image` and `Doorstep-Digest` trailers. They are never pins.
+
+## Setting it up
+
+You need Argo CD's ApplicationSet controller, an AppProject that bounds what staging may create, one ApplicationSet per GitOps repository, and a staging overlay per app.
+
+### AppProject
+
+Allow only `*-stage-*` namespaces and no cluster-scoped resource except `Namespace`, and refuse resources that would publish hostnames, request certificates or write backups, so an overlay that forgets to remove one still cannot create it:
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: staging
+  namespace: argocd
+spec:
+  sourceRepos:
+    - https://github.com/example-user/homelab.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "*-stage-*"
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceBlacklist:
+    - {group: networking.k8s.io, kind: Ingress}
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute}
+    - {group: gateway.networking.k8s.io, kind: GRPCRoute}
+    - {group: gateway.networking.k8s.io, kind: TLSRoute}
+    - {group: gateway.networking.k8s.io, kind: TCPRoute}
+    - {group: traefik.io, kind: IngressRoute}
+    - {group: cert-manager.io, kind: Certificate}
+    - {group: externaldns.k8s.io, kind: DNSEndpoint}
+    - {group: postgresql.cnpg.io, kind: Backup}
+    - {group: postgresql.cnpg.io, kind: ScheduledBackup}
+```
+
+### ApplicationSet
+
+One ApplicationSet serves every staged app in the repository. It reads only `staging/*/*.json` on the staging branch:
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: doorstep-staging
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/example-user/homelab.git
+        revision: doorstep-staging
+        files:
+          - path: "staging/*/*.json"
+  template:
+    metadata:
+      name: "{{.environment}}"
+      labels:
+        doorstep-app: "{{.app}}"
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: staging
+      source:
+        repoURL: https://github.com/example-user/homelab.git
+        targetRevision: "{{.overlay.revision}}"
+        path: "{{.overlay.path}}"
+        kustomize:
+          namespace: "{{.namespace}}"
+          images:
+            - "{{.image.repository}}@{{.image.digest}}"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{.namespace}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - FailOnSharedResource=true
+```
+
+- Create it in the namespace of `argocd.namespace` of your apps; doorstep looks for the staging Application there.
+- The resources finalizer makes deleting the Application delete what it deployed. Without it, environments leak.
+- `FailOnSharedResource=true` makes a sync fail instead of adopting a resource another Application already manages, such as your production `Namespace`.
+- Do not use `CreateNamespace=true`: Argo CD never deletes namespaces it creates that way. The overlay renders the `Namespace` itself.
+- For a Helm overlay, pass `{{.image.reference}}` or `{{.image.digest}}` as a Helm parameter and set the release namespace to `{{.namespace}}` instead of the `kustomize` block.
+- The generator polls git every three minutes by default. Point the GitOps repository's webhook at the ApplicationSet controller too, or every staged deploy waits up to that long before the Application appears.
+
+### The staging overlay
+
+`staging.path` is a directory you own that composes the app's manifests for staging. It must not be `gitops.path`, which carries production credentials and hostnames. A kustomize overlay:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - ../blog/base
+  - network-policy.yaml
+patches:
+  - path: no-ingress.yaml
+```
+
+- Render exactly one `Namespace`; the `kustomize.namespace` override in the ApplicationSet renames it to the run's namespace.
+- Keep the staged copy inert: a default-deny NetworkPolicy, no production Secrets, no Ingress or routes, `ClusterIP` Services only, CronJobs suspended, and mail, webhooks and other outbound integrations off.
+- For an app with a CloudNativePG database, declare a `Cluster` that recovers from the production backups with a read-only object store key, so the candidate's migrations run against real data. The Application, and so the staging gates, wait until the `Cluster` is ready.
+- A `job` gate in `gates.staging` without `job.namespace` reads its Job in the staging namespace. Render a RoleBinding there that gives doorstep's ServiceAccount `get` on Jobs, or install `components/job-gate` ([install.md](install.md#argo-cd-access)).
+
+### GitHub
+
+The GitHub App already has contents write on the GitOps repository, which covers creating the staging branch and its files. If a ruleset covers every branch of that repository, exempt the staging branch.
+
+## Freezes
+
+A freeze does not stop a staging run, but it stops the pin after it. Once the staging gates have passed, doorstep evaluates `staging-lock`, a `lock` gate it adds to every staged app. While a freeze covers the app, it is pending: the environment is torn down, the deployment stays in `staging` holding its place in the queue, and `staging.timeout` no longer applies. When the freeze is lifted, the deployment pins without staging again. The check and the move to `pinning` happen together, so once `doorstep lock` succeeds no deployment it covers is pinned from staging. A rollback can still take over from a held deployment.
+
+## When staging fails
+
+A failure in `staging` fails the deployment before anything is pinned: production is untouched, nothing is rolled back and no block is created. The next merge or a [manual deploy](operating.md#deploys) tries again with a fresh run. The failure reason names the gate or the limit that ran out, and the staging gates' results stay on the deployment page and as `doorstep/<app>/staging/<gate>` commit statuses.
+
+## Cleanup
+
+Every way out of `staging` deletes the run's file: passing, failing, timing out, a freeze hold, `doorstep cancel`, and a rollback taking over. A sweep is the backstop: on startup and every five minutes, one replica lists the files on every configured staging branch and deletes each one whose deployment is not still staging with that nonce, for example after a crash, a database restore or an app removed from the configuration. While doorstep is down, environments stay up; delete a file from the staging branch by hand to tear one down without doorstep.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+| --- | --- |
+| Deploy waits in `staging`, then fails after `staging.timeout` with no gate results | The Application never appeared or never synced: check the ApplicationSet's status and generator (branch name, `staging/*/*.json`), the AppProject destinations, and generator latency. |
+| The staging Application shows `FailOnSharedResource` errors | The overlay renders something another Application manages, often the production `Namespace`. Render a separate one. |
+| `staging-health` stays pending on `Progressing` | Something in the namespace never becomes healthy, often a database recovery that keeps failing or a `LoadBalancer` Service. |
+| Namespaces named `<app>-stage-…` linger | The Application lost its resources finalizer, or a finalizer inside the namespace is stuck. Delete the file if it is still on the staging branch, then the namespace. |

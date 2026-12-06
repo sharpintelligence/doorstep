@@ -1,0 +1,218 @@
+package config
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func stagedApp(mutate func(*App)) Catalog {
+	app := minimalApp()
+	app.Staging = Staging{Enabled: true, Path: "apps/blog-staging"}
+	if mutate != nil {
+		mutate(&app)
+	}
+	return File{Apps: []App{app}}.Catalog()
+}
+
+func TestStagingDefaults(t *testing.T) {
+	t.Parallel()
+
+	got := stagedApp(nil).Apps[0]
+	want := Staging{Enabled: true, Branch: DefaultStagingBranch, Path: "apps/blog-staging", Timeout: durPtr(DefaultStagingTimeout)}
+	if !reflect.DeepEqual(got.Staging, want) {
+		t.Errorf("Staging = %+v, want %+v", got.Staging, want)
+	}
+	wantGates := []Gate{{Type: GateHealth, Name: StagingHealthGate}}
+	if !reflect.DeepEqual(got.Gates.Staging, wantGates) {
+		t.Errorf("Gates.Staging = %+v, want %+v", got.Gates.Staging, wantGates)
+	}
+	if got.Gates.After[0].Name != "health" {
+		t.Errorf("after gates = %+v, want the health default", got.Gates.After)
+	}
+
+	explicit := stagedApp(func(a *App) {
+		a.Staging.Timeout = durPtr(time.Hour)
+		a.Gates.Staging = []Gate{
+			{Type: GateSoak, Name: "staging-soak", Duration: Duration(5 * time.Minute)},
+			{Type: GateHealth, Name: "staging-health", Timeout: durPtr(2 * time.Minute)},
+		}
+	}).Apps[0]
+	if explicit.Staging.TimeoutOrDefault() != time.Hour {
+		t.Errorf("timeout = %s", explicit.Staging.TimeoutOrDefault())
+	}
+	if explicit.Gates.Staging[0].Timeout != nil {
+		t.Errorf("staging soak gate got a default timeout %s; staging gates without one run until staging.timeout", explicit.Gates.Staging[0].Timeout)
+	}
+	if explicit.Gates.Staging[1].Timeout == nil || *explicit.Gates.Staging[1].Timeout != Duration(2*time.Minute) {
+		t.Errorf("explicit staging gate timeout = %v", explicit.Gates.Staging[1].Timeout)
+	}
+
+	disabled := File{Apps: []App{minimalApp()}}.Catalog().Apps[0]
+	if disabled.Gates.Staging != nil {
+		t.Errorf("an app without staging has staging gates %+v", disabled.Gates.Staging)
+	}
+}
+
+func TestStagingValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		mutate  func(*App)
+		wantErr []string
+	}{
+		{name: "valid"},
+		{
+			name: "valid with every staging gate type",
+			mutate: func(a *App) {
+				a.Gates.Staging = []Gate{stagingJob(), {Type: GateSoak, Name: "staging-soak", Duration: Duration(time.Minute)}, {Type: GateExternal, Name: "staging-e2e"}}
+			},
+		},
+		{
+			name:    "path required",
+			mutate:  func(a *App) { a.Staging.Path = "" },
+			wantErr: []string{"staging.path: is required when staging is enabled"},
+		},
+		{
+			name:    "path not the production path",
+			mutate:  func(a *App) { a.Staging.Path = "apps/blog/" },
+			wantErr: []string{"staging.path: must differ from gitops.path"},
+		},
+		{
+			name:    "path relative",
+			mutate:  func(a *App) { a.Staging.Path = "../blog" },
+			wantErr: []string{"staging.path:"},
+		},
+		{
+			name:    "branch not the gitops branch",
+			mutate:  func(a *App) { a.Staging.Branch = "main" },
+			wantErr: []string{"staging.branch: must differ from gitops.branch (main)"},
+		},
+		{
+			name:    "branch not under deploy",
+			mutate:  func(a *App) { a.Staging.Branch = "deploy/blog" },
+			wantErr: []string{`staging.branch: "deploy/blog" is under deploy/`},
+		},
+		{
+			name:    "branch not deploy itself",
+			mutate:  func(a *App) { a.Staging.Branch = "deploy" },
+			wantErr: []string{`staging.branch: "deploy" is under deploy/`},
+		},
+		{
+			name:    "branch valid",
+			mutate:  func(a *App) { a.Staging.Branch = "bad..branch" },
+			wantErr: []string{"staging.branch:"},
+		},
+		{
+			name:    "timeout positive",
+			mutate:  func(a *App) { a.Staging.Timeout = durPtr(-time.Second) },
+			wantErr: []string{"staging.timeout: must be positive"},
+		},
+		{
+			name:    "app name leaves room for the environment name",
+			mutate:  func(a *App) { a.Name = strings.Repeat("b", 38) },
+			wantErr: []string{"staging.enabled: app name", "longer than 37 characters"},
+		},
+		{
+			name: "staging gates need staging",
+			mutate: func(a *App) {
+				a.Staging.Enabled = false
+				a.Gates.Staging = []Gate{{Type: GateHealth, Name: "staging-health"}}
+			},
+			wantErr: []string{"gates.staging: needs staging.enabled"},
+		},
+		{
+			name:    "lock is not a staging gate",
+			mutate:  func(a *App) { a.Gates.Staging = []Gate{{Type: GateLock, Name: "freeze"}} },
+			wantErr: []string{"gates.staging[0].type: lock gates run only in gates.before"},
+		},
+		{
+			name: "prometheus is not a staging gate",
+			mutate: func(a *App) {
+				a.Gates.Staging = []Gate{{Type: GatePrometheus, Name: "errors", Query: "up", Condition: "result > 0"}}
+			},
+			wantErr: []string{"gates.staging[0].type: prometheus gates run only in gates.after"},
+		},
+		{
+			name:    "checks is not a staging gate",
+			mutate:  func(a *App) { a.Gates.Staging = []Gate{{Type: GateChecks, Name: "ci", Timeout: durPtr(time.Minute)}} },
+			wantErr: []string{"gates.staging[0].type: checks gates run only in gates.before"},
+		},
+		{
+			name:    "staging-lock is reserved",
+			mutate:  func(a *App) { a.Gates.Staging = []Gate{{Type: GateHealth, Name: StagingLockGate}} },
+			wantErr: []string{"gates.staging[0].name: staging-lock is reserved"},
+		},
+		{
+			name:    "staging-lock is reserved in every phase",
+			mutate:  func(a *App) { a.Gates.Before = []Gate{{Type: GateLock, Name: StagingLockGate}} },
+			wantErr: []string{"gates.before[0].name: staging-lock is reserved"},
+		},
+		{
+			name:    "names unique across phases",
+			mutate:  func(a *App) { a.Gates.Staging = []Gate{{Type: GateHealth, Name: "health"}} },
+			wantErr: []string{"gates.after[0].name: duplicate of gates.staging[0]"},
+		},
+		{
+			name:    "explicit staging timeout positive",
+			mutate:  func(a *App) { a.Gates.Staging = []Gate{{Type: GateHealth, Name: "staging-health", Timeout: durPtr(0)}} },
+			wantErr: []string{"gates.staging[0].timeout: must be positive"},
+		},
+		{
+			name: "after job gates still need a namespace",
+			mutate: func(a *App) {
+				g := stagingJob()
+				g.Name = "smoke"
+				a.Gates.After = append(a.Gates.After, g)
+			},
+			wantErr: []string{"gates.after[0].job.namespace: is required"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := stagedApp(tt.mutate).Validate()
+			assertErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func stagingJob() Gate {
+	return Gate{Type: GateJob, Name: "staging-smoke", Job: &JobGate{Name: "smoke-test"}}
+}
+
+func TestParseStaging(t *testing.T) {
+	t.Parallel()
+
+	got, err := Parse(strings.NewReader(`
+apps:
+  - name: blog
+    source: {repo: example-user/blog}
+    image: {repository: ghcr.io/example-user/blog}
+    gitops: {repo: example-user/homelab, path: apps/blog}
+    staging:
+      enabled: true
+      branch: blog-staging
+      path: apps/blog-staging
+      timeout: 45m
+    gates:
+      staging:
+        - {type: job, name: smoke, job: {name: smoke-test}}
+`))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	app := got.Apps[0]
+	want := Staging{Enabled: true, Branch: "blog-staging", Path: "apps/blog-staging", Timeout: durPtr(45 * time.Minute)}
+	if !reflect.DeepEqual(app.Staging, want) {
+		t.Errorf("Staging = %+v, want %+v", app.Staging, want)
+	}
+	if len(app.Gates.Staging) != 1 || app.Gates.Staging[0].Job.Name != "smoke-test" || app.Gates.Staging[0].Job.Namespace != "" {
+		t.Errorf("Gates.Staging = %+v", app.Gates.Staging)
+	}
+	if err := got.Catalog().Validate(); err != nil {
+		t.Errorf("Validate() = %v", err)
+	}
+}

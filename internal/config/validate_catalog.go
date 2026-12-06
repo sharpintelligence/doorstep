@@ -279,6 +279,7 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 	}
 
 	validateGates(r, a.Gates, servers)
+	validateStaging(r, a)
 	validateMigrations(r, a.Migrations)
 	validateRetry(r, a.RetryPolicy())
 
@@ -403,11 +404,13 @@ func validateGates(r reporter, g Gates, servers []string) {
 	for _, phase := range []struct {
 		phase GatePhase
 		gates []Gate
-	}{{PhaseBefore, g.Before}, {PhaseAfter, g.After}} {
+	}{{PhaseBefore, g.Before}, {PhaseStaging, g.Staging}, {PhaseAfter, g.After}} {
 		for i, gate := range phase.gates {
 			field := fmt.Sprintf("gates.%s[%d]", phase.phase, i)
 			if err := validateName(gate.Name); err != nil {
 				r.check(field+".name", err)
+			} else if gate.Name == StagingLockGate {
+				r.addf(field+".name", "%s is reserved for the freeze check doorstep adds to the staging phase", StagingLockGate)
 			} else if other, dup := names[gate.Name]; dup {
 				r.addf(field+".name", "duplicate of %s", other)
 			} else {
@@ -423,10 +426,13 @@ func validateGates(r reporter, g Gates, servers []string) {
 				}
 				continue
 			}
-			if spec.phase != "" && spec.phase != phase.phase {
-				r.addf(field+".type", "%s gates run only in gates.%s", gate.Type, spec.phase)
+			if !slices.Contains(spec.phases, phase.phase) {
+				r.addf(field+".type", "%s gates run only in %s", gate.Type, phaseFields(spec.phases))
 			}
-			if spec.allowsTimeout && (gate.Timeout == nil || *gate.Timeout <= 0) {
+			if spec.allowsTimeout && gate.Timeout != nil && *gate.Timeout <= 0 {
+				r.addf(field+".timeout", "must be positive")
+			}
+			if spec.allowsTimeout && gate.Timeout == nil && phase.phase != PhaseStaging {
 				r.addf(field+".timeout", "must be positive")
 			}
 			if !spec.allowsTimeout && gate.Timeout != nil {
@@ -462,11 +468,53 @@ func validateGates(r reporter, g Gates, servers []string) {
 				forbidWebhookFields(r, field, gate)
 			}
 			if spec.requiresJob {
-				validateJobGate(r, field, gate)
+				validateJobGate(r, field, gate, phase.phase)
 			} else {
 				forbidJobFields(r, field, gate)
 			}
 		}
+	}
+}
+
+func phaseFields(phases []GatePhase) string {
+	fields := make([]string, len(phases))
+	for i, p := range phases {
+		fields[i] = "gates." + string(p)
+	}
+	return strings.Join(fields, " and ")
+}
+
+func validateStaging(r reporter, a App) {
+	s := a.Staging
+	if !s.Enabled {
+		if len(a.Gates.Staging) > 0 {
+			r.addf("gates.staging", "needs staging.enabled")
+		}
+		return
+	}
+	if len(a.Name) > core.MaxStagingAppNameLen {
+		r.addf("staging.enabled", "app name %q is longer than %d characters, which leaves no room for the staging environment name <app>-stage-<deployment>-<nonce>", a.Name, core.MaxStagingAppNameLen)
+	}
+	if err := validateBranch(s.Branch); err != nil {
+		r.check("staging.branch", err)
+	} else {
+		switch {
+		case s.Branch == a.GitOps.Branch:
+			r.addf("staging.branch", "must differ from gitops.branch (%s)", a.GitOps.Branch)
+		case s.Branch == "deploy" || strings.HasPrefix(s.Branch, "deploy/"):
+			r.addf("staging.branch", "%q is under deploy/, which doorstep reserves for promoted apps' deploy branches", s.Branch)
+		}
+	}
+	switch {
+	case s.Path == "":
+		r.addf("staging.path", "is required when staging is enabled")
+	case validateRelativePath(s.Path) != nil:
+		r.check("staging.path", validateRelativePath(s.Path))
+	case s.Path == a.GitOps.Path:
+		r.addf("staging.path", "must differ from gitops.path, which carries production credentials and hostnames")
+	}
+	if s.Timeout != nil && *s.Timeout <= 0 {
+		r.addf("staging.timeout", "must be positive")
 	}
 }
 

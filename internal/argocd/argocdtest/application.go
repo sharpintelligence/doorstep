@@ -52,6 +52,7 @@ type Operation struct {
 	Revision      string
 	Revisions     []string
 	Resources     []SyncResource
+	StartedAt     time.Time
 	FinishedAt    time.Time
 	WithoutResult bool
 }
@@ -166,10 +167,14 @@ func (a Application) Object(resourceVersion int) map[string]any {
 		} else {
 			result["revision"] = a.Operation.Revision
 		}
+		started := "2026-01-01T00:00:00Z"
+		if !a.Operation.StartedAt.IsZero() {
+			started = a.Operation.StartedAt.UTC().Format(time.RFC3339)
+		}
 		state := map[string]any{
 			"phase":     a.Operation.Phase,
 			"message":   a.Operation.Message,
-			"startedAt": "2026-01-01T00:00:00Z",
+			"startedAt": started,
 			"operation": map[string]any{"sync": requested},
 		}
 		if !a.Operation.WithoutResult {
