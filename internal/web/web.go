@@ -36,6 +36,7 @@ type Options struct {
 	Queue        Queue
 	Locks        Locks
 	LockEvents   LockEvents
+	BlockList    BlockList
 	Rollbacks    Rollbacks
 	Blocks       Blocks
 	Deploys      Deploys
@@ -56,6 +57,7 @@ type Handler struct {
 	queue        Queue
 	locks        Locks
 	lockEvents   LockEvents
+	blockList    BlockList
 	rollbacks    Rollbacks
 	blocks       Blocks
 	deploys      Deploys
@@ -79,6 +81,7 @@ func New(opts Options) (*Handler, error) {
 		{"queue", opts.Queue != nil},
 		{"locks", opts.Locks != nil},
 		{"lock events", opts.LockEvents != nil},
+		{"block list", opts.BlockList != nil},
 		{"rollbacks", opts.Rollbacks != nil},
 		{"blocks", opts.Blocks != nil},
 		{"audit", opts.Audit != nil},
@@ -98,6 +101,7 @@ func New(opts Options) (*Handler, error) {
 		queue:        opts.Queue,
 		locks:        opts.Locks,
 		lockEvents:   opts.LockEvents,
+		blockList:    opts.BlockList,
 		rollbacks:    opts.Rollbacks,
 		blocks:       opts.Blocks,
 		deploys:      opts.Deploys,

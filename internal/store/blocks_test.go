@@ -358,6 +358,37 @@ func TestListBlocks(t *testing.T) {
 	}
 }
 
+func TestListActiveBlocks(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	if got, err := st.ListActiveBlocks(t.Context()); err != nil || len(got) != 0 {
+		t.Fatalf("ListActiveBlocks(empty) = %v, %v, want none", got, err)
+	}
+	first := mustBlock(t, st, newBlock(testDigest, ""))
+	mustBlock(t, st, newBlock(otherDigest, ""))
+	if _, err := st.ClearBlocks(t.Context(), blogProd, core.BlockRef{Digest: otherDigest}, "user:bob"); err != nil {
+		t.Fatalf("ClearBlocks: %v", err)
+	}
+	web := newBlock("", testSHA)
+	web.Target.App = "web"
+	web = mustBlock(t, st, web)
+	staging := newBlock(testDigest, "")
+	staging.Target.Environment = "staging"
+	staging = mustBlock(t, st, staging)
+
+	got, err := st.ListActiveBlocks(t.Context())
+	if err != nil {
+		t.Fatalf("ListActiveBlocks: %v", err)
+	}
+	if want := []core.BlockID{staging.ID, web.ID, first.ID}; !slices.Equal(blockIDs(got), want) {
+		t.Fatalf("ListActiveBlocks = %v, want %v", blockIDs(got), want)
+	}
+	if got[1].Target.App != "web" || got[1].Commit.SHA != testSHA || got[2].Target != blogProd || got[2].Digest != testDigest {
+		t.Errorf("ListActiveBlocks rows = %+v", got)
+	}
+}
+
 func TestPendingBlockTrailersAndMarkMirrored(t *testing.T) {
 	t.Parallel()
 

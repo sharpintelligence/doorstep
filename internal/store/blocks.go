@@ -69,6 +69,10 @@ WHERE a.name = $1
   AND ($3::boolean OR b.cleared_at IS NULL)
 ORDER BY b.id DESC`
 
+const listActiveBlocksSQL = `SELECT` + blockColumns + blockTables + `
+WHERE b.cleared_at IS NULL
+ORDER BY b.id DESC`
+
 const pendingBlockDigestsSQL = `
 SELECT b.digest
 FROM blocks b
@@ -311,6 +315,14 @@ func (s *Store) ListBlocks(ctx context.Context, t core.Target, includeCleared bo
 	blocks, err := s.queryBlocks(ctx, listBlocksSQL, t.App, t.Environment, includeCleared)
 	if err != nil {
 		return nil, fmt.Errorf("list blocks of %s: %w", t, err)
+	}
+	return blocks, nil
+}
+
+func (s *Store) ListActiveBlocks(ctx context.Context) ([]core.Block, error) {
+	blocks, err := s.queryBlocks(ctx, listActiveBlocksSQL)
+	if err != nil {
+		return nil, fmt.Errorf("list active blocks: %w", err)
 	}
 	return blocks, nil
 }

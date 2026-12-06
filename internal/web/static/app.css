@@ -1219,3 +1219,207 @@ details.cancel summary {
     padding: var(--s-3) var(--s-4);
   }
 }
+
+.freeze-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s-4) var(--s-5);
+  padding: var(--s-4) var(--s-5);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+.freeze-card.frozen {
+  border-color: var(--lock-border);
+}
+
+.freeze-card h2 {
+  margin: 0;
+}
+
+.freeze-card-body {
+  flex: 1 1 26rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.freeze-card-body p, .freeze-card-body dl {
+  margin: 0;
+}
+
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.freeze-reason {
+  font: var(--text-lead);
+  overflow-wrap: anywhere;
+}
+
+progress.freeze-progress {
+  max-width: 26rem;
+  height: 6px;
+  background: var(--neutral-bg);
+}
+
+progress.freeze-progress::-webkit-progress-bar {
+  background: var(--neutral-bg);
+}
+
+progress.freeze-progress::-webkit-progress-value {
+  background: var(--lock-fg);
+}
+
+progress.freeze-progress::-moz-progress-bar {
+  background: var(--lock-fg);
+}
+
+.freeze-release {
+  flex: 0 1 20rem;
+  min-width: min(100%, 16rem);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+.freeze-release summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.freeze-release button {
+  width: 100%;
+}
+
+h2 > .count {
+  margin-left: var(--s-1);
+  font: var(--text-body);
+  color: var(--text-muted);
+}
+
+td.actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+td.actions details[open] {
+  white-space: normal;
+  text-align: left;
+}
+
+ol.lock-events {
+  list-style: none;
+  margin: var(--s-2) 0 var(--s-5);
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+ol.lock-events li {
+  display: grid;
+  grid-template-columns: 17rem 6rem minmax(0, 1fr);
+  gap: var(--s-1) var(--s-3);
+  padding: var(--s-2) var(--s-4);
+  border-top: 1px solid var(--border);
+}
+
+ol.lock-events li:first-child {
+  border-top: none;
+}
+
+ol.lock-events time {
+  color: var(--text-muted);
+}
+
+ol.lock-events span {
+  overflow-wrap: anywhere;
+}
+
+form.filter-bar {
+  padding: var(--s-3) var(--s-4);
+  margin-bottom: var(--s-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+form.filter-bar .field label {
+  margin-top: 0;
+}
+
+form.filter-bar button {
+  margin-top: 0;
+}
+
+form.filter-bar a.clear {
+  align-self: center;
+}
+
+td.when, td.actor {
+  white-space: nowrap;
+}
+
+td.actor .chip {
+  margin-left: var(--s-1);
+}
+
+details.detail summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+details.detail pre {
+  margin: var(--s-2) 0 0;
+  max-width: 40rem;
+}
+
+.tokens-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20rem;
+  gap: var(--s-5);
+  align-items: start;
+}
+
+.tokens-list h2 {
+  margin-top: 0;
+}
+
+.tokens-rail .card {
+  margin: 0;
+}
+
+.tokens-rail .card input, .tokens-rail .card select, .tokens-rail .card button {
+  width: 100%;
+}
+
+@media (max-width: 60rem) {
+  .tokens-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tokens-rail .card {
+    max-width: none;
+  }
+}
+
+@media (max-width: 40rem) {
+  ol.lock-events li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  ol.lock-events span {
+    grid-column: 1 / -1;
+  }
+
+  form.filter-bar .field, form.filter-bar select {
+    width: 100%;
+  }
+}
