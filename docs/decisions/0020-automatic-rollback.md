@@ -37,3 +37,4 @@
 - A transient database error during the transaction returns the step's error; the runner retries the claim and reaches the same decision, so no partial state appears.
 - A compare-and-set conflict on the failing deploy is final (someone else moved it); a conflict while cancelling a queued duplicate is retried like the manual path.
 - A request the rollback service rejects (`core.ErrInvalidRollback`, a programming error) is logged and the deploy fails without an automatic rollback rather than being re-run forever. It is the only case where an eligible failure of an opted-in app has no `auto_rollback` outcome.
+- A rollback is a git write that a working Argo CD must apply, so a broken upgrade of Argo CD's own Application can fail its rollback too ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)).
