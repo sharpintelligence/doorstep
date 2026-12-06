@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
@@ -11,6 +12,7 @@ import (
 type Contents interface {
 	Promoted(t core.Target) bool
 	Content(ctx context.Context, t core.Target, sha string) (core.Content, error)
+	Carried(ctx context.Context, t core.Target) (core.Commit, error)
 }
 
 type contentPlan struct {
@@ -134,4 +136,78 @@ func lastSuccessful(ctx context.Context, tx Repository, bad core.Deployment) (co
 		return tx.LastSuccessfulPromotion(ctx, bad.Target, core.Deployment{})
 	}
 	return tx.LastSuccessfulDeployment(ctx, bad.Target, "")
+}
+
+func (s *Service) contentBlock(ctx context.Context, req BlockRequest) (core.Block, error) {
+	if req.Ref.Digest != "" {
+		return core.Block{}, fmt.Errorf("%w: %s is a promoted app and has no digests; block a commit", core.ErrInvalidBlock, req.Target)
+	}
+	carried, err := s.contents.Carried(ctx, req.Target)
+	if err != nil {
+		return core.Block{}, fmt.Errorf("read what %s runs: %w", req.Target, err)
+	}
+	blocked := core.Commit{Repository: carried.Repository, SHA: req.Ref.CommitSHA}
+	files, err := s.changedContent(ctx, req.Target, carried, blocked)
+	if err != nil {
+		return core.Block{}, err
+	}
+	if len(files) == 0 {
+		return core.Block{}, fmt.Errorf("%w: commit %s has the content %s runs from %s@%s; there is no change to block",
+			core.ErrInvalidBlock, req.Ref.CommitSHA, req.Target, carried.Repository, carried.SHA)
+	}
+	return core.Block{Target: req.Target, Commit: blocked, Files: files, Reason: req.Reason, CreatedBy: req.Actor.String()}, nil
+}
+
+var systemActor = core.Actor{Kind: core.ActorSystem, ID: "doorstep"}
+
+func (s *Service) Restorable(ctx context.Context, t core.Target) (bool, error) {
+	found, err := s.repo.AppHasHistory(ctx, t)
+	return !found, err
+}
+
+func (s *Service) RestoreBlocks(ctx context.Context, t core.Target, blocks []core.Block) ([]core.Block, error) {
+	var restored []core.Block
+	err := s.repo.InTx(ctx, func(tx Repository) error {
+		restored = nil
+		if err := tx.LockTarget(ctx, t); err != nil {
+			return err
+		}
+		found, err := tx.AppHasHistory(ctx, t)
+		if err != nil || found {
+			return err
+		}
+		for _, b := range blocks {
+			b.Target, b.CreatedBy = t, systemActor.String()
+			block, created, err := tx.CreateBlock(ctx, b)
+			if err != nil {
+				return err
+			}
+			if !created {
+				continue
+			}
+			entry, err := auditEntry(core.AuditBlockCreate, t, systemActor, "", map[string]any{
+				"block_id":      block.ID,
+				"ref":           block.Commit.SHA,
+				"reason":        block.Reason,
+				"files":         core.BlockFilePaths(block.Files),
+				"restored_from": block.BlockCommitSHA,
+			})
+			if err != nil {
+				return err
+			}
+			if err := tx.RecordAudit(ctx, entry); err != nil {
+				return err
+			}
+			restored = append(restored, block)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("restore blocks of %s: %w", t, err)
+	}
+	for _, b := range restored {
+		s.logger.InfoContext(ctx, "block restored from the deploy branch",
+			slog.String("app", t.String()), slog.String("subject", b.Subject()), slog.String("commit", b.BlockCommitSHA))
+	}
+	return restored, nil
 }

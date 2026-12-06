@@ -55,6 +55,9 @@ func (s *Service) onboard(ctx context.Context, app App) error {
 	if err != nil {
 		return err
 	}
+	if err := s.restore(ctx, app); err != nil {
+		return err
+	}
 	if tracksBranch(app, sources) {
 		return s.handOff(ctx, app)
 	}

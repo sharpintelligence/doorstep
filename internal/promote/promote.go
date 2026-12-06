@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
@@ -80,6 +81,9 @@ type Service struct {
 	interval     time.Duration
 	logger       *slog.Logger
 	handoff      Handoff
+	restorer     BlockRestorer
+	mu           sync.Mutex
+	restored     map[core.Target]bool
 }
 
 func New(opts Options) (*Service, error) {
@@ -102,6 +106,7 @@ func New(opts Options) (*Service, error) {
 		compare:      opts.Compare,
 		interval:     opts.Interval,
 		logger:       opts.Logger,
+		restored:     map[core.Target]bool{},
 	}
 	if s.interval <= 0 {
 		s.interval = DefaultOnboardInterval
@@ -198,6 +203,11 @@ func (s *Service) Change(ctx context.Context, t core.Target, base, head string) 
 }
 
 func (s *Service) Candidate(ctx context.Context, t core.Target, sha string) (bool, error) {
+	if app, ok := s.apps[t]; ok {
+		if err := s.restore(ctx, app); err != nil {
+			return false, err
+		}
+	}
 	baseline, err := s.Baseline(ctx, t)
 	if err != nil {
 		return false, err

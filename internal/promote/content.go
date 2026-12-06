@@ -25,6 +25,17 @@ func (s *Service) Promoted(t core.Target) bool {
 	return ok
 }
 
+func (s *Service) Carried(ctx context.Context, t core.Target) (core.Commit, error) {
+	baseline, err := s.Baseline(ctx, t)
+	if err != nil {
+		return core.Commit{}, err
+	}
+	if baseline.Head.SHA == "" {
+		return core.Commit{}, fmt.Errorf("promote: %s has no deploy branch yet", t)
+	}
+	return baseline.Carries(), nil
+}
+
 func (s *Service) Content(ctx context.Context, t core.Target, sha string) (core.Content, error) {
 	app, ok := s.apps[t]
 	if !ok {

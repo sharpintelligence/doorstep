@@ -39,6 +39,18 @@ func TestListBlocksEndpoint(t *testing.T) {
 			wantBody: `{"blocks":[{"id":4,"app":"web","environment":"default","commit":{"sha":"` + badSHA +
 				`"},"reason":"r","created_by":"user:bob","created_at":"2026-11-23T12:00:00Z","recorded_in_git":false}]}` + "\n",
 		},
+		{
+			name: "content block",
+			path: "/api/v1/apps/web/blocks",
+			listed: []core.Block{{
+				ID: 5, Target: web, Commit: core.Commit{Repository: "acme/homelab", SHA: badSHA}, Reason: "r", CreatedBy: "system:doorstep", CreatedAt: createdAt,
+				Files: []core.BlockFile{{Path: "apps/web/Chart.yaml", Blob: badSHA}, {Path: "apps/web/old.yaml"}},
+			}},
+			wantStatus: http.StatusOK,
+			wantBody: `{"blocks":[{"id":5,"app":"web","environment":"default","commit":{"repository":"acme/homelab","sha":"` + badSHA +
+				`"},"files":[{"path":"apps/web/Chart.yaml","blob":"` + badSHA + `"},{"path":"apps/web/old.yaml","deleted":true}],` +
+				`"reason":"r","created_by":"system:doorstep","created_at":"2026-11-23T12:00:00Z","recorded_in_git":false}]}` + "\n",
+		},
 		{name: "unknown app", path: "/api/v1/apps/nope/blocks", wantStatus: http.StatusNotFound, wantCode: "not_found"},
 		{name: "internal error", path: "/api/v1/apps/web/blocks", listErr: errBoom, wantStatus: http.StatusInternalServerError, wantCode: "internal"},
 	}

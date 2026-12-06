@@ -76,6 +76,9 @@ func (b Block) Validate() error {
 	if strings.ContainsFunc(b.Commit.Repository, isSpaceOrControl) {
 		errs = append(errs, errors.New("block commit repository must not contain whitespace or control characters"))
 	}
+	if b.BlockCommitSHA != "" {
+		errs = append(errs, ValidateCommitSHA(b.BlockCommitSHA))
+	}
 	errs = append(errs, ValidateBlockReason(b.Reason))
 	if strings.TrimSpace(b.CreatedBy) == "" {
 		errs = append(errs, errors.New("block creator must not be empty"))

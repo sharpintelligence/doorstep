@@ -39,6 +39,45 @@ func (s *engineServe) rollbackOfApp(app string, id core.DeploymentID) core.Deplo
 	}
 }
 
+func (s *engineServe) awaitHeld(sha string) {
+	s.t.Helper()
+	deadline := time.Now().Add(engineWaitLimit)
+	for {
+		commits, err := s.store.TrackedCommits(s.t.Context(), "example-user/homelab", sha)
+		if err != nil {
+			s.t.Fatalf("TrackedCommits: %v", err)
+		}
+		if len(commits) == 1 && commits[0].ChecksState == core.ChecksSuccess {
+			if !commits[0].Open() || commits[0].DeploymentID != nil {
+				s.t.Fatalf("commit %s = %+v, want it held open without a deployment", sha, commits[0])
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("commit %s was not evaluated: %+v\n%s", sha, commits, s.stderr.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (s *engineServe) awaitContentBlocks(app string, n int) []core.Block {
+	s.t.Helper()
+	deadline := time.Now().Add(engineWaitLimit)
+	for {
+		blocks, err := s.store.ActiveContentBlocks(s.t.Context(), core.AppTarget(app))
+		if err != nil {
+			s.t.Fatalf("ActiveContentBlocks: %v", err)
+		}
+		if len(blocks) == n {
+			return blocks
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("content blocks of %s = %+v, want %d\n%s", app, blocks, n, s.stderr.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func (s *engineServe) promoteThroughGate(sha, status string) core.Deployment {
 	s.t.Helper()
 	s.pushHomelab(sha)
@@ -104,10 +143,18 @@ func TestEngineRollsBackAPromotedAppAndBlocksTheChange(t *testing.T) {
 
 	unrelated := f.homelab.Commit("main", "scale ntfy", map[string]string{"kubernetes/apps/ntfy/values.yaml": "replicas: 2\n"})
 	s.pushHomelab(unrelated)
-	held := s.awaitTracked("example-user/homelab", unrelated)
-	if d := s.awaitState(*held.DeploymentID, core.StateSucceeded, core.StateFailed); d.State != core.StateFailed || !strings.Contains(d.FailureReason, "still has the blocked content of kubernetes/apps/ntfy/Chart.yaml") {
-		t.Fatalf("merge beside the blocked change = %s %q, want it refused by the block", d.State, d.FailureReason)
+	s.awaitHeld(unrelated)
+	s.stop()
+
+	s = startEngineServeWith(t, f, promotedAutoRollbackConfig)
+	restored := s.awaitContentBlocks("ntfy", 1)
+	if restored[0].Commit.SHA != bad || restored[0].CreatedBy != "system:doorstep" || restored[0].BlockCommitSHA != head ||
+		len(restored[0].Files) != 1 || restored[0].Files[0] != blocks[0].Files[0] {
+		t.Fatalf("restored blocks = %+v, want the block of %s rebuilt from %s", restored, bad, head)
 	}
+	again := f.homelab.Commit("main", "scale ntfy again", map[string]string{"kubernetes/apps/ntfy/values.yaml": "replicas: 3\n"})
+	s.pushHomelab(again)
+	s.awaitHeld(again)
 
 	fixed := f.homelab.Commit("main", "bump ntfy to 2.0.1", map[string]string{"kubernetes/apps/ntfy/Chart.yaml": "version: 2.0.1\n"})
 	third := s.promoteThroughGate(fixed, "passed")
@@ -115,7 +162,7 @@ func TestEngineRollsBackAPromotedAppAndBlocksTheChange(t *testing.T) {
 		t.Fatalf("fix = %s (%s), want promoted", third.State, third.FailureReason)
 	}
 	tree, _ := f.homelab.Tree("deploy/ntfy")
-	if tree["kubernetes/apps/ntfy/Chart.yaml"] != "version: 2.0.1\n" || tree["kubernetes/apps/ntfy/values.yaml"] != "replicas: 2\n" {
+	if tree["kubernetes/apps/ntfy/Chart.yaml"] != "version: 2.0.1\n" || tree["kubernetes/apps/ntfy/values.yaml"] != "replicas: 3\n" {
 		t.Errorf("deploy/ntfy tree after the fix = %v", tree)
 	}
 	s.stop()

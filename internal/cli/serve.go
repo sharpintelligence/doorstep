@@ -209,6 +209,9 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	if err != nil {
 		return err
 	}
+	if promotions != nil {
+		promotions.RestoreBlocksWith(rollbacks)
+	}
 
 	var engineRuns []func(context.Context) error
 	var rollbackAPI api.RollbackService = rollbacks

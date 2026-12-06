@@ -140,3 +140,28 @@ func TestContentBlocks(t *testing.T) {
 		t.Error("a malformed content version was accepted")
 	}
 }
+
+func TestAppHasHistoryAndRestoredBlocks(t *testing.T) {
+	t.Parallel()
+
+	st, _ := openMigrated(t)
+	if found, err := st.AppHasHistory(t.Context(), ntfyProd); err != nil || found {
+		t.Fatalf("AppHasHistory() = %v, %v; want false for a new app", found, err)
+	}
+	restored := mustBlock(t, st, core.Block{
+		Target: ntfyProd, Commit: core.Commit{Repository: "acme/homelab", SHA: randomSHA(t)}, Reason: "restored", CreatedBy: "system:doorstep",
+		Files: []core.BlockFile{{Path: "kubernetes/apps/ntfy/Chart.yaml"}}, BlockCommitSHA: pinSHA,
+	})
+	if restored.BlockCommitSHA != pinSHA {
+		t.Errorf("restored block mirror = %q, want %s", restored.BlockCommitSHA, pinSHA)
+	}
+	if trailers, err := st.PendingBlockTrailers(t.Context(), ntfyProd); err != nil || !trailers.IsZero() {
+		t.Errorf("PendingBlockTrailers() = %+v, %v; want none for a block already in git", trailers, err)
+	}
+	if found, err := st.AppHasHistory(t.Context(), ntfyProd); err != nil || !found {
+		t.Errorf("AppHasHistory() with a block = %v, %v; want true", found, err)
+	}
+	if found, _ := st.AppHasHistory(t.Context(), core.Target{App: "grafana", Environment: "prod"}); found {
+		t.Error("AppHasHistory() of another app = true")
+	}
+}

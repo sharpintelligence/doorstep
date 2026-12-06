@@ -421,6 +421,22 @@ func (f *fakeRepo) ActiveContentBlocks(_ context.Context, t core.Target) ([]core
 	return out, nil
 }
 
+func (f *fakeRepo) AppHasHistory(_ context.Context, t core.Target) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, d := range f.state.deployments {
+		if d.Target == t {
+			return true, nil
+		}
+	}
+	for _, b := range f.state.blocks {
+		if b.Target == t {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *fakeRepo) PendingBlockTrailers(context.Context, core.Target) (core.BlockTrailers, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

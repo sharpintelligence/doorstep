@@ -31,8 +31,8 @@ LIMIT 1
 FOR NO KEY UPDATE OF b`
 
 const insertBlockSQL = `
-INSERT INTO blocks (app_id, digest, commit_sha, source_repository, reason, created_by, deployment_id, rollback_id, files)
-VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, $5, $6, $7, $8, $9)
+INSERT INTO blocks (app_id, digest, commit_sha, source_repository, reason, created_by, deployment_id, rollback_id, files, block_commit_sha)
+VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, $5, $6, $7, $8, $9, NULLIF($10, ''))
 RETURNING id`
 
 const completeBlockSQL = `
@@ -69,6 +69,10 @@ WHERE a.name = $1
   AND a.environment = $2
   AND ($3::boolean OR b.cleared_at IS NULL)
 ORDER BY b.id DESC`
+
+const appHistorySQL = `
+SELECT EXISTS (SELECT 1 FROM deployments d JOIN apps a ON a.id = d.app_id WHERE a.name = $1 AND a.environment = $2)
+    OR EXISTS (SELECT 1 FROM blocks b JOIN apps a ON a.id = b.app_id WHERE a.name = $1 AND a.environment = $2)`
 
 const listActiveContentBlocksSQL = `SELECT` + blockColumns + blockTables + `
 WHERE a.name = $1
@@ -268,7 +272,7 @@ func (s *Store) CreateBlock(ctx context.Context, b core.Block) (core.Block, bool
 			}
 		} else {
 			err = tx.db.QueryRow(ctx, insertBlockSQL, appID, b.Digest, b.Commit.SHA, b.Commit.Repository,
-				b.Reason, b.CreatedBy, b.DeploymentID, b.RollbackID, blockFilesJSON(b.Files)).Scan(&id)
+				b.Reason, b.CreatedBy, b.DeploymentID, b.RollbackID, blockFilesJSON(b.Files), b.BlockCommitSHA).Scan(&id)
 			if err != nil {
 				return fmt.Errorf("insert block: %w", err)
 			}
@@ -459,6 +463,17 @@ func (s *Store) ActiveContentBlocks(ctx context.Context, t core.Target) ([]core.
 		return nil, fmt.Errorf("list content blocks of %s: %w", t, err)
 	}
 	return blocks, nil
+}
+
+func (s *Store) AppHasHistory(ctx context.Context, t core.Target) (bool, error) {
+	if err := t.Validate(); err != nil {
+		return false, fmt.Errorf("app history: %w", err)
+	}
+	var found bool
+	if err := s.db.QueryRow(ctx, appHistorySQL, t.App, t.Environment).Scan(&found); err != nil {
+		return false, fmt.Errorf("history of %s: %w", t, err)
+	}
+	return found, nil
 }
 
 func blockFilesJSON(files []core.BlockFile) any {

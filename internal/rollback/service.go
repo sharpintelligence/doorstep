@@ -412,27 +412,38 @@ func (s *Service) Block(ctx context.Context, req BlockRequest) (core.Block, bool
 	if err := errors.Join(errs...); err != nil {
 		return core.Block{}, false, fmt.Errorf("%w: %w", core.ErrInvalidBlock, err)
 	}
+	want := core.Block{
+		Target:    req.Target,
+		Digest:    req.Ref.Digest,
+		Commit:    core.Commit{SHA: req.Ref.CommitSHA},
+		Reason:    req.Reason,
+		CreatedBy: req.Actor.String(),
+	}
+	if s.promoted(req.Target) {
+		var err error
+		if want, err = s.contentBlock(ctx, req); err != nil {
+			return core.Block{}, false, err
+		}
+	}
 	var (
 		block   core.Block
 		created bool
 	)
 	err := s.repo.InTx(ctx, func(tx Repository) error {
 		var err error
-		block, created, err = tx.CreateBlock(ctx, core.Block{
-			Target:    req.Target,
-			Digest:    req.Ref.Digest,
-			Commit:    core.Commit{SHA: req.Ref.CommitSHA},
-			Reason:    req.Reason,
-			CreatedBy: req.Actor.String(),
-		})
+		block, created, err = tx.CreateBlock(ctx, want)
 		if err != nil || !created {
 			return err
 		}
-		entry, err := auditEntry(core.AuditBlockCreate, req.Target, req.Actor, req.Role, map[string]any{
+		detail := map[string]any{
 			"block_id": block.ID,
 			"ref":      req.Ref.String(),
 			"reason":   req.Reason,
-		})
+		}
+		if len(block.Files) > 0 {
+			detail["files"] = core.BlockFilePaths(block.Files)
+		}
+		entry, err := auditEntry(core.AuditBlockCreate, req.Target, req.Actor, req.Role, detail)
 		if err != nil {
 			return err
 		}
