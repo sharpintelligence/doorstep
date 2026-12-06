@@ -434,15 +434,7 @@ func TestRunnerEndToEnd(t *testing.T) {
 func TestRunnerRecoversCrashedWorker(t *testing.T) {
 	t.Parallel()
 
-	databaseURL := storetest.DatabaseURL(t)
-	st, err := store.Open(t.Context(), databaseURL)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(st.Close)
-	if _, err := st.Migrate(t.Context(), slog.New(slog.DiscardHandler)); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	st, databaseURL := storetest.OpenWithURL(t)
 	pool := storetest.Pool(t, databaseURL)
 	q := queue.New(queue.Options{Store: st, Lease: time.Minute})
 	ctx, cancel := context.WithCancel(t.Context())
@@ -478,7 +470,14 @@ func TestRunnerRecoversCrashedWorker(t *testing.T) {
 			return queue.Result{}, nil
 		})
 	}()
-	got := <-handled
+	var got queue.Claimed
+	select {
+	case got = <-handled:
+	case err := <-done:
+		t.Fatalf("Run returned before the survivor took over the expired lease: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("survivor never took over the expired lease")
+	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("Run = %v", err)
