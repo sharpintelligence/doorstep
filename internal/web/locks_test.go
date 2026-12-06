@@ -257,8 +257,8 @@ func TestLocksPageAddForm(t *testing.T) {
 		`<summary id="add-heading">Lock an app or block a version</summary>`,
 		`<form method="post" action="/locks/app">`,
 		`<form method="post" action="/blocks">`,
-		`<select id="lock_app" name="app" required>`,
-		`<select id="block_app" name="app" required>`,
+		`<select id="lock_app" name="app" required aria-describedby="add_lock_hint">`,
+		`<select id="block_app" name="app" required aria-describedby="add_block_hint">`,
 		`<option value="blog">blog</option>`,
 		`<label for="block_ref">`,
 	} {

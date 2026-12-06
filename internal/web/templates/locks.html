@@ -29,13 +29,13 @@
 <p class="muted">No global freeze. Deploys run unless their app is locked.</p>
 </div>
 {{if $.CanOperate}}
-<details class="freeze-release"{{if or $.Content.Form.Global.Reason $.Content.Form.Global.ExpiresIn}} open{{end}}>
+<details class="freeze-release"{{if eq $.Content.Form.Failed "global"}} open{{end}}>
 <summary>Freeze all apps</summary>
 <form method="post" action="/locks/global">
 {{template "csrf" $}}
-<p class="hint">A global freeze stops new deploys of every app. Rollbacks still run.</p>
+<p id="global_hint" class="hint">A global freeze stops new deploys of every app. Rollbacks still run.</p>
 <label for="global_reason">Reason</label>
-<input id="global_reason" name="reason" required maxlength="500" value="{{$.Content.Form.Global.Reason}}">
+<input id="global_reason" name="reason" required maxlength="500" aria-describedby="{{describedBy "global_hint" (and (eq $.Content.Form.Failed "global") "form-error")}}" value="{{$.Content.Form.Global.Reason}}">
 <label for="global_expires_in">Expires in (optional, such as 2h)</label>
 <input id="global_expires_in" name="expires_in" maxlength="20" value="{{$.Content.Form.Global.ExpiresIn}}">
 <button type="submit" class="danger">Freeze all apps</button>
@@ -105,9 +105,9 @@
 <form method="post" action="/locks/app">
 {{template "csrf" $}}
 <h3>Lock an app</h3>
-<p class="hint">A lock stops new deploys of the app. Rollbacks still run.</p>
+<p id="add_lock_hint" class="hint">A lock stops new deploys of the app. Rollbacks still run.</p>
 <label for="lock_app">App</label>
-<select id="lock_app" name="app" required>
+<select id="lock_app" name="app" required aria-describedby="{{describedBy "add_lock_hint" (and (eq .Content.Form.Failed "lock") "form-error")}}">
 <option value=""{{if not .Content.Form.LockApp}} selected{{end}}>Choose an app</option>
 {{range .Content.Choices}}<option value="{{.Name}}"{{if eq .Name $.Content.Form.LockApp}} selected{{end}}>{{.Name}}</option>{{end}}
 </select>
@@ -120,9 +120,9 @@
 <form method="post" action="/blocks">
 {{template "csrf" $}}
 <h3>Block a version</h3>
-<p class="hint">Blocking does not deploy, cancel or roll back anything. It only stops automatic deploys of that version; rollbacks are never stopped.</p>
+<p id="add_block_hint" class="hint">Blocking does not deploy, cancel or roll back anything. It only stops automatic deploys of that version; rollbacks are never stopped.</p>
 <label for="block_app">App</label>
-<select id="block_app" name="app" required>
+<select id="block_app" name="app" required aria-describedby="{{describedBy "add_block_hint" (and (eq .Content.Form.Failed "block") "form-error")}}">
 <option value=""{{if not .Content.Form.BlockApp}} selected{{end}}>Choose an app</option>
 {{range .Content.Choices}}<option value="{{.Name}}"{{if eq .Name $.Content.Form.BlockApp}} selected{{end}}>{{.Name}}{{if .Promoted}} (promoted){{end}}</option>{{end}}
 </select>

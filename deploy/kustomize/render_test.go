@@ -8,10 +8,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"text/template"
 
 	"go.yaml.in/yaml/v3"
 	"sigs.k8s.io/kustomize/api/krusty"
@@ -175,19 +178,23 @@ func TestRenderedExamples(t *testing.T) {
 		},
 	}
 	namespaces := map[string]string{"examples/staging": "doorstep-stage-example"}
+	overlaysWithoutDoorstep := []string{"examples/self-hosted-staging"}
 	bindings := map[string][]string{
 		"examples/homelab":     {"doorstep-applications-reader"},
-		"examples/self-hosted": {"doorstep-applications-reader"},
+		"examples/self-hosted": {"doorstep-applications-reader", "doorstep-jobs-reader"},
 		"examples/staging":     nil,
 	}
 	overlays, err := filepath.Glob("examples/*")
 	if err != nil || len(overlays) == 0 {
 		t.Fatalf("no example overlays found: %v", err)
 	}
-	if want := slices.Sorted(maps.Keys(examples)); !slices.Equal(overlays, want) {
+	if want := slices.Sorted(slices.Values(append(slices.Collect(maps.Keys(examples)), overlaysWithoutDoorstep...))); !slices.Equal(overlays, want) {
 		t.Fatalf("example overlays = %v, want %v", overlays, want)
 	}
 	for _, overlay := range overlays {
+		if slices.Contains(overlaysWithoutDoorstep, overlay) {
+			continue
+		}
 		t.Run(overlay, func(t *testing.T) {
 			t.Parallel()
 			documents := render(t, overlay)
@@ -639,5 +646,266 @@ func TestStagingAppProjectIsHardened(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(blacklisted, want) {
 		t.Errorf("namespaceResourceBlacklist = %v, want %v", blacklisted, want)
+	}
+}
+
+func stagingApplication(t *testing.T, params map[string]any) document {
+	t.Helper()
+	set := findDocument(t, "examples/self-hosted-staging/applicationset.yaml", "ApplicationSet", "doorstep-staging-doorstep")
+	raw, err := yaml.Marshal(set.lookup(t, "spec", "template"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl, err := template.New("application").Option("missingkey=error").Parse(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := tmpl.Execute(&out, params); err != nil {
+		t.Fatalf("execute template: %v", err)
+	}
+	var application map[string]any
+	if err := yaml.Unmarshal(out.Bytes(), &application); err != nil {
+		t.Fatalf("parse rendered application: %v", err)
+	}
+	return document(application)
+}
+
+func TestSelfHostedStagingRendersAStagedDoorstep(t *testing.T) {
+	t.Parallel()
+
+	const namespace = "doorstep-stage-42-a1b2c3"
+	params := map[string]any{
+		"app":         "doorstep",
+		"environment": namespace,
+		"namespace":   namespace,
+		"image":       map[string]any{"repository": doorstepImage, "digest": "sha256:" + strings.Repeat("2", 64)},
+		"overlay":     map[string]any{"repository": "example-user/homelab", "path": "apps/doorstep-staging", "revision": strings.Repeat("0", 40)},
+		"source":      map[string]any{"repository": "sharpintelligence/doorstep", "commit": strings.Repeat("8", 40), "pin_ref": true},
+	}
+	application := stagingApplication(t, params)
+
+	sources := application.lookup(t, "spec", "sources").([]any)
+	if len(sources) != 2 {
+		t.Fatalf("got %d sources, want the base at the deployed commit and the overlay", len(sources))
+	}
+	base := sources[0].(map[string]any)
+	if base["repoURL"] != "https://github.com/sharpintelligence/doorstep.git" || base["targetRevision"] != strings.Repeat("8", 40) || base["path"] != "deploy/kustomize/base" {
+		t.Errorf("base source = %v, want deploy/kustomize/base of source.repository at source.commit", base)
+	}
+	if overlay := sources[1].(map[string]any); overlay["path"] != "apps/doorstep-staging" || overlay["targetRevision"] != strings.Repeat("0", 40) {
+		t.Errorf("overlay source = %v, want overlay.path at overlay.revision", overlay)
+	}
+	baseKustomize := base["kustomize"].(map[string]any)
+	if got := namesFromStrings(baseKustomize["images"]); !slices.Equal(got, []string{doorstepImage + "@sha256:" + strings.Repeat("2", 64)}) {
+		t.Errorf("base images = %v, want the candidate", got)
+	}
+	var components []string
+	for _, component := range namesFromStrings(baseKustomize["components"]) {
+		components = append(components, filepath.ToSlash(filepath.Join("..", "base", component)))
+	}
+	if !slices.Equal(components, []string{"../components/staged-doorstep", "../components/staging-safety"}) {
+		t.Fatalf("base components = %v, want staged-doorstep and staging-safety from the deployed commit", components)
+	}
+
+	documents := render(t, writeOverlay(t, map[string]any{
+		"apiVersion": "kustomize.config.k8s.io/v1beta1",
+		"kind":       "Kustomization",
+		"namespace":  namespace,
+		"resources":  []string{"../base"},
+		"components": components,
+		"patches":    baseKustomize["patches"],
+	}))
+	overlayDocuments := render(t, writeOverlay(t, map[string]any{
+		"apiVersion": "kustomize.config.k8s.io/v1beta1",
+		"kind":       "Kustomization",
+		"namespace":  namespace,
+		"resources":  []string{"../examples/self-hosted-staging"},
+	}))
+	documents = append(documents, overlayDocuments...)
+
+	podSpec := findRendered(t, renderedOfKind(documents, "Deployment"), "doorstep").lookup(t, "spec", "template", "spec").(map[string]any)
+	if got := podSpec["automountServiceAccountToken"]; got != false {
+		t.Errorf("doorstep automountServiceAccountToken = %v, want false", got)
+	}
+	env := envValues(t, podSpec)
+	if env["DOORSTEP_STAGED"] != "true" {
+		t.Errorf("DOORSTEP_STAGED = %q, want true", env["DOORSTEP_STAGED"])
+	}
+	if _, ok := env["DOORSTEP_DATABASE_URL_FILE"]; ok {
+		t.Error("staged doorstep still reads the production database URL file")
+	}
+	if want := "postgres://doorstep@doorstep-db:5432/doorstep?sslmode=disable"; env["DOORSTEP_DATABASE_URL"] != want {
+		t.Errorf("DOORSTEP_DATABASE_URL = %q, want %q", env["DOORSTEP_DATABASE_URL"], want)
+	}
+	_, configMaps := volumeNamesAndConfigMaps(podSpec)
+	for _, item := range podSpec["volumes"].([]any) {
+		volume := item.(map[string]any)
+		for _, forbidden := range []string{"secret", "projected", "csi"} {
+			if _, ok := volume[forbidden]; ok {
+				t.Errorf("staged doorstep mounts a %s volume: %v", forbidden, volume)
+			}
+		}
+	}
+	for name := range env {
+		if strings.HasSuffix(name, "_FILE") {
+			t.Errorf("staged doorstep reads %s: no credential file exists in staging", name)
+		}
+	}
+	for _, item := range podSpec["containers"].([]any) {
+		container := item.(map[string]any)
+		if _, ok := container["envFrom"]; ok {
+			t.Errorf("staged doorstep container %v uses envFrom", container["name"])
+		}
+		for _, entry := range container["env"].([]any) {
+			if from, ok := entry.(map[string]any)["valueFrom"].(map[string]any); ok {
+				if _, ok := from["secretKeyRef"]; ok {
+					t.Errorf("staged doorstep reads a Secret through env %v", entry)
+				}
+			}
+		}
+	}
+	staged := findRendered(t, overlayDocuments, configMaps["config"]).lookup(t, "data", "config.yaml").(string)
+	assertStagedConfigOptsIn(t, staged)
+
+	database := findRendered(t, renderedOfKind(overlayDocuments, "Deployment"), "doorstep-db")
+	databaseWave := syncWave(database)
+	if doorstepWave := syncWave(findRendered(t, renderedOfKind(documents, "Deployment"), "doorstep")); databaseWave >= doorstepWave {
+		t.Errorf("database sync wave %d is not before doorstep's %d: doorstep must start after the restore", databaseWave, doorstepWave)
+	}
+	for _, kind := range []string{"Namespace", "ConfigMap", "NetworkPolicy"} {
+		for _, doc := range renderedOfKind(documents, kind) {
+			if syncWave(doc) >= databaseWave {
+				t.Errorf("%s %v sync wave %d is not before the database's %d", kind, doc.lookup(t, "metadata", "name"), syncWave(doc), databaseWave)
+			}
+		}
+	}
+	for _, doc := range renderedOfKind(overlayDocuments, "Service") {
+		if doc.lookup(t, "metadata", "name") == "doorstep-db" && doc.lookup(t, "spec", "ports", 0, "port") != 5432 {
+			t.Errorf("database service port = %v, want 5432", doc.lookup(t, "spec", "ports", 0, "port"))
+		}
+	}
+	databasePod := database.lookup(t, "spec", "template", "spec").(map[string]any)
+	for _, item := range databasePod["volumes"].([]any) {
+		volume := item.(map[string]any)
+		if source, ok := volume["nfs"].(map[string]any); ok && source["readOnly"] != true {
+			t.Errorf("backup volume %v is writable", volume)
+		}
+	}
+
+	smoke := findRendered(t, overlayDocuments, "doorstep-staging-smoke")
+	if got := smoke.lookup(t, "metadata", "annotations", "argocd.argoproj.io/hook"); got != "PostSync" {
+		t.Errorf("smoke Job hook = %v, want PostSync", got)
+	}
+	if got := smoke.lookup(t, "metadata", "annotations", "argocd.argoproj.io/hook-delete-policy"); got != "BeforeHookCreation" {
+		t.Errorf("smoke Job delete policy = %v, want BeforeHookCreation", got)
+	}
+	script := smoke.lookup(t, "spec", "template", "spec", "containers", 0, "command", 2).(string)
+	for _, want := range []string{"/healthz", "/readyz", "Authorization: Bearer", "/api/v1/apps/doorstep/deployments"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("smoke script does not check %s", want)
+		}
+	}
+
+	var namespaces []string
+	for _, doc := range documents {
+		kind := doc["kind"].(string)
+		if kind == "Namespace" {
+			namespaces = append(namespaces, doc.lookup(t, "metadata", "name").(string))
+			continue
+		}
+		if strings.HasPrefix(kind, "Cluster") || kind == "PersistentVolume" || kind == "StorageClass" || kind == "Role" || kind == "RoleBinding" {
+			t.Errorf("staged doorstep renders %s %v", kind, doc.lookup(t, "metadata", "name"))
+		}
+		if pod, ok := podTemplateSpec(doc); ok && pod["automountServiceAccountToken"] != false {
+			t.Errorf("%s %v mounts a service account token", kind, doc.lookup(t, "metadata", "name"))
+		}
+	}
+	if len(namespaces) != 1 || namespaces[0] != namespace {
+		t.Errorf("namespaces = %v, want exactly %s, renamed by the ApplicationSet", namespaces, namespace)
+	}
+	findRendered(t, documents, "staging-default-deny")
+	findRendered(t, documents, "staging-app-pods")
+}
+
+func syncWave(doc document) int {
+	metadata, _ := doc["metadata"].(map[string]any)
+	annotations, _ := metadata["annotations"].(map[string]any)
+	wave, _ := annotations["argocd.argoproj.io/sync-wave"].(string)
+	n, err := strconv.Atoi(cmp.Or(wave, "0"))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func podTemplateSpec(doc document) (map[string]any, bool) {
+	spec, _ := doc["spec"].(map[string]any)
+	template, _ := spec["template"].(map[string]any)
+	pod, ok := template["spec"].(map[string]any)
+	return pod, ok
+}
+
+func assertStagedConfigOptsIn(t *testing.T, staged string) {
+	t.Helper()
+	var stagedConfig, production map[string]any
+	if err := yaml.Unmarshal([]byte(staged), &stagedConfig); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("examples/self-hosted/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(data, &production); err != nil {
+		t.Fatal(err)
+	}
+	app := stagedConfig["apps"].([]any)[0].(map[string]any)
+	staging := app["staging"].(map[string]any)
+	if staging["enabled"] != true || staging["path"] == nil {
+		t.Errorf("staged config staging = %v, want enabled with a path", staging)
+	}
+	gates := app["gates"].(map[string]any)
+	var smoke any
+	for _, item := range gates["staging"].([]any) {
+		if gate := item.(map[string]any); gate["type"] == "job" {
+			smoke = gate["job"].(map[string]any)["name"]
+		}
+	}
+	if smoke != "doorstep-staging-smoke" {
+		t.Errorf("staging job gate reads %v, want doorstep-staging-smoke", smoke)
+	}
+	delete(app, "staging")
+	delete(gates, "staging")
+	if !reflect.DeepEqual(stagedConfig, production) {
+		t.Error("staged config.yaml is not examples/self-hosted/config.yaml plus staging and gates.staging: stage the production configuration")
+	}
+}
+
+func TestSelfHostedStagingRestoreMarkerAgrees(t *testing.T) {
+	t.Parallel()
+
+	const marker = "/var/lib/postgresql/.doorstep-restored"
+	script, err := os.ReadFile("examples/self-hosted-staging/restore.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := findDocument(t, "examples/self-hosted-staging/database.yaml", "Deployment", "doorstep-db")
+	container := database.lookup(t, "spec", "template", "spec", "containers", 0)
+	places := map[string]string{
+		"restore.sh":        string(script),
+		"container command": strings.Join(namesFromStrings(container.(map[string]any)["command"]), " "),
+		"readiness probe":   strings.Join(namesFromStrings(database.lookup(t, "spec", "template", "spec", "containers", 0, "readinessProbe", "exec", "command")), " "),
+	}
+	pattern := regexp.MustCompile(`/var/lib/postgresql/\S*restored`)
+	for place, text := range places {
+		found := pattern.FindAllString(text, -1)
+		if len(found) == 0 {
+			t.Errorf("%s names no restore marker", place)
+		}
+		for _, path := range found {
+			if path != marker {
+				t.Errorf("%s uses marker %s, want %s", place, path, marker)
+			}
+		}
 	}
 }

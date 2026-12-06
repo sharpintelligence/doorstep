@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +122,7 @@ func TestEnginePromotesMergesThroughTheDeployBranch(t *testing.T) {
 		".github/workflows/ci.yaml":     "on: pull_request\n",
 		"kubernetes/apps/ntfy/app.yaml": "image: binwiederhier/ntfy:v2.34.0\n",
 	})
+	f.homelab.AddPull(githubtest.PullRequest{Title: "bump ntfy", Head: "renovate/ntfy", Base: "main", Merged: true, MergeCommitSHA: bump})
 	s.pushHomelab(bump)
 	tracked := s.awaitTracked("example-user/homelab", bump)
 	d := s.awaitState(*tracked.DeploymentID, core.StateSucceeded, core.StateFailed)
@@ -158,6 +161,33 @@ func TestEnginePromotesMergesThroughTheDeployBranch(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if commits, _ := s.store.TrackedCommits(t.Context(), "example-user/homelab", docs); len(commits) != 0 {
 		t.Errorf("tracked a documentation-only merge: %+v", commits)
+	}
+
+	if code, body := s.getAuthorized("/api/v1/deployments/" + strconv.FormatInt(int64(d.ID), 10)); code != http.StatusOK ||
+		!strings.Contains(body, `"pull_request":{"number":1,"url":"https://github.test/example-user/homelab/pull/1"}`) {
+		t.Errorf("GET deployment %d = %d %s, want the merged pull request", d.ID, code, body)
+	}
+	pending := f.homelab.Commit("main", "bump ntfy again", map[string]string{
+		"kubernetes/apps/ntfy/app.yaml":       "image: binwiederhier/ntfy:v2.35.0\n",
+		"kubernetes/apps/ntfy/CHANGELOG.md":   "v2.35.0\n",
+		"kubernetes/apps/grafana/values.yaml": "tag: 14\n",
+	})
+	code, body := s.getAuthorized("/api/v1/apps/ntfy/pending")
+	var got struct {
+		DeployBranch string `json:"deploy_branch"`
+		Carries      struct {
+			SHA string `json:"sha"`
+		} `json:"carries"`
+		MainHead  string   `json:"main_head"`
+		Files     []string `json:"files"`
+		Truncated bool     `json:"truncated"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil || code != http.StatusOK {
+		t.Fatalf("GET pending = %d %s (%v)", code, body, err)
+	}
+	if got.DeployBranch != "deploy/ntfy" || got.Carries.SHA != bump || got.MainHead != pending ||
+		!slices.Equal(got.Files, []string{"kubernetes/apps/ntfy/app.yaml"}) || got.Truncated {
+		t.Errorf("pending = %+v, want app.yaml between %s and %s", got, bump, pending)
 	}
 	s.stop()
 }

@@ -17,6 +17,7 @@ type lockForm struct {
 const locksPath = "/locks"
 
 type locksForm struct {
+	Failed      string
 	Global      lockForm
 	LockApp     string
 	AppLock     lockForm
@@ -26,7 +27,7 @@ type locksForm struct {
 }
 
 func (f locksForm) AppOpen() bool {
-	return f.LockApp != "" || f.AppLock != (lockForm{}) || f.BlockApp != "" || f.BlockRef != "" || f.BlockReason != ""
+	return f.Failed == "lock" || f.Failed == "block" || f.LockApp != "" || f.AppLock != (lockForm{}) || f.BlockApp != "" || f.BlockRef != "" || f.BlockReason != ""
 }
 
 type blockRow struct {

@@ -62,8 +62,9 @@ The queue works as for any app: a green merge waits for its `required_checks`, a
 
 ## Watch a promotion
 
-- The app page, `doorstep deployments <app>` and `doorstep queue <app>` show promotions like any app's deploys; the deployment page shows gates and sync attempts. Gate results are posted as commit statuses on the merged `main` commit, so the Renovate pull request shows how its promotion went.
-- `git log deploy/<app>` has one commit per deployment, naming the `main` commit it carries. Compare it with `main` to see a pending change.
+- The app page, `doorstep deployments <app>` and `doorstep queue <app>` show promotions like any app's deploys; the deployment page shows gates and sync attempts, and links the pull request merged into `main` that made the deployment's commit. Gate results are posted as commit statuses on the merged `main` commit, so the Renovate pull request shows how its promotion went.
+- The app page shows the pending change: the files under `promote.paths` that differ between the `main` commit `deploy/<app>` carries and the head of `main`, ignored files left out. The page of the deployment in flight or the one running shows it too. `GET /api/v1/apps/<app>/pending` returns the same ([api.md](api.md#promoted-apps)). It is read from GitHub at most every 30 seconds and lists up to 100 files, saying so when the change is larger. If GitHub cannot be read, the last answer is shown; if there is none yet the page says so and the rest of the page still works. If someone else's commit is the head of `deploy/<app>` and it is not on `main`, the pending change is not known.
+- `git log deploy/<app>` has one commit per deployment, naming the `main` commit it carries.
 - [Notifications](notifications.md), GitHub deployments and the [log lines](operating.md#following-a-deploy-in-the-logs) work as for any app.
 
 If someone else writes to `deploy/<app>`, automatic promotions stop and fail with a reason naming that commit until an operator requests a deploy, which builds on top of it. The next promotion carries a `main` tree again, so a hotfix pushed to the branch lasts only until then unless it is also on `main`.

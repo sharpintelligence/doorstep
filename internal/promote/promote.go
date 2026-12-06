@@ -64,7 +64,9 @@ type Options struct {
 	Applications Applications
 	Git          Git
 	Compare      deployable.Compare
+	PullRequests PullRequests
 	Interval     time.Duration
+	Now          func() time.Time
 	Logger       *slog.Logger
 }
 
@@ -78,9 +80,12 @@ type Service struct {
 	applications Applications
 	git          Git
 	compare      deployable.Compare
+	pullRequests PullRequests
 	interval     time.Duration
+	now          func() time.Time
 	logger       *slog.Logger
 	handoff      Handoff
+	cache        *lookups
 	restorer     BlockRestorer
 	mu           sync.Mutex
 	restored     map[core.Target]bool
@@ -104,7 +109,9 @@ func New(opts Options) (*Service, error) {
 		applications: opts.Applications,
 		git:          opts.Git,
 		compare:      opts.Compare,
+		pullRequests: opts.PullRequests,
 		interval:     opts.Interval,
+		now:          opts.Now,
 		logger:       opts.Logger,
 		restored:     map[core.Target]bool{},
 	}
@@ -114,6 +121,10 @@ func New(opts Options) (*Service, error) {
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
 	}
+	if s.now == nil {
+		s.now = time.Now
+	}
+	s.cache = newLookups(s.now, s.logger)
 	for _, app := range opts.Apps {
 		if err := errors.Join(app.Target.Validate(), app.Branch.Validate()); err != nil {
 			return nil, fmt.Errorf("promote: %s: %w", app.Target, err)
@@ -184,22 +195,30 @@ func (s *Service) Change(ctx context.Context, t core.Target, base, head string) 
 	if base == head {
 		return Change{}
 	}
-	comparison, err := s.compare(ctx, app.Branch.Repository, base, head)
+	files, truncated, err := s.changedFiles(ctx, app, base, head)
 	if err != nil {
 		s.logger.WarnContext(ctx, "compare for a promoted app failed; treating the commit as a candidate",
 			slog.String("app", t.App), slog.String("base", base), slog.String("head", head), slog.String("error", err.Error()))
 		return Change{Unknown: true}
 	}
-	change := Change{Unknown: comparison.Truncated}
+	return Change{Files: files, Unknown: truncated}
+}
+
+func (s *Service) changedFiles(ctx context.Context, app App, base, head string) ([]string, bool, error) {
+	comparison, err := s.compare(ctx, app.Branch.Repository, base, head)
+	if err != nil {
+		return nil, false, err
+	}
+	var files []string
 	for _, f := range comparison.Files {
 		switch {
 		case app.counts(f.Path):
-			change.Files = append(change.Files, f.Path)
+			files = append(files, f.Path)
 		case app.counts(f.PreviousPath):
-			change.Files = append(change.Files, f.PreviousPath)
+			files = append(files, f.PreviousPath)
 		}
 	}
-	return change
+	return files, comparison.Truncated, nil
 }
 
 func (s *Service) Candidate(ctx context.Context, t core.Target, sha string) (bool, error) {

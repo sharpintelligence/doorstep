@@ -284,7 +284,7 @@ func TestAppWithOnlyAQueuedDeployOffersNoRollbackTarget(t *testing.T) {
 	f.history.pages[0] = store.DeploymentPage{Items: []core.Deployment{deployment(1, core.StateQueued)}}
 	f.rollbacks.rollbackErr = func(rollback.Request) error { return core.ErrNoRollbackTarget }
 	html := pageAs(t, f, "/apps/blog", deployer)
-	for _, want := range []string{">Nothing deployed yet. 1 waiting.<", "Nothing has been deployed yet.", `<select id="rollback_to" name="to_deployment_id">` + "\n" + `<option value="">Last good version: the newest successful, unblocked one</option>` + "\n" + `</select>`} {
+	for _, want := range []string{">Nothing deployed yet. 1 waiting.<", "Nothing has been deployed yet.", `<select id="rollback_to" name="to_deployment_id" aria-describedby="rollback_hint">` + "\n" + `<option value="">Last good version: the newest successful, unblocked one</option>` + "\n" + `</select>`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("app page lacks %q", want)
 		}

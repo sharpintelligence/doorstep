@@ -76,6 +76,7 @@ func (h *Handler) deploy(w http.ResponseWriter, r *http.Request) {
 		CommitSHA:    strings.TrimSpace(r.PostFormValue("commit_sha")),
 		Urgent:       r.PostFormValue("urgent") != "",
 		DeployReason: r.PostFormValue("reason"),
+		Failed:       "deploy",
 	}
 	result, err := h.deploys.Deploy(r.Context(), deploys.Request{
 		Target:    app.Target,
@@ -166,7 +167,7 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	toRaw := strings.TrimSpace(r.PostFormValue("to_deployment_id"))
-	form := appForm{RollbackTo: toRaw, RollbackReason: r.PostFormValue("reason")}
+	form := appForm{RollbackTo: toRaw, RollbackReason: r.PostFormValue("reason"), Failed: "rollback"}
 	req := rollback.Request{
 		Target:           app.Target,
 		Reason:           form.RollbackReason,
@@ -265,7 +266,7 @@ func (h *Handler) block(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	values := appForm{BlockRef: r.PostFormValue("ref"), BlockReason: r.PostFormValue("reason")}
+	values := appForm{BlockRef: r.PostFormValue("ref"), BlockReason: r.PostFormValue("reason"), Failed: "block"}
 	out, err := h.takeBlock(r, principal, app, values)
 	switch {
 	case err != nil:
@@ -283,6 +284,7 @@ func (h *Handler) blockFromLocks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	form := locksForm{
+		Failed:      "block",
 		BlockApp:    r.PostFormValue("app"),
 		BlockRef:    r.PostFormValue("ref"),
 		BlockReason: r.PostFormValue("reason"),
@@ -387,7 +389,7 @@ func (h *Handler) lockApp(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.internalError(w, r, err)
 	case status != 0:
-		h.renderApp(w, r, app, 0, status, message, appForm{LockReason: form.Reason, LockExpiresIn: form.ExpiresIn})
+		h.renderApp(w, r, app, 0, status, message, appForm{LockReason: form.Reason, LockExpiresIn: form.ExpiresIn, Failed: "lock"})
 	default:
 		seeOther(w, appPath(app), "locked")
 	}
@@ -401,7 +403,7 @@ func (h *Handler) lockFromLocks(w http.ResponseWriter, r *http.Request) {
 	name := r.PostFormValue("app")
 	app, known := h.byName[name]
 	if !known {
-		form := locksForm{LockApp: name, AppLock: lockForm{Reason: r.PostFormValue("reason"), ExpiresIn: strings.TrimSpace(r.PostFormValue("expires_in"))}}
+		form := locksForm{Failed: "lock", LockApp: name, AppLock: lockForm{Reason: r.PostFormValue("reason"), ExpiresIn: strings.TrimSpace(r.PostFormValue("expires_in"))}}
 		h.renderLocks(w, r, http.StatusBadRequest, "Not locked: choose one of the configured apps.", form)
 		return
 	}
@@ -410,7 +412,7 @@ func (h *Handler) lockFromLocks(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.internalError(w, r, err)
 	case status != 0:
-		h.renderLocks(w, r, status, message, locksForm{LockApp: name, AppLock: form})
+		h.renderLocks(w, r, status, message, locksForm{Failed: "lock", LockApp: name, AppLock: form})
 	default:
 		seeOther(w, locksPath, "locked")
 	}
@@ -444,7 +446,7 @@ func (h *Handler) lockGlobal(w http.ResponseWriter, r *http.Request) {
 	}
 	req, form, message := lockRequest(r, principal, nil)
 	if message != "" {
-		h.renderLocks(w, r, http.StatusBadRequest, message, locksForm{Global: form})
+		h.renderLocks(w, r, http.StatusBadRequest, message, locksForm{Failed: "global", Global: form})
 		return
 	}
 	if _, err := h.locks.Lock(r.Context(), req); err != nil {
@@ -453,7 +455,7 @@ func (h *Handler) lockGlobal(w http.ResponseWriter, r *http.Request) {
 			h.internalError(w, r, err)
 			return
 		}
-		h.renderLocks(w, r, status, message, locksForm{Global: form})
+		h.renderLocks(w, r, status, message, locksForm{Failed: "global", Global: form})
 		return
 	}
 	seeOther(w, locksPath, "global_locked")
