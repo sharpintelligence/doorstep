@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -240,7 +239,7 @@ func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID
 	if view.Blocks, err = h.blocks.ListBlocks(ctx, app.Target); err != nil {
 		return appView{}, fmt.Errorf("blocks of %s: %w", app.Target, err)
 	}
-	view.History, view.Rollback = historyRows(page.Items, view.Current, view.replaced, view.Blocks)
+	view.History, view.Rollback = historyRows(page.Items, view.Current, view.replaced, view.Blocks, h.rollbacks.Eligible)
 	locks, err := h.readLocks(ctx)
 	if err != nil {
 		return appView{}, err
@@ -306,7 +305,7 @@ func (h *Handler) running(ctx context.Context, t core.Target, current *core.Depl
 	return &page.Items[0], nil
 }
 
-func historyRows(items []core.Deployment, current, replaced *core.Deployment, blocks []core.Block) ([]historyRow, []rollbackOption) {
+func historyRows(items []core.Deployment, current, replaced *core.Deployment, blocks []core.Block, eligible func(*core.Deployment, core.Deployment, []core.Block) bool) ([]historyRow, []rollbackOption) {
 	var rows []historyRow
 	var options []rollbackOption
 	for _, d := range items {
@@ -319,25 +318,13 @@ func historyRows(items []core.Deployment, current, replaced *core.Deployment, bl
 			continue
 		}
 		row := historyRow{Deployment: d, Running: current != nil && current.ID == d.ID}
-		row.CanRollBack = canRollBackTo(d, replaced, blocks)
+		row.CanRollBack = eligible(replaced, d, blocks)
 		if row.CanRollBack {
 			options = append(options, rollbackOption{Deployment: d})
 		}
 		rows = append(rows, row)
 	}
 	return rows, options
-}
-
-func canRollBackTo(d core.Deployment, replaced *core.Deployment, blocks []core.Block) bool {
-	if d.State != core.StateSucceeded || (replaced != nil && replaced.ID == d.ID) {
-		return false
-	}
-	if d.Promoted() {
-		return (replaced == nil || !d.SameVersion(*replaced)) && !slices.ContainsFunc(blocks, func(b core.Block) bool {
-			return b.Commit.SHA != "" && b.Commit.SHA == d.Commit.SHA
-		})
-	}
-	return d.Digest != "" && (replaced == nil || replaced.Digest != d.Digest) && !slices.ContainsFunc(blocks, func(b core.Block) bool { return b.Digest == d.Digest })
 }
 
 func (v *appView) selectRollback(raw string, keep bool) {

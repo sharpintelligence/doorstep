@@ -231,6 +231,11 @@ type fakeRollbacks struct {
 	otherBlocks []core.Block
 	blockLists  int
 	listErr     error
+	pins        bool
+}
+
+func (f *fakeRollbacks) Eligible(current *core.Deployment, to core.Deployment, blocks []core.Block) bool {
+	return rollback.Eligible(f.pins, current, to, blocks)
 }
 
 func (f *fakeRollbacks) Rollback(_ context.Context, req rollback.Request) (rollback.Result, error) {

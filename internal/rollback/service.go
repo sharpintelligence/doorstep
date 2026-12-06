@@ -269,11 +269,7 @@ func openRollback(ctx context.Context, tx Repository, t core.Target) error {
 }
 
 func (s *Service) version(d core.Deployment) core.Version {
-	v := core.Version{Digest: d.Digest}
-	if d.Digest != "" && s.pinsSourceRef(d.Target) {
-		v.CommitSHA = d.Commit.SHA
-	}
-	return v
+	return versionOf(s.pinsSourceRef(d.Target), d)
 }
 
 func (s *Service) successFilter(t core.Target, exclude core.Version) store.SuccessFilter {
@@ -330,11 +326,7 @@ func (s *Service) selectTarget(ctx context.Context, tx Repository, req Request, 
 	case to.ID == bad.ID, running.Matches(to):
 		return core.Deployment{}, fmt.Errorf("%w: %s is what deployment %d runs; pick an earlier version", core.ErrInvalidRollback, s.version(to), bad.ID)
 	}
-	ref := core.BlockRef{Digest: to.Digest}
-	if s.pinsSourceRef(req.Target) {
-		ref.CommitSHA = to.Commit.SHA
-	}
-	block, found, err := tx.ActiveBlock(ctx, req.Target, ref)
+	block, found, err := tx.ActiveBlock(ctx, req.Target, blockRef(s.pinsSourceRef(req.Target), to))
 	if err != nil {
 		return core.Deployment{}, err
 	}
