@@ -42,10 +42,18 @@ func TestCheckSources(t *testing.T) {
 			name: "values outside the paths",
 			sources: []argocd.Source{func() argocd.Source {
 				s := gitops("kubernetes/apps/ntfy", "deploy/ntfy")
-				s.ValueFiles = []string{"../shared/values.yaml", "$missing/x.yaml", "https://example.com/values.yaml"}
+				s.ValueFiles = []string{"../shared/values.yaml", "$missing/x.yaml", "https://example.com/values.yaml", "/charts/shared/values.yaml"}
 				return s
 			}()},
-			want: []string{"values file ../shared/values.yaml", "values file $missing/x.yaml", "values file https://example.com/values.yaml"},
+			want: []string{"values file ../shared/values.yaml", "values file $missing/x.yaml", "values file https://example.com/values.yaml", "values file /charts/shared/values.yaml"},
+		},
+		{
+			name: "absolute values file from the repository root",
+			sources: []argocd.Source{func() argocd.Source {
+				s := gitops("kubernetes/apps/ntfy/chart", "deploy/ntfy")
+				s.ValueFiles = []string{"/kubernetes/app-baseline/values.yaml"}
+				return s
+			}()},
 		},
 	}
 	for _, tt := range tests {

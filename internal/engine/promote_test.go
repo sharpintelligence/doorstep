@@ -78,8 +78,11 @@ func TestHandlePromotionSucceeds(t *testing.T) {
 	if got.PinCommitSHA != pinSHA || got.GitOpsRepository != gitopsRepo || got.Digest != "" {
 		t.Errorf("lineage = pin %s repo %s digest %q", got.PinCommitSHA, got.GitOpsRepository, got.Digest)
 	}
-	if h.resolver.calls() != 0 || len(h.pins.pinRequests()) != 0 || h.blocks.checks() != 0 {
-		t.Errorf("resolved %d images, wrote %d pins and checked %d digest blocks, want none", h.resolver.calls(), len(h.pins.pinRequests()), h.blocks.checks())
+	if h.resolver.calls() != 0 || len(h.pins.pinRequests()) != 0 {
+		t.Errorf("resolved %d images and wrote %d pins, want none", h.resolver.calls(), len(h.pins.pinRequests()))
+	}
+	if h.blocks.checks() != 1 {
+		t.Errorf("checked blocks %d times, want once for the commit", h.blocks.checks())
 	}
 	if len(p.requests) != 1 || p.requests[0].Deployment.ID != d.ID || !p.requests[0].Since.Equal(epoch) {
 		t.Errorf("promote requests = %+v, want one for %d since %s", p.requests, d.ID, epoch)
@@ -118,6 +121,14 @@ func TestHandlePromotionFailures(t *testing.T) {
 			configure: func(_ *harness, p *fakePromoter) { p.head = repinSHA },
 			wantState: core.StateVerifying,
 			want:      "the deploy branch moved from promotion commit " + pinSHA + " to " + repinSHA,
+		},
+		{
+			name: "commit blocked after queueing",
+			configure: func(h *harness, _ *fakePromoter) {
+				h.blocks.blocked = &core.Block{ID: 3, Target: target, Commit: core.Commit{Repository: gitopsRepo, SHA: appSHA}, CreatedBy: "user:bob", Reason: "breaks ntfy"}
+			},
+			wantState: core.StateResolving,
+			want:      "breaks ntfy",
 		},
 		{
 			name:      "rollback",
@@ -203,5 +214,22 @@ func TestHandlePromotionSkipsAnUnchangedVersion(t *testing.T) {
 	}
 	if len(p.requests) != 0 {
 		t.Errorf("promoted %d times, want none", len(p.requests))
+	}
+}
+
+func TestFailedPromotionIsNotRollbackEligible(t *testing.T) {
+	t.Parallel()
+
+	h, _ := promotedHarness()
+	h.sync.waitFn = degradedSync
+	d := h.store.add(promotedDeploy())
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if got := h.store.deployment(d.ID); got.State != core.StateFailed {
+		t.Fatalf("deployment is %s, want failed", got.State)
+	}
+	if data := lastEventData(t, h); data.RollbackEligible {
+		t.Error("a failed promotion is marked rollback eligible, but promoted apps cannot be rolled back yet")
 	}
 }

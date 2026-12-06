@@ -209,8 +209,7 @@ type autoRollbacks struct {
 }
 
 func (a autoRollbacks) Enabled(t core.Target) bool {
-	app, ok := a.apps.byTarget(t)
-	return a.rollbacks != nil && ok && app.app.AutoRollback && !app.app.Promoted()
+	return a.rollbacks != nil && a.apps.AutoRollback(t)
 }
 
 func (a autoRollbacks) FailAndRollBack(ctx context.Context, req engine.AutoRollbackRequest) (engine.AutoRollbackResult, error) {

@@ -23,6 +23,13 @@ func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.
 	default:
 		return e.retryUntilDeadline(ctx, d, e.resolveTimeout, err, "read "+commitName(d.Commit))
 	}
+	block, found, err := e.blocks.Blocked(ctx, d.Target, d.Commit, "")
+	if err != nil {
+		return e.retryUntilDeadline(ctx, d, e.resolveTimeout, err, "check blocks")
+	}
+	if found {
+		return e.fail(ctx, d, Failure{Class: core.FailureVersion, Reason: (&core.BlockedError{Block: block}).Error()})
+	}
 	pinning, err := e.transition(ctx, d, core.StatePinning, "resolved "+commitName(d.Commit), core.Lineage{})
 	if err != nil {
 		return d, Result{}, err

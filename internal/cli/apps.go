@@ -90,7 +90,7 @@ func (w appWiring) argocd() argocd.Application {
 		SyncTimeout: w.syncTimeout(),
 	}
 	if w.app.Promoted() {
-		app.DeployBranch = w.app.DeployBranch()
+		app.DeployBranch = w.deployBranch().Name()
 	}
 	return app
 }
@@ -161,7 +161,7 @@ func (c catalogApps) IgnorePaths(t core.Target) []string {
 
 func (c catalogApps) AutoRollback(t core.Target) bool {
 	a, ok := c.byTarget(t)
-	return ok && a.app.AutoRollback
+	return ok && a.app.AutoRollback && !a.app.Promoted()
 }
 
 func intakeApps(catalog config.Catalog) []intake.App {

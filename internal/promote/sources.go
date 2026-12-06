@@ -75,5 +75,8 @@ func valueFile(s argocd.Source, file string, refs map[string]bool) (string, bool
 	if strings.Contains(file, "://") {
 		return "", false
 	}
+	if path.IsAbs(file) {
+		return path.Clean(strings.TrimPrefix(file, "/")), true
+	}
 	return path.Clean(path.Join(s.Path, file)), true
 }
