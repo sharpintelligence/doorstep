@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,13 @@ func (e *Engine) admit(ctx context.Context, d core.Deployment) (core.Deployment,
 	default:
 		return d, Result{}, fmt.Errorf("before gates returned unknown status %q", outcome.Status)
 	}
+	unhealthy, err := e.unhealthyAfterPeerFailure(ctx, d)
+	if err != nil {
+		return d, Result{}, err
+	}
+	if unhealthy != "" {
+		return e.fail(ctx, d, Failure{Class: core.FailureTransient, Reason: unhealthy})
+	}
 	started, err := e.transition(ctx, d, core.StateResolving, "before gates passed", core.Lineage{})
 	if err != nil {
 		return d, Result{}, err
@@ -41,9 +49,32 @@ func (e *Engine) admit(ctx context.Context, d core.Deployment) (core.Deployment,
 	return started, Result{}, nil
 }
 
+func (e *Engine) unhealthyAfterPeerFailure(ctx context.Context, d core.Deployment) (string, error) {
+	if e.shared == nil || d.Kind != core.KindDeploy {
+		return "", nil
+	}
+	failed, err := e.shared.FailedPins(ctx, d.Target)
+	if err != nil {
+		return "", fmt.Errorf("read failed deploys of apps sharing the Argo CD Application: %w", err)
+	}
+	if len(failed) == 0 || slices.ContainsFunc(failed, func(f core.Deployment) bool { return f.Target == d.Target }) {
+		return "", nil
+	}
+	health, err := e.sync.Health(ctx, d.Target)
+	if err != nil {
+		return "", fmt.Errorf("read the health of the Argo CD Application: %w", err)
+	}
+	if !slices.Contains([]core.HealthStatus{core.HealthDegraded, core.HealthMissing, core.HealthSuspended}, health.Status) {
+		return "", nil
+	}
+	last := failed[0]
+	return fmt.Sprintf("Argo CD Application already %s (last failure: app %s, deployment %d); roll back or fix %s, then deploy again",
+		health.Status, last.Target.App, last.ID, last.Target.App), nil
+}
+
 func (e *Engine) resolve(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
 	if d.Promoted() {
-		return e.resolvePromotion(ctx, d)
+		return e.withPromoter(ctx, d, e.resolvePromotion)
 	}
 	digest := d.Digest
 	if d.Kind == core.KindRollback {
@@ -70,7 +101,11 @@ func (e *Engine) resolve(ctx context.Context, d core.Deployment) (core.Deploymen
 			return e.fail(ctx, d, Failure{Class: core.FailureVersion, Reason: (&core.BlockedError{Block: block}).Error()})
 		}
 	}
-	pinning, err := e.transition(ctx, d, core.StatePinning, "resolved "+d.Image.String()+" to "+string(digest), core.Lineage{Digest: digest})
+	resolved, lineage := "resolved "+d.Image.String()+" to "+string(digest), core.Lineage{Digest: digest}
+	if d.Kind == core.KindDeploy && e.stagingFor(d.Target).Enabled {
+		return e.startStaging(ctx, d, resolved, lineage)
+	}
+	pinning, err := e.transition(ctx, d, core.StatePinning, resolved, lineage)
 	if err != nil {
 		return d, Result{}, err
 	}
@@ -98,10 +133,19 @@ func (e *Engine) awaitImage(ctx context.Context, d core.Deployment, cause error)
 
 func (e *Engine) pin(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
 	if d.Promoted() {
-		return e.promote(ctx, d)
+		return e.withPromoter(ctx, d, e.promote)
 	}
 	if d.Digest == "" {
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "no digest to pin"})
+	}
+	if e.stagingFor(d.Target).Enabled {
+		unhealthy, err := e.unhealthyAfterPeerFailure(ctx, d)
+		if err != nil {
+			return d, Result{}, err
+		}
+		if unhealthy != "" {
+			return e.fail(ctx, d, Failure{Class: core.FailureTransient, Reason: unhealthy, KeepPin: true})
+		}
 	}
 	elapsed, err := e.elapsed(ctx, d)
 	if err != nil {
@@ -145,6 +189,7 @@ func (e *Engine) writePin(ctx context.Context, d core.Deployment, repin bool) (P
 	if err != nil {
 		return PinResult{}, fmt.Errorf("read pending block trailers: %w", err)
 	}
+	trailers = core.BlockTrailers{Blocks: trailers.Blocks, Unblocks: trailers.Unblocks}
 	res, err := e.pins.Pin(ctx, PinRequest{Deployment: d, Digest: d.Digest, Blocks: trailers.Blocks, Unblocks: trailers.Unblocks, Repin: repin})
 	if err != nil {
 		return PinResult{}, err
@@ -339,7 +384,7 @@ func (e *Engine) verify(ctx context.Context, d core.Deployment) (core.Deployment
 	}
 	switch {
 	case d.Promoted():
-		return e.confirmStillPromoted(ctx, d)
+		return e.withPromoter(ctx, d, e.confirmStillPromoted)
 	case d.Kind == core.KindRollback:
 		return e.confirmRollbackPin(ctx, d)
 	}
@@ -348,23 +393,43 @@ func (e *Engine) verify(ctx context.Context, d core.Deployment) (core.Deployment
 
 func (e *Engine) confirmStillPinned(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
 	current, err := e.pins.Current(ctx, d)
-	switch {
-	case err == nil:
-	case ctx.Err() == nil && errors.Is(err, ErrPermanent):
-		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "read the current pin: " + err.Error()})
-	default:
-		return e.retryUntilDeadline(ctx, d, e.verifyTimeout, err, "read the current pin")
+	if err != nil {
+		return e.readPinFailed(ctx, d, err, "read the current pin")
 	}
-	if current == d.Digest {
+	if current != d.Digest {
+		return e.pinReplaced(ctx, d, string(d.Digest), string(current), "no digest")
+	}
+	ref, pinsRef, err := e.pins.SourceRef(ctx, d, "")
+	if err != nil {
+		return e.readPinFailed(ctx, d, err, "read the current source ref")
+	}
+	if !pinsRef || ref == d.Commit.SHA || d.PinCommitSHA == "" {
 		return e.succeed(ctx, d)
 	}
-	pinned := string(current)
-	if pinned == "" {
-		pinned = "no digest"
+	written, _, err := e.pins.SourceRef(ctx, d, d.PinCommitSHA)
+	if err != nil {
+		return e.readPinFailed(ctx, d, err, "read the source ref of pin commit "+d.PinCommitSHA)
+	}
+	if written != d.Commit.SHA {
+		return e.succeed(ctx, d)
+	}
+	return e.pinReplaced(ctx, d, "source ref "+d.Commit.SHA, ref, "no single source ref")
+}
+
+func (e *Engine) readPinFailed(ctx context.Context, d core.Deployment, err error, action string) (core.Deployment, Result, error) {
+	if ctx.Err() == nil && errors.Is(err, ErrPermanent) {
+		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: action + ": " + err.Error()})
+	}
+	return e.retryUntilDeadline(ctx, d, e.verifyTimeout, err, action)
+}
+
+func (e *Engine) pinReplaced(ctx context.Context, d core.Deployment, want, got, none string) (core.Deployment, Result, error) {
+	if got == "" {
+		got = none
 	}
 	return e.fail(ctx, d, Failure{
 		Class:  core.FailureUnknown,
-		Reason: fmt.Sprintf("the GitOps repository no longer pins %s (it pins %s); the pin was reverted or replaced outside doorstep, so the release is not recorded as succeeded", d.Digest, pinned),
+		Reason: fmt.Sprintf("the GitOps repository no longer pins %s (it pins %s); the pin was reverted or replaced outside doorstep, so the release is not recorded as succeeded", want, got),
 	})
 }
 

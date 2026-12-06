@@ -240,7 +240,7 @@ func (s *Store) ReleaseFreeze(ctx context.Context, target *core.Target, actor st
 		if err != nil {
 			return fmt.Errorf("delete freeze: %w", err)
 		}
-		return nil
+		return tx.wakeQueue(ctx, appID, nil)
 	})
 	if err != nil {
 		return core.Lock{}, fmt.Errorf("unlock %s: %w", scope, err)
@@ -283,11 +283,37 @@ func (s *Store) BlockingFreezes(ctx context.Context, t core.Target) ([]core.Lock
 }
 
 func (s *Store) DeleteExpiredFreezes(ctx context.Context) ([]core.Lock, error) {
-	locks, err := s.queryLocks(ctx, deleteExpiredFreezesSQL)
+	var locks []core.Lock
+	err := s.InTx(ctx, func(tx *Store) error {
+		var err error
+		locks, err = tx.queryLocks(ctx, deleteExpiredFreezesSQL)
+		if err != nil {
+			return err
+		}
+		return tx.wakeExpired(ctx, locks)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("delete expired freezes: %w", err)
 	}
 	return locks, nil
+}
+
+func (s *Store) wakeExpired(ctx context.Context, locks []core.Lock) error {
+	for _, l := range locks {
+		if l.Global {
+			return s.wakeQueue(ctx, nil, nil)
+		}
+	}
+	for _, l := range locks {
+		appID, err := s.findApp(ctx, &l.Target)
+		if err != nil {
+			return err
+		}
+		if err := s.wakeQueue(ctx, appID, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) ClaimLockReminders(ctx context.Context, every time.Duration) ([]core.Lock, error) {

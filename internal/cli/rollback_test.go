@@ -51,14 +51,23 @@ func TestRollbackCommand(t *testing.T) {
 				`"}},"rolled_back":{"id":46},"block":null,"cancelled":[],"migrations":[{"id":44,"migration":true},{"id":46,"migration":true}]}`,
 			wantBody: `{"to_deployment_id":41,"confirm_migration_rollback":true}`,
 			wantStdout: "rollback 9 queued for blog: ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment 46); " +
-				"confirmed rollback across migrations in deployments 44, 46\n",
+				"confirmed rollback across deployments 44, 46, flagged as not safely reversible\n",
+		},
+		{
+			name: "promoted app",
+			args: []string{"rollback", "ntfy"},
+			body: `{"deployment":{"id":9,"commit":{"repository":"acme/homelab","sha":"` + strings.Repeat("a", 40) + `"},"image":{"repository":"","tag":""}},"rolled_back":{"id":7},` +
+				`"block":{"id":4,"commit":{"repository":"acme/homelab","sha":"` + cliBadSHA + `"},"files":[{"path":"k/Chart.yaml","blob":"` + cliBadSHA + `"},{"path":"k/old.yaml","deleted":true}]},"cancelled":[]}`,
+			wantBody: `{}`,
+			wantStdout: "rollback 9 queued for ntfy: the content of acme/homelab@aaaaaaaaaaaa (reverting deployment 7); blocked the change of commit " +
+				cliBadSHA + " to k/Chart.yaml, k/old.yaml (deleted)\n",
 		},
 		{
 			name:       "one crossed migration",
 			args:       []string{"rollback", "blog", "--confirm-migration-rollback"},
 			body:       `{"deployment":{"id":9,"image":{"repository":"ghcr.io/acme/blog","digest":"` + cliGoodDigest + `"}},"rolled_back":{"id":44},"cancelled":[],"migrations":[{"id":44}]}`,
 			wantBody:   `{"confirm_migration_rollback":true}`,
-			wantStdout: "rollback 9 queued for blog: ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment 44); confirmed rollback across migrations in deployment 44\n",
+			wantStdout: "rollback 9 queued for blog: ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment 44); confirmed rollback across deployment 44, flagged as not safely reversible\n",
 		},
 		{
 			name:       "json output",
@@ -83,7 +92,7 @@ func TestRollbackCommand(t *testing.T) {
 				t.Errorf("stdout =\n%s\nwant\n%s", stdout, tt.wantStdout)
 			}
 			req := fake.only(t)
-			if req.method != http.MethodPost || req.path != "/api/v1/apps/blog/rollback" || req.auth != "Bearer tok-123" {
+			if req.method != http.MethodPost || req.path != "/api/v1/apps/"+tt.args[1]+"/rollback" || req.auth != "Bearer tok-123" {
 				t.Errorf("request = %s %s (auth %q)", req.method, req.path, req.auth)
 			}
 			if req.body != tt.wantBody || req.contentType != "application/json" {
@@ -128,9 +137,9 @@ func TestRollbackCommandErrors(t *testing.T) {
 			name:   "migration confirmation required",
 			args:   []string{"rollback", "blog"},
 			status: http.StatusConflict,
-			body: `{"error":{"code":"migration_confirmation_required","message":"rolling back to deployment 41 crosses database migrations in deployment 44 (trailer Doorstep-Migration in 4444444); ` +
-				`the old version may not work with the migrated schema. Confirm with confirm_migration_rollback=true (API) or --confirm-migration-rollback (CLI)"},"to":{"id":41},"migrations":[{"id":44}]}`,
-			wantStderr:   "doorstep: rolling back to deployment 41 crosses database migrations in deployment 44",
+			body: `{"error":{"code":"migration_confirmation_required","message":"rolling back to deployment 41 crosses releases flagged as not safely reversible: deployment 44 (trailer Doorstep-Migration in 4444444); ` +
+				`the earlier version may not work with what they changed. Confirm with confirm_migration_rollback=true (API) or --confirm-migration-rollback (CLI)"},"to":{"id":41},"migrations":[{"id":44}]}`,
+			wantStderr:   "doorstep: rolling back to deployment 41 crosses releases flagged as not safely reversible: deployment 44",
 			wantRequests: 1,
 		},
 		{

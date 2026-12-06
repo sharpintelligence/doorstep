@@ -125,7 +125,7 @@ func (g *GateStatuses) status(d core.Deployment, r core.GateResult) (gateStatus,
 	if !enabled || d.Commit.Validate() != nil || !r.Phase.Valid() || strings.TrimSpace(r.Name) == "" {
 		return gateStatus{}, false
 	}
-	owner, repo, ok := splitRepository(d.Commit.Repository)
+	owner, repo, ok := github.SplitRepository(d.Commit.Repository)
 	if !ok {
 		return gateStatus{}, false
 	}

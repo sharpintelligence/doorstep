@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/promote"
 	"github.com/sharpintelligence/doorstep/internal/store"
 )
 
@@ -94,11 +95,15 @@ type deploymentView struct {
 	Configured   bool
 	Steps        []phaseStep
 	Before       *gateGroup
+	Staging      *gateGroup
 	After        *gateGroup
 	Attempts     []attemptView
 	Timeline     []timelineEvent
 	CanCancel    bool
 	CancelReason string
+	WaitingFor   *core.QueueWait
+	PullRequest  *promote.PullRequest
+	Pending      *pendingView
 }
 
 func (v deploymentView) status() string {
@@ -164,10 +169,16 @@ func (h *Handler) renderDeployment(w http.ResponseWriter, r *http.Request, id co
 	view.App, view.Configured = h.byName[d.Target.App]
 	view.Configured = view.Configured && view.App.Target == d.Target
 	view.Before = newGateGroup(core.GatePhaseBefore, history.Gates, now)
+	view.Staging = newGateGroup(core.GatePhaseStaging, history.Gates, now)
 	view.After = newGateGroup(core.GatePhaseAfter, history.Gates, now)
 	view.Steps = phaseSteps(history)
 	view.Attempts = attemptsFrom(history.Events)
+	view.WaitingFor = h.queue.DeploymentWait(r.Context(), d)
 	view.Timeline = timelineFrom(history.Events)
+	if view.Configured && view.App.Promoted {
+		view.PullRequest = h.mergedPullRequest(r.Context(), d)
+		view.Pending = h.pendingFor(r.Context(), d)
+	}
 	p := h.newPage(r, "Deployment #"+strconv.FormatInt(int64(d.ID), 10), "apps", nil)
 	view.CanCancel = h.deploys != nil && p.CanOperate() && !d.State.Terminal()
 	p.Content = view
@@ -330,7 +341,7 @@ func stepOf(s core.State, hasBefore bool) int {
 			return stepBefore
 		}
 		return stepQueued
-	case core.StateResolving, core.StatePinning:
+	case core.StateResolving, core.StateStaging, core.StatePinning:
 		return stepPinning
 	case core.StateSyncing:
 		return stepSyncing

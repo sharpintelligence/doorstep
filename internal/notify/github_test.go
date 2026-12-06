@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
@@ -143,24 +144,7 @@ type githubFixture struct {
 	srv   *githubtest.Server
 	api   *fakeDeploymentsAPI
 	app   *github.App
-	clock *testClock
-}
-
-type testClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *testClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *testClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
+	clock *clocktest.Clock
 }
 
 func newGitHubFixture(t *testing.T) *githubFixture {
@@ -173,7 +157,7 @@ func newGitHubFixture(t *testing.T) *githubFixture {
 	if err != nil {
 		t.Fatalf("github.New: %v", err)
 	}
-	return &githubFixture{srv: srv, api: api, app: app, clock: &testClock{now: testTime}}
+	return &githubFixture{srv: srv, api: api, app: app, clock: clocktest.New(testTime)}
 }
 
 func (f *githubFixture) sink(t *testing.T) *GitHub {

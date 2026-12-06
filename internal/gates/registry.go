@@ -52,11 +52,16 @@ func (r *Registry) Register(t config.GateType, d Definition) error {
 
 func (r *Registry) Plan(app config.App) (Plan, error) {
 	before, beforeErr := r.bindings(app, core.GatePhaseBefore, app.Gates.Before)
+	var staging []Binding
+	var stagingErr error
+	if app.Staging.Enabled {
+		staging, stagingErr = r.bindings(app, core.GatePhaseStaging, app.Gates.Staging)
+	}
 	after, afterErr := r.bindings(app, core.GatePhaseAfter, app.Gates.After)
-	if err := errors.Join(beforeErr, afterErr); err != nil {
+	if err := errors.Join(beforeErr, stagingErr, afterErr); err != nil {
 		return Plan{}, err
 	}
-	return Plan{Before: before, After: after}, nil
+	return Plan{Before: before, Staging: staging, After: after}, nil
 }
 
 func (r *Registry) Plans(c config.Catalog) (map[string]Plan, error) {

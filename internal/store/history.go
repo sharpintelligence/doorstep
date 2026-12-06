@@ -31,6 +31,11 @@ type DeploymentFilter struct {
 	Limit       int
 }
 
+type SuccessFilter struct {
+	Exclude      core.Version
+	CommitBlocks bool
+}
+
 type DeploymentPage struct {
 	Items []core.Deployment
 	Next  core.DeploymentID
@@ -80,13 +85,46 @@ WHERE a.name = $1
   AND d.state = 'succeeded'
   AND d.finished_at IS NOT NULL
   AND d.image_digest IS NOT NULL
-  AND ($3::text = '' OR d.image_digest IS DISTINCT FROM $3)
+  AND ($3::text = '' OR d.image_digest IS DISTINCT FROM $3 OR ($4::text <> '' AND d.commit_sha IS DISTINCT FROM $4))
   AND NOT EXISTS (
       SELECT 1 FROM blocks b
-      WHERE b.app_id = d.app_id AND b.digest = d.image_digest AND b.cleared_at IS NULL
+      WHERE b.app_id = d.app_id AND b.cleared_at IS NULL
+        AND (b.digest = d.image_digest OR ($5::boolean AND b.commit_sha = d.commit_sha))
   )
 ORDER BY d.finished_at DESC, d.id DESC
 LIMIT 1`
+
+const lastSuccessfulPromotionSQL = `SELECT` + deploymentColumns + deploymentTables + `
+WHERE a.name = $1
+  AND a.environment = $2
+  AND d.state = 'succeeded'
+  AND d.finished_at IS NOT NULL
+  AND d.image_repository = ''
+  AND d.image_digest IS NULL
+  AND d.pin_commit_sha IS NOT NULL
+  AND d.commit_sha <> $4
+  AND ($3::text = '' OR d.content_version IS DISTINCT FROM $3)
+  AND NOT EXISTS (
+      SELECT 1 FROM blocks b
+      WHERE b.app_id = d.app_id AND b.commit_sha = d.commit_sha AND b.digest IS NULL AND b.cleared_at IS NULL
+  )
+ORDER BY d.finished_at DESC, d.id DESC
+LIMIT 1`
+
+const failedPinsSQL = `
+WITH latest AS (
+    SELECT DISTINCT ON (e.app_id) e.deployment_id
+    FROM deployment_events e
+    JOIN apps a ON a.id = e.app_id
+    JOIN unnest($1::text[], $2::text[]) AS p (name, environment)
+        ON a.name = p.name AND a.environment = p.environment
+    WHERE e.type = 'transition' AND e.to_state = 'syncing'
+    ORDER BY e.app_id, e.id DESC
+)
+SELECT` + deploymentColumns + deploymentTables + `
+WHERE d.id IN (SELECT deployment_id FROM latest)
+  AND d.state IN ('failed', 'cancelled')
+ORDER BY d.finished_at DESC NULLS LAST, d.id DESC`
 
 const currentDeploymentSQL = `SELECT` + deploymentColumns + deploymentTables + `
 WHERE a.name = $1
@@ -123,6 +161,8 @@ CROSS JOIN LATERAL (
     LIMIT 1
 ) d
 ORDER BY a.name, a.environment`
+
+const countFailedSinceSQL = `SELECT count(*) FROM deployments WHERE state = 'failed' AND finished_at >= $1`
 
 func (f DeploymentFilter) validate() error {
 	var errs []error
@@ -260,16 +300,11 @@ func (s *Store) gateResults(ctx context.Context, id core.DeploymentID) ([]core.G
 	return gates, nil
 }
 
-func (s *Store) LastSuccessfulDeployment(ctx context.Context, t core.Target, excludeDigest core.Digest) (core.Deployment, error) {
-	if err := t.Validate(); err != nil {
+func (s *Store) LastSuccessfulDeployment(ctx context.Context, t core.Target, f SuccessFilter) (core.Deployment, error) {
+	if err := errors.Join(t.Validate(), f.Exclude.Validate()); err != nil {
 		return core.Deployment{}, fmt.Errorf("last successful deployment: %w", err)
 	}
-	if excludeDigest != "" {
-		if err := excludeDigest.Validate(); err != nil {
-			return core.Deployment{}, fmt.Errorf("last successful deployment: %w", err)
-		}
-	}
-	d, err := scanDeployment(s.db.QueryRow(ctx, lastSuccessfulDeploymentSQL, t.App, t.Environment, excludeDigest))
+	d, err := scanDeployment(s.db.QueryRow(ctx, lastSuccessfulDeploymentSQL, t.App, t.Environment, f.Exclude.Digest, f.Exclude.CommitSHA, f.CommitBlocks))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.Deployment{}, fmt.Errorf("last successful deployment of %s: %w", t, core.ErrNotFound)
 	}
@@ -277,6 +312,34 @@ func (s *Store) LastSuccessfulDeployment(ctx context.Context, t core.Target, exc
 		return core.Deployment{}, fmt.Errorf("last successful deployment of %s: %w", t, err)
 	}
 	return d, nil
+}
+
+func (s *Store) LastSuccessfulPromotion(ctx context.Context, t core.Target, exclude core.Deployment) (core.Deployment, error) {
+	if err := t.Validate(); err != nil {
+		return core.Deployment{}, fmt.Errorf("last successful promotion: %w", err)
+	}
+	d, err := scanDeployment(s.db.QueryRow(ctx, lastSuccessfulPromotionSQL, t.App, t.Environment, exclude.ContentVersion, exclude.Commit.SHA))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return core.Deployment{}, fmt.Errorf("last successful promotion of %s: %w", t, core.ErrNotFound)
+	}
+	if err != nil {
+		return core.Deployment{}, fmt.Errorf("last successful promotion of %s: %w", t, err)
+	}
+	return d, nil
+}
+
+func (s *Store) FailedPins(ctx context.Context, targets []core.Target) ([]core.Deployment, error) {
+	names := make([]string, 0, len(targets))
+	environments := make([]string, 0, len(targets))
+	for _, t := range targets {
+		names = append(names, t.App)
+		environments = append(environments, t.Environment)
+	}
+	items, err := s.queryDeployments(ctx, failedPinsSQL, names, environments)
+	if err != nil {
+		return nil, fmt.Errorf("failed pins: %w", err)
+	}
+	return items, nil
 }
 
 func (s *Store) CurrentDeployment(ctx context.Context, t core.Target) (core.Deployment, error) {
@@ -307,6 +370,14 @@ func (s *Store) LatestDeployments(ctx context.Context) ([]core.Deployment, error
 		return nil, fmt.Errorf("latest deployments: %w", err)
 	}
 	return items, nil
+}
+
+func (s *Store) CountFailedSince(ctx context.Context, since time.Time) (int, error) {
+	var n int
+	if err := s.db.QueryRow(ctx, countFailedSinceSQL, since).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count failed deployments: %w", err)
+	}
+	return n, nil
 }
 
 func (s *Store) TimeInState(ctx context.Context, id core.DeploymentID, state core.State) (time.Duration, error) {

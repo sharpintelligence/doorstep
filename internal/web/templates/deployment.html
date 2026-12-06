@@ -46,6 +46,13 @@
 </section>
 {{end}}
 
+{{with .Content.Staging}}
+<section class="gate-group" aria-labelledby="staging-heading">
+<h2 id="staging-heading">Staging gates <span class="gate-summary">{{.Summary}}</span></h2>
+<div class="gate-rows">{{template "gate-rows" .Cards}}</div>
+</section>
+{{end}}
+
 {{with .Content.Before}}
 <section class="gate-group" aria-labelledby="before-heading">
 <h2 id="before-heading">Before gates <span class="gate-summary">{{.Summary}}</span></h2>
@@ -57,7 +64,7 @@
 </section>
 {{end}}
 
-{{if and (not .Content.Before) (not .Content.After)}}
+{{if and (not .Content.Before) (not .Content.Staging) (not .Content.After)}}
 <p class="muted">{{if eq $d.State "skipped"}}No gate ran: the deployment was skipped.{{else}}No gate has run for this deployment.{{end}}</p>
 {{end}}
 
@@ -122,6 +129,7 @@
 <section class="side-card" aria-labelledby="summary-heading">
 <h2 id="summary-heading">Summary</h2>
 <dl class="facts">
+{{with .Content.WaitingFor}}<dt>Waiting</dt><dd>{{template "wait" .}}</dd>{{end}}
 <dt>Kind</dt><dd>{{$d.Kind}}{{with $d.RollbackOfID}}, rolling back <a href="/deployments/{{.}}">#{{.}}</a>{{end}}{{with $d.ParentID}}, retry of <a href="/deployments/{{.}}">#{{.}}</a>{{end}}</dd>
 {{with $d.SupersededByID}}<dt>Superseded by</dt><dd><a href="/deployments/{{.}}">#{{.}}</a></dd>{{end}}
 <dt>Requested</dt><dd>{{template "time" $d.CreatedAt}}</dd>
@@ -129,7 +137,7 @@
 {{with $d.StartedAt}}<dt>Started</dt><dd>{{template "time" .}}</dd>{{end}}
 {{with $d.FinishedAt}}<dt>Finished</dt><dd>{{template "time" .}}</dd>{{end}}
 {{with $d.SkipReason}}<dt>Not deployed</dt><dd>{{.}}</dd>{{end}}
-{{if $d.Migration}}<dt>Database migration</dt><dd>{{template "chip" flagChip "migration"}} {{$d.MigrationReason}}</dd>{{end}}
+{{if $d.Migration}}<dt>Flagged</dt><dd>{{template "chip" flagChip "not safely reversible"}} {{$d.MigrationReason}}</dd>{{end}}
 </dl>
 </section>
 
@@ -140,10 +148,19 @@
 <div><dt>Image</dt><dd><code>{{$d.Image.Repository}}:{{$d.Image.Tag}}</code></dd></div>
 {{with $d.Digest}}<div><dt>Digest</dt><dd><code>{{.}}</code></dd></div>{{end}}
 {{with $d.PreviousDigest}}<div><dt>Replaced digest</dt><dd><code>{{.}}</code></dd></div>{{end}}
+{{with $d.ContentVersion}}<div><dt>Content version</dt><dd><code>{{.}}</code></dd></div>{{end}}
 {{with $d.PinCommitSHA}}<div><dt>Pin commit</dt><dd>{{template "link" (commitLink $d.GitOpsRepository .)}} in <code>{{$d.GitOpsRepository}}</code></dd></div>{{end}}
 {{with $d.ArgoCDRevision}}<div><dt>Argo CD revision</dt><dd>{{template "link" (revisionLink $d.GitOpsRepository .)}}</dd></div>{{end}}
+{{with .Content.PullRequest}}<div><dt>Pull request</dt><dd>{{if .URL}}<a href="{{.URL}}" rel="noopener noreferrer">#{{.Number}}</a>{{else}}#{{.Number}}{{end}}</dd></div>{{end}}
 </dl>
 </section>
+
+{{with .Content.Pending}}
+<section class="side-card" aria-labelledby="pending-heading">
+<h2 id="pending-heading">Pending changes</h2>
+{{template "pending-diff" .}}
+</section>
+{{end}}
 
 {{if or .Content.Rollbacks .Content.Retries}}
 <section class="side-card" aria-labelledby="related-heading">
@@ -156,13 +173,13 @@
 {{end}}
 
 {{if .Content.CanCancel}}
-<details class="side-card cancel"{{if .Content.CancelReason}} open{{end}}>
+<details class="side-card cancel"{{if or .Content.CancelReason $.Error}} open{{end}}>
 <summary>Cancel deployment #{{$d.ID}}</summary>
 <form method="post" action="/deployments/{{$d.ID}}/cancel">
 {{template "csrf" .}}
-{{if $d.PinCommitSHA}}<p class="warning" role="note">This deployment already pinned its version in git. Cancelling stops it, but the version stays pinned until a rollback or a newer deploy replaces it.</p>{{end}}
+{{if $d.PinCommitSHA}}<p id="cancel_warning" class="warning" role="note">This deployment already pinned its version in git. Cancelling stops it, but the version stays pinned until a rollback or a newer deploy replaces it.</p>{{end}}
 <label for="cancel_reason">Reason (optional)</label>
-<input id="cancel_reason" name="reason" maxlength="500" value="{{.Content.CancelReason}}">
+<input id="cancel_reason" name="reason" maxlength="500"{{with describedBy (and $d.PinCommitSHA "cancel_warning") (and $.Error "form-error")}} aria-describedby="{{.}}"{{end}} value="{{.Content.CancelReason}}">
 <button type="submit" class="danger">Cancel deployment</button>
 </form>
 </details>

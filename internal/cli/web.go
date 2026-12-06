@@ -20,6 +20,7 @@ func webApps(catalog config.Catalog) []web.App {
 			Repository:       string(a.Source.Repo),
 			Branch:           a.Source.Branch,
 			GitOpsRepository: string(a.GitOps.Repo),
+			Promoted:         a.Promoted(),
 		}
 		if a.ArgoCD.Application != "" {
 			app.ArgoCDApplication = a.ArgoCD.Namespace + "/" + a.ArgoCD.Application
@@ -42,6 +43,7 @@ type webInput struct {
 	deploys       deployService
 	audit         web.Audit
 	tokens        web.Tokens
+	promotions    web.Promotions
 	authenticator *auth.Authenticator
 	signIn        bool
 	build         buildinfo.Info
@@ -66,6 +68,7 @@ func newWeb(in webInput) (map[string]http.Handler, error) {
 		Deploys:      in.deploys,
 		Audit:        in.audit,
 		Tokens:       in.tokens,
+		Promotions:   in.promotions,
 		RequireLogin: in.authenticator.RequireRoleOrLogin(core.RoleViewer),
 		SignIn:       in.signIn,
 		CommitURL:    commitURL,

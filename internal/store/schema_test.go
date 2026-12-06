@@ -1,8 +1,11 @@
 package store_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/store"
@@ -411,13 +414,44 @@ func TestSchemaOneActiveDeploymentPerApp(t *testing.T) {
 				b := validRaw()
 				b.state = string(second)
 				_, err := insertRaw(t, st, "web", b)
-				assertConstraint(t, err, "deployments_one_active_per_app")
+				var pgErr *pgconn.PgError
+				if !errors.As(err, &pgErr) {
+					t.Fatalf("second active deployment: error %v, want a unique violation", err)
+				}
+				if pgErr.ConstraintName != "deployments_one_in_flight_per_app" {
+					t.Errorf("violated constraint %q, want deployments_one_in_flight_per_app", pgErr.ConstraintName)
+				}
 
 				if _, err := insertRaw(t, st, "api", b); err != nil {
 					t.Errorf("active deployment for another app rejected: %v", err)
 				}
 			})
 		}
+	}
+}
+
+func TestSchemaRefusesAPreviousReleaseStartingAnAppThatIsStaging(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	staging := mustCreateIn(t, st, newDeployment("web"), core.StateStaging)
+	queued := mustCreate(t, st, deploymentOf("web", otherSHA), 0)
+	start := store.Transition{ID: queued.ID, From: core.StateQueued, To: core.StateResolving, Actor: "old-release"}
+
+	_, err := st.TransitionDeployment(t.Context(), start)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "deployments_one_in_flight_per_app" {
+		t.Fatalf("queued -> resolving while another deployment stages = %v, want a violation of deployments_one_in_flight_per_app", err)
+	}
+	if got, _ := st.GetDeployment(t.Context(), queued.ID); got.State != core.StateQueued {
+		t.Fatalf("refused deployment is %s, want it still queued for a retry", got.State)
+	}
+
+	if _, err := st.TransitionDeployment(t.Context(), store.Transition{ID: staging.ID, From: core.StateStaging, To: core.StateFailed, Actor: "doorstep", FailureReason: "staging gates failed"}); err != nil {
+		t.Fatalf("fail the staging deployment: %v", err)
+	}
+	if _, err := st.TransitionDeployment(t.Context(), start); err != nil {
+		t.Fatalf("retried queued -> resolving after staging ended = %v", err)
 	}
 }
 

@@ -48,7 +48,8 @@ type deploymentInfo struct {
 		Digest         string `json:"digest"`
 		PreviousDigest string `json:"previous_digest"`
 	} `json:"image"`
-	GitOps struct {
+	ContentVersion string `json:"content_version"`
+	GitOps         struct {
 		Repository string `json:"repository"`
 		CommitSHA  string `json:"commit_sha"`
 	} `json:"gitops"`
@@ -99,6 +100,7 @@ type deploymentDetail struct {
 	Gates           []gateInfo       `json:"gates"`
 	Rollbacks       []deploymentInfo `json:"rollbacks"`
 	Retries         []deploymentInfo `json:"retries"`
+	WaitingFor      *queueWaitInfo   `json:"waiting_for"`
 }
 
 type historyOptions struct {
@@ -329,7 +331,7 @@ func optionalTime(t *time.Time) string {
 func lineageFields(d deploymentInfo) [][2]string {
 	migration := ""
 	if d.Migration {
-		migration = joinNonEmpty(": ", "yes", printable(d.MigrationReason))
+		migration = joinNonEmpty(": ", "not safely reversible", printable(d.MigrationReason))
 	}
 	return [][2]string{
 		{"trigger", joinNonEmpty(" by ", printable(d.Trigger.Source), printable(d.Trigger.RequestedBy))},
@@ -337,12 +339,13 @@ func lineageFields(d deploymentInfo) [][2]string {
 		{"image", joinNonEmpty(":", printable(d.Image.Repository), printable(d.Image.Tag))},
 		{"digest", printable(d.Image.Digest)},
 		{"previous digest", printable(d.Image.PreviousDigest)},
+		{"content version", printable(d.ContentVersion)},
 		{"gitops", atText(printable(d.GitOps.Repository), printable(d.GitOps.CommitSHA))},
 		{"argocd revision", printable(d.ArgoCD.Revision)},
 		{"rollback of", idText(d.RollbackOfID)},
 		{"retry of", idText(d.ParentID)},
 		{"superseded by", idText(d.SupersededByID)},
-		{"migration", migration},
+		{"flagged", migration},
 		{"failure", printable(d.FailureReason)},
 		{"not deployed", printable(d.SkipReason)},
 		{"created", d.CreatedAt.UTC().Format(time.RFC3339)},
@@ -362,7 +365,8 @@ func writeDeploymentDetail(out io.Writer, detail deploymentDetail) error {
 	}
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	for _, f := range lineageFields(d) {
+	fields := append([][2]string{{"waiting for", waitText(detail.WaitingFor)}}, lineageFields(d)...)
+	for _, f := range fields {
 		if f[1] != "" {
 			_, _ = fmt.Fprintf(w, "  %s:\t%s\n", f[0], f[1])
 		}

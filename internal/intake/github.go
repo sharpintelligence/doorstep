@@ -79,12 +79,44 @@ func (g GitHub) Commit(ctx context.Context, repository, sha string) (github.Comm
 	return client.Commit(ctx, owner, name, sha)
 }
 
+func (g GitHub) CommitFiles(ctx context.Context, repository, sha string) (github.CommitChanges, error) {
+	client, owner, name, err := g.client(ctx, repository)
+	if err != nil {
+		return github.CommitChanges{}, fmt.Errorf("read the files of %s in %s: %w", sha, repository, err)
+	}
+	return client.CommitFiles(ctx, owner, name, sha)
+}
+
+func (g GitHub) PathCommits(ctx context.Context, repository, ref, path string, limit int) ([]github.CommitInfo, error) {
+	client, owner, name, err := g.client(ctx, repository)
+	if err != nil {
+		return nil, fmt.Errorf("list the commits that changed %s on %s in %s: %w", path, ref, repository, err)
+	}
+	return client.PathCommits(ctx, owner, name, ref, path, limit)
+}
+
 func (g GitHub) PullRequests(ctx context.Context, repository, sha string) ([]github.CommitPullRequest, error) {
 	client, owner, name, err := g.client(ctx, repository)
 	if err != nil {
 		return nil, fmt.Errorf("read pull requests of %s in %s: %w", sha, repository, err)
 	}
 	return client.CommitPullRequests(ctx, owner, name, sha)
+}
+
+func (g GitHub) OpenPullRequests(ctx context.Context, repository, base string, limit int) ([]github.PullRequest, error) {
+	client, owner, name, err := g.client(ctx, repository)
+	if err != nil {
+		return nil, fmt.Errorf("list open pull requests into %s in %s: %w", base, repository, err)
+	}
+	return client.OpenPullRequests(ctx, owner, name, base, limit)
+}
+
+func (g GitHub) CreateCommitStatus(ctx context.Context, repository, sha string, req github.CommitStatusRequest) error {
+	client, owner, name, err := g.client(ctx, repository)
+	if err != nil {
+		return fmt.Errorf("create commit status %s for %s@%s: %w", req.Context, repository, sha, err)
+	}
+	return client.CreateCommitStatus(ctx, owner, name, sha, req)
 }
 
 func (g GitHub) client(ctx context.Context, repository string) (*github.Client, string, string, error) {

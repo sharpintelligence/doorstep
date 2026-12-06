@@ -1,17 +1,17 @@
 # 0027: Ephemeral staging before the prod pin
 
 - Status: Accepted
-- Date: 2026-12-05
+- Date: 2026-12-06
 
 ## Context
 
 A merge to an app's main branch that passes its checks is deployed to production ([ADR 0001](0001-go-and-core-design.md)). Nothing runs the candidate image against production-shaped data first, so a migration that fails on real rows, or an image that cannot start with the real configuration, is found by the production rollout. Automatic rollback ([ADR 0020](0020-automatic-rollback.md)) is withheld for releases with migrations ([ADR 0015](0015-migration-aware-releases.md)), which are exactly the releases most likely to break. For doorstep's own install the cost is higher: a candidate that cannot start or migrate breaks the deployer, and a broken deployer cannot roll itself back ([ADR 0022](0022-self-hosting-follows-main.md)).
 
-A per-release staging step closes that gap: after the merge and before the prod pin, the candidate digest runs in a short-lived namespace of the same cluster, against a database recovered from the latest backup, its validation gates run against it, the environment is torn down, and only then is production pinned. There is no staging before the merge; the merge stays the approval.
+A per-release staging step closes that gap: after the merge and before the prod pin, the candidate runs in a short-lived namespace of the same cluster, against a database recovered from the latest backup, its validation gates run against it, the environment is torn down, and only then is production pinned. There is no staging before the merge; the merge stays the approval.
 
 Constraints:
 
-- doorstep never writes to the cluster. Its Kubernetes access is read-only, it holds no Argo CD token, and Argo CD is the only applier; its write targets are the GitOps repository, GitHub statuses and deployments, its own Postgres and notification endpoints, checkable in review and RBAC ([ADR 0001](0001-go-and-core-design.md), decision 2; [ADR 0008](0008-kubernetes-rest-client.md)).
+- doorstep never writes deployment state to the cluster. Its Kubernetes access is read-only apart from the opt-in backup runs of [ADR 0015](0015-migration-aware-releases.md), it holds no Argo CD token, and Argo CD is the only applier; its write targets are the GitOps repository, GitHub statuses and deployments, its own Postgres, notification endpoints and, with the backup role bound, backup Jobs and CloudNativePG Backups, checkable in review and RBAC ([ADR 0001](0001-go-and-core-design.md), decision 2; [ADR 0008](0008-kubernetes-rest-client.md)).
 - The cluster is never reconciled from Postgres; git is the source of truth for desired state (ADR 0001, decision 3).
 - Every check that can hold or fail a deploy is a recorded gate (ADR 0001, decision 4). Validation Jobs are user-declared PostSync hooks that doorstep only reads ([ADR 0016](0016-validation-job-gate.md)).
 - One active deployment per target; every engine step is idempotent and resumes from persisted state after a crash, and every state has a deadline ([ADR 0012](0012-deployment-engine.md)).
@@ -21,15 +21,15 @@ Constraints:
 
 ## Decision
 
-1. **Opt-in per app, after resolve and before pin.** An app with `staging.enabled: true` gets a deployment state `staging` between `resolving` and `pinning`: `resolving → staging → pinning`, plus `staging → failed` and `staging → cancelled`. Apps without staging keep `resolving → pinning`. Rollbacks never stage: they restore a digest that already ran in production, and delaying recovery has no good outcome. Urgent and manual deploys stage like any deploy. Cluster-scoped components are not eligible; staging is configured per app and such apps leave it off. Staging's candidate is an image digest, so staging applies to image apps: configuration validation refuses `staging` on an app with `promote.paths` ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)), and a promoted app's deployments go `resolving → pinning`.
+1. **Opt-in per app, after resolve and before pin.** An app with `staging.enabled: true` gets a deployment state `staging` between `resolving` and `pinning`: `resolving → staging → pinning`, plus `staging → failed` and `staging → cancelled`. Apps without staging keep `resolving → pinning`. Rollbacks never stage: they restore a version that already ran in production, and delaying recovery has no good outcome. Urgent and manual deploys stage like any deploy. Cluster-scoped components are not eligible; staging is configured per app and such apps leave it off. The candidate is what the pin will deploy. For an image app it is the resolved digest. For a promoted app ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)) it is the merged `main` commit whose tree the promotion commit will carry, after `resolving` has read its content version and checked blocks ([ADR 0026](0026-promoted-app-versions-and-blocks.md)); `pinning` then writes the promotion commit. Promoted apps include most cluster-scoped components (CRDs, operators, Argo CD, ingress controllers), which is why staging stays opt-in for them as for image apps.
 
-2. **doorstep commits a parameter file; a user-owned ApplicationSet renders the environment.** After the `→ staging` transition is persisted, doorstep commits one file, `staging/<app>/<environment>.json`, to a dedicated branch of the app's GitOps repository (`staging.branch`, default `doorstep-staging`; configuration validation refuses `gitops.branch` and any name under `deploy/`, the prefix of promoted apps' deploy branches). The branch is created as an orphan whose first commit has an empty tree (Git Data API: one commit and one ref), so it holds nothing but parameter files and never inherits the production tree; the fixed root `staging/` is part of the contract with the template, and the generator and the sweep match only `staging/*/*.json`. The file is data only: app, deployment id, environment name and nonce, staging namespace, the image repository, the candidate digest and the full `repository@sha256:...` reference, the app's staging overlay path (`staging.path`) and the GitOps commit of `gitops.branch` the overlay is rendered at. An ApplicationSet in the user's GitOps repository, with a git files generator on that branch, turns each file into one Argo CD Application in the Argo CD namespace whose destination is the staging namespace and whose source is the overlay at the recorded commit. Argo CD creates and prunes everything; doorstep writes git only. Staging commits always go directly to the staging branch, also for apps whose pins use `deploy.mode: pull_request`, because a staging request changes nothing in production and the merge on the app repository is the approval. Their subject is `stage(<app>): <image>@sha256:<12 hex>` or `unstage(<app>): ...`, with the trailers `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Image` and `Doorstep-Digest`. Commits on the staging branch are never pins and are never read as deploy history.
+2. **doorstep commits a parameter file; a user-owned ApplicationSet renders the environment.** After the `→ staging` transition is persisted, doorstep commits one file, `staging/<app>/<environment>.json`, to a dedicated branch of the app's GitOps repository (`staging.branch`, default `doorstep-staging`, or `doorstep-staging-promoted` for a promoted app; configuration validation refuses the app's own `gitops.branch` or, for a promoted app, `source.branch`, the branch of that kind of any other app in the same repository, and any name under `deploy/` or `doorstep/`, the prefixes of promoted apps' deploy branches and pin pull request branches). The branch is created as an orphan whose first commit has an empty tree (Git Data API: one commit and one ref), so it holds nothing but parameter files and never inherits the production tree; the fixed root `staging/` is part of the contract with the template, and the generator and the sweep match only `staging/*/*.json`. The file is data only: app, deployment id, environment name and nonce, staging namespace, the image repository, the candidate digest and the full `repository@sha256:...` reference, the app's staging overlay path (`staging.path`), the GitOps commit of `gitops.branch` the overlay is rendered at, and the candidate's source: the app repository, the full SHA of the deployed commit and whether the app sets `gitops.pin_source_ref`. For a promoted app the file has no image fields; its source is the GitOps repository, the merged `main` commit and the app's `promote.paths`, and the overlay commit is that same `main` commit rather than the head of a branch, because the overlay lives in the repository the candidate describes and the staged manifests must be the ones the promotion will carry. Fields are only ever added to the file, so a template written for an earlier contract keeps working. An ApplicationSet in the user's GitOps repository, with a git files generator on that branch, turns each file into one Argo CD Application in the Argo CD namespace whose destination is the staging namespace and whose source is the overlay at the recorded commit. Argo CD creates and prunes everything; doorstep writes git only. Staging commits always go directly to the staging branch, also for apps whose pins use `deploy.mode: pull_request`, because a staging request changes nothing in production and the merge on the app repository is the approval. Their subject is `stage(<app>): <image>@sha256:<12 hex>` or `unstage(<app>): ...`, with the trailers `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Image` and `Doorstep-Digest`; for a promoted app it is `stage(<app>): <owner/repo>@<12 hex>`, with `Doorstep-App-Commit` in place of the image trailers. Commits on the staging branch are never pins and are never read as deploy history.
 
 3. **Names are per run.** The environment name, used for the file, the Application and the namespace, is `<app>-stage-<deployment id>-<nonce>`, where the nonce is six random hex characters generated on entering `staging` and recorded in that transition's event data. A re-claimed deployment still in `staging` reads its nonce from the event, so it resumes with the same file and Application. Deployment ids are an identity column and are issued again after a database restore; the nonce keeps a reissued id from adopting a pre-restore file or an Application that is already synced and healthy on another candidate. A per-run name also never collides with a previous run whose namespace is still terminating, identifies the run without comparing revisions, and lets several apps stage at once. Configuration validation refuses `staging.enabled` for an app whose name leaves too little room for a 63-character namespace.
 
-4. **The template injects the candidate and forces the namespace.** The ApplicationSet template passes the file's reference to Argo CD's kustomize image override or to a Helm parameter, whichever the overlay uses, and forces every namespaced resource into the staging namespace (kustomize's namespace override, or the Helm release namespace). The overlay renders exactly one `Namespace`, named after the staging namespace (kustomize's namespace transformer renames it), and the template sets `syncOptions: [FailOnSharedResource=true]`, so an Application that would take over a resource another Application tracks, such as the production `Namespace` that `deploy/kustomize/examples/self-hosted` renders, fails its sync instead of adopting it and pruning it at teardown. `CreateNamespace=true` is not used, because Argo CD never prunes namespaces it created that way. doorstep does not copy or edit manifests for staging, and the prod pin file is untouched until `pinning`.
+4. **The template injects the candidate and forces the namespace.** The ApplicationSet template passes the file's reference to Argo CD's kustomize image override or to a Helm parameter, whichever the overlay uses; for a promoted app the candidate is the revision itself, so the template renders the overlay at the file's `main` commit with no image override, and the overlay composes the app's paths at that commit through relative references. Because promoted files have no image fields, promoted apps get an ApplicationSet of their own, and their files default to a branch of their own: the ApplicationSet controller stops creating and deleting every Application of an ApplicationSet while one of its files fails to render, so a promoted file on the image apps' branch would stall their staging until that ApplicationSet excluded it. The template also forces every namespaced resource into the staging namespace (kustomize's namespace override, or the Helm release namespace). The overlay renders exactly one `Namespace`, named after the staging namespace (kustomize's namespace transformer renames it), and the template sets `syncOptions: [FailOnSharedResource=true]`, so an Application that would take over a resource another Application tracks, such as the production `Namespace` that `deploy/kustomize/examples/self-hosted` renders, fails its sync instead of adopting it and pruning it at teardown. `CreateNamespace=true` is not used, because Argo CD never prunes namespaces it created that way. doorstep does not copy or edit manifests for staging, and the prod pin file is untouched until `pinning`.
 
-5. **The staging overlay is a separate path the user owns.** `staging.path` names a directory in the GitOps repository that composes the app's manifests with a staging profile (decision 8). Configuration validation refuses a `staging.path` equal to `gitops.path`, because the production path carries production credentials and hostnames.
+5. **The staging overlay is a separate path the user owns.** `staging.path` names a directory in the GitOps repository that composes the app's manifests with a staging profile (decision 8). Configuration validation refuses a `staging.path` equal to `gitops.path`, or for a promoted app equal to or under one of its `promote.paths`, because the production paths carry production credentials and hostnames, and an overlay under a promoted path would be promoted with the app and could be rendered by the prod Application. For an app with `gitops.pin_source_ref` ([ADR 0005](0005-pin-commits-and-trailers.md)), production takes the manifests from `source.repo` through a remote `?ref=` that only the pin moves to the deployed commit, so at the recorded GitOps commit that ref still names the previous deploy, and Argo CD cannot change a remote ref inside an overlay. For such an app the template renders the manifests itself, as a second source of the Application, from the file's source repository at its commit, applying the staging changes to them as that source's kustomize patches, and the staging overlay holds only what staging adds. The file's flag lets one template choose between the two shapes.
 
 6. **Staging gates target the staging Application.** Apps gain a third gate phase, `gates.staging`, default `[{name: staging-health, type: health}]`, evaluated in the `staging` state by the existing evaluator, with sticky results, timeouts, evidence and commit status mirroring (`doorstep/<app>/staging/<gate>`). Before evaluating, doorstep waits, read-only, until the run's Application exists, is synced and has no operation running. In this phase `health` and `soak` read the staging Application instead of `argocd.application`, and a `job` gate without `job.namespace` reads its PostSync Job in the staging namespace, with ADR 0016's freshness rule unchanged (a new Application has a new operation). Gate names stay unique per app across all three phases, as configuration validation already requires, because `gate_results` and `gate_reports` are keyed by deployment and gate name and results are sticky by name: a staging gate sharing a name with an after gate would have its pass read back as the after verdict. The default staging gate is therefore named `staging-health`, not `health`, and gate identity stays the name, with no change to those keys or to the report routes. The phase accepts `health`, `soak`, `job` and `external` in configuration; `checks`, `schedule` and `backup` stay before-phase types, `lock` is configured in the before phase only (decision 13 adds the staging one), and `prometheus` stays after-phase only, because its queries describe production series and a staging environment has no traffic. Time in `staging` is bounded by `staging.timeout` (default `30m`), which covers generator latency, database recovery, sync and the staging gates. A sync without hooks finishes once manifests are applied, while the database may still be recovering, so a staging-phase gate without an explicit `timeout` runs until the remaining `staging.timeout` instead of its type's default (`10m` for `health`); an explicit `timeout` still applies. A recovery that keeps failing usually leaves the `Cluster` `Progressing` rather than `Degraded`, so it fails the step when that budget runs out, not earlier.
 
@@ -79,7 +79,7 @@ Pros:
 
 Cons:
 - An Application can deploy anything its AppProject allows, so `create` on Applications is effectively cluster write power bounded only by the project.
-- Breaks "never writes to the cluster" and the property that doorstep's writes are checkable in RBAC.
+- Breaks "never writes deployment state to the cluster" and the property that doorstep's writes are checkable in RBAC.
 - doorstep would author whole Application specs (project, destination, sync policy, sources), configuration it then owns for every app.
 - No audit trail of staging runs in git.
 
@@ -123,6 +123,80 @@ Cons:
 - The cluster would be reconciled from Postgres, contrary to ADR 0001 decision 3.
 - A new inbound authenticated route and a token for Argo CD to call doorstep.
 - No record of staging runs in git; behaviour during a doorstep outage depends on how the generator treats errors.
+
+### Manifests of apps that pin the source ref
+
+#### Render the overlay at the recorded GitOps commit only
+
+Pros:
+- No change to the file or the template.
+
+Cons:
+- The overlay's remote `?ref=` still names the previous deploy, so the candidate image runs against the previous manifests; a change to the manifests is never staged, and a candidate that needs its new manifests fails staging or passes it against manifests production will not run.
+
+#### doorstep moves the source ref on `gitops.branch` before staging
+
+Pros:
+- The overlay at the recorded commit already names the candidate's manifests.
+
+Cons:
+- Production's Application syncs the new manifests with the old image before staging has passed, the outcome the order `staging → pinning` exists to prevent.
+
+#### doorstep commits a copy of the staging overlay with the ref rewritten
+
+Pros:
+- The overlay keeps composing the manifests itself, and the template is unchanged.
+
+Cons:
+- doorstep would copy and edit manifests for staging, contrary to decision 4, and the staging branch would no longer hold data only.
+- A nested remote `?ref=`, such as a local base that itself takes the remote manifests, is out of reach of a rewrite of one file.
+
+#### The file carries the candidate's commit and the template renders the manifests from it (chosen)
+
+Pros:
+- doorstep still writes data only; the template, already user-owned, decides how the commit reaches the manifests.
+- The manifests staged are those of the commit the pin will write, so staging runs what production will.
+- The field is additive, so templates and files of the earlier contract keep working.
+
+Cons:
+- The template gets two shapes, one with a second source from `source.repo`, needing Argo CD's `templatePatch`, and in practice an ApplicationSet per such app, since the manifests' path and the patches are the app's.
+- Staging changes to resources the manifests render must be kustomize patches on that source, because a patch in the overlay cannot reach another source's resources.
+
+### The candidate of a promoted app
+
+#### Refuse staging for promoted apps
+
+Pros:
+- No change to the file, the template or the engine's promoted path.
+
+Cons:
+- A Renovate bump of a namespaced app with a database, such as a chart whose new version migrates its schema, reaches production untested, the case staging exists for.
+
+#### Write the promotion commit first and stage the head of `deploy/<app>`
+
+Pros:
+- The staged tree is the promotion commit itself.
+
+Cons:
+- The prod Application tracks `deploy/<app>` and syncs the commit as soon as it is written, so production runs the candidate before staging passes.
+
+#### Commit the candidate tree to a staging branch per app and render it from there
+
+Pros:
+- The staging Application reads a doorstep-written ref, as production does.
+
+Cons:
+- A tree commit per run on another unprotectable branch, with the workflow-file and compare-and-set handling of ADR 0025 repeated for it, to carry a tree that a `main` commit already names.
+
+#### The file names the merged `main` commit and the app's paths, and the template renders that commit (chosen)
+
+Pros:
+- doorstep still writes data only, and the staged manifests are byte for byte what the promotion commit will carry, apart from `.github/workflows`, which Argo CD never reads.
+- The engine's path is the image app's: the same state, gates, staging-lock, teardown and sweep; only the candidate fields differ.
+
+Cons:
+- Promoted files have no image fields, so a template written for image apps fails on them under `missingkey=error`, and promoted apps need an ApplicationSet of their own.
+- The staging Application reads `main` at a fixed commit, the one Application of a promoted app that does not track `deploy/<app>`.
 
 ### Where staging sits in a deployment
 
@@ -255,11 +329,12 @@ Cons:
 - Every staged deploy takes longer by the generator latency, the database recovery, the sync and the staging gates, and holds its target meanwhile. Deploys queued behind it batch as usual ([ADR 0003](0003-queue-batching-and-urgent.md)).
 - Each staged deploy runs a full copy of the app and its database in the cluster, so staging needs spare capacity, sequential per app and parallel across apps.
 - doorstep's trust boundary is unchanged: it writes git and reads Applications and Jobs. What staging can create is bounded by a user-owned ApplicationSet and AppProject, which become part of installing staging, together with a staging overlay per app.
+- For an app with `gitops.pin_source_ref`, staging runs the candidate's own manifests only when its template renders them from the file's source commit; an overlay that composes them through its own remote `?ref=` stages the previous deploy's manifests.
 - Staging fidelity is bounded by the overlay: removing hostnames, secrets, LoadBalancer Services and outbound integrations means those paths are not tested.
 - A freeze taken during staging stops the prod pin, not the staging run; the held deployment keeps its target until the freeze is lifted.
 - Cleanup is guaranteed while doorstep runs, by the sweep, and possible by hand when it does not; a misconfigured ApplicationSet or a stuck finalizer still leaks a namespace, which per-run names keep from blocking later runs.
 - Production data exists in each staging namespace while the run lasts, inside the same cluster and trust domain as production.
 - A staging failure costs no rollback and no block; the commit's next deploy stages again.
 - The engine gains a state, a gate phase and a step, the gitops package gains staging commits and the sweep, and `serve` gains staged mode.
-- The schema change is larger than a new state name. The state `CHECK`s on `deployments` and `deployment_events` gain `staging`; `gate_results_phase_check` gains `staging`; the sweep's lease is a new single-row table; and the one-active-deployment invariant must cover `staging`, or a second deployment of the app could start while one is staging. `deployments_one_active_per_app` is a partial unique index over `resolving`, `pinning`, `syncing` and `verifying`, so the migration creates a second partial unique index that also covers `staging`, and the old index is dropped by a later contract step ([ADR 0023](0023-one-release-schema-compatibility.md), whose lint treats `DROP INDEX` as contract). Everything else widens what is accepted and is an expand step: a previous release never writes `staging`. During a rolling update the new index can refuse a previous release's transition: an old replica does not count `staging` as active, so it can claim a queued deploy or rollback of an app another replica is staging, and its `queued → resolving` transition then violates the new index. The old release surfaces that as a transient error and retries it until staging ends, which is the safe outcome the index exists for. Every reader of the state set (API, UI, metrics, rollback cancellation, notifications), which ADR 0017 lists among the costs of a new state, learns `staging`.
-- A promoted app's update reaches production with gates, retries and rollback but without a staging run. The parameter file describes the candidate as data, so a candidate described by a `main` commit instead of a digest changes the file's fields, not the mechanism.
+- The schema change is larger than a new state name. The state `CHECK`s on `deployments` and `deployment_events` gain `staging`; `gate_results_phase_check` gains `staging`; the sweep's lease is a new single-row table; and the one-active-deployment invariant must cover `staging`, or a second deployment of the app could start while one is staging. `deployments_one_active_per_app` is a partial unique index over `resolving`, `pinning`, `syncing` and `verifying`, so migration `00017` creates a second partial unique index, `deployments_one_in_flight_per_app`, that also covers `staging`, and the contract migration `00021` drops the old index ([ADR 0023](0023-one-release-schema-compatibility.md), whose lint treats `DROP INDEX` as contract). Everything else widens what is accepted and is an expand step: a previous release never writes `staging`. During a rolling update the new index can refuse a previous release's transition: an old replica does not count `staging` as active, so it can claim a queued deploy or rollback of an app another replica is staging, and its `queued → resolving` transition then violates the new index. The old release surfaces that as a transient error and retries it until staging ends, which is the safe outcome the index exists for. Every reader of the state set (API, UI, metrics, rollback cancellation, notifications), which ADR 0017 lists among the costs of a new state, learns `staging`.
+- A namespaced promoted app can stage its merged `main` commit before `deploy/<app>` moves, with no new state, gate phase or schema change: the candidate described by a commit instead of a digest changes the file's fields, not the mechanism. Cluster-scoped promoted apps still reach production with gates, retries and rollback but without a staging run.

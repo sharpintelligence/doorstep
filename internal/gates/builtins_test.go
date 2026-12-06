@@ -140,7 +140,7 @@ func TestBuiltinsOnRollback(t *testing.T) {
 	t.Parallel()
 
 	f := newBuiltinFakes()
-	f.clock.now = time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	f.clock.Set(time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC))
 	f.apps.set(healthyApp, nil)
 	f.freezes.locks = []core.Lock{freeze("alice", "incident", false)}
 	catalog := loadCatalog(t, allGatesConfig)
@@ -177,7 +177,7 @@ func TestBuiltinsOnDeploy(t *testing.T) {
 	t.Parallel()
 
 	f := newBuiltinFakes()
-	f.clock.now = time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
+	f.clock.Set(time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC))
 	f.apps.set(healthyApp, nil)
 	f.tracked.commits = []core.TrackedCommit{trackedCommit(core.Target{App: "web", Environment: "prod"}, core.ChecksSuccess)}
 	catalog := loadCatalog(t, allGatesConfig)

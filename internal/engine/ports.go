@@ -50,10 +50,11 @@ type PinResult struct {
 type PromoteRequest struct {
 	Deployment core.Deployment
 	Since      time.Time
+	Trailers   core.BlockTrailers
 }
 
 type Promoter interface {
-	CheckCandidate(ctx context.Context, d core.Deployment) error
+	Content(ctx context.Context, d core.Deployment) (core.Content, error)
 	Promote(ctx context.Context, req PromoteRequest) (PinResult, error)
 	Head(ctx context.Context, d core.Deployment) (string, error)
 }
@@ -64,6 +65,9 @@ type DeploymentStore interface {
 	SetLineage(ctx context.Context, id core.DeploymentID, l core.Lineage, actor string) (core.Deployment, error)
 	TimeInState(ctx context.Context, id core.DeploymentID, state core.State) (time.Duration, error)
 	RetryState(ctx context.Context, id core.DeploymentID) (RetryState, error)
+	StagingRun(ctx context.Context, id core.DeploymentID) (core.StagingRun, error)
+	ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error)
+	StagingLocations(ctx context.Context, finishedWithin time.Duration) ([]core.StagingLocation, error)
 }
 
 type RetryState struct {
@@ -80,6 +84,7 @@ type PinWriter interface {
 	Pin(ctx context.Context, req PinRequest) (PinResult, error)
 	Abandon(ctx context.Context, req PinRequest) error
 	Current(ctx context.Context, d core.Deployment) (core.Digest, error)
+	SourceRef(ctx context.Context, d core.Deployment, revision string) (string, bool, error)
 }
 
 type SyncWatcher interface {
@@ -88,13 +93,19 @@ type SyncWatcher interface {
 	Health(ctx context.Context, t core.Target) (core.Health, error)
 }
 
+type SharedApplications interface {
+	FailedPins(ctx context.Context, t core.Target) ([]core.Deployment, error)
+}
+
 type GateEvaluator interface {
 	Evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error)
 	Reevaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error)
+	EvaluateStaging(ctx context.Context, d core.Deployment, run core.StagingRun) (core.GateOutcome, error)
 }
 
 type BlockList interface {
 	Blocked(ctx context.Context, t core.Target, commit core.Commit, digest core.Digest) (core.Block, bool, error)
+	Holding(ctx context.Context, t core.Target, content core.Content) (core.Block, bool, error)
 	PendingTrailers(ctx context.Context, t core.Target) (core.BlockTrailers, error)
 	MarkMirrored(ctx context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit) error
 }

@@ -36,7 +36,7 @@ func TestNavigationByRole(t *testing.T) {
 			for _, want := range []string{
 				`<nav class="primary" aria-label="Main">`,
 				`<a href="/">Apps</a>`,
-				`<a href="/locks">Locks and blocks</a>`,
+				`<a href="/locks">Locks and blocks<span id="nav-active"><span class="badge"`,
 				`<a href="/audit" aria-current="page">Audit</a>`,
 			} {
 				if !strings.Contains(html, want) {
@@ -67,7 +67,7 @@ func TestSignedOutPagesHaveNoNavigationOrFreeze(t *testing.T) {
 	}
 }
 
-var freezePattern = regexp.MustCompile(`(?s)<div id="freeze"><div class="freeze" role="note"><p>` + regexp.QuoteMeta(chipHTML(roleLock, iconLock, "frozen")) + ` <strong>All deploys are frozen</strong> by user:oidc:bob: release &lt;script&gt;alert\(1\)&lt;/script&gt;\. Since <time datetime="2026-11-24T11:50:00Z">10 minutes ago <span class="abs">2026-11-24 11:50 UTC</span></time>\. Rollbacks still run\.</p>(<a href="/locks#global">Details</a>)?</div></div>`)
+var freezePattern = regexp.MustCompile(`(?s)<div id="freeze"><section class="freeze" aria-label="Freeze notice"><p>` + regexp.QuoteMeta(chipHTML(roleLock, iconLock, "frozen")) + ` <strong>All deploys are frozen</strong> by user:oidc:bob: release &lt;script&gt;alert\(1\)&lt;/script&gt;\. Since <time datetime="2026-11-24T11:50:00Z">10 minutes ago <span class="abs">2026-11-24 11:50 UTC</span></time>\. Rollbacks still run\.</p>(<a href="/locks#global">Details</a>)?</section></div>`)
 
 func TestFreezeStripOnEveryPage(t *testing.T) {
 	t.Parallel()
@@ -159,17 +159,21 @@ func TestStatusSentences(t *testing.T) {
 
 	failed := deployment(3, core.StateFailed)
 	cancelled := deployment(4, core.StateCancelled)
+	rel := (&Handler{now: func() time.Time { return testNow }}).relTime
 	tests := []struct {
 		name string
 		got  string
 		want string
 	}{
-		{name: "no apps", got: overviewView{}.status(), want: "No apps are configured."},
-		{name: "idle apps", got: overviewView{Apps: []appSummary{{App: blogApp}}}.status(), want: "Nothing is deploying."},
+		{name: "no apps", got: overviewView{}.status(rel), want: "No apps are configured."},
+		{name: "idle apps", got: overviewView{Apps: []appSummary{{App: blogApp}}}.status(rel), want: "Nothing is deploying."},
 		{
 			name: "busy apps",
-			got:  overviewView{Apps: []appSummary{{App: blogApp, InFlight: 2, QueueDepth: 3, Latest: &failed, Lock: &core.Lock{}}, {App: App{Name: "shop"}, Latest: &failed}}}.status(),
-			want: "2 deploys in flight, 3 waiting. Latest deployment failed: blog, shop. 1 app locked.",
+			got: overviewView{
+				Apps:  []appSummary{{App: blogApp, Activity: &failed}, {App: App{Name: "shop"}, Activity: &failed}, {App: App{Name: "wiki"}, Activity: &cancelled}},
+				Tiles: overviewTiles{InFlight: 2, Queued: 3, Locked: 1},
+			}.status(rel),
+			want: "2 deploys in flight, 3 waiting. blog failed 1 hour ago, shop failed 1 hour ago. 1 app locked.",
 		},
 		{name: "new app", got: appView{App: blogApp}.status(), want: "Nothing deployed yet."},
 		{name: "cancelled deployment", got: deploymentView{}.withDeployment(cancelled).status(), want: "Deployment #4 was cancelled."},
@@ -250,7 +254,7 @@ func TestTablesScrollInsideLabelledRegions(t *testing.T) {
 			ids[m[1]] = true
 		}
 	}
-	if tables < 8 {
+	if tables < 9 {
 		t.Fatalf("found only %d tables; the test is not looking at the pages", tables)
 	}
 }
@@ -297,6 +301,73 @@ func TestEachPageReadsLocksOnce(t *testing.T) {
 			pageAs(t, f, path, viewer)
 			if f.locks.lists != 1 {
 				t.Errorf("lock list read %d times, want once", f.locks.lists)
+			}
+			wantCount := 1
+			if path == "/locks" {
+				wantCount = 0
+			}
+			if f.rollbacks.blockCounts != wantCount || f.rollbacks.blockLists != 1-wantCount {
+				t.Errorf("blocks counted %d times and listed %d times", f.rollbacks.blockCounts, f.rollbacks.blockLists)
+			}
+		})
+	}
+}
+
+const lockBadge = `Locks and blocks<span id="nav-active"><span class="badge" aria-hidden="true">3</span><span class="visually-hidden">, 3 active</span></span></a>`
+
+const lockLink = `<a href="/locks">Locks and blocks<span id="nav-active"></span></a>`
+
+func TestNavigationBadgeIsInThePollResponse(t *testing.T) {
+	t.Parallel()
+
+	html := pageAs(t, richFakes(), "/", viewer)
+	if !strings.Contains(html, `<span id="nav-active"><span class="badge"`) {
+		t.Error("poll response does not contain the badge in #nav-active")
+	}
+	if !strings.Contains(html, `#nav-active:innerHTML`) {
+		t.Error("live region does not pull the badge out of the poll response")
+	}
+}
+
+func TestNavigationBadgeCountsLocksAndBlocks(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{"/", "/apps/blog", "/locks", "/deployments/9", "/audit"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			if html := pageAs(t, richFakes(), path, viewer); !strings.Contains(html, lockBadge) {
+				t.Errorf("navigation does not contain %s", lockBadge)
+			}
+		})
+	}
+}
+
+func TestNavigationBadgeIsAbsentWhenNothingIsActive(t *testing.T) {
+	t.Parallel()
+
+	f := unlockedFakes()
+	f.rollbacks.blocks, f.rollbacks.otherBlocks = nil, nil
+	html := pageAs(t, f, "/audit", viewer)
+	if !strings.Contains(html, lockLink) || strings.Contains(html, `class="badge"`) {
+		t.Errorf("navigation shows a badge with nothing active:\n%s", html)
+	}
+}
+
+func TestNavigationBadgeDegradesOnReadFailure(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]func(*fakes){
+		"locks":  func(f *fakes) { f.locks.listErr = errBoom },
+		"blocks": func(f *fakes) { f.rollbacks.listErr = errBoom },
+	}
+	for name, fail := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := richFakes()
+			fail(f)
+			html := pageAnyStatus(t, f, "/audit", viewer)
+			if !strings.Contains(html, lockLink) || strings.Contains(html, `class="badge"`) {
+				t.Errorf("navigation shows a badge after a failed read:\n%s", html)
 			}
 		})
 	}

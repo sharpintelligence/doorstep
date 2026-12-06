@@ -28,6 +28,7 @@ Settings come from, highest first: command-line flags, `DOORSTEP_*` environment 
 | `DOORSTEP_KUBECONFIG` | `--kubeconfig` | `kubernetes.kubeconfig` | in-cluster | Kubeconfig for reading Argo CD. `$KUBECONFIG` and `~/.kube/config` are never used. |
 | `DOORSTEP_KUBE_CONTEXT` | `--kube-context` | `kubernetes.context` | `current-context` | Needs a kubeconfig. |
 | `DOORSTEP_KUBE_POD_DIAGNOSTICS` | | `kubernetes.pod_diagnostics` | `false` | Read pods of a failing deploy to tell a bad node from a bad version ([install.md](install.md#argo-cd-access)). |
+| `DOORSTEP_STAGED` | `--staged` | | `false` | Staged copy of doorstep ([staging.md](staging.md)): serves the UI, API and health endpoints from the database and refuses writes with `403`. Runs no deployment worker, intake, poller, staging sweep, mirrors or notifier, and connects to no GitHub, registry, Kubernetes, Prometheus, sign-in provider or notification endpoint. |
 | `DOORSTEP_LOCK_REMINDER_INTERVAL` | | `locks.reminder_interval` | `24h` | Remind about held freeze locks; `0s` disables. |
 
 A secret given through a variable replaces the file key: setting either database variable replaces `database.url_file`, and two sources at the same level conflict. With at least one app configured, `serve` needs the GitHub App and a Kubernetes connection. It connects to Postgres, applies migrations and only then listens; on failure it exits and relies on the supervisor to restart it.
@@ -54,8 +55,9 @@ API commands talk to a running server:
 | `doorstep lock [<app>\|--global] --reason [--for <duration>\|--until <time>]` / `unlock` / `locks` | freeze deploys |
 | `doorstep deployments <app> [--environment] [--state] [--kind] [--commit] [--digest] [--limit] [--cursor]` | history, newest first |
 | `doorstep deployment <id>` | one deployment with gates, events and lineage |
+| `doorstep queue <app>` | unfinished deployments in run order, and what the next one waits for |
 
-`deploy`, `cancel`, `rollback`, `blocks`, `locks`, `deployments` and `deployment` take `-o`/`--output` `table` or `json`.
+`deploy`, `cancel`, `rollback`, `blocks`, `locks`, `deployments`, `deployment` and `queue` take `-o`/`--output` `table` or `json`.
 
 Local commands read the database or cluster directly, with the same settings as `serve`:
 
@@ -154,6 +156,17 @@ apps:
     pin:
       kustomize:
         image: ghcr.io/example-user/blog
+    staging:
+      enabled: true
+      path: apps/blog-staging
+    gates:
+      staging:
+        - type: health
+          name: staging-health
+        - type: job
+          name: staging-smoke
+          job:
+            name: blog-smoke-test
     notify: [ops]
 
   - name: api
@@ -197,9 +210,8 @@ apps:
               duration: 63h
         - type: backup
           when: migration
-          webhook:
-            url_env: API_BACKUP_URL
-            secret_file: /etc/doorstep/secrets/api-backup-secret
+          cnpg: api/api-db
+          keep: 5
       after:
         - type: health
         - type: soak
@@ -230,7 +242,7 @@ apps:
 
 ### `apps[]`
 
-One app is one image, one place in a GitOps repository and one Argo CD Application. Model environments as separate apps (`blog-staging`, `blog-prod`).
+One app is one image, one place in a GitOps repository and one Argo CD Application. Model environments as separate apps (`blog-staging`, `blog-prod`). Several apps may share an Application, such as the images of one Helm chart ([below](#apps-that-share-an-application)).
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -241,12 +253,13 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `source.ignore_paths` | none | Extra patterns whose changes alone do not deploy ([below](#commits-that-change-nothing-deployable)). |
 | `source.default_ignore_paths` | `true` | `false` drops the built-in patterns. |
 | `source.deployments` | `true` | Report GitHub deployments (environment = app name). |
-| `source.statuses` | `true` | Mirror gate results as commit statuses `doorstep/<app>/<phase>/<gate>`. |
+| `source.statuses` | `true` | Mirror gate results as commit statuses `doorstep/<app>/<phase>/<gate>`; for a promoted app, also post `doorstep/<app>/blocked` on pull requests ([promoted-apps.md](promoted-apps.md#pull-requests-and-blocks)). |
 | `source.status_messages` | `false` | Use gate messages as status descriptions; anyone who can read the repository sees them. |
 | `image.repository` | required | Lowercase, fully qualified, no tag (`ghcr.io/example-user/blog`). Images are tagged with the full commit SHA. |
 | `gitops.repo` | required | Repository Argo CD syncs from. |
 | `gitops.branch` | `main` | Branch for pins. |
 | `gitops.path` | repository root | Directory of the app's manifests. |
+| `gitops.pin_source_ref` | `false` | Also pin the `?ref=` of remote resources and components from `source.repo` to the deployed commit ([below](#pinning-the-source-ref)). Kustomize pins only. |
 | `pin.kustomize.image` | `image.repository` | `images` entry whose `digest` is set in the kustomization in `gitops.path`. |
 | `pin.yaml.file` | | YAML file under `gitops.path`. |
 | `pin.yaml.path` | | Dot path to the value; numbers index lists (`spec.template.spec.containers.0.image`). |
@@ -254,25 +267,46 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `promote.paths` | | Makes this a promoted app ([below](#promoted-apps)): directories or files in `source.repo` whose content is the app's version. |
 | `deploy.mode` | `commit` | `commit` pushes to `gitops.branch`; `pull_request` opens a pull request and squash-merges it once its checks pass. |
 | `deploy.max_batch` | `10` | Queued deploys collapsed into the newest, 1 to 100. |
-| `argocd.application` | app name | Application to wait for. |
+| `argocd.application` | app name | Application to wait for. Apps that share one deploy one at a time. |
 | `argocd.namespace` | `argocd` | Its namespace. |
 | `argocd.sync_timeout` | `10m` | Wait for synced and healthy, per attempt. With a `job` gate, must cover the Job too. |
 | `gates.before`, `gates.after` | `[checks]`, `[health]` | See [gates.md](gates.md); `[]` runs none. |
+| `gates.staging` | `[{name: staging-health, type: health}]` with staging enabled | Gates run against the staging environment ([gates.md](gates.md#staging-gates)). Needs `staging.enabled`. |
+| `staging.enabled` | `false` | Run each deploy in a temporary namespace before the pin ([staging.md](staging.md)). Rollbacks never stage. The app name must be at most 37 characters. For a promoted app, staging runs the merged `main` commit before the promotion ([staging.md](staging.md#promoted-apps)). |
+| `staging.path` | required with staging | Staging overlay in `gitops.repo` (`source.repo` for a promoted app); must differ from `gitops.path`, and must not be or lie under any of `promote.paths`. |
+| `staging.branch` | `doorstep-staging`; `doorstep-staging-promoted` for a promoted app | Branch of `gitops.repo` (`source.repo` for a promoted app) that holds the staging parameter files, used by this doorstep installation only. Must not be the `gitops.branch` of any app in that repository or the `source.branch` of a promoted app in it, nor under `deploy/` or `doorstep/`. |
+| `staging.timeout` | `30m` | Limit for the Application to appear, sync and pass its staging gates. |
 | `retry.enabled` | `true` | Retry a deploy that does not become healthy on the same pin. |
 | `retry.max_attempts` | `3` | 1 to 10, including the first. |
 | `retry.backoff` | `1m` | Before the second attempt, doubling. |
 | `retry.max_backoff` | `10m` | Cap. |
-| `migrations.paths` | none | Path patterns, as for `source.ignore_paths`; a release that changes a matching file is flagged as a migration. |
-| `migrations.labels` | none | PR labels that mark a database migration. |
+| `migrations.paths` | none | Path patterns, as for `source.ignore_paths`; a release that changes a matching file is flagged as not safely reversible, such as one with a database migration ([operating.md](operating.md#releases-that-cannot-be-rolled-back-safely)). |
+| `migrations.labels` | none | PR labels that flag a release as not safely reversible. |
 | `migrations.trailer` | `true` | Also a `Doorstep-Migration: true` line in a commit message. |
 | `auto_rollback` | `false` | Roll back automatically when a deploy fails after its pin ([operating.md](operating.md#automatic-rollback)). |
 | `notify` | none | Names from `notifications[]`. |
 
-A pin target must already exist: an `images` entry with that name, or a string at the YAML path (`digest: ""` is enough). Only that value changes; the rest of the file is kept byte for byte. Two apps must not write the same pin. Pin commits carry `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Digest` and `Doorstep-Previous-Digest` trailers. On a protected GitOps branch, add the App to the bypass list or use `pull_request` mode; required reviews there would stall it.
+A pin target must already exist: an `images` entry with that name, or a string at the YAML path (`digest: ""` is enough). Only that value changes, plus the source refs with [`gitops.pin_source_ref`](#pinning-the-source-ref); the rest of the file is kept byte for byte. Two apps must not write the same pin. Pin commits carry `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Digest` and `Doorstep-Previous-Digest` trailers. On a protected GitOps branch, add the App to the bypass list or use `pull_request` mode; required reviews there would stall it.
+
+#### Pinning the source ref
+
+Some overlays take their manifests from the app's own repository, such as `github.com/example-user/blog//deploy/base?ref=<sha>`. With `gitops.pin_source_ref: true`, every pin also sets `ref` to the full commit SHA of the deployment, so manifests change with the image and a rollback restores both. Every `resources` and `components` entry that is a remote URL of `source.repo` on your GitHub host is rewritten, in the same commit as the digest; other query parameters, other repositories and local paths are left alone. All URL forms kustomize accepts work (`https://`, `ssh://`, `git@host:`, with or without `//`, with or without `.git`).
+
+At least one such entry must exist and each must already have a `ref` query parameter (`?ref=main` is enough to start); otherwise the pin fails with `ErrPinNotFound`. A change to the manifests then deploys like any other merge, behind the same gates, unless `source.ignore_paths` matches it: a merge that changes only ignored paths is skipped and its manifests wait for the next deploy, so keep the manifests directory out of `ignore_paths`. A deploy also fails verification if its source ref is reverted by hand, and a rollback treats two commits with the same digest as different versions ([operating.md](operating.md#rolling-back)). Only one app per kustomization may set it, and a `pin.yaml` app cannot.
+
+#### Apps that share an Application
+
+Argo CD reports sync and health for a whole Application, so apps with the same `argocd.namespace` and `argocd.application` deploy one at a time: while one of them has a deploy in flight, the others' deploys wait in `queued`. A deploy in `staging` counts as in flight, so it holds the others while it runs in its staging namespace. Once a freeze holds it before the pin, it stops holding them; when the freeze lifts it pins only while none of the others is in flight, and its `staging-lock` gate names the deployment it waits for until then. A promoted app cannot share its Application with another app. The app page's queue, the deployment page, `doorstep queue <app>` and the [API](api.md#queue-entries) name the deployment they wait for. A queued rollback of one that is ready to start goes before new deploys of the others. A deploy or rollback held in `queued` by a `before` gate, such as a closed deploy window or a pending external approval, does not hold the others, so another app may deploy while a rollback waits for its gate. Each app still has its own queue, batching, gates and `auto_rollback`.
+
+Waiting means a failure or automatic rollback is never blamed on another app's deploy that was running at the same time.
+
+A deploy that fails, or is cancelled after it pinned, leaves its version pinned and can leave the Application unhealthy after it finishes. Until that app is rolled back or fixed, while the Application is degraded, missing or suspended, deploys of the other apps fail as soon as their `before` gates pass (or, for an app that stages, once staging and its freeze hold release it to the pin), before its pin is written and without an automatic rollback, with a reason such as `Argo CD Application already degraded (last failure: app prometheus, deployment 42)`. Deploys and rollbacks of the app that failed still go ahead, and a progressing or unknown Application does not stop a deploy. Roll back or fix the app named in the reason, then deploy the others again. With `auto_rollback: true` on every app that shares the Application, a bad version is usually undone before the next deploy starts.
 
 #### Promoted apps
 
-An app with `promote.paths` deploys software described entirely in the GitOps repository, such as a Helm chart bumped by Renovate, instead of an image doorstep pins. `source.repo` and `source.branch` name the GitOps repository and the branch whose merges approve changes; `image`, `gitops`, `pin`, `deploy.mode` and `migrations` are not allowed. A green merge to `source.branch` that changes a file under `promote.paths` (other than ignored files) since what the app runs is queued like any deploy, and doorstep promotes it by writing a commit to the branch `deploy/<app>` with that merge's tree, keeping `.github/workflows` as it was on the branch. The app's Argo CD Application must track `deploy/<app>` for every source; until it does, doorstep keeps the branch level with what the Application runs and queues nothing. A promotion waits for Argo CD to sync exactly that commit, then runs the after gates. If someone else writes to `deploy/<app>`, automatic promotions of the app stop and fail until an operator requests a deploy, which builds on top of that write. Paths must not include `.github/workflows`, and an image app's pin file must not lie inside a promoted app's paths. Promoted apps cannot be rolled back through doorstep yet, and `auto_rollback` has no effect on them ([ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md)). Add a promoted app, or turn an image app into one, only once a release that supports promoted apps has finished rolling out: a pod of an earlier release still running during the rollout would claim the app's deployments and fail them.
+The walkthrough, with onboarding and limits, is in [promoted-apps.md](promoted-apps.md).
+
+An app with `promote.paths` deploys software described entirely in the GitOps repository, such as a Helm chart bumped by Renovate, instead of an image doorstep pins. `source.repo` and `source.branch` name the GitOps repository and the branch whose merges approve changes; `image`, `gitops`, `pin` and `deploy.mode` are not allowed. A green merge to `source.branch` that changes a file under `promote.paths` (other than ignored files) since what the app runs is queued like any deploy, and doorstep promotes it by writing a commit to the branch `deploy/<app>` with that merge's tree, keeping `.github/workflows` as it was on the branch. The app's Argo CD Application must track `deploy/<app>` for every source; until it does, doorstep keeps the branch level with what the Application runs and queues nothing. A promotion waits for Argo CD to sync exactly that commit, then runs the after gates. If someone else writes to `deploy/<app>`, automatic promotions of the app stop and fail until an operator requests a deploy, which builds on top of that write. Paths must not include `.github/workflows`, and an image app's pin file must not lie inside a promoted app's paths. Rolling back writes a forward commit with the earlier tree, and `auto_rollback` applies as for image apps. `migrations` flags upgrades that cannot be rolled back safely, such as CRD changes or operator state migrations, with the same effects as for image apps, but only through the app's own changes: `migrations.paths` match only changed files under `promote.paths`, and a trailer or label counts only on a commit that changes a file under them other than ignored files ([promoted-apps.md](promoted-apps.md#upgrades-that-cannot-be-rolled-back-safely), [operating.md](operating.md#promoted-apps), [ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md), [ADR 0026](decisions/0026-promoted-app-versions-and-blocks.md)). Add a promoted app, or turn an image app into one, only once a release that supports promoted apps has finished rolling out: a pod of an earlier release still running during the rollout would claim the app's deployments and fail them.
 
 ```yaml
 apps:
@@ -290,7 +324,7 @@ Names match check runs and commit status contexts exactly. Check runs pass on `s
 
 #### Commits that change nothing deployable
 
-A green commit is not deployed when every file it changes since the app's last succeeded deployment matches an ignore pattern. It still gets a numbered deployment, in state `skipped`, with the reason, for example `No code changes since #41, which is already running. 1 file changed: README.md.` Nothing is pinned or synced and no gate runs. Anything uncertain deploys: no earlier deployment, diverged history, an empty diff, 300 or more files, or a GitHub error. Skipped changes ship with the next deploy.
+A green commit is not deployed when every file it changes since the app's last succeeded deployment matches an ignore pattern. It still gets a numbered deployment, in state `skipped`, with the reason, for example `No code changes since #41, which is already running. 1 file changed: README.md.` Nothing is pinned or synced and no gate runs. A commit that changes a file matching `migrations.paths` is never skipped, even if that file also matches an ignore pattern. Anything uncertain deploys: no earlier deployment, diverged history, an empty diff, 300 or more files, or a GitHub error. Skipped changes ship with the next deploy.
 
 A docs-only merge that lands while a code deploy is queued or running is queued behind it, then checked again when its turn comes. If the code deploy succeeded, it ends as `skipped` without pinning; if the code deploy failed, it runs and ships that code. Manual, urgent and rollback deploys always run.
 
@@ -298,7 +332,7 @@ Built-in patterns: `**/*.md`, `**/*.markdown`, `docs/**`, `LICENSE`, `LICENSE.*`
 
 ### Gate settings
 
-Each gate has `type`, an optional `name` (default: the type, unique per app) and the settings below. What each gate does is in [gates.md](gates.md).
+Each gate has `type`, an optional `name` (default: the type, unique per app across all phases; `staging-lock` is reserved) and the settings below. What each gate does is in [gates.md](gates.md). In `gates.staging`, a gate without `timeout` runs until `staging.timeout` runs out instead of using the default below.
 
 | Gate | Settings |
 | --- | --- |
@@ -308,13 +342,21 @@ Each gate has `type`, an optional `name` (default: the type, unique per app) and
 | `health` | `timeout` (`10m`) |
 | `soak` | `duration` (required), `timeout` (`duration` + `10m`) |
 | `prometheus` | `server`, `query`, `condition`, `interval` (`1m`), `initial_delay` (`0s`), `success_threshold` (`5`), `failure_threshold` (`3`), `no_data` (`pending` or `fail`), `baseline`, `timeout` |
-| `job` | `job.namespace`, `job.name` (required), `job.logs_url`, `timeout` (`10m`) |
+| `job` | `job.namespace` (required except in `gates.staging`, where it defaults to the staging namespace), `job.name` (required), `job.logs_url`, `timeout` (`10m`) |
 | `external` | `reporters`, `timeout` (`24h`), `apply_to_rollbacks` (`false`) |
-| `backup` | `webhook.url` / `webhook.url_env` / `webhook.url_file`, `webhook.secret_env` / `webhook.secret_file` (required), `when` (`migration` or `always`), `timeout` (`30m`), `apply_to_rollbacks` (`false`) |
+| `backup` | exactly one source below, `when` (`migration` or `always`), `timeout` (`30m`), `apply_to_rollbacks` (`false`) |
 
 `schedule` windows: `effect` (`allow` or `deny`), `cron` (five fields, local to `timezone`), `duration`, and optional `name` and `timezone`. Any active `deny` holds deploys; if `allow` windows exist, one must be active.
 
 `prometheus` baseline: `baseline.direction` (`increase` when higher is worse, or `decrease`), `baseline.ratio` and `baseline.absolute` (allowed change; one must be above 0), `baseline.window` (`30m` before the deploy), `baseline.no_data` (`ignore` or `fail`).
+
+`backup` sources ([gates.md](gates.md#backup)):
+
+| Source | Description |
+| --- | --- |
+| `cronjob` | `<namespace>/<name>` of a CronJob to run once. |
+| `cnpg` | `<namespace>/<cluster>` of a CloudNativePG cluster to back up. `keep` (`3`): how many of doorstep's completed Backups of the cluster to keep, the new one included; older ones are deleted after a run succeeds, `0` keeps all. |
+| `webhook` | Your endpoint: `url` / `url_env` / `url_file`, and `secret_env` / `secret_file` (required). |
 
 `job.logs_url` is a link template with `{app}`, `{namespace}`, `{job}`, `{uid}`, `{deployment}`, `{argocd_namespace}`, `{argocd_application}`.
 
@@ -329,6 +371,10 @@ Each gate has `type`, an optional `name` (default: the type, unique per app) and
 | `webhook_url_env` / `webhook_url_file` | Slack incoming webhook URL. |
 | `url` / `url_env` / `url_file` | Webhook endpoint. Use `_env` or `_file` when the URL carries a token. |
 | `secret_env` / `secret_file` | Sign webhook payloads ([notifications.md](notifications.md#webhooks)). |
+| `headers` | Extra webhook request headers ([notifications.md](notifications.md#headers)). |
+| `headers[].name` | Header name; not `Content-Type`, `X-Doorstep-*` or a header the HTTP client sets, such as `Host` or `Connection`. |
+| `headers[].value` / `headers[].value_env` / `headers[].value_file` | Header value, set exactly one. Put tokens in `_env` or `_file`, which are re-read for each delivery; `value` is stored in the config file. Values are never logged. |
+| `allow_http_auth` | Allow headers from `value_env` or `value_file` over plain `http` to a non-loopback host. |
 | `events` | Subset of events; default all except `deploy.queued`, `deploy.cancelled`, `deploy.superseded`, `deploy.skipped`. |
 
 ### `prometheus[]`

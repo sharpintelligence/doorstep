@@ -50,6 +50,9 @@ func assessCandidates(app application, pin string, candidates []string, contains
 	if op := currentOperation(app); op != nil {
 		status.OperationPhase = op.Phase
 		status.OperationMessage = cut(op.Message)
+		if started, err := time.Parse(time.RFC3339, op.StartedAt); err == nil {
+			status.OperationStartedAt = started
+		}
 		status.HealthStale = !status.OperationInProgress() && healthStale(app, op)
 	}
 	if pin == "" {

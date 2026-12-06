@@ -104,6 +104,7 @@ func (c Catalog) Validate() error {
 
 	firstApp := make(map[string]int, len(c.Apps))
 	pinOwners := make(map[string]int, len(c.Apps))
+	sourceRefOwners := make(map[string]int, len(c.Apps))
 	for i, a := range c.Apps {
 		r := newReporter(&errs, "apps", i, a.Name)
 		if first, dup := firstApp[a.Name]; dup && a.Name != "" {
@@ -118,6 +119,13 @@ func (c Catalog) Validate() error {
 				r.addf("pin", "writes the same image pin as apps[%d] (%s) in %s on branch %s", first, other.Name, a.GitOps.Repo, a.GitOps.Branch)
 			} else {
 				pinOwners[target] = i
+			}
+		}
+		if dir, ok := a.kustomizationDir(); ok && a.GitOps.PinSourceRef && a.Pin.Strategy() == PinKustomize {
+			if first, dup := sourceRefOwners[dir]; dup {
+				r.addf("gitops.pin_source_ref", "apps[%d] (%s) already pins the source ref in this kustomization", first, c.Apps[first].Name)
+			} else {
+				sourceRefOwners[dir] = i
 			}
 		}
 		if file, ok := a.pinFile(); ok {
@@ -135,8 +143,44 @@ func (c Catalog) Validate() error {
 		}
 	}
 
+	validateStagingBranches(&errs, c.Apps)
+	validatePromotedApplications(&errs, c.Apps)
 	errs = append(errs, c.Auth.validate()...)
 	return errors.Join(errs...)
+}
+
+func validatePromotedApplications(errs *[]error, apps []App) {
+	for i, a := range apps {
+		for j, other := range apps {
+			if i == j || (!a.Promoted() && !other.Promoted()) {
+				continue
+			}
+			if a.ArgoCD.Namespace == other.ArgoCD.Namespace && a.ArgoCD.Application == other.ArgoCD.Application {
+				newReporter(errs, "apps", i, a.Name).addf("argocd.application", "%s/%s is also the Application of apps[%d] (%s); a promoted app must have an Application of its own", a.ArgoCD.Namespace, a.ArgoCD.Application, j, other.Name)
+				break
+			}
+		}
+	}
+}
+
+func validateStagingBranches(errs *[]error, apps []App) {
+	for i, a := range apps {
+		if !a.Staging.Enabled {
+			continue
+		}
+		for j, other := range apps {
+			if i == j || !strings.EqualFold(string(a.GitOpsRepo()), string(other.GitOpsRepo())) {
+				continue
+			}
+			field, branch := "gitops.branch", other.GitOps.Branch
+			if other.Promoted() {
+				field, branch = "source.branch", other.Source.Branch
+			}
+			if a.Staging.Branch == branch {
+				newReporter(errs, "apps", i, a.Name).addf("staging.branch", "%s is the %s of apps[%d] (%s) in %s", a.Staging.Branch, field, j, other.Name, a.GitOpsRepo())
+			}
+		}
+	}
 }
 
 type field struct {
@@ -156,6 +200,12 @@ func validateNotification(r reporter, n Notification) {
 			{"secret_env", n.SecretEnv},
 			{"secret_file", n.SecretFile},
 		})
+		if len(n.Headers) > 0 {
+			r.addf("headers", "not allowed for type %s", n.Type)
+		}
+		if n.AllowHTTPAuth {
+			r.addf("allow_http_auth", "not allowed for type %s", n.Type)
+		}
 	case NotifyWebhook:
 		exactlyOne(r, []field{{"url", n.URL}, {"url_env", n.URLEnv}, {"url_file", n.URLFile}})
 		if n.SecretEnv != "" && n.SecretFile != "" {
@@ -165,6 +215,7 @@ func validateNotification(r reporter, n Notification) {
 		if n.URL != "" {
 			r.check("url", validateURL(n.URL, "url_env or url_file"))
 		}
+		validateHeaders(r, n)
 	case "":
 		r.addf("type", "is required (want slack or webhook)")
 	default:
@@ -257,6 +308,9 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 		r.check("gitops.path", validateRelativePath(a.GitOps.Path))
 
 		validatePin(r, a.Pin)
+		if a.GitOps.PinSourceRef && a.Pin.Strategy() == PinYAML {
+			r.addf("gitops.pin_source_ref", "needs a kustomize pin; a yaml pin cannot rewrite remote resources")
+		}
 
 		switch a.Deploy.Mode {
 		case DeployCommit, DeployPullRequest:
@@ -279,6 +333,7 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 	}
 
 	validateGates(r, a.Gates, servers)
+	validateStaging(r, a)
 	validateMigrations(r, a.Migrations)
 	validateRetry(r, a.RetryPolicy())
 
@@ -307,11 +362,11 @@ func validatePromote(r reporter, a App) {
 			r.addf(f.name, "not allowed with promote; a promoted app deploys from source.repo")
 		}
 	}
+	if a.GitOps.PinSourceRef {
+		r.addf("gitops.pin_source_ref", "not allowed with promote; a promoted app deploys from source.repo")
+	}
 	if a.Pin.Kustomize != nil || a.Pin.YAML != nil {
 		r.addf("pin", "not allowed with promote; doorstep promotes the paths instead of pinning a digest")
-	}
-	if a.Migrations != nil {
-		r.addf("migrations", "not allowed with promote")
 	}
 	paths := a.Promote.Paths
 	switch {
@@ -403,11 +458,13 @@ func validateGates(r reporter, g Gates, servers []string) {
 	for _, phase := range []struct {
 		phase GatePhase
 		gates []Gate
-	}{{PhaseBefore, g.Before}, {PhaseAfter, g.After}} {
+	}{{PhaseBefore, g.Before}, {PhaseStaging, g.Staging}, {PhaseAfter, g.After}} {
 		for i, gate := range phase.gates {
 			field := fmt.Sprintf("gates.%s[%d]", phase.phase, i)
 			if err := validateName(gate.Name); err != nil {
 				r.check(field+".name", err)
+			} else if gate.Name == StagingLockGate {
+				r.addf(field+".name", "%s is reserved for the freeze check doorstep adds to the staging phase", StagingLockGate)
 			} else if other, dup := names[gate.Name]; dup {
 				r.addf(field+".name", "duplicate of %s", other)
 			} else {
@@ -423,10 +480,13 @@ func validateGates(r reporter, g Gates, servers []string) {
 				}
 				continue
 			}
-			if spec.phase != "" && spec.phase != phase.phase {
-				r.addf(field+".type", "%s gates run only in gates.%s", gate.Type, spec.phase)
+			if !slices.Contains(spec.phases, phase.phase) {
+				r.addf(field+".type", "%s gates run only in %s", gate.Type, phaseFields(spec.phases))
 			}
-			if spec.allowsTimeout && (gate.Timeout == nil || *gate.Timeout <= 0) {
+			if spec.allowsTimeout && gate.Timeout != nil && *gate.Timeout <= 0 {
+				r.addf(field+".timeout", "must be positive")
+			}
+			if spec.allowsTimeout && gate.Timeout == nil && phase.phase != PhaseStaging {
 				r.addf(field+".timeout", "must be positive")
 			}
 			if !spec.allowsTimeout && gate.Timeout != nil {
@@ -456,17 +516,65 @@ func validateGates(r reporter, g Gates, servers []string) {
 			} else if gate.Reporters != nil {
 				r.addf(field+".reporters", "not allowed for type %s", gate.Type)
 			}
-			if spec.webhook {
-				validateWebhookGate(r, field, gate)
+			if spec.backup {
+				validateBackupGate(r, field, gate)
 			} else {
-				forbidWebhookFields(r, field, gate)
+				forbidBackupFields(r, field, gate)
 			}
 			if spec.requiresJob {
-				validateJobGate(r, field, gate)
+				validateJobGate(r, field, gate, phase.phase)
 			} else {
 				forbidJobFields(r, field, gate)
 			}
 		}
+	}
+}
+
+func phaseFields(phases []GatePhase) string {
+	fields := make([]string, len(phases))
+	for i, p := range phases {
+		fields[i] = "gates." + string(p)
+	}
+	return strings.Join(fields, " and ")
+}
+
+func validateStaging(r reporter, a App) {
+	s := a.Staging
+	if !s.Enabled {
+		if len(a.Gates.Staging) > 0 {
+			r.addf("gates.staging", "needs staging.enabled")
+		}
+		return
+	}
+	if len(a.Name) > core.MaxStagingAppNameLen {
+		r.addf("staging.enabled", "app name %q is longer than %d characters, which leaves no room for the staging environment name <app>-stage-<deployment>-<nonce>", a.Name, core.MaxStagingAppNameLen)
+	}
+	if err := validateBranch(s.Branch); err != nil {
+		r.check("staging.branch", err)
+	} else {
+		switch {
+		case a.Promoted() && s.Branch == a.Source.Branch:
+			r.addf("staging.branch", "must differ from source.branch (%s), whose merges approve the app's changes", a.Source.Branch)
+		case !a.Promoted() && s.Branch == a.GitOps.Branch:
+			r.addf("staging.branch", "must differ from gitops.branch (%s)", a.GitOps.Branch)
+		case s.Branch == "deploy" || strings.HasPrefix(s.Branch, "deploy/"):
+			r.addf("staging.branch", "%q is under deploy/, which doorstep reserves for promoted apps' deploy branches", s.Branch)
+		case s.Branch == "doorstep" || strings.HasPrefix(s.Branch, "doorstep/"):
+			r.addf("staging.branch", "%q is under doorstep/, which doorstep reserves for pin pull request branches", s.Branch)
+		}
+	}
+	switch {
+	case s.Path == "":
+		r.addf("staging.path", "is required when staging is enabled")
+	case validateRelativePath(s.Path) != nil:
+		r.check("staging.path", validateRelativePath(s.Path))
+	case !a.Promoted() && s.Path == a.GitOps.Path:
+		r.addf("staging.path", "must differ from gitops.path, which carries production credentials and hostnames")
+	case a.Promoted() && slices.ContainsFunc(a.Promote.Paths, func(p string) bool { return pathCovers(p, s.Path) }):
+		r.addf("staging.path", "must not be or lie under any of promote.paths, which are promoted to production with the app")
+	}
+	if s.Timeout != nil && *s.Timeout <= 0 {
+		r.addf("staging.timeout", "must be positive")
 	}
 }
 
@@ -504,18 +612,59 @@ func validateReporterActor(actor string) error {
 	return core.Actor{Kind: core.ActorKind(kind), ID: id}.Validate()
 }
 
-func validateWebhookGate(r reporter, gateField string, g Gate) {
+func validateBackupGate(r reporter, gateField string, g Gate) {
 	switch g.When {
 	case GateWhenMigration, GateWhenAlways:
 	default:
 		r.addf(gateField+".when", "unknown value %q (want %s or %s)", g.When, GateWhenMigration, GateWhenAlways)
 	}
-	if g.Webhook == nil {
-		r.addf(gateField+".webhook", "is required for type %s", g.Type)
-		return
+	sources := 0
+	for _, set := range []bool{g.Webhook != nil, g.CronJob != "", g.CNPG != ""} {
+		if set {
+			sources++
+		}
 	}
-	w := *g.Webhook
-	prefix := gateField + ".webhook."
+	if sources != 1 {
+		r.addf(gateField, "set exactly one of webhook, cronjob or cnpg for type %s", g.Type)
+	}
+	if g.CronJob != "" {
+		r.check(gateField+".cronjob", validateBackupRef(g.CronJob, maxCronJobName))
+	}
+	if g.CNPG != "" {
+		r.check(gateField+".cnpg", validateBackupRef(g.CNPG, maxDNSSubdomain))
+	}
+	if g.Webhook != nil {
+		validateWebhook(r, gateField+".webhook.", *g.Webhook)
+	}
+	switch {
+	case g.Keep == nil:
+	case g.CNPG == "":
+		r.addf(gateField+".keep", "only allowed with cnpg")
+	case *g.Keep < 0:
+		r.addf(gateField+".keep", "must be 0 or more")
+	}
+}
+
+const maxCronJobName = 52
+
+func validateBackupRef(ref string, maxName int) error {
+	namespace, name, ok := strings.Cut(ref, "/")
+	if !ok {
+		return fmt.Errorf("%q must be <namespace>/<name>", ref)
+	}
+	if !isDNSLabel(namespace) {
+		return fmt.Errorf("namespace %q must be a DNS label", namespace)
+	}
+	if err := validateDNSSubdomain(name); err != nil {
+		return fmt.Errorf("name %q: %w", name, err)
+	}
+	if len(name) > maxName {
+		return fmt.Errorf("name %q must be at most %d characters", name, maxName)
+	}
+	return nil
+}
+
+func validateWebhook(r reporter, prefix string, w GateWebhook) {
 	exactlyOne(r, []field{{prefix + "url", w.URL}, {prefix + "url_env", w.URLEnv}, {prefix + "url_file", w.URLFile}})
 	if w.URL != "" {
 		r.check(prefix+"url", validateURL(w.URL, "url_env or url_file"))
@@ -533,12 +682,21 @@ func validateWebhookGate(r reporter, gateField string, g Gate) {
 	}
 }
 
-func forbidWebhookFields(r reporter, field string, g Gate) {
+func forbidBackupFields(r reporter, field string, g Gate) {
 	if g.When != "" {
 		r.addf(field+".when", "not allowed for type %s", g.Type)
 	}
 	if g.Webhook != nil {
 		r.addf(field+".webhook", "not allowed for type %s", g.Type)
+	}
+	if g.CronJob != "" {
+		r.addf(field+".cronjob", "not allowed for type %s", g.Type)
+	}
+	if g.CNPG != "" {
+		r.addf(field+".cnpg", "not allowed for type %s", g.Type)
+	}
+	if g.Keep != nil {
+		r.addf(field+".keep", "not allowed for type %s", g.Type)
 	}
 }
 

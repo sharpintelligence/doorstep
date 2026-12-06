@@ -37,16 +37,16 @@ func TestAppHistoryShowsSkippedDeployments(t *testing.T) {
 	for _, want := range []string{
 		`<a href="/deployments/7">#7</a>`,
 		chipHTML(roleSkip, iconSkip, "skipped"),
-		`<td colspan="3" class="skip-reason">` + skipReason + `</td>`,
+		`<div class="app-note">` + skipReason + `</div>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("app page lacks %q", want)
 		}
 	}
-	if strings.Contains(body, `value="7"`) || strings.Contains(body, "Roll back to #7") {
+	if strings.Contains(body, `value="7"`) || strings.Contains(body, "rollback=7") {
 		t.Error("app page offers to roll back to a skipped deployment")
 	}
-	if !strings.Contains(body, "Roll back to #6") {
+	if !strings.Contains(body, `<a href="/apps/blog?rollback=6#rollback">Roll back to this</a>`) || !strings.Contains(body, `<option value="6">`) {
 		t.Error("app page no longer offers to roll back to the succeeded deployment")
 	}
 }

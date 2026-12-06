@@ -44,7 +44,7 @@ func TestMigrateFreshSchema(t *testing.T) {
 		}
 	}
 
-	applied, err := st.Migrate(t.Context(), discard(), store.WithoutSessionLock())
+	applied, err := st.Migrate(t.Context(), discard())
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestMigrateFreshSchema(t *testing.T) {
 		}
 	}
 
-	again, err := st.Migrate(t.Context(), discard(), store.WithoutSessionLock())
+	again, err := st.Migrate(t.Context(), discard())
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
@@ -78,8 +78,8 @@ func TestMigrateFreshSchema(t *testing.T) {
 	if ahead != nil {
 		t.Errorf("MigrationStatus reports a newer database after Migrate: %+v", ahead)
 	}
-	if floor := queryInt(t, st, "SELECT min_binary_schema FROM schema_compatibility"); floor != 12 {
-		t.Errorf("min_binary_schema = %d, want 12", floor)
+	if floor := queryInt(t, st, "SELECT min_binary_schema FROM schema_compatibility"); floor != 20 {
+		t.Errorf("min_binary_schema = %d, want 20", floor)
 	}
 	for i, m := range status {
 		if !m.Applied || m.AppliedAt.IsZero() {
@@ -95,7 +95,7 @@ func TestMigrateNilLogger(t *testing.T) {
 	t.Parallel()
 
 	st := openUnmigrated(t, storetest.DatabaseURL(t))
-	if _, err := st.Migrate(t.Context(), nil, store.WithoutSessionLock()); err != nil {
+	if _, err := st.Migrate(t.Context(), nil); err != nil {
 		t.Fatalf("Migrate with nil logger: %v", err)
 	}
 }
@@ -161,7 +161,7 @@ func TestMigrateAgainstNewerDatabase(t *testing.T) {
 			t.Parallel()
 			st := openUnmigrated(t, storetest.DatabaseURL(t))
 			if tt.migrated {
-				if _, err := st.Migrate(t.Context(), discard(), store.WithoutSessionLock()); err != nil {
+				if _, err := st.Migrate(t.Context(), discard()); err != nil {
 					t.Fatalf("Migrate: %v", err)
 				}
 			}
@@ -171,7 +171,7 @@ func TestMigrateAgainstNewerDatabase(t *testing.T) {
 			mustExec(t, st, "INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, true)", newerVersion)
 			rowsBefore := queryInt(t, st, "SELECT count(*) FROM goose_db_version")
 
-			applied, err := st.Migrate(t.Context(), discard(), store.WithoutSessionLock())
+			applied, err := st.Migrate(t.Context(), discard())
 			if tt.compatible && err != nil {
 				t.Fatalf("Migrate error = %v, want compatibility mode", err)
 			}

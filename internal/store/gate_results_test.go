@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -351,6 +352,21 @@ func TestListGateResultsOrderAndIsolation(t *testing.T) {
 	}
 	if len(empty) != 0 {
 		t.Errorf("unknown deployment results = %+v", empty)
+	}
+
+	quiet := mustCreate(t, st, newDeployment("wiki"), 0)
+	batch, err := st.ListGateResultsFor(t.Context(), []core.DeploymentID{web.ID, api.ID, quiet.ID})
+	if err != nil {
+		t.Fatalf("ListGateResultsFor: %v", err)
+	}
+	if len(batch) != 2 || len(batch[api.ID]) != 1 || batch[api.ID][0].Status != core.GateFailed {
+		t.Errorf("batch = %+v, want web and api only", batch)
+	}
+	if !reflect.DeepEqual(batch[web.ID], results) {
+		t.Errorf("batch for %d = %+v, want %+v", web.ID, batch[web.ID], results)
+	}
+	if none, err := st.ListGateResultsFor(t.Context(), nil); err != nil || len(none) != 0 {
+		t.Errorf("ListGateResultsFor(nil) = %+v, %v", none, err)
 	}
 }
 

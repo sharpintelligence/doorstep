@@ -85,6 +85,8 @@ func (r *Reporter) Report(ctx context.Context, req ReportRequest) (ReportResult,
 		return ReportResult{}, fmt.Errorf("%w: gate %s is skipped for rollback deployment %d", ErrGateNotApplicable, gate.Name, d.ID)
 	case phase == core.GatePhaseAfter && d.State != core.StateVerifying:
 		return ReportResult{}, fmt.Errorf("%w: gate %s runs after deploy and deployment %d is %s", ErrGateNotReady, gate.Name, d.ID, d.State)
+	case phase == core.GatePhaseStaging && d.State != core.StateStaging:
+		return ReportResult{}, fmt.Errorf("%w: gate %s runs in staging and deployment %d is %s", ErrGateNotReady, gate.Name, d.ID, d.State)
 	}
 
 	report := core.GateReport{
@@ -136,7 +138,7 @@ func (r *Reporter) externalGate(d core.Deployment, name string) (config.Gate, co
 	for _, phase := range []struct {
 		phase core.GatePhase
 		gates []config.Gate
-	}{{core.GatePhaseBefore, app.Gates.Before}, {core.GatePhaseAfter, app.Gates.After}} {
+	}{{core.GatePhaseBefore, app.Gates.Before}, {core.GatePhaseStaging, app.Gates.Staging}, {core.GatePhaseAfter, app.Gates.After}} {
 		for _, g := range phase.gates {
 			if g.Name != name {
 				continue

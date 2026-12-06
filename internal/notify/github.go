@@ -99,7 +99,7 @@ func (g *GitHub) Accepts(n core.Notification) bool {
 	if n.Deployment.Commit.Validate() != nil {
 		return false
 	}
-	_, _, ok := splitRepository(n.Deployment.Commit.Repository)
+	_, _, ok := github.SplitRepository(n.Deployment.Commit.Repository)
 	return ok
 }
 
@@ -114,7 +114,7 @@ func (g *GitHub) report(ctx context.Context, n core.Notification) error {
 	}
 	d := n.Deployment
 	repository := d.Commit.Repository
-	owner, repo, ok := splitRepository(repository)
+	owner, repo, ok := github.SplitRepository(repository)
 	if !ok {
 		return permanent(fmt.Errorf("%w: %q", github.ErrInvalidRepository, repository))
 	}
@@ -270,14 +270,6 @@ func cacheKey(repository string, id core.DeploymentID) string {
 func hasAPIStatus(err error, status int) bool {
 	apiErr, ok := errors.AsType[*github.APIError](err)
 	return ok && apiErr.StatusCode == status
-}
-
-func splitRepository(repository string) (string, string, bool) {
-	owner, repo, ok := strings.Cut(repository, "/")
-	if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
-		return "", "", false
-	}
-	return owner, repo, true
 }
 
 func githubState(kind core.NotificationKind) (github.DeploymentState, bool) {

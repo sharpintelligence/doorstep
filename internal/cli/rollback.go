@@ -30,11 +30,17 @@ type blockCommitInfo struct {
 	SHA        string `json:"sha"`
 }
 
+type blockFileInfo struct {
+	Path    string `json:"path"`
+	Deleted bool   `json:"deleted"`
+}
+
 type blockInfo struct {
 	ID            int64            `json:"id"`
 	App           string           `json:"app"`
 	Digest        string           `json:"digest"`
 	Commit        *blockCommitInfo `json:"commit"`
+	Files         []blockFileInfo  `json:"files"`
 	Reason        string           `json:"reason"`
 	CreatedBy     string           `json:"created_by"`
 	CreatedAt     time.Time        `json:"created_at"`
@@ -55,11 +61,25 @@ func (b blockInfo) subject() string {
 		return b.Digest + " (commit " + b.Commit.SHA + ")"
 	case b.Digest != "":
 		return b.Digest
+	case b.Commit != nil && len(b.Files) > 0:
+		return "the change of commit " + b.Commit.SHA + " to " + b.files()
 	case b.Commit != nil:
 		return "commit " + b.Commit.SHA
 	default:
 		return "block " + strconv.FormatInt(b.ID, 10)
 	}
+}
+
+func (b blockInfo) files() string {
+	paths := make([]string, 0, len(b.Files))
+	for _, f := range b.Files {
+		path := printable(f.Path)
+		if f.Deleted {
+			path += " (deleted)"
+		}
+		paths = append(paths, path)
+	}
+	return strings.Join(paths, ", ")
 }
 
 func newRollbackCommand(lookupEnv LookupEnv) *cobra.Command {
@@ -70,10 +90,10 @@ func newRollbackCommand(lookupEnv LookupEnv) *cobra.Command {
 		Use:   "rollback <app> [--to <deployment-id>] [--reason <text>] [--confirm-migration-rollback]",
 		Short: "Roll an app back to its previous good version",
 		Long: "Roll an app back to its previous good version. doorstep queues a rollback deployment ahead of every other deploy, " +
-			"which re-pins the digest of the last successful deployment through the normal deploy path, cancels the deploy in flight, " +
+			"which re-pins the digest of the last successful deployment through the normal deploy path (for a promoted app, writes its content to deploy/<app>), cancels the deploy in flight, " +
 			"and blocks the version it replaces so it is not deployed again automatically. Use --to to pick an earlier successful deployment. " +
-			"Remove the block with doorstep unblock. A rollback that would undo a release flagged as containing database migrations " +
-			"is refused until you confirm it with --confirm-migration-rollback, since the old version may not work with the migrated schema.",
+			"Remove the block with doorstep unblock. A rollback that would undo a release flagged as not safely reversible (see migrations in the configuration) " +
+			"is refused until you confirm it with --confirm-migration-rollback, since the earlier version may not work with what that release changed.",
 		Example: "  doorstep rollback blog\n" +
 			"  doorstep rollback blog --to 41 --reason \"checkout errors\"\n" +
 			"  doorstep rollback blog --to 41 --confirm-migration-rollback",
@@ -115,14 +135,17 @@ func newRollbackCommand(lookupEnv LookupEnv) *cobra.Command {
 	addServerFlag(flags, &server)
 	flags.Int64Var(&to, flagTo, 0, "roll back to this successful deployment instead of the previous one")
 	flags.StringVar(&reason, flagReason, "", "why the version is rolled back; recorded on the block")
-	flags.BoolVar(&confirmMigration, flagConfirmMigrationRollback, false, "confirm a rollback across releases flagged as containing database migrations")
+	flags.BoolVar(&confirmMigration, flagConfirmMigrationRollback, false, "confirm a rollback across releases flagged as not safely reversible")
 	flags.StringVarP(&output, flagOutput, "o", outputTable, "output format: table or json")
 	return cmd
 }
 
 func writeRollback(out io.Writer, app string, r rollbackInfo) error {
-	line := fmt.Sprintf("rollback %d queued for %s: %s@%s (reverting deployment %d)",
-		r.Deployment.ID, app, r.Deployment.Image.Repository, shortDigest(r.Deployment.Image.Digest), r.RolledBack.ID)
+	version := r.Deployment.Image.Repository + "@" + shortDigest(r.Deployment.Image.Digest)
+	if r.Deployment.Image.Repository == "" {
+		version = "the content of " + printable(r.Deployment.Commit.Repository) + "@" + shortSHA(printable(r.Deployment.Commit.SHA))
+	}
+	line := fmt.Sprintf("rollback %d queued for %s: %s (reverting deployment %d)", r.Deployment.ID, app, version, r.RolledBack.ID)
 	if r.Block != nil {
 		line += "; blocked " + r.Block.subject()
 	}
@@ -142,7 +165,7 @@ func writeRollback(out io.Writer, app string, r rollbackInfo) error {
 		if len(ids) > 1 {
 			word = "deployments "
 		}
-		line += "; confirmed rollback across migrations in " + word + strings.Join(ids, ", ")
+		line += "; confirmed rollback across " + word + strings.Join(ids, ", ") + ", flagged as not safely reversible"
 	}
 	_, err := fmt.Fprintln(out, line)
 	return err

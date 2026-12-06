@@ -52,7 +52,7 @@ func openStore(t *testing.T) (*store.Store, *pgxpool.Pool) {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(st.Close)
-	if _, err := st.Migrate(t.Context(), slog.New(slog.DiscardHandler), store.WithoutSessionLock()); err != nil {
+	if _, err := st.Migrate(t.Context(), slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	pool, err := pgxpool.New(t.Context(), databaseURL)
@@ -385,7 +385,7 @@ func TestPostgresBatchedReleaseKeepsSupersededMigrationFlag(t *testing.T) {
 	if claimed.Deployment.Commit.SHA != shaA || len(claimed.Superseded) != 1 {
 		t.Fatalf("claimed %s superseding %v, want the newest commit superseding the flagged one", claimed.Deployment.Commit.SHA[:4], claimed.Superseded)
 	}
-	want := "unreleased migration in deployment " + strconv.FormatInt(int64(claimed.Superseded[0]), 10)
+	want := "carries the flag of unreleased deployment " + strconv.FormatInt(int64(claimed.Superseded[0]), 10)
 	if !claimed.Deployment.Migration || claimed.Deployment.MigrationReason != want {
 		t.Errorf("winner migration = %v %q, want true %q", claimed.Deployment.Migration, claimed.Deployment.MigrationReason, want)
 	}

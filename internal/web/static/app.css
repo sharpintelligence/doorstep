@@ -71,6 +71,8 @@
   --radius-card: 10px;
   --radius-pill: 999px;
   --control-height: 36px;
+  --target-min: 32px;
+  --target-touch: 44px;
   --focus-ring: 2px solid var(--focus);
 }
 
@@ -178,9 +180,12 @@ pre {
   left: var(--s-4);
   top: var(--s-2);
   z-index: 1;
+  display: flex;
+  align-items: center;
+  min-height: var(--target-touch);
   background: var(--surface);
   border-radius: var(--radius-control);
-  padding: var(--s-1) var(--s-2);
+  padding: 0 var(--s-3);
 }
 
 .visually-hidden {
@@ -243,6 +248,19 @@ nav.primary a {
   color: var(--text-muted);
   text-decoration: none;
   white-space: nowrap;
+}
+
+nav.primary .badge {
+  margin-left: 6px;
+  min-width: 20px;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--neutral-bg);
+  color: var(--neutral-fg);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
 }
 
 nav.primary a:hover {
@@ -490,6 +508,12 @@ dl.facts dd {
 
 .muted, .skip-reason, .hint, .crumbs {
   color: var(--text-muted);
+}
+
+.block-files {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+  font-weight: normal;
 }
 
 .notice, .error, .banner, .warning {
@@ -1220,6 +1244,97 @@ details.cancel summary {
   }
 }
 
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-3);
+  margin: 0 0 var(--s-5);
+}
+
+.tile {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 14px var(--s-4);
+}
+
+.tile dt {
+  font: var(--text-label);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.tile dd {
+  margin: 0;
+  font-size: 1.625rem;
+  line-height: 2.125rem;
+  font-weight: 650;
+}
+
+.tile dd.tile-run {
+  color: var(--run-fg);
+}
+
+.tile dd.tile-fail {
+  color: var(--fail-fg);
+}
+
+.tile dd.tile-lock {
+  color: var(--lock-fg);
+}
+
+.apps table {
+  min-width: 55rem;
+}
+
+.apps table :is(th, td) {
+  padding-block: 14px;
+}
+
+.apps table thead th {
+  padding-block: 10px;
+}
+
+.apps table tbody th {
+  font-weight: 400;
+}
+
+.apps table tbody td:nth-child(4) {
+  white-space: nowrap;
+}
+
+.app-name {
+  font-weight: 600;
+  font-size: 0.9375rem;
+}
+
+.apps table .line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+}
+
+.apps table .sub {
+  display: block;
+  margin-top: var(--s-1);
+  font: var(--text-small);
+  color: var(--text-muted);
+}
+
+.apps table .sub.detail {
+  color: var(--text);
+  max-width: 32rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 40rem) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .freeze-card {
   display: flex;
   flex-wrap: wrap;
@@ -1422,4 +1537,370 @@ details.detail pre {
   form.filter-bar .field, form.filter-bar select {
     width: 100%;
   }
+}
+
+.app-meta {
+  margin: 0;
+  font: var(--text-small);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.app-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s-5);
+}
+
+.app-main {
+  flex: 999 1 35rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+}
+
+.app-main h2 {
+  margin: 0 0 var(--s-2);
+}
+
+.app-main > .banner, .app-main .table-scroll {
+  margin: 0;
+}
+
+.app-main .table-scroll {
+  position: relative;
+}
+
+.app-main table {
+  min-width: 36rem;
+}
+
+.app-now {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+.app-now-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+  padding: var(--s-4) var(--s-5);
+  box-shadow: -1px -1px 0 var(--border);
+}
+
+.app-now-part > p {
+  margin: 0;
+}
+
+.app-now-label {
+  margin: 0;
+  font: var(--text-label);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.app-now-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+}
+
+.app-now-head > a, .app-row-head > a, .app-row-action a, .app-pager a {
+  font-weight: 600;
+}
+
+.app-now dl.facts {
+  margin: 0;
+  font: var(--text-small);
+}
+
+.app-phases {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--s-1);
+  list-style: none;
+  margin: var(--s-1) 0 0;
+  padding: 0;
+}
+
+.app-phase {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+}
+
+.app-phase-done {
+  background: var(--accent);
+}
+
+.app-phase-current {
+  background: repeating-linear-gradient(135deg, var(--accent) 0 4px, var(--run-bg) 4px 8px);
+  animation: app-phase-pulse 1.6s ease-in-out infinite alternate;
+}
+
+.app-phase-todo {
+  background: var(--border);
+}
+
+@keyframes app-phase-pulse {
+  to {
+    opacity: 0.55;
+  }
+}
+
+.app-phase-detail {
+  font: var(--text-small);
+  overflow-wrap: anywhere;
+}
+
+.app-count {
+  margin-left: var(--s-1);
+  font: var(--text-body);
+  color: var(--text-muted);
+}
+
+.app-row-head {
+  font-weight: 400;
+}
+
+.app-note {
+  margin-top: 2px;
+  font: var(--text-small);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.app-row-action {
+  text-align: right;
+  white-space: nowrap;
+  font: var(--text-small);
+}
+
+.app-skipped {
+  color: var(--text-muted);
+}
+
+.app-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.app-block {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+.app-block-body {
+  flex: 1 1 15rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+
+.app-section-head h2 {
+  margin: 0 0 var(--s-2);
+}
+
+.app-pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  margin-top: var(--s-2);
+  font: var(--text-small);
+}
+
+.app-pager .muted {
+  margin-right: auto;
+}
+
+.app-rail {
+  flex: 1 1 18rem;
+  max-width: 22.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.app-panel {
+  padding: var(--s-4) 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+form.app-panel {
+  box-shadow: var(--shadow-raised);
+}
+
+.app-panel h2 {
+  margin: 0;
+  font: var(--text-lead);
+}
+
+.app-panel button {
+  width: 100%;
+  min-height: 40px;
+  margin-top: var(--s-3);
+}
+
+.app-panel .hint {
+  margin: var(--s-2) 0 0;
+}
+
+.app-actions {
+  padding: 0;
+}
+
+.app-action {
+  padding: var(--s-3) 18px;
+}
+
+.app-action + .app-action {
+  border-top: 1px solid var(--border);
+}
+
+.app-action summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: var(--s-1);
+}
+
+@media (max-width: 60rem) {
+  .app-rail {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+
+@media (max-width: 40rem) {
+  .app-now-part {
+    padding: var(--s-4);
+  }
+
+  .app-panel button, .app-panel select, .app-panel input:not([type="checkbox"], [type="hidden"]) {
+    min-height: 44px;
+  }
+
+  .app-action summary {
+    padding-block: 12px;
+  }
+}
+
+.table-scroll {
+  position: relative;
+}
+
+:is(td, tbody th, .facts dd, .lineage dd, ul.related, .app-now-head, .gate-links, .crumbs, .freeze, .app-pager) a:not(.button) {
+  position: relative;
+}
+
+:is(td, tbody th, .facts dd, .lineage dd, ul.related, .app-now-head, .gate-links, .crumbs, .freeze, .app-pager) a:not(.button)::after {
+  content: "";
+  position: absolute;
+  inset: calc((100% - var(--target-min)) / 2) 0;
+}
+
+.crumbs ol, .gate-links, .app-pager {
+  row-gap: var(--s-4);
+}
+
+ul.related li + li {
+  margin-top: var(--s-4);
+}
+
+details.row-action summary, details.detail summary, details.evidence summary, .freeze-release summary, .app-action summary, .add-restriction summary {
+  padding-block: 7px;
+}
+
+details.cancel summary {
+  min-height: var(--target-min);
+}
+
+.who button.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-touch);
+}
+
+@media (max-width: 40rem), (pointer: coarse) {
+  :root {
+    --control-height: var(--target-touch);
+  }
+
+  .freeze-release summary, .app-action summary, .add-restriction summary {
+    padding-block: 12px;
+  }
+
+  label.check {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    min-height: var(--target-touch);
+  }
+
+  details.cancel summary {
+    min-height: var(--target-touch);
+  }
+}
+
+.add-restriction {
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+.add-restriction summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.add-restriction-forms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-6);
+  margin-top: var(--s-3);
+}
+
+.add-restriction-forms form {
+  flex: 1 1 18rem;
+  min-width: min(100%, 16rem);
+}
+
+.add-restriction-forms h3 {
+  margin-top: 0;
+}
+
+.add-restriction select, .add-restriction input:not([type="hidden"]) {
+  width: 100%;
+}
+
+.add-restriction button {
+  display: block;
+  margin-top: var(--s-3);
 }

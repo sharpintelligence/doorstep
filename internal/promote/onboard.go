@@ -15,9 +15,17 @@ import (
 func (s *Service) Run(ctx context.Context) error {
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
+	var lastMarkErr string
+	var lastMarkWarn time.Time
 	for {
 		if err := s.Onboard(ctx); err != nil && ctx.Err() == nil {
 			s.logger.WarnContext(ctx, "onboarding promoted apps failed", slog.String("error", err.Error()))
+		}
+		if err := s.MarkPullRequests(ctx); err != nil && ctx.Err() == nil {
+			if msg := err.Error(); msg != lastMarkErr || s.now().Sub(lastMarkWarn) >= markWarnInterval {
+				s.logger.WarnContext(ctx, "marking pull requests that carry a blocked change failed", slog.String("error", msg))
+				lastMarkErr, lastMarkWarn = msg, s.now()
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -53,6 +61,9 @@ func (s *Service) onboard(ctx context.Context, app App) error {
 		return s.branches.CreateDeployBranch(ctx, app.Branch, start)
 	}
 	if err != nil {
+		return err
+	}
+	if err := s.restore(ctx, app); err != nil {
 		return err
 	}
 	if tracksBranch(app, sources) {

@@ -5,14 +5,29 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
-var ErrNotFastForward = errors.New("ref update is not a fast forward")
+var (
+	ErrNotFastForward = errors.New("ref update is not a fast forward")
+	ErrTreeTruncated  = errors.New("tree listing was truncated")
+)
+
+const EmptyTreeSHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+type DeleteFileRequest struct {
+	Path    string
+	Branch  string
+	Message string
+	SHA     string
+}
 
 const (
 	TreeModeDirectory = "040000"
 	TreeTypeTree      = "tree"
+	TreeTypeBlob      = "blob"
 )
 
 type GitCommit struct {
@@ -168,4 +183,65 @@ func (r *Repo) FastForwardBranch(ctx context.Context, branch, sha string) error 
 		return fmt.Errorf("update branch %s in %s: %w", branch, r.FullName(), err)
 	}
 	return nil
+}
+
+func (r *Repo) ListTree(ctx context.Context, ref string) ([]TreeEntry, error) {
+	if err := validateRef(ref); err != nil {
+		return nil, err
+	}
+	var out struct {
+		Tree []struct {
+			Path string `json:"path"`
+			Type string `json:"type"`
+			SHA  string `json:"sha"`
+		} `json:"tree"`
+		Truncated bool `json:"truncated"`
+	}
+	query := url.Values{"recursive": {"1"}}
+	if err := r.do(ctx, http.MethodGet, r.endpoint("git/trees", ref), query, nil, &out); err != nil {
+		if HasStatus(err, http.StatusNotFound) {
+			return nil, fmt.Errorf("%w: tree of %s in %s: %w", ErrRefNotFound, ref, r.FullName(), err)
+		}
+		return nil, fmt.Errorf("list tree of %s in %s: %w", ref, r.FullName(), err)
+	}
+	if out.Truncated {
+		return nil, fmt.Errorf("%w: tree of %s in %s has more entries than one response holds", ErrTreeTruncated, ref, r.FullName())
+	}
+	entries := make([]TreeEntry, 0, len(out.Tree))
+	for _, e := range out.Tree {
+		entries = append(entries, TreeEntry{Path: e.Path, Type: e.Type, SHA: e.SHA})
+	}
+	return entries, nil
+}
+
+func (r *Repo) DeleteFile(ctx context.Context, req DeleteFileRequest) (string, error) {
+	if err := validatePath(req.Path); err != nil {
+		return "", err
+	}
+	if err := validateRef(req.Branch); err != nil {
+		return "", err
+	}
+	switch {
+	case strings.TrimSpace(req.Message) == "":
+		return "", errors.New("delete file: commit message is required")
+	case req.SHA == "":
+		return "", errors.New("delete file: blob sha is required")
+	}
+	body := struct {
+		Message string `json:"message"`
+		SHA     string `json:"sha"`
+		Branch  string `json:"branch"`
+	}{Message: req.Message, SHA: req.SHA, Branch: req.Branch}
+	var out struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	if err := r.do(ctx, http.MethodDelete, r.endpoint("contents", req.Path), nil, body, &out); err != nil {
+		return "", fmt.Errorf("delete %s on %s in %s: %w", req.Path, req.Branch, r.FullName(), err)
+	}
+	if out.Commit.SHA == "" {
+		return "", fmt.Errorf("delete %s on %s in %s: response has no commit sha", req.Path, req.Branch, r.FullName())
+	}
+	return out.Commit.SHA, nil
 }

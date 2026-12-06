@@ -94,14 +94,14 @@ FROM previous
 WHERE q.deployment_id = previous.deployment_id
 RETURNING q.attempts, q.lease_expires_at, previous.holder`
 
-func (s *Store) ClaimBatch(ctx context.Context, workerID string, lease time.Duration, limit BatchLimit) (ClaimedBatch, bool, error) {
+func (s *Store) ClaimBatch(ctx context.Context, workerID string, lease time.Duration, limit BatchLimit, shared Shared) (ClaimedBatch, bool, error) {
 	if err := validateClaimArgs(workerID, lease); err != nil {
 		return ClaimedBatch{}, false, fmt.Errorf("claim batch: %w", err)
 	}
 	if limit == nil {
 		limit = func(core.Target) int { return 1 }
 	}
-	r, err := s.claimRetrying(ctx, workerID, lease, limit)
+	r, err := s.claimRetrying(ctx, workerID, lease, limit, shared)
 	if err != nil || !r.found {
 		return ClaimedBatch{}, false, err
 	}

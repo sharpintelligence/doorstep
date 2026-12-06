@@ -72,6 +72,9 @@ func reportCatalog() config.Catalog {
 					{Type: config.GateExternal, Name: "approval"},
 					{Type: config.GateExternal, Name: "signoff", Reporters: []string{"user:github:42"}},
 				},
+				Staging: []config.Gate{
+					{Type: config.GateExternal, Name: "staging-e2e"},
+				},
 				After: []config.Gate{
 					{Type: config.GateHealth, Name: "health"},
 					{Type: config.GateExternal, Name: "e2e", Timeout: &timeout},
@@ -106,6 +109,7 @@ func newReportStore() *fakeReportStore {
 		reportDeployment(4, "web", core.KindRollback, core.StateVerifying),
 		reportDeployment(5, "web", core.KindDeploy, core.StateQueued),
 		reportDeployment(6, "removed", core.KindDeploy, core.StateVerifying),
+		reportDeployment(7, "web", core.KindDeploy, core.StateStaging),
 	}
 	f := &fakeReportStore{deployments: map[core.DeploymentID]core.Deployment{}, active: map[string]core.Deployment{}}
 	for _, d := range ds {
@@ -142,6 +146,13 @@ func TestReporterReport(t *testing.T) {
 			req:       gates.ReportRequest{DeploymentID: 1, Gate: "e2e", Status: core.GatePassed},
 			wantID:    1,
 			wantPhase: core.GatePhaseAfter,
+			wantSaved: true,
+		},
+		{
+			name:      "staging gate while staging",
+			req:       gates.ReportRequest{DeploymentID: 7, Gate: "staging-e2e", Status: core.GatePassed},
+			wantID:    7,
+			wantPhase: core.GatePhaseStaging,
 			wantSaved: true,
 		},
 		{
@@ -242,6 +253,21 @@ func TestReporterReport(t *testing.T) {
 		{
 			name:    "after gate before verifying",
 			req:     gates.ReportRequest{DeploymentID: 2, Gate: "e2e", Status: core.GatePassed},
+			wantErr: gates.ErrGateNotReady,
+		},
+		{
+			name:    "staging gate before staging",
+			req:     gates.ReportRequest{DeploymentID: 5, Gate: "staging-e2e", Status: core.GatePassed},
+			wantErr: gates.ErrGateNotReady,
+		},
+		{
+			name:    "staging gate after staging",
+			req:     gates.ReportRequest{DeploymentID: 1, Gate: "staging-e2e", Status: core.GatePassed},
+			wantErr: gates.ErrGateNotReady,
+		},
+		{
+			name:    "after gate while staging",
+			req:     gates.ReportRequest{DeploymentID: 7, Gate: "e2e", Status: core.GatePassed},
 			wantErr: gates.ErrGateNotReady,
 		},
 		{

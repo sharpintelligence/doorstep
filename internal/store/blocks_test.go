@@ -2,11 +2,15 @@ package store_test
 
 import (
 	"errors"
+	"log/slog"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/store"
@@ -358,6 +362,26 @@ func TestListBlocks(t *testing.T) {
 	}
 }
 
+func TestCountActiveBlocks(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	if n, err := st.CountActiveBlocks(t.Context()); err != nil || n != 0 {
+		t.Fatalf("CountActiveBlocks(empty) = %d, %v, want 0", n, err)
+	}
+	mustBlock(t, st, newBlock(testDigest, ""))
+	mustBlock(t, st, newBlock(otherDigest, ""))
+	staging := newBlock(testDigest, "")
+	staging.Target.Environment = "staging"
+	mustBlock(t, st, staging)
+	if _, err := st.ClearBlocks(t.Context(), blogProd, core.BlockRef{Digest: otherDigest}, "user:bob"); err != nil {
+		t.Fatalf("ClearBlocks: %v", err)
+	}
+	if n, err := st.CountActiveBlocks(t.Context()); err != nil || n != 2 {
+		t.Errorf("CountActiveBlocks = %d, %v, want 2 across environments", n, err)
+	}
+}
+
 func TestListActiveBlocks(t *testing.T) {
 	t.Parallel()
 
@@ -545,24 +569,28 @@ func TestLastSuccessfulDeploymentSkipsBlockedDigests(t *testing.T) {
 	v3 := succeed(thirdDigest)
 
 	mustBlock(t, st, newBlock(thirdDigest, ""))
-	got, err := st.LastSuccessfulDeployment(t.Context(), blogProd, "")
+	got, err := st.LastSuccessfulDeployment(t.Context(), blogProd, store.SuccessFilter{})
 	if err != nil || got.ID != v2.ID {
 		t.Fatalf("LastSuccessfulDeployment = %d, %v, want %d (v3 is blocked)", got.ID, err, v2.ID)
 	}
-	got, err = st.LastSuccessfulDeployment(t.Context(), blogProd, otherDigest)
+	got, err = st.LastSuccessfulDeployment(t.Context(), blogProd, store.SuccessFilter{Exclude: core.Version{Digest: otherDigest}})
 	if err != nil || got.ID != v1.ID {
 		t.Fatalf("LastSuccessfulDeployment(exclude v2) = %d, %v, want %d", got.ID, err, v1.ID)
 	}
 
 	mustBlock(t, st, newBlock("", v1.Commit.SHA))
-	if got, err := st.LastSuccessfulDeployment(t.Context(), blogProd, otherDigest); err != nil || got.ID != v1.ID {
+	if got, err := st.LastSuccessfulDeployment(t.Context(), blogProd, store.SuccessFilter{Exclude: core.Version{Digest: otherDigest}}); err != nil || got.ID != v1.ID {
 		t.Fatalf("a commit-only block does not hide a digest: got %d, %v, want %d", got.ID, err, v1.ID)
+	}
+	byCommit := store.SuccessFilter{Exclude: core.Version{Digest: otherDigest}, CommitBlocks: true}
+	if _, err := st.LastSuccessfulDeployment(t.Context(), blogProd, byCommit); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("with commit blocks, the commit-blocked v1 is not a target: error = %v, want ErrNotFound", err)
 	}
 
 	if _, err := st.ClearBlocks(t.Context(), blogProd, core.BlockRef{Digest: thirdDigest}, "user:bob"); err != nil {
 		t.Fatalf("ClearBlocks: %v", err)
 	}
-	if got, err := st.LastSuccessfulDeployment(t.Context(), blogProd, ""); err != nil || got.ID != v3.ID {
+	if got, err := st.LastSuccessfulDeployment(t.Context(), blogProd, store.SuccessFilter{}); err != nil || got.ID != v3.ID {
 		t.Fatalf("after unblock = %d, %v, want %d", got.ID, err, v3.ID)
 	}
 }
@@ -723,6 +751,27 @@ func TestCurrentAndLatestDeployments(t *testing.T) {
 	}
 }
 
+func TestCountFailedSince(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	mustCreateIn(t, st, deploymentOf("blog", randomSHA(t)), core.StateSucceeded)
+	mustCreateIn(t, st, deploymentOf("blog", randomSHA(t)), core.StateFailed)
+	old := mustCreateIn(t, st, deploymentOf("shop", randomSHA(t)), core.StateFailed)
+	mustCreateIn(t, st, deploymentOf("wiki", randomSHA(t)), core.StateFailed)
+	mustCreate(t, st, deploymentOf("mail", randomSHA(t)), 0)
+	now := dbNow(t, st)
+	mustExec(t, st, "UPDATE deployments SET finished_at = $2 WHERE id = $1", old.ID, now.Add(-25*time.Hour))
+
+	got, err := st.CountFailedSince(t.Context(), now.Add(-24*time.Hour))
+	if err != nil || got != 2 {
+		t.Errorf("CountFailedSince = %d, %v; want 2 (not %d, failed a day ago)", got, err, old.ID)
+	}
+	if got, err := st.CountFailedSince(t.Context(), now.Add(time.Hour)); err != nil || got != 0 {
+		t.Errorf("CountFailedSince(future) = %d, %v; want 0", got, err)
+	}
+}
+
 func TestLockTarget(t *testing.T) {
 	t.Parallel()
 
@@ -735,5 +784,39 @@ func TestLockTarget(t *testing.T) {
 	}
 	if err := st.LockTarget(t.Context(), core.Target{}); err == nil {
 		t.Error("LockTarget(invalid target) succeeded")
+	}
+}
+
+func TestCountFailedSinceUsesTheFailedFinishedIndex(t *testing.T) {
+	t.Parallel()
+
+	url := storetest.DatabaseURL(t)
+	st, err := store.Open(t.Context(), url)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(st.Close)
+	if _, err := st.Migrate(t.Context(), slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	conn, err := storetest.Pool(t, url).Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(t.Context(), "SET enable_seqscan = off"); err != nil {
+		t.Fatalf("disable seqscan: %v", err)
+	}
+	rows, err := conn.Query(t.Context(), "EXPLAIN "+store.CountFailedSinceSQL, time.Now())
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("collect plan: %v", err)
+	}
+	if got := strings.Join(plan, "\n"); !strings.Contains(got, "deployments_failed_finished_idx") {
+		t.Errorf("plan does not use deployments_failed_finished_idx:\n%s", got)
 	}
 }

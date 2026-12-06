@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/auth"
 	"github.com/sharpintelligence/doorstep/internal/buildinfo"
@@ -49,7 +50,11 @@ type page struct {
 	Crumbs    []crumb
 	Status    string
 	Freeze    *core.Lock
+	Active    int
 	frozen    bool
+	locks     int
+	blocks    int
+	blocksSet bool
 	Principal auth.Principal
 	SignedIn  bool
 	CSRF      string
@@ -80,7 +85,7 @@ func (p page) ActorName() string {
 }
 
 func (h *Handler) parseTemplates() (map[string]*template.Template, error) {
-	base, err := template.New("layout.html").Funcs(h.funcs()).ParseFS(templateFS, "templates/layout.html", "templates/chips.html")
+	base, err := template.New("layout.html").Funcs(h.funcs()).ParseFS(templateFS, "templates/layout.html", "templates/chips.html", "templates/promoted.html")
 	if err != nil {
 		return nil, fmt.Errorf("web: parse layout: %w", err)
 	}
@@ -110,8 +115,8 @@ func (h *Handler) newPage(r *http.Request, title, nav string, content any) page 
 }
 
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, name string, p page) {
-	if p.SignedIn && !p.frozen {
-		p.Freeze = h.globalLock(r.Context())
+	if p.SignedIn {
+		h.readShell(r.Context(), &p)
 	}
 	if p.Freeze != nil && p.Status != "" && p.Nav != "locks" {
 		p.Status = "Deploys are frozen. " + p.Status
@@ -132,22 +137,42 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, nam
 	}
 }
 
-func (p *page) setFreeze(l *core.Lock) {
-	p.Freeze, p.frozen = l, true
+func (p *page) setLocks(global *core.Lock, count int) {
+	p.Freeze, p.locks, p.frozen = global, count, true
 }
 
-func (h *Handler) globalLock(ctx context.Context) *core.Lock {
-	locks, err := h.locks.List(ctx)
-	if err != nil {
-		h.logger.WarnContext(ctx, "reading the global lock for the freeze strip failed", slog.String("error", err.Error()))
-		return nil
-	}
-	for _, l := range locks {
-		if l.Global {
-			return &l
+func (p *page) setBlocks(count int) {
+	p.blocks, p.blocksSet = count, true
+}
+
+func (h *Handler) readShell(ctx context.Context, p *page) {
+	known := true
+	if !p.frozen {
+		locks, err := h.locks.List(ctx)
+		if err != nil {
+			h.logger.WarnContext(ctx, "reading the locks for the freeze strip and navigation failed", slog.String("error", err.Error()))
+			known = false
+		} else {
+			for _, l := range locks {
+				if l.Global {
+					p.Freeze = &l
+				}
+			}
+			p.locks = len(locks)
 		}
 	}
-	return nil
+	if !p.blocksSet {
+		blocks, err := h.blockList.CountActiveBlocks(ctx)
+		if err != nil {
+			h.logger.WarnContext(ctx, "counting active blocks for navigation failed", slog.String("error", err.Error()))
+			known = false
+		} else {
+			p.blocks = blocks
+		}
+	}
+	if known {
+		p.Active = p.locks + p.blocks
+	}
 }
 
 type errorView struct {
@@ -185,7 +210,11 @@ func (h *Handler) notFound(w http.ResponseWriter, r *http.Request) {
 func seeOther(w http.ResponseWriter, path, notice string) {
 	target := auth.SafeReturnPath(path)
 	if notice != "" {
-		target += "?notice=" + url.QueryEscape(notice)
+		sep := "?"
+		if strings.Contains(target, "?") {
+			sep = "&"
+		}
+		target += sep + "notice=" + url.QueryEscape(notice)
 	}
 	w.Header().Set("Location", target)
 	w.WriteHeader(http.StatusSeeOther)

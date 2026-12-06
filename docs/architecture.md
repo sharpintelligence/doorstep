@@ -1,6 +1,6 @@
 # Architecture
 
-doorstep sits between GitHub and Argo CD. It decides *when* a merged commit is deployed and writes the image digest into your GitOps repository; Argo CD still applies every manifest.
+doorstep sits between GitHub and Argo CD. It decides *when* a merged commit is deployed and writes what should run into your GitOps repository: the image digest, or for [promoted apps](promoted-apps.md) a promotion commit on the app's `deploy/<app>` branch. Argo CD still applies every manifest.
 
 ```mermaid
 flowchart LR
@@ -36,9 +36,9 @@ flowchart LR
 | System | doorstep | How |
 | --- | --- | --- |
 | GitHub app repositories | reads pushes and CI results; writes commit statuses and GitHub deployments | one [GitHub App](install.md#2-github-app) |
-| GitHub GitOps repository | writes one value (the digest) per deploy, as a commit or a pull request | the same App |
+| GitHub GitOps repository | writes the digest per deploy (and, with `gitops.pin_source_ref`, the `?ref=` of the app's remote manifests in the same file), as a commit or a pull request; for promoted apps, creates the `deploy/<app>` branch and writes promotion commits to it through the Git Data API, and posts `doorstep/<app>/blocked` statuses on open pull requests; for apps with [staging](staging.md), creates the staging branch and commits and deletes one parameter file per run on it | the same App |
 | Container registry | resolves `image:<full commit sha>` to a digest | anonymous or [registry credentials](configuration.md#registry-credentials) |
-| Kubernetes | reads Argo CD `Application`s; optionally Jobs and pods | its ServiceAccount, read-only |
+| Kubernetes | reads Argo CD `Application`s; optionally Jobs and pods, and starts backups for the [`backup` gate](gates.md#backup) | its ServiceAccount, read-only except the opt-in backup role |
 | Postgres | queue, locks, history, gate results, tokens, sessions, audit log | `DOORSTEP_DATABASE_URL` |
 | Prometheus | optional `prometheus` gates | [`prometheus[]`](configuration.md#prometheus) |
 | Slack, webhooks | notifications | [`notifications[]`](configuration.md#notifications) |
@@ -48,11 +48,12 @@ Git is the only thing doorstep writes that changes what runs. It never syncs Arg
 ## A deploy
 
 1. **Intake.** A push to the followed branch arrives by webhook or the poller. doorstep waits until the commit's required checks are green, then queues it. Commits that only change documentation end as `skipped` deployments without deploying ([details](configuration.md#commits-that-change-nothing-deployable)), here or when a queued one's turn comes.
-2. **Queue.** One deploy per app at a time. Several queued commits collapse into the newest; urgent deploys and rollbacks jump ahead.
+2. **Queue.** One deploy per app at a time, and one per Argo CD Application when apps share one. Several queued commits collapse into the newest; urgent deploys and rollbacks jump ahead.
 3. **Before gates.** CI, freeze locks, deploy windows, backups, external approvals ([gates.md](gates.md)).
-4. **Resolve.** `image.repository:<commit sha>` becomes a digest. A blocked digest stops here.
-5. **Pin.** The digest is written to the kustomization or YAML file in the GitOps repository, with trailers naming the app, deployment and previous digest.
-6. **Sync.** doorstep waits until Argo CD has synced a revision containing the pin and the Application is healthy. A deploy that is not healthy in time is retried on the same pin before it fails, to tell a bad node from a bad version.
+4. **Resolve.** `image.repository:<commit sha>` becomes a digest. A blocked digest stops here. A promoted app has no image: the merged commit's files are read instead.
+   For an app with staging, the candidate then runs in a temporary namespace that your ApplicationSet renders from a file doorstep commits, and must pass its staging gates before the pin ([staging.md](staging.md)).
+5. **Pin.** The digest is written to the kustomization or YAML file in the GitOps repository, with trailers naming the app, deployment and previous digest. For a promoted app the pin is a commit on `deploy/<app>` carrying the merged commit's files.
+6. **Sync.** doorstep waits until Argo CD has synced a revision containing the pin and the Application is healthy; for a promoted app, exactly the promotion commit. A deploy that is not healthy in time is retried on the same pin before it fails, to tell a bad node from a bad version.
 7. **After gates.** Health, soak, Prometheus queries, validation Jobs, external tests.
 8. **Done.** `succeeded`, or `failed` and, with `auto_rollback`, a rollback that re-pins the last good digest and blocks the bad one.
 
@@ -61,6 +62,8 @@ stateDiagram-v2
     [*] --> queued
     queued --> resolving
     resolving --> pinning
+    resolving --> staging
+    staging --> pinning
     pinning --> syncing
     syncing --> verifying
     verifying --> succeeded
@@ -69,6 +72,7 @@ stateDiagram-v2
     queued --> skipped
     queued --> failed
     resolving --> failed
+    staging --> failed
     pinning --> failed
     syncing --> failed
     verifying --> failed
@@ -77,6 +81,10 @@ stateDiagram-v2
 ```
 
 Any unfinished deployment can be cancelled. A rollback is a new deployment of kind `rollback` that runs the same path with the target digest preset ([operating.md](operating.md#rolling-back)).
+
+## Security posture
+
+doorstep's GitHub App holds *Contents* write on the GitOps repository and not *Workflows*. For promoted apps, `deploy/<app>` branches cannot be protected on a GitHub plan without rulesets, so the repository's admins and installed Apps are the accepted writers of those branches, and Argo CD runs whatever they hold. doorstep's pushes use the App's installation token and trigger any `on: push` workflow that does not filter branches. Promotion commits carry `.github/workflows` forward unchanged, since GitHub refuses a push by an App without *Workflows* that changes workflow files ([ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md)).
 
 ## Running more than one replica
 
@@ -88,4 +96,4 @@ doorstep can follow its own repository and pin its own image like any other app.
 
 ## Code layout
 
-For contributors: `cmd/doorstep` is the binary and `internal/cli` wires everything. `internal/intake` (GitHub to queue), `internal/queue`, `internal/engine` (the steps above), `internal/gates`, `internal/gitops` (pin writer), `internal/argocd`, `internal/registry`, `internal/rollback`, `internal/locks`, `internal/notify`, `internal/api` and `internal/web` sit on `internal/core` (types) and `internal/store` (Postgres). Design decisions are in [decisions/](decisions/README.md).
+For contributors: `cmd/doorstep` is the binary and `internal/cli` wires everything. `internal/intake` (GitHub to queue), `internal/queue`, `internal/engine` (the steps above), `internal/gates`, `internal/gitops` (pin and staging writer), `internal/argocd`, `internal/registry`, `internal/rollback`, `internal/locks`, `internal/notify`, `internal/api` and `internal/web` sit on `internal/core` (types) and `internal/store` (Postgres). Design decisions are in [decisions/](decisions/README.md).

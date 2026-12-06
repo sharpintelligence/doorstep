@@ -53,6 +53,12 @@ func DatabaseURL(tb testing.TB) string {
 
 func Open(tb testing.TB) *store.Store {
 	tb.Helper()
+	st, _ := OpenWithURL(tb)
+	return st
+}
+
+func OpenWithURL(tb testing.TB) (*store.Store, string) {
+	tb.Helper()
 	databaseURL := DatabaseURL(tb)
 	st, err := store.Open(tb.Context(), databaseURL)
 	if err != nil {
@@ -62,7 +68,7 @@ func Open(tb testing.TB) *store.Store {
 	if _, err := st.Migrate(tb.Context(), slog.New(slog.DiscardHandler)); err != nil {
 		tb.Fatalf("migrate: %v", err)
 	}
-	return st
+	return st, databaseURL
 }
 
 func Pool(tb testing.TB, databaseURL string) *pgxpool.Pool {

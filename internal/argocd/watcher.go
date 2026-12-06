@@ -127,6 +127,18 @@ func (w *Watcher) Status(ctx context.Context, t core.Target) (core.SyncStatus, e
 	return w.read(ctx, t, "")
 }
 
+func (w *Watcher) Inspect(ctx context.Context, namespace, name string) (core.SyncStatus, error) {
+	app := Application{Namespace: namespace, Name: name}
+	if namespace == "" || name == "" {
+		return core.SyncStatus{}, fmt.Errorf("argocd: %w: an application needs a namespace and a name", core.ErrSyncTargetNotFound)
+	}
+	var obj application
+	if err := w.client.Get(ctx, applicationPath(app), nil, &obj); err != nil {
+		return apiFailure(app, err)
+	}
+	return assess(obj, "", "", nil, w.now()), nil
+}
+
 func (w *Watcher) Workloads(ctx context.Context, t core.Target) ([]core.Workload, error) {
 	app, ok := w.apps[t]
 	if !ok {

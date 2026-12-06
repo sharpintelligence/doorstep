@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/intake"
 	"github.com/sharpintelligence/doorstep/internal/store"
@@ -198,8 +199,21 @@ func (q *fakeQueue) fail(err error) {
 type fakeBlocks struct {
 	mu      sync.Mutex
 	blocked map[string]core.Block
+	content []core.Block
 	err     error
 	calls   int
+}
+
+func (f *fakeBlocks) ActiveContentBlocks(_ context.Context, t core.Target) ([]core.Block, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.Block
+	for _, b := range f.content {
+		if b.Target == t {
+			out = append(out, b)
+		}
+	}
+	return out, f.err
 }
 
 func (f *fakeBlocks) Blocked(_ context.Context, t core.Target, commit core.Commit) (core.Block, bool, error) {
@@ -352,23 +366,11 @@ func (f *fakeBranches) fail(err error) {
 	f.err = err
 }
 
-type tickingClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func newTickingClock() *tickingClock {
-	return &tickingClock{now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
-}
-
-func (c *tickingClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(time.Second)
-	return c.now
-}
-
 var errBoom = errors.New("boom")
+
+func newTickingClock() *clocktest.Clock {
+	return clocktest.NewTicking(time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC), time.Second)
+}
 
 type reevaluation struct {
 	repository string
