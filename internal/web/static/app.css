@@ -245,6 +245,19 @@ nav.primary a {
   white-space: nowrap;
 }
 
+nav.primary .badge {
+  margin-left: 6px;
+  min-width: 20px;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--neutral-bg);
+  color: var(--neutral-fg);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
+}
+
 nav.primary a:hover {
   color: var(--text);
   border-bottom-color: var(--border-strong);
