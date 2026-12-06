@@ -51,6 +51,7 @@ Git is the only thing doorstep writes that changes what runs. It never syncs Arg
 2. **Queue.** One deploy per app at a time. Several queued commits collapse into the newest; urgent deploys and rollbacks jump ahead.
 3. **Before gates.** CI, freeze locks, deploy windows, backups, external approvals ([gates.md](gates.md)).
 4. **Resolve.** `image.repository:<commit sha>` becomes a digest. A blocked digest stops here.
+   For an app with staging, the candidate then runs in a temporary namespace that your ApplicationSet renders from a file doorstep commits, and must pass its staging gates before the pin ([staging.md](staging.md)).
 5. **Pin.** The digest is written to the kustomization or YAML file in the GitOps repository, with trailers naming the app, deployment and previous digest.
 6. **Sync.** doorstep waits until Argo CD has synced a revision containing the pin and the Application is healthy. A deploy that is not healthy in time is retried on the same pin before it fails, to tell a bad node from a bad version.
 7. **After gates.** Health, soak, Prometheus queries, validation Jobs, external tests.
@@ -61,6 +62,8 @@ stateDiagram-v2
     [*] --> queued
     queued --> resolving
     resolving --> pinning
+    resolving --> staging
+    staging --> pinning
     pinning --> syncing
     syncing --> verifying
     verifying --> succeeded
@@ -69,6 +72,7 @@ stateDiagram-v2
     queued --> skipped
     queued --> failed
     resolving --> failed
+    staging --> failed
     pinning --> failed
     syncing --> failed
     verifying --> failed
@@ -88,4 +92,4 @@ doorstep can follow its own repository and pin its own image like any other app.
 
 ## Code layout
 
-For contributors: `cmd/doorstep` is the binary and `internal/cli` wires everything. `internal/intake` (GitHub to queue), `internal/queue`, `internal/engine` (the steps above), `internal/gates`, `internal/gitops` (pin writer), `internal/argocd`, `internal/registry`, `internal/rollback`, `internal/locks`, `internal/notify`, `internal/api` and `internal/web` sit on `internal/core` (types) and `internal/store` (Postgres). Design decisions are in [decisions/](decisions/README.md).
+For contributors: `cmd/doorstep` is the binary and `internal/cli` wires everything. `internal/intake` (GitHub to queue), `internal/queue`, `internal/engine` (the steps above), `internal/gates`, `internal/gitops` (pin and staging writer), `internal/argocd`, `internal/registry`, `internal/rollback`, `internal/locks`, `internal/notify`, `internal/api` and `internal/web` sit on `internal/core` (types) and `internal/store` (Postgres). Design decisions are in [decisions/](decisions/README.md).
