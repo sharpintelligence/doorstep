@@ -107,6 +107,27 @@ func (w *Writer) Current(ctx context.Context, t Target) (Pinned, error) {
 	return Pinned{Digest: t.digestOf(current.value), Value: current.value, File: file.Path}, nil
 }
 
+func (w *Writer) SourceRef(ctx context.Context, t Target, revision string) (string, error) {
+	if err := t.Validate(); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+	if t.SourceRef == nil {
+		return "", fmt.Errorf("%w: %s does not pin the source ref", ErrInvalidRequest, t.App)
+	}
+	repo, err := w.repos.Repo(ctx, t.Owner, t.Repo)
+	if err != nil {
+		return "", err
+	}
+	if revision == "" {
+		revision = t.Branch
+	}
+	_, current, err := w.load(ctx, repo, t, revision)
+	if err != nil {
+		return "", fmt.Errorf("read source ref of %s at %s: %w", t.App, revision, err)
+	}
+	return current.ref, nil
+}
+
 func (w *Writer) load(ctx context.Context, repo *github.Repo, t Target, ref string) (github.File, pinState, error) {
 	var lastErr error
 	for _, path := range t.candidateFiles() {

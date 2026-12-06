@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
@@ -266,6 +267,7 @@ type gitopsWriter interface {
 	Pin(ctx context.Context, req gitops.Request) (gitops.Result, error)
 	Abandon(ctx context.Context, req gitops.Request) error
 	Current(ctx context.Context, t gitops.Target) (gitops.Pinned, error)
+	SourceRef(ctx context.Context, t gitops.Target, revision string) (string, error)
 }
 
 type pinWriter struct {
@@ -303,6 +305,26 @@ func (p pinWriter) Current(ctx context.Context, d core.Deployment) (core.Digest,
 		return "", classifyPinError(err)
 	}
 	return pinned.Digest, nil
+}
+
+func (p pinWriter) SourceRef(ctx context.Context, d core.Deployment, revision string) (string, bool, error) {
+	target, ok := p.targets[d.Target]
+	if !ok {
+		return "", false, fmt.Errorf("%w: no GitOps target is configured for %s", engine.ErrPermanent, d.Target)
+	}
+	if target.SourceRef == nil {
+		return "", false, nil
+	}
+	ref, err := p.writer.SourceRef(ctx, target, revision)
+	switch {
+	case err == nil:
+		return ref, true, nil
+	case errors.Is(err, gitops.ErrPinNotFound), errors.Is(err, gitops.ErrAmbiguousPin),
+		errors.Is(err, gitops.ErrUnsupportedYAML), github.HasStatus(err, http.StatusNotFound):
+		return "", true, nil
+	default:
+		return "", true, classifyPinError(err)
+	}
 }
 
 func (p pinWriter) request(req engine.PinRequest) (gitops.Request, error) {

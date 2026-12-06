@@ -365,6 +365,30 @@ func TestCurrentReadsOnlyTheDigest(t *testing.T) {
 	}
 }
 
+func TestSourceRefReadsBranchOrCommit(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, Options{})
+	first := f.repo.Seed("main", kustomizationPath, overlay(digestA, oldSHA))
+	f.repo.Commit("main", "hand edit", map[string]string{kustomizationPath: overlay(digestA, "main")})
+	target := sourceRefRequest().Target
+
+	for revision, want := range map[string]string{"": "main", first: oldSHA} {
+		got, err := f.writer.SourceRef(t.Context(), target, revision)
+		if err != nil || got != want {
+			t.Errorf("SourceRef(%q) = %q, %v; want %q", revision, got, err, want)
+		}
+	}
+
+	f.repo.Commit("main", "vendored", map[string]string{kustomizationPath: kustomization(digestA)})
+	if _, err := f.writer.SourceRef(t.Context(), target, ""); !errors.Is(err, ErrPinNotFound) {
+		t.Errorf("SourceRef() without remote entries error = %v, want ErrPinNotFound", err)
+	}
+	if _, err := f.writer.SourceRef(t.Context(), deployRequest().Target, ""); !errors.Is(err, ErrInvalidRequest) {
+		t.Errorf("SourceRef() of a target without the option error = %v, want ErrInvalidRequest", err)
+	}
+}
+
 func TestPinSourceRefPullRequest(t *testing.T) {
 	t.Parallel()
 

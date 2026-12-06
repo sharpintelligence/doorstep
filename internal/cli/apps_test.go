@@ -262,6 +262,12 @@ apps:
 			if _, ok := apps.SyncTimeout(core.AppTarget("other")); ok {
 				t.Errorf("SyncTimeout(unknown) reports a configured app")
 			}
+			if got, want := apps.PinsSourceRef(target), tt.wantGitOps.SourceRef != nil; got != want {
+				t.Errorf("PinsSourceRef() = %t, want %t", got, want)
+			}
+			if apps.PinsSourceRef(core.AppTarget("other")) {
+				t.Errorf("PinsSourceRef(unknown) = true")
+			}
 		})
 	}
 }
