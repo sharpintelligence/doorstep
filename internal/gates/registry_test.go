@@ -3,10 +3,13 @@ package gates_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -316,9 +319,33 @@ func TestEveryRegisteredGateKindIsPrimed(t *testing.T) {
 			t.Fatalf("register %s: %v", name, err)
 		}
 	}
-	primed := metrics.GateKinds()
-	slices.Sort(primed)
-	if kinds := r.Kinds(); !slices.Equal(kinds, primed) {
+	m := metrics.New(metrics.Options{})
+	m.Recorder().PrimeApp("web")
+	primed := primedGateKinds(t, m.Gatherer())
+	if kinds := gates.RegisteredKinds(r); !slices.Equal(kinds, primed) {
 		t.Errorf("registered gate kinds = %v, primed gate kinds = %v; they must match", kinds, primed)
 	}
+}
+
+func primedGateKinds(t *testing.T, g prometheus.Gatherer) []metrics.GateKind {
+	t.Helper()
+
+	families, err := g.Gather()
+	if err != nil {
+		t.Fatalf("gather metrics: %v", err)
+	}
+	seen := map[metrics.GateKind]bool{}
+	for _, family := range families {
+		if family.GetName() != "doorstep_gate_evaluation_duration_seconds" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "gate" {
+					seen[metrics.GateKind(label.GetValue())] = true
+				}
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
 }
