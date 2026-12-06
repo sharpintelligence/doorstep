@@ -10,10 +10,16 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
 
-func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
+type promotedStep func(context.Context, core.Deployment) (core.Deployment, Result, error)
+
+func (e *Engine) withPromoter(ctx context.Context, d core.Deployment, step promotedStep) (core.Deployment, Result, error) {
 	if e.promoter == nil {
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "app " + d.Target.App + " has no image and is not a promoted app"})
 	}
+	return step(ctx, d)
+}
+
+func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
 	content, err := e.promoter.Content(ctx, d)
 	switch {
 	case err == nil:
@@ -39,15 +45,15 @@ func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.
 	if d.Kind == core.KindDeploy && e.stagingFor(d.Target).Enabled {
 		return e.startStaging(ctx, d, resolved, lineage)
 	}
-	pinning, err := e.transition(ctx, d, core.StatePinning, resolved, lineage)
-	if err != nil {
-		return d, Result{}, err
-	}
-	return pinning, Result{}, nil
+	return e.startPinning(ctx, d, resolved, lineage)
 }
 
 func (e *Engine) promoteRollbackUnversioned(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
-	pinning, err := e.transition(ctx, d, core.StatePinning, "resolved "+commitName(d.Commit)+" without a content version", core.Lineage{})
+	return e.startPinning(ctx, d, "resolved "+commitName(d.Commit)+" without a content version", core.Lineage{})
+}
+
+func (e *Engine) startPinning(ctx context.Context, d core.Deployment, reason string, lineage core.Lineage) (core.Deployment, Result, error) {
+	pinning, err := e.transition(ctx, d, core.StatePinning, reason, lineage)
 	if err != nil {
 		return d, Result{}, err
 	}
@@ -63,9 +69,6 @@ func (e *Engine) contentBlock(ctx context.Context, d core.Deployment, content co
 }
 
 func (e *Engine) promote(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
-	if e.promoter == nil {
-		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "app " + d.Target.App + " has no image and is not a promoted app"})
-	}
 	elapsed, err := e.elapsed(ctx, d)
 	if err != nil {
 		return d, Result{}, err
@@ -109,9 +112,6 @@ func (e *Engine) writePromotion(ctx context.Context, d core.Deployment, since ti
 }
 
 func (e *Engine) confirmStillPromoted(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
-	if e.promoter == nil {
-		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "app " + d.Target.App + " has no image and is not a promoted app"})
-	}
 	head, err := e.promoter.Head(ctx, d)
 	switch {
 	case err == nil:
