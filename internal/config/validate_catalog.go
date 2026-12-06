@@ -361,9 +361,6 @@ func validatePromote(r reporter, a App) {
 	if a.Pin.Kustomize != nil || a.Pin.YAML != nil {
 		r.addf("pin", "not allowed with promote; doorstep promotes the paths instead of pinning a digest")
 	}
-	if a.Migrations != nil {
-		r.addf("migrations", "not allowed with promote")
-	}
 	paths := a.Promote.Paths
 	switch {
 	case len(paths) == 0:

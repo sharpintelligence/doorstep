@@ -13,7 +13,7 @@ On Argo CD, deploying usually means editing an image tag by hand or letting CI p
 - [Gates](docs/gates.md) before and after the pin: CI, freeze locks, deploy windows, health, soak, Prometheus queries, validation Jobs, external approvals, database backups.
 - Optional [staging](docs/staging.md): each deploy runs in a temporary namespace, rendered by your own ApplicationSet, and must pass its staging gates before production is pinned.
 - Retries on the same version before giving up, to tell a flaky node from a bad release.
-- Manual and automatic rollback, version blocks, freeze locks, and care around database migrations ([operating.md](docs/operating.md)).
+- Manual and automatic rollback, version blocks, freeze locks, and care around releases that cannot be rolled back safely, such as database migrations ([operating.md](docs/operating.md)).
 - Slack, signed webhooks and GitHub deployments; a web UI, CLI and JSON API; OIDC or GitHub sign-in with roles; Prometheus metrics.
 
 ## Requirements

@@ -3,7 +3,7 @@
 <p class="app-meta"><code>{{$app.Repository}}</code> on <code>{{$app.Branch}}</code>{{with $app.GitOpsRepository}} · pins into <code>{{.}}</code>{{end}}{{with $app.ArgoCDApplication}} · Argo CD Application <code>{{.}}</code>{{end}}</p>
 {{end}}
 
-{{define "queue-note"}}{{$urgent := priorityChip .Priority}}{{if or $urgent .Deployment.Migration}}<div class="app-note">{{with $urgent}}{{template "chip" .}}{{end}}{{if .Deployment.Migration}} {{template "chip" flagChip "migration"}}{{end}}</div>{{end}}{{with .WaitingFor}}<div class="app-note">{{template "wait" .}}</div>{{end}}{{end}}
+{{define "queue-note"}}{{$urgent := priorityChip .Priority}}{{if or $urgent .Deployment.Migration}}<div class="app-note">{{with $urgent}}{{template "chip" .}}{{end}}{{if .Deployment.Migration}} {{template "chip" flagChip "not reversible"}}{{end}}</div>{{end}}{{with .WaitingFor}}<div class="app-note">{{template "wait" .}}</div>{{end}}{{end}}
 
 {{define "content"}}
 {{$app := .Content.App}}
@@ -111,7 +111,7 @@
 <td>{{template "state" $d.State}}</td>
 <th scope="row" class="app-row-head"><a href="/deployments/{{$d.ID}}">#{{$d.ID}}</a> {{$d.Kind}}{{with $d.RollbackOfID}} of <a href="/deployments/{{.}}">#{{.}}</a>{{end}}
 {{if .Running}}<div class="app-note">Running now</div>{{end}}
-{{if $d.Migration}}<div class="app-note">{{template "chip" flagChip "migration"}}{{with $d.MigrationReason}} {{.}}{{end}}</div>{{end}}
+{{if $d.Migration}}<div class="app-note">{{template "chip" flagChip "not reversible"}}{{with $d.MigrationReason}} {{.}}{{end}}</div>{{end}}
 {{with $d.SupersededByID}}<div class="app-note">Superseded by <a href="/deployments/{{.}}">#{{.}}</a></div>{{end}}
 {{with $d.SkipReason}}<div class="app-note">{{.}}</div>{{end}}
 {{with $d.FailureReason}}<div class="app-note">{{.}}</div>{{end}}

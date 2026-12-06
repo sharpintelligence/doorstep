@@ -79,6 +79,14 @@ func (g GitHub) Commit(ctx context.Context, repository, sha string) (github.Comm
 	return client.Commit(ctx, owner, name, sha)
 }
 
+func (g GitHub) CommitFiles(ctx context.Context, repository, sha string) (github.CommitChanges, error) {
+	client, owner, name, err := g.client(ctx, repository)
+	if err != nil {
+		return github.CommitChanges{}, fmt.Errorf("read the files of %s in %s: %w", sha, repository, err)
+	}
+	return client.CommitFiles(ctx, owner, name, sha)
+}
+
 func (g GitHub) PullRequests(ctx context.Context, repository, sha string) ([]github.CommitPullRequest, error) {
 	client, owner, name, err := g.client(ctx, repository)
 	if err != nil {

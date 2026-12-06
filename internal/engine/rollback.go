@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	withheldSuffix    = "; automatic rollback withheld: release contains database migrations; roll back with --confirm-migration-rollback"
+	withheldSuffix    = "; automatic rollback withheld: release flagged as not safely reversible; roll back with --confirm-migration-rollback"
 	shortDigestLength = 12
 )
 
@@ -91,7 +91,7 @@ func rollbackMessage(plan RollbackPlan) string {
 		}
 		return message
 	case RollbackWithheldMigrations:
-		return "automatic rollback withheld: release contains database migrations" + inDeployments(plan.Migrations) + "; roll back with --confirm-migration-rollback"
+		return "automatic rollback withheld: release flagged as not safely reversible" + inDeployments(plan.Migrations) + "; roll back with --confirm-migration-rollback"
 	case RollbackNoTarget:
 		return "automatic rollback not possible: no earlier successful deployment"
 	case RollbackSameVersion:

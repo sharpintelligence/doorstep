@@ -708,7 +708,25 @@ func (r *Repo) handleGetCommit(w http.ResponseWriter, req *http.Request) {
 		WriteError(w, http.StatusUnprocessableEntity, "No commit found for SHA: "+req.PathValue("sha"))
 		return
 	}
-	WriteJSON(w, http.StatusOK, commitJSON(c))
+	out := commitJSON(c)
+	out["files"] = r.commitFilesLocked(c)
+	WriteJSON(w, http.StatusOK, out)
+}
+
+func (r *Repo) commitFilesLocked(c *fakeCommit) []any {
+	var before map[string][]byte
+	if len(c.parents) > 0 {
+		if parent, ok := r.commits[c.parents[0]]; ok {
+			before = parent.files
+		}
+	}
+	files := []any{}
+	for _, name := range slices.Sorted(maps.Keys(unionKeys(before, c.files))) {
+		if !sameFile(before, c.files, name) {
+			files = append(files, map[string]string{"filename": name})
+		}
+	}
+	return files
 }
 
 func (r *Repo) handleCommitPulls(w http.ResponseWriter, req *http.Request) {

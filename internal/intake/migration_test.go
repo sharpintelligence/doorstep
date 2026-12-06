@@ -27,13 +27,37 @@ type fakeMigrations struct {
 	commitErr  error
 	pulls      map[string][]github.CommitPullRequest
 	pullsErr   error
+	files      map[string]github.CommitChanges
+	filesErr   error
 	rangeCalls []string
 	commitRead int
 	pullsRead  int
+	filesRead  []string
 }
 
 func newFakeMigrations() *fakeMigrations {
-	return &fakeMigrations{ranges: map[string]github.CommitRange{}, commits: map[string]github.CommitInfo{}, pulls: map[string][]github.CommitPullRequest{}}
+	return &fakeMigrations{
+		ranges:  map[string]github.CommitRange{},
+		commits: map[string]github.CommitInfo{},
+		pulls:   map[string][]github.CommitPullRequest{},
+		files:   map[string]github.CommitChanges{},
+	}
+}
+
+func (f *fakeMigrations) CommitFiles(_ context.Context, _ string, sha string) (github.CommitChanges, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.filesRead = append(f.filesRead, sha)
+	if f.filesErr != nil {
+		return github.CommitChanges{}, f.filesErr
+	}
+	return f.files[sha], nil
+}
+
+func (f *fakeMigrations) filesReads() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.filesRead)
 }
 
 func (f *fakeMigrations) Range(_ context.Context, repository, base, head string, limit int) (github.CommitRange, error) {
@@ -278,7 +302,7 @@ func TestMigrationFlagReachesEnqueuedDeployment(t *testing.T) {
 				h.baselines.unreleased[prod] = []core.DeploymentID{12}
 				h.source.ranges[shaBase+"..."+shaA] = github.CommitRange{Status: github.ComparisonAhead, Total: 1, Commits: []github.CommitInfo{{SHA: shaA}}}
 			},
-			wantFlag: true, wantReason: "unreleased migration in deployment 12", wantRanges: 1, wantPulls: 1,
+			wantFlag: true, wantReason: "unreleased flagged deployment 12", wantRanges: 1, wantPulls: 1,
 		},
 		{
 			name:   "unreleased deployments are listed before detected reasons",
@@ -288,7 +312,7 @@ func TestMigrationFlagReachesEnqueuedDeployment(t *testing.T) {
 				h.baselines.unreleased[prod] = []core.DeploymentID{3, 5, 8, 13, 21}
 				h.source.ranges[shaBase+"..."+shaA] = github.CommitRange{Status: github.ComparisonAhead, Total: 1, Commits: []github.CommitInfo{{SHA: shaA, Message: "Doorstep-Migration: true"}}}
 			},
-			wantFlag: true, wantReason: "unreleased migration in deployments 3, 5, 8 +2 more; trailer Doorstep-Migration in aaaaaaa", wantRanges: 1, wantPulls: 1,
+			wantFlag: true, wantReason: "unreleased flagged deployments 3, 5, 8 +2 more; trailer Doorstep-Migration in aaaaaaa", wantRanges: 1, wantPulls: 1,
 		},
 		{
 			name:   "baseline unknown to GitHub",
@@ -657,7 +681,7 @@ func TestServiceMigrationFlag(t *testing.T) {
 			setup: func(h *migrationHarness) {
 				h.baselines.unreleased[prod] = []core.DeploymentID{12}
 			},
-			wantFlag:  intake.MigrationFlag{Flagged: true, Reason: "unreleased migration in deployment 12"},
+			wantFlag:  intake.MigrationFlag{Flagged: true, Reason: "unreleased flagged deployment 12"},
 			wantReads: 1,
 		},
 		{name: "app without a migration policy", target: staging},

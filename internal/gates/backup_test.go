@@ -236,6 +236,12 @@ func TestBackupGateSkips(t *testing.T) {
 	unflagged := deployment(core.KindDeploy)
 	flaggedRollback := migrationDeployment(core.KindRollback)
 	unflaggedRollback := deployment(core.KindRollback)
+	flaggedPromotion := migrationDeployment(core.KindDeploy)
+	flaggedPromotion.Image = core.ImageRef{}
+	flaggedPromotion.Digest = ""
+	unflaggedPromotion := deployment(core.KindDeploy)
+	unflaggedPromotion.Image = core.ImageRef{}
+	unflaggedPromotion.Digest = ""
 	tests := []struct {
 		name     string
 		mutate   func(*config.Gate)
@@ -244,10 +250,12 @@ func TestBackupGateSkips(t *testing.T) {
 		wantMsg  string
 		wantPost bool
 	}{
-		{name: "unflagged deploy", d: unflagged, want: core.GateSkipped, wantMsg: "release is not flagged as a database migration"},
+		{name: "unflagged deploy", d: unflagged, want: core.GateSkipped, wantMsg: "release is not flagged as not safely reversible"},
 		{name: "unflagged deploy with empty when", mutate: func(g *config.Gate) { g.When = "" }, d: unflagged, want: core.GateSkipped, wantMsg: "not flagged"},
 		{name: "unflagged deploy always", mutate: func(g *config.Gate) { g.When = config.GateWhenAlways }, d: unflagged, want: core.GatePassed, wantPost: true},
 		{name: "flagged deploy", d: migrationDeployment(core.KindDeploy), want: core.GatePassed, wantPost: true},
+		{name: "flagged promotion", d: flaggedPromotion, want: core.GatePassed, wantPost: true},
+		{name: "unflagged promotion", d: unflaggedPromotion, want: core.GateSkipped, wantMsg: "not flagged"},
 		{name: "flagged rollback", d: flaggedRollback, want: core.GateSkipped, wantMsg: "skipped for rollback"},
 		{name: "flagged rollback applied", mutate: func(g *config.Gate) { g.ApplyToRollbacks = true }, d: flaggedRollback, want: core.GatePassed, wantPost: true},
 		{name: "unflagged rollback applied", mutate: func(g *config.Gate) { g.ApplyToRollbacks = true }, d: unflaggedRollback, want: core.GateSkipped, wantMsg: "not flagged"},

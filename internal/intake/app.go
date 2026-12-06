@@ -18,6 +18,7 @@ type App struct {
 	Migrations      *MigrationPolicy
 	IgnorePaths     []string
 	Promoted        bool
+	PromotePaths    []string
 }
 
 func (a App) Validate() error {
@@ -31,8 +32,10 @@ func (a App) Validate() error {
 	switch {
 	case a.Promoted && a.ImageRepository != "":
 		errs = append(errs, errors.New("a promoted app has no image repository"))
-	case a.Promoted && a.Migrations != nil:
-		errs = append(errs, errors.New("a promoted app has no migration detection"))
+	case a.Promoted && len(a.PromotePaths) == 0:
+		errs = append(errs, errors.New("a promoted app needs its promote paths"))
+	case !a.Promoted && len(a.PromotePaths) > 0:
+		errs = append(errs, errors.New("only a promoted app has promote paths"))
 	case !a.Promoted && strings.TrimSpace(a.ImageRepository) == "":
 		errs = append(errs, errors.New("image repository must not be empty"))
 	}
@@ -50,6 +53,18 @@ func (a App) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (a App) runs(path string) bool {
+	if !a.Promoted {
+		return true
+	}
+	for _, dir := range a.PromotePaths {
+		if path == dir || strings.HasPrefix(path, dir+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (a App) matches(repository, branch string) bool {
