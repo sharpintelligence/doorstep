@@ -23,6 +23,7 @@ type Block struct {
 	Target           Target
 	Digest           Digest
 	Commit           Commit
+	Files            []BlockFile
 	Reason           string
 	CreatedBy        string
 	DeploymentID     *DeploymentID
@@ -66,8 +67,17 @@ func (b Block) Validate() error {
 	} else if b.Commit.Repository != "" {
 		errs = append(errs, errors.New("a block commit repository needs a commit SHA"))
 	}
+	if len(b.Files) > 0 && (b.Digest != "" || b.Commit.SHA == "") {
+		errs = append(errs, errors.New("a block of content names a commit and no digest"))
+	}
+	for _, f := range b.Files {
+		errs = append(errs, f.Validate())
+	}
 	if strings.ContainsFunc(b.Commit.Repository, isSpaceOrControl) {
 		errs = append(errs, errors.New("block commit repository must not contain whitespace or control characters"))
+	}
+	if b.BlockCommitSHA != "" {
+		errs = append(errs, ValidateCommitSHA(b.BlockCommitSHA))
 	}
 	errs = append(errs, ValidateBlockReason(b.Reason))
 	if strings.TrimSpace(b.CreatedBy) == "" {
@@ -143,12 +153,14 @@ func (r BlockRef) Validate() error {
 }
 
 type BlockTrailers struct {
-	Blocks   []Digest
-	Unblocks []Digest
+	Blocks           []Digest
+	Unblocks         []Digest
+	BlockedCommits   []Commit
+	UnblockedCommits []Commit
 }
 
 func (t BlockTrailers) IsZero() bool {
-	return len(t.Blocks) == 0 && len(t.Unblocks) == 0
+	return len(t.Blocks) == 0 && len(t.Unblocks) == 0 && len(t.BlockedCommits) == 0 && len(t.UnblockedCommits) == 0
 }
 
 type BlockedError struct {
@@ -159,6 +171,9 @@ func (e *BlockedError) Error() string {
 	msg := e.Block.Target.String() + " " + e.Block.Subject() + " is blocked by " + e.Block.CreatedBy
 	if e.Block.Reason != "" {
 		msg += ": " + e.Block.Reason
+	}
+	if len(e.Block.Files) > 0 {
+		msg += "; it still has the blocked content of " + strings.Join(BlockFilePaths(e.Block.Files), ", ")
 	}
 	return msg
 }

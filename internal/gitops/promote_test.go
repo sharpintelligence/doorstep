@@ -270,3 +270,60 @@ func TestPromoteCarriesWorkflowsBothWays(t *testing.T) {
 		})
 	}
 }
+
+func TestPromoteRollsBackWithAForwardCommit(t *testing.T) {
+	t.Parallel()
+
+	f := newPromoteFixture(t)
+	since := time.Now()
+	bad := core.Commit{Repository: "acme/gitops", SHA: f.main}
+	if _, err := f.writer.Promote(t.Context(), f.request(4, since)); err != nil {
+		t.Fatalf("Promote: %v", err)
+	}
+	promoted, _ := f.repo.BranchSHA("deploy/ntfy")
+	rollbackOf := core.DeploymentID(4)
+	rollback := PromoteRequest{
+		Branch:     ntfyBranch,
+		Deployment: 5,
+		Kind:       core.KindRollback,
+		AppCommit:  core.Commit{Repository: "acme/gitops", SHA: f.onboarded},
+		RollbackOf: &rollbackOf,
+		Blocks:     []core.Commit{bad},
+		Since:      since,
+	}
+	res, err := f.writer.Promote(t.Context(), rollback)
+	if err != nil {
+		t.Fatalf("Promote rollback: %v", err)
+	}
+	head, _ := f.repo.BranchSHA("deploy/ntfy")
+	if !res.Changed || res.Commit.SHA != head || res.Previous != bad {
+		t.Fatalf("Promote(rollback) = %+v, head %s", res, head)
+	}
+	commits := f.repo.Commits("deploy/ntfy")
+	if commits[0].Parents[0] != promoted {
+		t.Errorf("rollback parent = %s, want the promotion %s", commits[0].Parents[0], promoted)
+	}
+	tree, _ := f.repo.Tree("deploy/ntfy")
+	if want := map[string]string{".github/workflows/ci.yaml": "on: push\n", "apps/ntfy/values.yaml": "tag: v1\n"}; !maps.Equal(tree, want) {
+		t.Errorf("deploy/ntfy tree = %v, want %v", tree, want)
+	}
+	wantMessage := "rollback(ntfy): acme/gitops@" + f.onboarded[:12] + "\n\nRoll ntfy back to acme/gitops@" + f.onboarded + ", reverting deployment 4.\n\n" +
+		"Doorstep-App: ntfy\nDoorstep-Deployment: 5\nDoorstep-Kind: rollback\nDoorstep-App-Commit: acme/gitops@" + f.onboarded +
+		"\nDoorstep-Rollback-Of: 4\nDoorstep-Block: acme/gitops@" + f.main + "\nDoorstep-URL: https://doorstep.example.com/deployments/5"
+	if commits[0].Message != wantMessage {
+		t.Errorf("message =\n%s\nwant\n%s", commits[0].Message, wantMessage)
+	}
+	if got := ParseMessage(commits[0].Message); len(got.BlockCommits) != 1 || got.BlockCommits[0] != bad || len(got.Blocks) != 0 {
+		t.Errorf("parsed blocks = %+v %+v, want %s", got.Blocks, got.BlockCommits, bad.SHA)
+	}
+
+	again := rollback
+	again.Deployment = 6
+	same, err := f.writer.Promote(t.Context(), again)
+	if err != nil {
+		t.Fatalf("Promote a second rollback: %v", err)
+	}
+	if same.Changed || same.Commit.SHA != head {
+		t.Errorf("Promote(rollback to the carried tree) = %+v, want no commit and the head %s", same, head)
+	}
+}

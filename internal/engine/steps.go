@@ -137,6 +137,15 @@ func (e *Engine) pin(ctx context.Context, d core.Deployment) (core.Deployment, R
 	if d.Digest == "" {
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "no digest to pin"})
 	}
+	if e.stagingFor(d.Target).Enabled {
+		unhealthy, err := e.unhealthyAfterPeerFailure(ctx, d)
+		if err != nil {
+			return d, Result{}, err
+		}
+		if unhealthy != "" {
+			return e.fail(ctx, d, Failure{Class: core.FailureTransient, Reason: unhealthy, KeepPin: true})
+		}
+	}
 	elapsed, err := e.elapsed(ctx, d)
 	if err != nil {
 		return d, Result{}, err
@@ -179,6 +188,7 @@ func (e *Engine) writePin(ctx context.Context, d core.Deployment, repin bool) (P
 	if err != nil {
 		return PinResult{}, fmt.Errorf("read pending block trailers: %w", err)
 	}
+	trailers = core.BlockTrailers{Blocks: trailers.Blocks, Unblocks: trailers.Unblocks}
 	res, err := e.pins.Pin(ctx, PinRequest{Deployment: d, Digest: d.Digest, Blocks: trailers.Blocks, Unblocks: trailers.Unblocks, Repin: repin})
 	if err != nil {
 		return PinResult{}, err

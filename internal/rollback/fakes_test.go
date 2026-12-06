@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ type fakeState struct {
 	priorities  map[core.DeploymentID]core.Priority
 	blocks      []core.Block
 	audit       []core.AuditEntry
+	restored    map[core.Target]bool
 	transitions []store.Transition
 	mirrored    []mirrorCall
 	nextID      core.DeploymentID
@@ -40,6 +42,7 @@ func (s fakeState) clone() fakeState {
 	}
 	c.blocks = slices.Clone(s.blocks)
 	c.audit = slices.Clone(s.audit)
+	c.restored = maps.Clone(s.restored)
 	c.transitions = slices.Clone(s.transitions)
 	c.mirrored = slices.Clone(s.mirrored)
 	return c
@@ -92,6 +95,13 @@ func (f *fakeRepo) LockTarget(_ context.Context, t core.Target) error {
 }
 
 func (f *fakeRepo) add(d core.Deployment) core.Deployment {
+	if d.Image.Repository == "" {
+		d.Image = core.ImageRef{Repository: "ghcr.io/acme/blog", Tag: d.Commit.SHA}
+	}
+	return f.insert(d)
+}
+
+func (f *fakeRepo) insert(d core.Deployment) core.Deployment {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	d.ID = f.state.nextID
@@ -107,9 +117,6 @@ func (f *fakeRepo) add(d core.Deployment) core.Deployment {
 	}
 	if d.Commit.Repository == "" {
 		d.Commit.Repository = "acme/blog"
-	}
-	if d.Image.Repository == "" {
-		d.Image = core.ImageRef{Repository: "ghcr.io/acme/blog", Tag: d.Commit.SHA}
 	}
 	d.CreatedAt = f.now.Add(time.Duration(d.ID) * time.Minute)
 	if d.State != core.StateQueued {
@@ -190,6 +197,28 @@ func (f *fakeRepo) LastSuccessfulDeployment(_ context.Context, t core.Target, fi
 		}
 	}
 	return core.Deployment{}, fmt.Errorf("last successful deployment of %s: %w", t, core.ErrNotFound)
+}
+
+func (f *fakeRepo) LastSuccessfulPromotion(_ context.Context, t core.Target, exclude core.Deployment) (core.Deployment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ds := slices.Clone(f.state.deployments)
+	newestFirst(ds)
+	for _, d := range ds {
+		if d.Target != t || d.State != core.StateSucceeded || !d.Promoted() || d.PinCommitSHA == "" {
+			continue
+		}
+		if exclude.Commit.SHA != "" && (d.Commit.SHA == exclude.Commit.SHA || d.SameVersion(exclude)) {
+			continue
+		}
+		blocked := slices.ContainsFunc(f.state.blocks, func(b core.Block) bool {
+			return b.Target == t && b.Active() && b.Digest == "" && b.Commit.SHA == d.Commit.SHA
+		})
+		if !blocked {
+			return d, nil
+		}
+	}
+	return core.Deployment{}, fmt.Errorf("last successful promotion of %s: %w", t, core.ErrNotFound)
 }
 
 func (f *fakeRepo) MigrationsBetween(_ context.Context, t core.Target, to, current core.Deployment) ([]core.Deployment, error) {
@@ -293,7 +322,7 @@ func (f *fakeRepo) EnqueueDeployment(_ context.Context, d core.Deployment, p cor
 	if err := d.Validate(); err != nil {
 		return core.Deployment{}, false, err
 	}
-	created := f.add(d)
+	created := f.insert(d)
 	f.mu.Lock()
 	f.state.priorities[created.ID] = p
 	f.mu.Unlock()
@@ -381,6 +410,45 @@ func (f *fakeRepo) ListBlocks(_ context.Context, t core.Target, includeCleared b
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeRepo) ActiveContentBlocks(_ context.Context, t core.Target) ([]core.Block, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.Block
+	for _, b := range slices.Backward(f.state.blocks) {
+		if b.Target == t && b.Active() && len(b.Files) > 0 {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) BlocksRestored(_ context.Context, t core.Target) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.state.restored[t], nil
+}
+
+func (f *fakeRepo) MarkBlocksRestored(_ context.Context, t core.Target) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.state.restored == nil {
+		f.state.restored = map[core.Target]bool{}
+	}
+	f.state.restored[t] = true
+	return nil
+}
+
+func (f *fakeRepo) CommitEverBlocked(_ context.Context, t core.Target, sha string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, b := range f.state.blocks {
+		if b.Target == t && b.Commit.SHA == sha {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (f *fakeRepo) PendingBlockTrailers(context.Context, core.Target) (core.BlockTrailers, error) {

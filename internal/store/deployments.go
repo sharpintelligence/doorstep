@@ -39,7 +39,7 @@ const deploymentColumns = `
     d.id, a.name, a.environment, d.kind, d.state, d.source, d.requested_by,
     d.source_repository, d.commit_sha, d.image_repository, d.image_tag,
     COALESCE(d.image_digest, ''), COALESCE(d.previous_digest, ''), COALESCE(d.pin_commit_sha, ''),
-    COALESCE(d.gitops_repository, ''), COALESCE(d.argocd_revision, ''),
+    COALESCE(d.gitops_repository, ''), COALESCE(d.argocd_revision, ''), COALESCE(d.content_version, ''),
     d.parent_id, d.rollback_of_id, d.superseded_by_id, d.failure_reason,
     d.migration, d.migration_reason,
     CASE WHEN d.state = 'skipped' THEN COALESCE((
@@ -63,7 +63,7 @@ func deploymentFields(d *core.Deployment) []any {
 		&d.ID, &d.Target.App, &d.Target.Environment, &d.Kind, &d.State, &d.Source, &d.RequestedBy,
 		&d.Commit.Repository, &d.Commit.SHA, &d.Image.Repository, &d.Image.Tag,
 		&d.Digest, &d.PreviousDigest, &d.PinCommitSHA,
-		&d.GitOpsRepository, &d.ArgoCDRevision,
+		&d.GitOpsRepository, &d.ArgoCDRevision, &d.ContentVersion,
 		&d.ParentID, &d.RollbackOfID, &d.SupersededByID, &d.FailureReason,
 		&d.Migration, &d.MigrationReason,
 		&d.SkipReason,

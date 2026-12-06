@@ -193,7 +193,7 @@ func (c catalogApps) MigrationPaths(t core.Target) []string {
 
 func (c catalogApps) AutoRollback(t core.Target) bool {
 	a, ok := c.byTarget(t)
-	return ok && a.app.AutoRollback && !a.app.Promoted()
+	return ok && a.app.AutoRollback
 }
 
 func intakeApps(catalog config.Catalog) []intake.App {

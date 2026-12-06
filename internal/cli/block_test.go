@@ -65,9 +65,19 @@ func TestBlockCommands(t *testing.T) {
 			body:       `{"blocks":[` + blockJSON + `,{"id":4,"commit":{"sha":"` + cliBadSHA + `"},"reason":"r","created_by":"user:bob","created_at":"2026-11-23T13:00:00Z","recorded_in_git":true}]}`,
 			wantMethod: http.MethodGet,
 			wantPath:   "/api/v1/apps/blog/blocks",
-			wantStdout: "ID  DIGEST               COMMIT        BY          SINCE                 IN GIT  REASON\n" +
-				"3   sha256:cccccccccccc  cccccccccccc  user:alice  2026-11-23T12:00:00Z  no      checkout errors\n" +
-				"4   -                    cccccccccccc  user:bob    2026-11-23T13:00:00Z  yes     r\n",
+			wantStdout: "ID  DIGEST               COMMIT        FILES  BY          SINCE                 IN GIT  REASON\n" +
+				"3   sha256:cccccccccccc  cccccccccccc  -      user:alice  2026-11-23T12:00:00Z  no      checkout errors\n" +
+				"4   -                    cccccccccccc  -      user:bob    2026-11-23T13:00:00Z  yes     r\n",
+		},
+		{
+			name:       "list content blocks",
+			args:       []string{"blocks", "ntfy"},
+			status:     http.StatusOK,
+			body:       `{"blocks":[{"id":5,"commit":{"repository":"acme/homelab","sha":"` + cliBadSHA + `"},"files":[{"path":"k/Chart.yaml","blob":"` + cliBadSHA + `"},{"path":"k/old.yaml","deleted":true}],"reason":"r","created_by":"system:doorstep","created_at":"2026-11-23T13:00:00Z","recorded_in_git":true}]}`,
+			wantMethod: http.MethodGet,
+			wantPath:   "/api/v1/apps/ntfy/blocks",
+			wantStdout: "ID  DIGEST  COMMIT        FILES                               BY               SINCE                 IN GIT  REASON\n" +
+				"5   -       cccccccccccc  k/Chart.yaml, k/old.yaml (deleted)  system:doorstep  2026-11-23T13:00:00Z  yes     r\n",
 		},
 		{
 			name:       "list blocks replaces control characters",
@@ -76,8 +86,8 @@ func TestBlockCommands(t *testing.T) {
 			body:       `{"blocks":[{"id":4,"commit":{"sha":"` + cliBadSHA + `"},"reason":"r\u001b[2Jx\ny","created_by":"user:bob","created_at":"2026-11-23T13:00:00Z"}]}`,
 			wantMethod: http.MethodGet,
 			wantPath:   "/api/v1/apps/blog/blocks",
-			wantStdout: "ID  DIGEST  COMMIT        BY        SINCE                 IN GIT  REASON\n" +
-				"4   -       cccccccccccc  user:bob  2026-11-23T13:00:00Z  no      r [2Jx y\n",
+			wantStdout: "ID  DIGEST  COMMIT        FILES  BY        SINCE                 IN GIT  REASON\n" +
+				"4   -       cccccccccccc  -      user:bob  2026-11-23T13:00:00Z  no      r [2Jx y\n",
 		},
 		{
 			name:       "list no blocks",
