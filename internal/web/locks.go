@@ -19,6 +19,21 @@ type locksView struct {
 	Form   lockForm
 }
 
+func (v locksView) status() string {
+	switch {
+	case v.Global != nil && len(v.Apps) > 0:
+		return fmt.Sprintf("A global freeze and %s are stopping deploys.", plural(len(v.Apps), "app lock"))
+	case v.Global != nil:
+		return "A global freeze is stopping deploys."
+	case len(v.Apps) == 1:
+		return "1 app lock is stopping deploys."
+	case len(v.Apps) > 1:
+		return fmt.Sprintf("%d app locks are stopping deploys.", len(v.Apps))
+	default:
+		return "Nothing is stopping deploys."
+	}
+}
+
 func (h *Handler) locksPage(w http.ResponseWriter, r *http.Request) {
 	h.renderLocks(w, r, http.StatusOK, "", lockForm{})
 }
@@ -44,6 +59,8 @@ func (h *Handler) renderLocks(w http.ResponseWriter, r *http.Request, status int
 	}
 	p := h.newPage(r, "Locks", "locks", view)
 	p.Error = message
+	p.Status = view.status()
+	p.setFreeze(view.Global)
 	p.Live = "/locks"
 	h.render(w, r, status, "locks", p)
 }

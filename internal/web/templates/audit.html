@@ -1,5 +1,4 @@
 {{define "content"}}
-<h1>Audit log</h1>
 <form method="get" action="/audit" class="filters">
 <label for="action">Action</label>
 <select id="action" name="action">
@@ -14,8 +13,9 @@
 <button type="submit">Filter</button>
 </form>
 {{if .Content.Entries}}
+<div class="table-scroll" role="region" aria-labelledby="audit-caption" tabindex="0">
 <table>
-<caption>Who did what, newest first</caption>
+<caption id="audit-caption">Who did what, newest first</caption>
 <thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Actor</th><th scope="col">Role</th><th scope="col">App</th><th scope="col">Deployment</th><th scope="col">Detail</th></tr></thead>
 <tbody>
 {{range .Content.Entries}}
@@ -31,6 +31,7 @@
 {{end}}
 </tbody>
 </table>
+</div>
 {{with .Content.Next}}<p><a href="{{$.Content.NextURL}}">Older entries</a></p>{{end}}
 {{else}}
 <p class="muted">No audit entries match.</p>

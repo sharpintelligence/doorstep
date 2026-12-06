@@ -80,7 +80,7 @@ Rolling back across a release that migrated the database puts old code on a new 
 
 ## Web UI
 
-`/` lists every app with what it runs; `/apps/<app>` shows the queue, blocks and history and has the deploy, rollback, block and lock forms; `/deployments/<id>` shows gates, retry attempts with their diagnosis, events and lineage; `/locks`, `/audit` and `/tokens` (admins) cover the rest. Pages refresh every 5 seconds. Everything works without JavaScript.
+`/` lists every app with what it runs; `/apps/<app>` shows the queue, blocks and history and has the deploy, rollback, block and lock forms; `/deployments/<id>` shows gates, retry attempts with their diagnosis, events and lineage; `/locks`, `/audit` and `/tokens` (admins) cover the rest. While a global lock is held, a strip under the header of every page says who froze deploys, why and until when. Pages refresh every 5 seconds. Times show as relative and in UTC. Everything works without JavaScript.
 
 ## Troubleshooting
 

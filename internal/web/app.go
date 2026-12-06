@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/store"
@@ -23,17 +24,41 @@ type appForm struct {
 }
 
 type appView struct {
-	App        App
-	Current    *core.Deployment
-	Queue      []core.QueueEntry
-	History    []core.Deployment
-	Before     core.DeploymentID
-	Next       core.DeploymentID
-	Blocks     []core.Block
-	Lock       *core.Lock
-	GlobalLock *core.Lock
-	CanDeploy  bool
-	Form       appForm
+	App       App
+	Current   *core.Deployment
+	Queue     []core.QueueEntry
+	History   []core.Deployment
+	Before    core.DeploymentID
+	Next      core.DeploymentID
+	Blocks    []core.Block
+	Lock      *core.Lock
+	CanDeploy bool
+	Form      appForm
+	freeze    *core.Lock
+}
+
+func (v appView) status() string {
+	var parts []string
+	if v.Current != nil {
+		parts = append(parts, fmt.Sprintf("Running #%d.", v.Current.ID))
+	} else {
+		parts = append(parts, "Nothing deployed yet.")
+	}
+	waiting := 0
+	for _, e := range v.Queue {
+		if e.InFlight() {
+			parts = append(parts, fmt.Sprintf("#%d is %s.", e.Deployment.ID, e.Deployment.State))
+		} else {
+			waiting++
+		}
+	}
+	if waiting > 0 {
+		parts = append(parts, fmt.Sprintf("%d waiting.", waiting))
+	}
+	if v.Lock != nil {
+		parts = append(parts, v.App.Name+" is locked.")
+	}
+	return strings.Join(parts, " ")
 }
 
 func (v appView) NextURL() string {
@@ -76,6 +101,9 @@ func (h *Handler) renderApp(w http.ResponseWriter, r *http.Request, app App, bef
 	view.CanDeploy = h.deploys != nil && p.CanOperate()
 	p.Content = view
 	p.Error = message
+	p.Crumbs = []crumb{{Text: "Apps", URL: "/"}, {Text: app.Name, Current: true}}
+	p.Status = view.status()
+	p.setFreeze(view.freeze)
 	p.Live = "/apps/" + url.PathEscape(app.Name)
 	if before > 0 {
 		p.Live += "?before=" + strconv.FormatInt(int64(before), 10)
@@ -112,7 +140,7 @@ func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID
 	if err != nil {
 		return appView{}, err
 	}
-	view.Lock, view.GlobalLock = locks.apps[app.Name], locks.global
+	view.Lock, view.freeze = locks.apps[app.Name], locks.global
 	return view, nil
 }
 

@@ -114,9 +114,10 @@ func TestPagesRender(t *testing.T) {
 				`<a href="/apps/blog">blog</a>`,
 				`href="https://github.example/acme/blog/commit/` + shaApp + `"`,
 				"1 waiting, 1 in flight",
-				"All apps are locked by user:oidc:bob",
-				`hx-get="/" hx-select="#live" hx-swap="outerHTML" hx-trigger="every 5s"`,
-				`<time datetime="2026-11-24T11:50:00Z">10 minutes ago</time>`,
+				`<strong>All deploys are frozen</strong> by user:oidc:bob: release &lt;script&gt;`,
+				`hx-get="/" hx-select="#live" hx-select-oob="#status:innerHTML,#freeze:innerHTML" hx-swap="outerHTML" hx-trigger="every 5s"`,
+				`<time datetime="2026-11-24T11:50:00Z">10 minutes ago <span class="abs">2026-11-24 11:50 UTC</span></time>`,
+				`<p id="status" class="status" aria-live="polite">Deploys are frozen. 1 deploy in flight, 1 waiting. 1 app locked.</p>`,
 				`<span class="badge ok">succeeded</span>`,
 			},
 			reject: []string{hostile},
@@ -191,7 +192,8 @@ func TestPagesRender(t *testing.T) {
 				"Decision: retries_exhausted", `<span class="badge bad">rollback eligible</span>`,
 				`<th scope="row">image_pull</th><td>pi-3</td><td>2</td><td>ImagePullBackOff</td><td></td><td>back-off pulling image</td>`,
 				`<td>137</td>`,
-				"<caption>Findings for attempt 1</caption>",
+				`<div class="table-scroll" role="region" aria-labelledby="findings-1" tabindex="0">`,
+				`<caption id="findings-1">Findings for attempt 1</caption>`,
 				"<li><code>pi-3</code></li>", "<li>pi-3 pulled nothing for 9m</li>",
 				"Pods were not inspected",
 				`<span class="badge active">retry</span>`,
@@ -299,10 +301,10 @@ func TestNoticesAreFixedMessages(t *testing.T) {
 		query string
 		want  string
 	}{
-		{query: "?notice=deploy_queued", want: `<p class="notice" role="status">Deploy queued.</p>`},
+		{query: "?notice=deploy_queued", want: `<p class="notice">Deploy queued.</p>`},
 		{query: "?notice=" + hostile, want: ""},
-		{query: "?notice=blocked", want: `<p class="notice" role="status">Version blocked. It will not be deployed automatically until it is unblocked.</p>`},
-		{query: "?notice=block_exists", want: `<p class="notice" role="status">This version was already blocked.</p>`},
+		{query: "?notice=blocked", want: `<p class="notice">Version blocked. It will not be deployed automatically until it is unblocked.</p>`},
+		{query: "?notice=block_exists", want: `<p class="notice">This version was already blocked.</p>`},
 		{query: "?notice=unknown", want: ""},
 	}
 	for _, tt := range tests {
@@ -419,8 +421,28 @@ func TestLinksWithoutCommitURL(t *testing.T) {
 var (
 	detailsPattern     = regexp.MustCompile(`(?s)<details\b[^>]*>.*?</details>`)
 	destructivePattern = regexp.MustCompile(`action="[^"]*/(rollback|block|unblock|unlock|release|revoke|cancel)"`)
-	livePattern        = regexp.MustCompile(`(?s)<div id="live"[^>]*>.*?</div>`)
 )
+
+var divPattern = regexp.MustCompile(`<div\b|</div>`)
+
+func liveRegion(html string) string {
+	start := strings.Index(html, `<div id="live"`)
+	if start < 0 {
+		return ""
+	}
+	depth := 0
+	for _, m := range divPattern.FindAllStringIndex(html[start:], -1) {
+		if html[start+m[0]+1] == '/' {
+			depth--
+		} else {
+			depth++
+		}
+		if depth == 0 {
+			return html[start : start+m[1]]
+		}
+	}
+	return ""
+}
 
 func pageAs(t *testing.T, f *fakes, path string, principal auth.Principal) string {
 	t.Helper()
@@ -524,7 +546,7 @@ func TestStateDependentActionsAreRefreshed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			html := pageAs(t, tt.fakes(), tt.path, deployer)
-			live := livePattern.FindString(html)
+			live := liveRegion(html)
 			for _, want := range tt.inLive {
 				if !strings.Contains(live, want) {
 					t.Errorf("%s is not in the refreshed region", want)

@@ -1,8 +1,4 @@
 {{define "content"}}
-{{$d := .Content.Deployment}}
-<h1>Deployment #{{$d.ID}}</h1>
-<p class="crumbs">{{if .Content.Configured}}<a href="/apps/{{pathEscape $d.Target.App}}">{{$d.Target.App}}</a>{{else}}{{$d.Target.App}}{{end}} / {{$d.Target.Environment}}</p>
-
 <div id="live"{{template "live" .}}>
 {{$d := .Content.Deployment}}
 <h2>Summary</h2>
@@ -30,8 +26,9 @@
 
 <h2>Gates</h2>
 {{range .Content.Phases}}
+<div class="table-scroll" role="region" aria-labelledby="gates-{{.Phase}}" tabindex="0">
 <table>
-<caption>{{.Phase}} gates</caption>
+<caption id="gates-{{.Phase}}">{{.Phase}} gates</caption>
 <thead><tr><th scope="col">Gate</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Message</th><th scope="col">Started</th><th scope="col">Finished</th><th scope="col">Evidence</th></tr></thead>
 <tbody>
 {{range .Results}}
@@ -47,6 +44,7 @@
 {{end}}
 </tbody>
 </table>
+</div>
 {{else}}
 <p class="muted">{{if eq $d.State "skipped"}}No gate ran: the deployment was skipped.{{else}}No gate has run for this deployment.{{end}}</p>
 {{end}}
@@ -68,8 +66,9 @@
 {{end}}
 </dl>
 {{with .Findings}}
+<div class="table-scroll" role="region" aria-labelledby="findings-{{$number}}" tabindex="0">
 <table>
-<caption>Findings for attempt {{$number}}</caption>
+<caption id="findings-{{$number}}">Findings for attempt {{$number}}</caption>
 <thead><tr><th scope="col">Signal</th><th scope="col">Node</th><th scope="col">Pods</th><th scope="col">Reason</th><th scope="col">Exit code</th><th scope="col">Detail</th></tr></thead>
 <tbody>
 {{range .}}
@@ -77,6 +76,7 @@
 {{end}}
 </tbody>
 </table>
+</div>
 {{end}}
 {{with .Nodes}}<p><strong>Nodes</strong></p><ul>{{range .}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
 {{with .Evidence}}<p><strong>Evidence</strong></p><ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}

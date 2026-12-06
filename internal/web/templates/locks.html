@@ -1,7 +1,6 @@
 {{define "content"}}
-<h1>Locks</h1>
 <div id="live"{{template "live" .}}>
-<h2>Global lock</h2>
+<h2 id="global">Global lock</h2>
 {{with .Content.Global}}
 <p class="banner" role="note"><span class="badge bad">frozen</span> All apps are locked by {{template "lock" .}}.</p>
 {{if $.CanOperate}}
@@ -34,8 +33,9 @@
 
 <h2>App locks</h2>
 {{if .Content.Apps}}
+<div class="table-scroll" role="region" aria-labelledby="app-locks-caption" tabindex="0">
 <table>
-<caption>Apps locked against new deploys</caption>
+<caption id="app-locks-caption">Apps locked against new deploys</caption>
 <thead><tr><th scope="col">App</th><th scope="col">Owner</th><th scope="col">Reason</th><th scope="col">Since</th><th scope="col">Expires</th>{{if .CanOperate}}<th scope="col"><span class="visually-hidden">Actions</span></th>{{end}}</tr></thead>
 <tbody>
 {{range .Content.Apps}}
@@ -50,14 +50,16 @@
 {{end}}
 </tbody>
 </table>
+</div>
 {{else}}
 <p class="muted">No app is locked.</p>
 {{end}}
 
 <h2>Recent lock events</h2>
 {{if .Content.Events}}
+<div class="table-scroll" role="region" aria-labelledby="lock-events-caption" tabindex="0">
 <table>
-<caption>Locks taken, released, expired and reminded, newest first</caption>
+<caption id="lock-events-caption">Locks taken, released, expired and reminded, newest first</caption>
 <thead><tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Scope</th><th scope="col">Owner</th><th scope="col">By</th><th scope="col">Reason</th></tr></thead>
 <tbody>
 {{range .Content.Events}}
@@ -72,6 +74,7 @@
 {{end}}
 </tbody>
 </table>
+</div>
 {{else}}
 <p class="muted">No lock events yet.</p>
 {{end}}
