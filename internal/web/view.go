@@ -32,9 +32,11 @@ func (h *Handler) funcs() template.FuncMap {
 		"relTime":       h.relTime,
 		"isoTime":       isoTime,
 		"absTime":       absTime,
-		"stateClass":    stateClass,
-		"gateClass":     gateClass,
-		"verdictClass":  verdictClass,
+		"stateChip":     stateChip,
+		"gateChip":      gateChip,
+		"verdictChip":   verdictChip,
+		"flagChip":      flagChip,
+		"roleChip":      roleChip,
 		"isRetry":       isRetryEvent,
 		"commitLink":    h.commitLink,
 		"revisionLink":  h.revisionLink,
@@ -116,36 +118,6 @@ func plural(n int, unit string) string {
 		s += "s"
 	}
 	return s
-}
-
-func stateClass(s core.State) string {
-	switch {
-	case s == core.StateSucceeded:
-		return "badge ok"
-	case s == core.StateFailed:
-		return "badge bad"
-	case s == core.StateSkipped:
-		return "badge skipped"
-	case s.Terminal():
-		return "badge muted"
-	default:
-		return "badge active"
-	}
-}
-
-func gateClass(s core.GateStatus) string {
-	switch s {
-	case core.GatePassed:
-		return "badge ok"
-	case core.GateFailed:
-		return "badge bad"
-	case core.GateSkipped:
-		return "badge muted"
-	case core.GatePending:
-		return "badge active"
-	default:
-		return "badge muted"
-	}
 }
 
 func (h *Handler) commitLink(repository, sha string) link {

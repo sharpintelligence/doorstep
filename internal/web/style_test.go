@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/sharpintelligence/doorstep/internal/core"
 )
 
 var (
@@ -231,20 +229,9 @@ func TestStylesheetStylesEveryTemplateClass(t *testing.T) {
 			}
 		}
 	}
-	var dynamic []string
-	for _, s := range []core.State{core.StateQueued, core.StateSyncing, core.StateSucceeded, core.StateFailed, core.StateCancelled, core.StateSkipped} {
-		dynamic = append(dynamic, stateClass(s))
-	}
-	for _, s := range []core.GateStatus{core.GatePending, core.GatePassed, core.GateFailed, core.GateSkipped} {
-		dynamic = append(dynamic, gateClass(s))
-	}
-	for _, v := range []string{"version", "configuration", "transient", "other"} {
-		dynamic = append(dynamic, verdictClass(v))
-	}
-	for _, classes := range dynamic {
-		for _, c := range strings.Fields(classes) {
-			names[c] = true
-		}
+	names["chip"] = true
+	for _, r := range roles() {
+		names["chip-"+string(r)] = true
 	}
 	if len(names) < 10 {
 		t.Fatalf("found only %d classes in the templates", len(names))

@@ -9,7 +9,7 @@
 <tr>
 <th scope="row">{{.Name}}</th>
 <td>{{.Role}}</td>
-<td>{{if .RevokedAt}}<span class="badge muted">revoked</span>{{else if .Expired}}<span class="badge muted">expired</span>{{else}}<span class="badge ok">active</span>{{end}}</td>
+<td>{{if .RevokedAt}}{{template "chip" flagChip "revoked"}}{{else if .Expired}}{{template "chip" flagChip "expired"}}{{else}}{{template "chip" flagChip "active"}}{{end}}</td>
 <td>{{.CreatedBy}}, {{template "time" .CreatedAt}}</td>
 <td>{{with .ExpiresAt}}{{template "time" .}}{{else}}never{{end}}</td>
 <td>{{with .LastUsedAt}}{{template "time" .}}{{else}}never{{end}}</td>
