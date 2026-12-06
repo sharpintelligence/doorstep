@@ -78,15 +78,16 @@ type Health struct {
 }
 
 type SyncStatus struct {
-	State            SyncState
-	Revision         string
-	Revisions        []string
-	Reached          bool
-	OperationPhase   string
-	OperationMessage string
-	Health           Health
-	HealthStale      bool
-	Failure          *SyncFailure
+	State              SyncState
+	Revision           string
+	Revisions          []string
+	Reached            bool
+	OperationPhase     string
+	OperationMessage   string
+	OperationStartedAt time.Time
+	Health             Health
+	HealthStale        bool
+	Failure            *SyncFailure
 }
 
 func (s SyncStatus) OperationInProgress() bool {

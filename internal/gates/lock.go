@@ -36,6 +36,10 @@ func (g lockGate) Evaluate(ctx context.Context, req Request) (Evaluation, error)
 	if err != nil {
 		return Evaluation{}, fmt.Errorf("read freezes of %s: %w", req.Deployment.Target, err)
 	}
+	return LockVerdict(locks)
+}
+
+func LockVerdict(locks []core.Lock) (Evaluation, error) {
 	ev := lockEvidence{Locks: make([]freezeEvidence, 0, min(len(locks), maxLockEvidence))}
 	for i, l := range locks {
 		if i == maxLockEvidence {

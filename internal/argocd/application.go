@@ -66,6 +66,7 @@ type operationState struct {
 	Message    string      `json:"message"`
 	Operation  operation   `json:"operation"`
 	SyncResult *syncResult `json:"syncResult"`
+	StartedAt  string      `json:"startedAt"`
 	FinishedAt string      `json:"finishedAt"`
 }
 

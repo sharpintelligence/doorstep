@@ -114,6 +114,9 @@ func newEngine(in engineInput) (engineWiring, error) {
 		Metrics:     engineMetrics{recorder: in.recorder},
 		Policy:      policy,
 		SyncTimeout: in.apps.SyncTimeout,
+		Staging:     in.apps.Staging,
+		Stager:      stager{writer: in.writer, applications: in.watcher, apps: in.apps},
+		StagingLock: stagingLock{store: in.store, recorder: evaluator},
 		Logger:      in.logger,
 	})
 	if err != nil {
@@ -135,11 +138,13 @@ func newEngine(in engineInput) (engineWiring, error) {
 	if statusMirror != nil {
 		drains = append(drains, statusMirror.Close)
 	}
-	return engineWiring{
-		engine: e,
-		drains: drains,
-		runs:   []func(context.Context) error{func(ctx context.Context) error { return runner.Run(ctx, handle) }},
-	}, nil
+	runs := []func(context.Context) error{
+		func(ctx context.Context) error { return runner.Run(ctx, handle) },
+		func(ctx context.Context) error {
+			return e.RunStagingSweep(ctx, in.store, engine.DefaultStagingSweepInterval)
+		},
+	}
+	return engineWiring{engine: e, drains: drains, runs: runs}, nil
 }
 
 func enginePromoter(writer *gitops.Writer, promotions *promote.Service) engine.Promoter {
@@ -189,6 +194,14 @@ func (s engineStore) SetLineage(ctx context.Context, id core.DeploymentID, l cor
 
 func (s engineStore) TimeInState(ctx context.Context, id core.DeploymentID, state core.State) (time.Duration, error) {
 	return s.store.TimeInState(ctx, id, state)
+}
+
+func (s engineStore) StagingRun(ctx context.Context, id core.DeploymentID) (core.StagingRun, error) {
+	return s.store.StagingRun(ctx, id)
+}
+
+func (s engineStore) StagingLocations(ctx context.Context, finishedWithin time.Duration) ([]core.StagingLocation, error) {
+	return s.store.StagingLocations(ctx, finishedWithin)
 }
 
 func (s engineStore) RetryState(ctx context.Context, id core.DeploymentID) (engine.RetryState, error) {
