@@ -13,7 +13,7 @@
 <dt>Requested</dt><dd>{{$d.RequestedBy}} via {{$d.Source}}, {{template "time" $d.CreatedAt}}</dd>
 {{with $d.StartedAt}}<dt>Started</dt><dd>{{template "time" .}}</dd>{{end}}
 {{with $d.FinishedAt}}<dt>Finished</dt><dd>{{template "time" .}}</dd>{{end}}
-{{if $d.Migration}}<dt>Database migration</dt><dd><span class="badge warn">migration</span> {{$d.MigrationReason}}</dd>{{end}}
+{{if $d.Migration}}<dt>Database migration</dt><dd>{{template "chip" flagChip "migration"}} {{$d.MigrationReason}}</dd>{{end}}
 {{with $d.FailureReason}}<dt>Failure</dt><dd class="failure">{{.}}</dd>{{end}}
 {{with $d.SkipReason}}<dt>Not deployed</dt><dd>{{.}}</dd>{{end}}
 </dl>
@@ -38,7 +38,7 @@
 <tr>
 <th scope="row">{{.Name}}</th>
 <td>{{.Type}}</td>
-<td><span class="{{gateClass .Status}}">{{.Status}}</span></td>
+<td>{{template "chip" gateChip .Status}}</td>
 <td>{{.Message}}</td>
 <td>{{template "time" .StartedAt}}</td>
 <td>{{with .FinishedAt}}{{template "time" .}}{{end}}</td>
@@ -57,12 +57,12 @@
 <section class="attempt">
 {{$number := .Number}}
 <h3>Attempt {{.Number}}{{if .MaxAttempts}} of {{.MaxAttempts}}{{end}}{{if .Final}} (final){{end}}</h3>
-<p>{{template "time" .OccurredAt}}{{with .Verdict}} <span class="{{verdictClass .}}">{{.}}</span>{{end}}{{with .Summary}} {{.}}{{end}}</p>
+<p>{{template "time" .OccurredAt}}{{with .Verdict}} {{template "chip" verdictChip .}}{{end}}{{with .Summary}} {{.}}{{end}}</p>
 {{if not .HasDiagnosis}}{{with .Message}}<p>{{.}}</p>{{end}}{{end}}
 <dl class="facts">
 {{with .SyncReason}}<dt>Sync result</dt><dd>{{.}}</dd>{{end}}
 {{if .Final}}
-<dt>Next</dt><dd>{{with .Decision}}Decision: {{.}}{{else}}Failed{{end}}{{if .RollbackEligible}} <span class="badge bad">rollback eligible</span>{{end}}</dd>
+<dt>Next</dt><dd>{{with .Decision}}Decision: {{.}}{{else}}Failed{{end}}{{if .RollbackEligible}} {{template "chip" flagChip "rollback eligible"}}{{end}}</dd>
 {{else if .NextAttempt}}
 <dt>Next</dt><dd>Retrying as attempt {{.NextAttempt}}{{if .Delay}} after {{.Delay}}{{end}}</dd>
 {{end}}
@@ -89,7 +89,7 @@
 {{if .Content.EventsTruncated}}<p class="hint">Only the newest events are shown.</p>{{end}}
 <ol class="timeline">
 {{range .Content.Events}}
-<li>{{template "time" .OccurredAt}} <strong>{{.Type}}</strong>{{if .To}} {{with .From}}{{.}} → {{end}}{{.To}}{{end}}{{with .Message}}: {{.}}{{end}}{{with .Actor}} <span class="muted">({{.}})</span>{{end}}{{if isRetry .}} <span class="badge active">retry</span>{{end}}</li>
+<li>{{template "time" .OccurredAt}} <strong>{{.Type}}</strong>{{if .To}} {{with .From}}{{.}} → {{end}}{{.To}}{{end}}{{with .Message}}: {{.}}{{end}}{{with .Actor}} <span class="muted">({{.}})</span>{{end}}{{if isRetry .}} {{template "chip" flagChip "retry"}}{{end}}</li>
 {{end}}
 </ol>
 

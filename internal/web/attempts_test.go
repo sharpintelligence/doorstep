@@ -127,25 +127,6 @@ func TestAttemptsFrom(t *testing.T) {
 	}
 }
 
-func TestVerdictClass(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]string{
-		"version":       "badge bad",
-		"configuration": "badge warn",
-		"transient":     "badge active",
-		"Transient":     "badge active",
-		"unknown":       "badge muted",
-		"":              "badge muted",
-		"<script>":      "badge muted",
-	}
-	for verdict, want := range tests {
-		if got := verdictClass(verdict); got != want {
-			t.Errorf("verdictClass(%q) = %q, want %q", verdict, got, want)
-		}
-	}
-}
-
 func TestAttemptsSectionHasNoDisclosures(t *testing.T) {
 	t.Parallel()
 
