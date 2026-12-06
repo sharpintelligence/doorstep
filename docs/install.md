@@ -9,6 +9,8 @@ doorstep ships a kustomize base. You write an overlay that sets the namespace, p
 | `components/job-gate` | `get` on Jobs, for the [`job` gate](gates.md#job) |
 | `components/pod-diagnostics` | a pod-reading role and `DOORSTEP_KUBE_POD_DIAGNOSTICS=true`; bind it per namespace |
 | `components/pod-diagnostics-cluster-wide` | the same binding in every namespace |
+| `components/staging-cnpg` | a staging `Cluster` recovered from the production backups with `barmanObjectStore`, and its NetworkPolicy; see [staging](staging.md#cloning-the-database) |
+| `components/staging-cnpg-plugin` | the same with the Barman Cloud plugin |
 | `examples/homelab` | namespace, config, registry credentials, pod diagnostics |
 | `examples/self-hosted` | doorstep deploying itself ([self-hosting.md](self-hosting.md)) |
 
