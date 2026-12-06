@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
 
@@ -30,6 +31,12 @@ const (
 var (
 	ErrApplicationNotFound = errors.New("argo cd application not found")
 	ErrJobNotFound         = errors.New("validation job not found")
+
+	ErrBackupRunNotFound    = errors.New("backup run not found")
+	ErrBackupSourceNotFound = errors.New("backup source not found")
+	ErrBackupNotConfigured  = errors.New("backup source has no backup configured")
+	ErrBackupRejected       = errors.New("kubernetes rejected the backup run")
+	ErrBackupRunForeign     = errors.New("backup run name already used by another run")
 )
 
 type TrackedChecks interface {
@@ -81,4 +88,33 @@ type Job struct {
 	FailedCondition bool
 	Reason          string
 	Message         string
+}
+
+type BackupRunner interface {
+	StartBackup(ctx context.Context, run BackupRun) (BackupRunStatus, error)
+	BackupRunStatus(ctx context.Context, run BackupRun) (BackupRunStatus, error)
+	PruneBackups(ctx context.Context, prune BackupPrune) (BackupPruneResult, error)
+}
+
+type BackupRun struct {
+	Source config.BackupSource
+	Name   string
+	Labels map[string]string
+}
+
+type BackupRunStatus struct {
+	State  string
+	Detail string
+}
+
+type BackupPrune struct {
+	Source   config.BackupSource
+	Current  string
+	Selector map[string]string
+	Keep     int
+}
+
+type BackupPruneResult struct {
+	Deleted []string
+	Skipped string
 }

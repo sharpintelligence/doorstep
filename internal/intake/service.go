@@ -15,16 +15,18 @@ import (
 var zeroSHA = strings.Repeat("0", 40)
 
 type Options struct {
-	Apps       []App
-	Commits    Commits
-	Checks     CheckSource
-	Branches   Branches
-	Migrations MigrationSource
-	Changes    ChangeSource
-	Baselines  Baselines
-	Observer   Observer
-	Logger     *slog.Logger
-	Now        func() time.Time
+	Apps        []App
+	Commits     Commits
+	Checks      CheckSource
+	Branches    Branches
+	Migrations  MigrationSource
+	Changes     ChangeSource
+	Baselines   Baselines
+	Candidates  Candidates
+	Deployments Deployments
+	Observer    Observer
+	Logger      *slog.Logger
+	Now         func() time.Time
 }
 
 type Push struct {
@@ -43,18 +45,20 @@ type Result struct {
 }
 
 type Service struct {
-	apps       []App
-	targets    map[core.Target]App
-	followed   []core.FollowedBranch
-	commits    Commits
-	checks     CheckSource
-	branches   Branches
-	migrations MigrationSource
-	changes    ChangeSource
-	baselines  Baselines
-	observer   Observer
-	logger     *slog.Logger
-	now        func() time.Time
+	apps        []App
+	targets     map[core.Target]App
+	followed    []core.FollowedBranch
+	commits     Commits
+	checks      CheckSource
+	branches    Branches
+	migrations  MigrationSource
+	changes     ChangeSource
+	baselines   Baselines
+	candidates  Candidates
+	deployments Deployments
+	observer    Observer
+	logger      *slog.Logger
+	now         func() time.Time
 }
 
 var errMigrationsUnread = errors.New("migration flags were not read for this evaluation")
@@ -70,16 +74,18 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("intake: branch source is required")
 	}
 	s := &Service{
-		targets:    make(map[core.Target]App, len(opts.Apps)),
-		commits:    opts.Commits,
-		checks:     opts.Checks,
-		branches:   opts.Branches,
-		migrations: opts.Migrations,
-		changes:    opts.Changes,
-		baselines:  opts.Baselines,
-		observer:   opts.Observer,
-		logger:     opts.Logger,
-		now:        opts.Now,
+		targets:     make(map[core.Target]App, len(opts.Apps)),
+		commits:     opts.Commits,
+		checks:      opts.Checks,
+		branches:    opts.Branches,
+		migrations:  opts.Migrations,
+		changes:     opts.Changes,
+		baselines:   opts.Baselines,
+		candidates:  opts.Candidates,
+		deployments: opts.Deployments,
+		observer:    opts.Observer,
+		logger:      opts.Logger,
+		now:         opts.Now,
 	}
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
@@ -101,6 +107,10 @@ func New(opts Options) (*Service, error) {
 			continue
 		}
 		app.RequiredChecks = append([]string(nil), app.RequiredChecks...)
+		if app.Promoted && (opts.Candidates == nil || opts.Deployments == nil) {
+			errs = append(errs, fmt.Errorf("apps[%d] (%s): a promoted app needs candidates and deployments", i, app.Target))
+			continue
+		}
 		if app.Migrations != nil {
 			if opts.Migrations == nil || opts.Baselines == nil {
 				errs = append(errs, fmt.Errorf("apps[%d] (%s): migration detection needs a migration source and baselines", i, app.Target))
@@ -112,7 +122,7 @@ func New(opts Options) (*Service, error) {
 			}
 			app.Migrations = app.Migrations.clone()
 		}
-		if len(app.IgnorePaths) > 0 {
+		if len(app.IgnorePaths) > 0 && !app.Promoted {
 			if opts.Changes == nil || opts.Baselines == nil {
 				errs = append(errs, fmt.Errorf("apps[%d] (%s): ignore paths need a change source and baselines", i, app.Target))
 				continue
@@ -147,6 +157,18 @@ func (s *Service) HandlePush(ctx context.Context, p Push) ([]Result, error) {
 	for _, app := range s.apps {
 		if !app.matches(p.Repository, p.Branch) {
 			continue
+		}
+		if app.Promoted {
+			candidate, err := s.candidate(ctx, app, p.SHA)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: decide whether %s is a candidate: %w", app.Target, p.SHA, err))
+				continue
+			}
+			if !candidate {
+				s.logger.DebugContext(ctx, "ignoring push that changes nothing the promoted app runs",
+					"app", app.Target.String(), "repository", app.Repository, "sha", p.SHA)
+				continue
+			}
 		}
 		c, outcome, err := s.commits.Track(ctx, core.TrackedCommit{
 			Target:      app.Target,
@@ -221,7 +243,19 @@ func (s *Service) TracksHead(ctx context.Context, repository, branch, sha string
 		}
 	}
 	for _, f := range followed {
-		if !current[f.Target] {
+		if current[f.Target] {
+			continue
+		}
+		if !s.targets[f.Target].Promoted {
+			return false, nil
+		}
+		candidate, err := s.candidate(ctx, s.targets[f.Target], sha)
+		if err != nil {
+			s.logger.WarnContext(ctx, "deciding whether the head is a candidate failed; handing it in",
+				"app", f.Target.String(), "repository", repository, "sha", sha, "error", err)
+			return false, nil
+		}
+		if candidate {
 			return false, nil
 		}
 	}
@@ -235,6 +269,27 @@ func (s *Service) TracksHead(ctx context.Context, repository, branch, sha string
 		}
 	}
 	return true, nil
+}
+
+func (s *Service) candidate(ctx context.Context, app App, sha string) (bool, error) {
+	waiting, err := s.waiting(ctx, app, sha)
+	if err != nil || waiting {
+		return waiting, err
+	}
+	return s.candidates.Candidate(ctx, app.Target, sha)
+}
+
+func (s *Service) waiting(ctx context.Context, app App, sha string) (bool, error) {
+	open, err := s.commits.Open(ctx, []core.FollowedBranch{{Target: app.Target, Repository: app.Repository, Branch: app.Branch}}, 2)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range open {
+		if c.Commit.SHA != sha {
+			return true, nil
+		}
+	}
+	return s.deployments.Unfinished(ctx, app.Target)
 }
 
 func (s *Service) follows(c core.TrackedCommit) bool {
@@ -351,7 +406,7 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		detected bool
 		skip     *deployable.Skip
 	)
-	if state == core.ChecksSuccess {
+	if state == core.ChecksSuccess && !app.Promoted {
 		skip = s.skipCheck(ctx, changes, app, c.Commit, log)
 	}
 	if state == core.ChecksSuccess && skip == nil && app.Migrations != nil {

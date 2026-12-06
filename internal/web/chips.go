@@ -85,7 +85,7 @@ func stateLook(s core.State) look {
 	switch s {
 	case core.StateQueued:
 		return look{roleWait, iconClock}
-	case core.StateResolving, core.StatePinning, core.StateSyncing, core.StateVerifying:
+	case core.StateResolving, core.StateStaging, core.StatePinning, core.StateSyncing, core.StateVerifying:
 		return look{roleRun, iconArc}
 	case core.StateSucceeded:
 		return look{roleOK, iconCheck}

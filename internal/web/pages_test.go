@@ -221,7 +221,7 @@ func TestPagesRender(t *testing.T) {
 			name:      "locks",
 			path:      "/locks",
 			principal: deployer,
-			want:      []string{"All apps are locked by user:oidc:bob: release &lt;script&gt;", `action="/locks/global/release"`, `action="/apps/blog/unlock"`, "db work", "locked"},
+			want:      []string{`<p class="freeze-reason">release &lt;script&gt;alert(1)&lt;/script&gt;</p>`, `action="/locks/global/release"`, `action="/apps/blog/unlock"`, "db work", "locked"},
 			reject:    []string{hostile, `action="/locks/global"`},
 		},
 		{
@@ -578,8 +578,8 @@ func TestOverviewQueriesDoNotGrowWithApps(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	if !slices.Equal(f.queue.apps, []string{""}) {
-		t.Errorf("queue reads = %q, want one read of every app", f.queue.apps)
+	if !slices.Equal(f.queue.apps, []string{""}) || len(f.queue.appApps) != 0 {
+		t.Errorf("queue reads = %q and with waits %q, want one read of every app without waits", f.queue.apps, f.queue.appApps)
 	}
 	if f.history.bulk != 2 || len(f.history.filters) != 0 || len(f.history.since) != 1 {
 		t.Errorf("history reads = %d bulk, %d failure counts and %d per app, want 2 bulk, 1 count and none per app", f.history.bulk, len(f.history.since), len(f.history.filters))

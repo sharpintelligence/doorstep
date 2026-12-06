@@ -24,6 +24,8 @@ type History interface {
 
 type Queue interface {
 	Entries(ctx context.Context, app string) ([]core.QueueEntry, error)
+	AppEntries(ctx context.Context, app string) ([]core.QueueEntry, error)
+	DeploymentWait(ctx context.Context, d core.Deployment) *core.QueueWait
 }
 
 type Locks interface {
@@ -44,6 +46,10 @@ type Blocks interface {
 	ListBlocks(ctx context.Context, t core.Target) ([]core.Block, error)
 	Block(ctx context.Context, req rollback.BlockRequest) (core.Block, bool, error)
 	Unblock(ctx context.Context, t core.Target, ref core.BlockRef, actor core.Actor, role core.Role) ([]core.Block, error)
+}
+
+type BlockList interface {
+	ListActiveBlocks(ctx context.Context, limit int) (store.ActiveBlocks, error)
 }
 
 type Deploys interface {

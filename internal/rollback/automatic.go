@@ -129,7 +129,7 @@ func (s *Service) automaticOnce(ctx context.Context, req AutomaticRequest) (Auto
 		if err := tx.LockTarget(ctx, bad.Target); err != nil {
 			return err
 		}
-		plan, err := planAutomatic(ctx, tx, bad)
+		plan, err := s.planAutomatic(ctx, tx, bad)
 		if err != nil {
 			return err
 		}
@@ -176,7 +176,7 @@ func (s *Service) automaticOnce(ctx context.Context, req AutomaticRequest) (Auto
 	return result, err
 }
 
-func planAutomatic(ctx context.Context, tx Repository, bad core.Deployment) (Plan, error) {
+func (s *Service) planAutomatic(ctx context.Context, tx Repository, bad core.Deployment) (Plan, error) {
 	err := openRollback(ctx, tx, bad.Target)
 	if _, ok := errors.AsType[*core.RollbackInProgressError](err); ok {
 		return Plan{Outcome: OutcomeRollbackInProgress}, nil
@@ -184,14 +184,16 @@ func planAutomatic(ctx context.Context, tx Repository, bad core.Deployment) (Pla
 	if err != nil {
 		return Plan{}, err
 	}
-	to, err := tx.LastSuccessfulDeployment(ctx, bad.Target, "")
+	to, err := tx.LastSuccessfulDeployment(ctx, bad.Target, s.successFilter(bad.Target, core.Version{}))
 	if errors.Is(err, core.ErrNotFound) {
 		return Plan{Outcome: OutcomeNoTarget}, nil
 	}
 	if err != nil {
 		return Plan{}, err
 	}
-	if to.Digest == bad.Digest {
+	// A promoted app's version is not a digest (doorstep-8f4.5 defines it), so
+	// versions cannot be told apart here; report same_version as before.
+	if bad.Promoted() || s.version(bad).Matches(to) {
 		return Plan{Outcome: OutcomeSameVersion, To: &to}, nil
 	}
 	crossed, err := tx.MigrationsBetween(ctx, bad.Target, to, bad)

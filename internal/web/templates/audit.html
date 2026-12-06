@@ -1,32 +1,36 @@
 {{define "content"}}
-<form method="get" action="/audit" class="filters">
+<form method="get" action="/audit" class="filters filter-bar">
+<div class="field">
 <label for="action">Action</label>
 <select id="action" name="action">
 <option value="">All actions</option>
 {{range .Content.Actions}}<option value="{{.}}"{{if eq . $.Content.Action}} selected{{end}}>{{.}}</option>{{end}}
 </select>
+</div>
+<div class="field">
 <label for="app">App</label>
 <select id="app" name="app">
 <option value="">All apps</option>
 {{range .Content.Apps}}<option value="{{.Name}}"{{if eq .Name $.Content.App}} selected{{end}}>{{.Name}}</option>{{end}}
 </select>
-<button type="submit">Filter</button>
+</div>
+<button type="submit" class="secondary">Filter</button>
+{{if or .Content.Action .Content.App}}<a class="clear" href="/audit">Clear filters</a>{{end}}
 </form>
 {{if .Content.Entries}}
 <div class="table-scroll" role="region" aria-labelledby="audit-caption" tabindex="0">
 <table>
 <caption id="audit-caption">Who did what, newest first</caption>
-<thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Actor</th><th scope="col">Role</th><th scope="col">App</th><th scope="col">Deployment</th><th scope="col">Detail</th></tr></thead>
+<thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Actor</th><th scope="col">App</th><th scope="col">Deployment</th><th scope="col">Detail</th></tr></thead>
 <tbody>
-{{range .Content.Entries}}
+{{range .Content.Entries}}{{$e := .}}
 <tr>
-<td>{{template "time" .OccurredAt}}</td>
-<th scope="row">{{.Action}}</th>
-<td>{{.Actor.String}}{{with .Actor.Name}} <span class="muted">({{.}})</span>{{end}}</td>
-<td>{{.Role}}</td>
+<td class="when">{{template "time" .OccurredAt}}</td>
+<th scope="row"><code>{{.Action}}</code></th>
+<td class="actor">{{with .Actor.Name}}{{.}} <span class="muted">{{$e.Actor.String}}</span>{{else}}{{.Actor.String}}{{end}}{{with .Role}} {{template "chip" roleChip .}}{{end}}</td>
 <td>{{with .Target}}{{.App}}{{end}}</td>
 <td>{{with .DeploymentID}}<a href="/deployments/{{.}}">#{{.}}</a>{{end}}</td>
-<td>{{with prettyJSON .Detail}}<details><summary>Detail</summary><pre>{{.}}</pre></details>{{end}}</td>
+<td>{{with prettyJSON .Detail}}<details class="detail"><summary>Detail</summary><pre>{{.}}</pre></details>{{end}}</td>
 </tr>
 {{end}}
 </tbody>

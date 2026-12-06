@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -234,6 +237,143 @@ func TestBuildNotifierRereadsSecrets(t *testing.T) {
 	}
 	if b[0].header.Get(notify.HeaderSignature) != notify.Sign([]byte("two"), b[0].body) {
 		t.Error("rotated secret not used")
+	}
+}
+
+func TestWebhookSinkRereadsHeaders(t *testing.T) {
+	t.Parallel()
+
+	ntfy := newEndpoint(t)
+	tokenFile := filepath.Join(t.TempDir(), "ntfy-token")
+	writeToken := func(token string) {
+		if err := os.WriteFile(tokenFile, []byte(token+"\n"), 0o600); err != nil {
+			t.Fatalf("write token: %v", err)
+		}
+	}
+	writeToken("Bearer tk_first")
+	catalog := config.File{
+		Notifications: []config.Notification{{Name: "ntfy", Type: config.NotifyWebhook, URL: ntfy.URL + "/doorstep", Headers: []config.Header{
+			{Name: "Authorization", ValueFile: tokenFile},
+			{Name: "X-Priority", ValueEnv: "NTFY_PRIORITY"},
+			{Name: "X-Tags", Value: "rocket"},
+		}}},
+	}.Catalog()
+	env := &mutableEnv{vars: map[string]string{"NTFY_PRIORITY": "4"}}
+	secrets := secretSource{lookupEnv: env.lookup, readFile: config.ReadSecretFile}
+	sink, err := newNotificationSink(catalog.Notifications[0], notify.Links{}, secrets, notify.NewHTTPClient(), "doorstep/test")
+	if err != nil {
+		t.Fatalf("newNotificationSink: %v", err)
+	}
+	if err := sink.Prepare(deployNotification("blog", core.NotificationDeployFailed, 1))(t.Context()); err != nil {
+		t.Fatalf("first delivery: %v", err)
+	}
+	writeToken("Bearer tk_second")
+	env.set("NTFY_PRIORITY", "5")
+	if err := sink.Prepare(deployNotification("blog", core.NotificationDeployFailed, 2))(t.Context()); err != nil {
+		t.Fatalf("second delivery: %v", err)
+	}
+
+	reqs := ntfy.got()
+	if len(reqs) != 2 {
+		t.Fatalf("requests = %d, want 2", len(reqs))
+	}
+	for i, want := range []struct{ auth, priority string }{{"Bearer tk_first", "4"}, {"Bearer tk_second", "5"}} {
+		h := reqs[i].header
+		if h.Get("Authorization") != want.auth || h.Get("X-Priority") != want.priority || h.Get("X-Tags") != "rocket" {
+			t.Errorf("delivery %d headers = %v, want Authorization %q, X-Priority %q", i+1, h, want.auth, want.priority)
+		}
+	}
+}
+
+func TestWebhookHeaderFailuresNeverRevealValues(t *testing.T) {
+	t.Parallel()
+
+	const token = "tk_s3cr3t_value"
+	dir := t.TempDir()
+	goodFile := filepath.Join(dir, "good")
+	badFile := filepath.Join(dir, "bad")
+	if err := os.WriteFile(goodFile, []byte("Bearer "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badFile, []byte("Bearer "+token+"\r\nX-Injected: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name    string
+		n       config.Notification
+		env     map[string]string
+		wantErr string
+		sent    bool
+	}{
+		{
+			name:    "plain http url from env",
+			n:       config.Notification{URLEnv: "NTFY_URL", Headers: []config.Header{{Name: "Authorization", ValueFile: goodFile}}},
+			env:     map[string]string{"NTFY_URL": "http://ntfy.example.com/doorstep"},
+			wantErr: "read webhook URL: notification ntfy url: plain http would send the headers from value_env or value_file unencrypted",
+		},
+		{
+			name:    "control characters in file",
+			n:       config.Notification{Headers: []config.Header{{Name: "Authorization", ValueFile: badFile}}},
+			wantErr: "read webhook header Authorization: notification ntfy header Authorization: must not contain control characters",
+		},
+		{
+			name:    "control characters in env",
+			n:       config.Notification{Headers: []config.Header{{Name: "Authorization", ValueEnv: "NTFY_TOKEN"}}},
+			env:     map[string]string{"NTFY_TOKEN": "Bearer " + token + "\nX-Injected: 1"},
+			wantErr: "read webhook header Authorization: notification ntfy header Authorization: must not contain control characters",
+		},
+		{
+			name:    "receiver rejects the token",
+			n:       config.Notification{Headers: []config.Header{{Name: "Authorization", ValueFile: goodFile}}},
+			wantErr: "unexpected response 401",
+			sent:    true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			receiver := newEndpoint(t)
+			receiver.status.Store(http.StatusUnauthorized)
+			tt.n.Name, tt.n.Type = "ntfy", config.NotifyWebhook
+			if tt.n.URLEnv == "" {
+				tt.n.URL = receiver.URL
+			}
+			secrets := secretSource{lookupEnv: envFrom(tt.env), readFile: config.ReadSecretFile}
+			sink, err := newNotificationSink(tt.n, notify.Links{}, secrets, notify.NewHTTPClient(), "doorstep/test")
+			if err != nil {
+				t.Fatalf("newNotificationSink: %v", err)
+			}
+			err = sink.Prepare(deployNotification("blog", core.NotificationDeployFailed, 1))(t.Context())
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("delivery error = %v, want %q", err, tt.wantErr)
+			}
+			if strings.Contains(err.Error(), token) || strings.Contains(err.Error(), "ntfy.example.com") {
+				t.Errorf("error reveals a secret: %v", err)
+			}
+
+			var logs bytes.Buffer
+			d, err := notify.New(notify.Options{
+				Sinks:  []notify.Sink{sink},
+				Routes: map[string][]string{"blog": {"ntfy"}},
+				Logger: slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+				Retry:  notify.SingleAttempt(),
+			})
+			if err != nil {
+				t.Fatalf("notify.New: %v", err)
+			}
+			d.Notify(t.Context(), deployNotification("blog", core.NotificationDeployFailed, 2))
+			closeNotifier(t, d)
+			if !strings.Contains(logs.String(), "ntfy") {
+				t.Errorf("no failure logged: %s", logs.String())
+			}
+			if strings.Contains(logs.String(), token) || strings.Contains(logs.String(), "ntfy.example.com") {
+				t.Errorf("logs reveal a secret: %s", logs.String())
+			}
+			if got, want := len(receiver.got()) > 0, tt.sent; got != want {
+				t.Errorf("request sent = %t, want %t", got, want)
+			}
+		})
 	}
 }
 

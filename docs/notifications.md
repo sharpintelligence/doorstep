@@ -1,6 +1,6 @@
 # Notifications
 
-doorstep reports to Slack, signed webhooks and GitHub deployments. Targets are defined in [`notifications[]`](configuration.md#notifications) and attached with `apps[].notify`; `doorstep notify test <name>` sends a test message. Notifications are best effort: a failed one never affects a deploy, and a crash can lose one.
+doorstep reports to Slack, signed webhooks (including ntfy) and GitHub deployments. Targets are defined in [`notifications[]`](configuration.md#notifications) and attached with `apps[].notify`; `doorstep notify test <name>` sends a test message. Notifications are best effort: a failed one never affects a deploy, and a crash can lose one.
 
 ## Events
 
@@ -56,6 +56,33 @@ def verify(secret: bytes, body: bytes, header: str) -> bool:
     return hmac.compare_digest(expected, header)
 ```
 
+### Headers
+
+`headers` adds request headers, such as a token for a receiver that needs one. Give each a `name` and one of `value`, `value_env` or `value_file`. `value` is for data that is not secret: it is stored in the configuration file and is not covered by the `https` rule below, so put tokens in `value_env` or `value_file`. Values from an environment variable or file are re-read for each delivery, so a rotated token is picked up without a restart, and are never logged. doorstep rejects the configuration when a header name is invalid, repeats another, is `Content-Type`, starts with `X-Doorstep-`, or is one the HTTP client sets itself (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`), or when a `value` contains a line break or other control character; a value read from the environment or a file with one fails that delivery. Headers from `value_env` or `value_file` need an `https` URL unless the host is loopback or `allow_http_auth: true` is set; a URL from `url_env` or `url_file` is checked at startup and again on each delivery. doorstep's own `Content-Type`, `User-Agent` and `X-Doorstep-*` headers always take precedence.
+
+### ntfy
+
+Publish to an [ntfy](https://docs.ntfy.sh/publish/) topic with an access token:
+
+```yaml
+notifications:
+  - name: phone
+    type: webhook
+    url: https://ntfy.example.com/doorstep
+    headers:
+      - name: Authorization
+        value_file: /etc/doorstep/secrets/ntfy-authorization
+      - name: X-Title
+        value: doorstep
+      - name: X-Priority
+        value: "4"
+      - name: X-Tags
+        value: rocket
+    events: [deploy.failed, deploy.rolled_back]
+```
+
+The file holds `Bearer tk_...`. ntfy uses the request body as the message, so it shows the JSON payload; on a server with message templating, add `X-Template: yes` and set `X-Title` and `X-Message` to Go templates over the payload fields, such as `{{.app}}: {{.type}}`.
+
 ## GitHub deployments
 
-Each deployment is mirrored as a GitHub deployment on the app's repository, with environment = app name, so commits and the *Environments* page show what runs where. Statuses are `queued`, `in_progress`, `success`, `failure` or `inactive`; failure reasons are never posted. A deploy skipped after it was queued ends `inactive` with `Skipped: no code changes`; a commit skipped before it was queued gets no GitHub deployment. It needs *Deployments* write; set `source.deployments: false` if `on: deployment` workflows should not run.
+Each deployment is mirrored as a GitHub deployment on the app's repository, with environment = app name, so commits and the *Environments* page show what runs where. Statuses are `queued`, `in_progress`, `success`, `failure` or `inactive`; failure reasons are never posted. A deploy skipped after it was queued ends `inactive` with `Skipped: no code changes`; a commit skipped before it was queued gets no GitHub deployment. For a promoted app the deployment is created in the GitOps repository, with `ref` the merged commit on `main`. It needs *Deployments* write; set `source.deployments: false` if `on: deployment` workflows should not run.

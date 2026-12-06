@@ -234,3 +234,41 @@ func TestPostgresIntakeRefusesRolledBackCommit(t *testing.T) {
 		t.Fatalf("Reevaluate after unblock = %+v, %v, want it enqueued", results, err)
 	}
 }
+
+func TestPostgresRollbackTwiceWithSourceRefSkipsTheBlockedCommit(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	svc, err := rollback.New(rollback.Options{Repository: rollback.NewRepository(st), PinsSourceRef: func(core.Target) bool { return true }})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	v0 := pgDeployed(t, st, sha1, digestA, toSucceeded...)
+	v1 := pgDeployed(t, st, sha2, digestB, toSucceeded...)
+	v2 := pgDeployed(t, st, sha3, digestB, toSucceeded...)
+
+	first, err := svc.Rollback(t.Context(), rollback.Request{Target: blog, Actor: alice, Reason: "manifests broke"})
+	if err != nil {
+		t.Fatalf("first Rollback: %v", err)
+	}
+	if first.To.ID != v1.ID || first.Block == nil || first.Block.Digest != "" || first.Block.Commit.SHA != sha3 {
+		t.Fatalf("first rollback to %d blocking %+v, want %d blocking only commit %s", first.To.ID, first.Block, v1.ID, sha3)
+	}
+	if trailers, err := svc.PendingTrailers(t.Context(), blog); err != nil || !trailers.IsZero() {
+		t.Errorf("PendingTrailers = %+v, %v; a commit-only block has no trailer", trailers, err)
+	}
+	advance(t, st, first.Rollback, toSucceeded...)
+
+	_, err = svc.Rollback(t.Context(), rollback.Request{Target: blog, Actor: alice, ToDeployment: idPtr(v2.ID)})
+	if blocked, ok := errors.AsType[*core.BlockedError](err); !ok || blocked.Block.Commit.SHA != sha3 || blocked.Block.Digest != "" {
+		t.Fatalf("Rollback to the commit-blocked deployment error = %v, want BlockedError for %s", err, sha3)
+	}
+
+	second, err := svc.Rollback(t.Context(), rollback.Request{Target: blog, Actor: alice})
+	if err != nil {
+		t.Fatalf("second Rollback: %v", err)
+	}
+	if second.To.ID != v0.ID {
+		t.Fatalf("second rollback to %d, want %d: %d has a blocked commit", second.To.ID, v0.ID, v2.ID)
+	}
+}

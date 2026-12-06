@@ -174,6 +174,7 @@ func (f File) Catalog() Catalog {
 	c := Catalog{Notifications: slices.Clone(f.Notifications), Auth: f.Auth.withDefaults()}
 	for i := range c.Notifications {
 		c.Notifications[i].Events = slices.Clone(c.Notifications[i].Events)
+		c.Notifications[i].Headers = slices.Clone(c.Notifications[i].Headers)
 	}
 	c.Prometheus = slices.Clone(f.Prometheus)
 	for _, a := range f.Apps {

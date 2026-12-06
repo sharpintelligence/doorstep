@@ -359,6 +359,45 @@ func TestListBlocks(t *testing.T) {
 	}
 }
 
+func TestListActiveBlocks(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	if got, err := st.ListActiveBlocks(t.Context(), 10); err != nil || len(got.Items) != 0 || got.Total != 0 {
+		t.Fatalf("ListActiveBlocks(empty) = %+v, %v, want none", got, err)
+	}
+	if _, err := st.ListActiveBlocks(t.Context(), 0); err == nil {
+		t.Error("ListActiveBlocks(0) succeeded")
+	}
+	first := mustBlock(t, st, newBlock(testDigest, ""))
+	mustBlock(t, st, newBlock(otherDigest, ""))
+	if _, err := st.ClearBlocks(t.Context(), blogProd, core.BlockRef{Digest: otherDigest}, "user:bob"); err != nil {
+		t.Fatalf("ClearBlocks: %v", err)
+	}
+	web := newBlock("", testSHA)
+	web.Target.App = "web"
+	web = mustBlock(t, st, web)
+	staging := newBlock(testDigest, "")
+	staging.Target.Environment = "staging"
+	staging = mustBlock(t, st, staging)
+
+	page, err := st.ListActiveBlocks(t.Context(), 10)
+	if err != nil {
+		t.Fatalf("ListActiveBlocks: %v", err)
+	}
+	got := page.Items
+	if want := []core.BlockID{staging.ID, web.ID, first.ID}; !slices.Equal(blockIDs(got), want) || page.Total != 3 {
+		t.Fatalf("ListActiveBlocks = %v of %d, want %v of 3", blockIDs(got), page.Total, want)
+	}
+	if got[1].Target.App != "web" || got[1].Commit.SHA != testSHA || got[2].Target != blogProd || got[2].Digest != testDigest {
+		t.Errorf("ListActiveBlocks rows = %+v", got)
+	}
+	capped, err := st.ListActiveBlocks(t.Context(), 2)
+	if err != nil || !slices.Equal(blockIDs(capped.Items), []core.BlockID{staging.ID, web.ID}) || capped.Total != 3 {
+		t.Errorf("ListActiveBlocks(2) = %v of %d, %v, want the newest 2 of 3", blockIDs(capped.Items), capped.Total, err)
+	}
+}
+
 func TestPendingBlockTrailersAndMarkMirrored(t *testing.T) {
 	t.Parallel()
 
@@ -507,24 +546,28 @@ func TestLastSuccessfulDeploymentSkipsBlockedDigests(t *testing.T) {
 	v3 := succeed(thirdDigest)
 
 	mustBlock(t, st, newBlock(thirdDigest, ""))
-	got, err := st.LastSuccessfulDeployment(t.Context(), blogProd, "")
+	got, err := st.LastSuccessfulDeployment(t.Context(), blogProd, store.SuccessFilter{})
 	if err != nil || got.ID != v2.ID {
 		t.Fatalf("LastSuccessfulDeployment = %d, %v, want %d (v3 is blocked)", got.ID, err, v2.ID)
 	}
-	got, err = st.LastSuccessfulDeployment(t.Context(), blogProd, otherDigest)
+	got, err = st.LastSuccessfulDeployment(t.Context(), blogProd, store.SuccessFilter{Exclude: core.Version{Digest: otherDigest}})
 	if err != nil || got.ID != v1.ID {
 		t.Fatalf("LastSuccessfulDeployment(exclude v2) = %d, %v, want %d", got.ID, err, v1.ID)
 	}
 
 	mustBlock(t, st, newBlock("", v1.Commit.SHA))
-	if got, err := st.LastSuccessfulDeployment(t.Context(), blogProd, otherDigest); err != nil || got.ID != v1.ID {
+	if got, err := st.LastSuccessfulDeployment(t.Context(), blogProd, store.SuccessFilter{Exclude: core.Version{Digest: otherDigest}}); err != nil || got.ID != v1.ID {
 		t.Fatalf("a commit-only block does not hide a digest: got %d, %v, want %d", got.ID, err, v1.ID)
+	}
+	byCommit := store.SuccessFilter{Exclude: core.Version{Digest: otherDigest}, CommitBlocks: true}
+	if _, err := st.LastSuccessfulDeployment(t.Context(), blogProd, byCommit); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("with commit blocks, the commit-blocked v1 is not a target: error = %v, want ErrNotFound", err)
 	}
 
 	if _, err := st.ClearBlocks(t.Context(), blogProd, core.BlockRef{Digest: thirdDigest}, "user:bob"); err != nil {
 		t.Fatalf("ClearBlocks: %v", err)
 	}
-	if got, err := st.LastSuccessfulDeployment(t.Context(), blogProd, ""); err != nil || got.ID != v3.ID {
+	if got, err := st.LastSuccessfulDeployment(t.Context(), blogProd, store.SuccessFilter{}); err != nil || got.ID != v3.ID {
 		t.Fatalf("after unblock = %d, %v, want %d", got.ID, err, v3.ID)
 	}
 }

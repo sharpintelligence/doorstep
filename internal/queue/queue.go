@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ type Options struct {
 	Store    *store.Store
 	Lease    time.Duration
 	MaxBatch func(app string) int
+	Shared   func(app string) (application string, peers []string)
 	Logger   *slog.Logger
 }
 
@@ -27,6 +29,7 @@ type Queue struct {
 	store    *store.Store
 	lease    time.Duration
 	maxBatch func(app string) int
+	shared   func(app string) (application string, peers []string)
 	logger   *slog.Logger
 
 	mu   sync.Mutex
@@ -61,6 +64,7 @@ func New(opts Options) *Queue {
 		store:    opts.Store,
 		lease:    opts.Lease,
 		maxBatch: opts.MaxBatch,
+		shared:   opts.Shared,
 		logger:   opts.Logger,
 		held:     map[heldKey]time.Time{},
 	}
@@ -106,7 +110,7 @@ func (q *Queue) Expedite(ctx context.Context, id core.DeploymentID, actor string
 func (q *Queue) Claim(ctx context.Context, workerID string) (Claimed, bool, error) {
 	got, ok, err := q.store.ClaimBatch(ctx, workerID, q.lease, func(t core.Target) int {
 		return q.maxBatch(t.App)
-	})
+	}, q.sharedApplication)
 	if err != nil || !ok {
 		return Claimed{}, false, err
 	}
@@ -127,6 +131,14 @@ func (q *Queue) Claim(ctx context.Context, workerID string) (Claimed, bool, erro
 		PreviousHolder: got.Claim.PreviousHolder,
 		Superseded:     got.Superseded,
 	}, true, nil
+}
+
+func (q *Queue) sharedApplication(t core.Target) store.SharedApplication {
+	if q.shared == nil {
+		return store.SharedApplication{}
+	}
+	application, apps := q.shared(t.App)
+	return store.NewSharedApplication(t, application, apps)
 }
 
 func (q *Queue) logClaim(ctx context.Context, log *slog.Logger, d core.Deployment, c store.Claim, workerID string) {
@@ -178,6 +190,46 @@ func (q *Queue) Complete(ctx context.Context, id core.DeploymentID, workerID str
 
 func (q *Queue) Entries(ctx context.Context, app string) ([]core.QueueEntry, error) {
 	return q.store.QueueEntries(ctx, app)
+}
+
+func (q *Queue) AppEntries(ctx context.Context, app string) ([]core.QueueEntry, error) {
+	entries, err := q.store.QueueEntries(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	q.fillWaits(ctx, app, entries)
+	return entries, nil
+}
+
+func (q *Queue) DeploymentWait(ctx context.Context, d core.Deployment) *core.QueueWait {
+	if d.State != core.StateQueued {
+		return nil
+	}
+	entries, err := q.store.QueueEntries(ctx, d.Target.App)
+	if err != nil {
+		q.logger.WarnContext(ctx, "deployment shown without wait reason", slog.Int64("deployment_id", int64(d.ID)), slog.Any("error", err))
+		return nil
+	}
+	i := slices.IndexFunc(entries, func(e core.QueueEntry) bool { return e.Deployment.ID == d.ID })
+	if i < 0 || entries[i].Position != 1 || entries[i].InFlight() || entries[i].Deployment.State != core.StateQueued {
+		return nil
+	}
+	head := entries[i : i+1]
+	q.fillWaits(ctx, d.Target.App, head)
+	return head[0].WaitingFor
+}
+
+func (q *Queue) fillWaits(ctx context.Context, app string, entries []core.QueueEntry) {
+	var shared store.Shared
+	if q.shared != nil {
+		shared = q.sharedApplication
+	}
+	if err := q.store.FillWaits(ctx, entries, shared); err != nil {
+		q.logger.WarnContext(ctx, "queue shown without wait reasons", slog.String("app", app), slog.Any("error", err))
+		for i := range entries {
+			entries[i].WaitingFor = nil
+		}
+	}
 }
 
 func (q *Queue) Depth(ctx context.Context) (int, error) {
