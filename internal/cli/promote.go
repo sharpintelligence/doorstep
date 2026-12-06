@@ -35,16 +35,17 @@ func newPromotions(in promoteInput) (*promote.Service, error) {
 	if len(apps) == 0 || in.watcher == nil {
 		return nil, nil
 	}
+	ghIntake := intake.GitHub{Clients: in.githubApp}
 	return promote.New(promote.Options{
 		Apps:         apps,
 		Branches:     in.writer,
 		Trees:        in.writer,
 		Applications: in.watcher,
-		Git:          promoteGit{GitHub: intake.GitHub{Clients: in.githubApp}, githubAncestry: githubAncestry{repos: in.githubApp, logger: in.logger}},
-		Compare:      deployable.Memoize(intake.GitHub{Clients: in.githubApp}.CompareFiles, compareMemoSize),
-		PullRequests: intake.GitHub{Clients: in.githubApp},
-		PullStatuses: intake.GitHub{Clients: in.githubApp},
-		PullCompare:  intake.GitHub{Clients: in.githubApp}.CompareFiles,
+		Git:          promoteGit{GitHub: ghIntake, githubAncestry: githubAncestry{repos: in.githubApp, logger: in.logger}},
+		Compare:      deployable.Memoize(ghIntake.CompareFiles, compareMemoSize),
+		PullRequests: ghIntake,
+		PullStatuses: ghIntake,
+		PullCompare:  ghIntake.CompareFiles,
 		Blocks:       in.blocks,
 		AppURL:       in.appURL,
 		Interval:     in.interval,

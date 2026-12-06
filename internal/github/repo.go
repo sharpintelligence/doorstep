@@ -8,6 +8,14 @@ import (
 	"unicode"
 )
 
+func SplitRepository(repository string) (owner, name string, ok bool) {
+	owner, name, ok = strings.Cut(repository, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return "", "", false
+	}
+	return owner, name, true
+}
+
 type Repo struct {
 	client *Client
 	owner  string
