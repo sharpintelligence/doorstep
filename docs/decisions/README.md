@@ -17,7 +17,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0009](0009-blocks-in-postgres-mirrored-to-git.md) | Blocks live in Postgres and are mirrored to git | Accepted | 2026-12-06 |
 | [0010](0010-webhooks-and-polling-safety-net.md) | Webhooks plus a polling safety net | Accepted | 2026-12-05 |
 | [0011](0011-built-in-gates-and-deploy-schedules.md) | Built-in gates and deploy schedules | Accepted | 2026-12-05 |
-| [0012](0012-deployment-engine.md) | The deployment engine | Accepted | 2026-12-05 |
+| [0012](0012-deployment-engine.md) | The deployment engine | Accepted | 2026-12-06 |
 | [0013](0013-prometheus-query-gate.md) | Prometheus query gate | Accepted | 2026-11-24 |
 | [0014](0014-external-gates-and-commit-status-mirror.md) | External gates and the commit status mirror | Accepted | 2026-12-05 |
 | [0015](0015-migration-aware-releases.md) | Migration-aware releases | Accepted | 2026-12-06 |

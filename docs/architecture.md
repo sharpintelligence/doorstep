@@ -36,7 +36,7 @@ flowchart LR
 | System | doorstep | How |
 | --- | --- | --- |
 | GitHub app repositories | reads pushes and CI results; writes commit statuses and GitHub deployments | one [GitHub App](install.md#2-github-app) |
-| GitHub GitOps repository | writes the digest per deploy (and, with `gitops.pin_source_ref`, the `?ref=` of the app's remote manifests in the same file), as a commit or a pull request; for promoted apps, creates the `deploy/<app>` branch and writes promotion commits to it through the Git Data API, and posts `doorstep/<app>/blocked` statuses on open pull requests | the same App |
+| GitHub GitOps repository | writes the digest per deploy (and, with `gitops.pin_source_ref`, the `?ref=` of the app's remote manifests in the same file), as a commit or a pull request; for promoted apps, creates the `deploy/<app>` branch and writes promotion commits to it through the Git Data API, and posts `doorstep/<app>/blocked` statuses on open pull requests; for apps with [staging](staging.md), creates the staging branch and commits and deletes one parameter file per run on it | the same App |
 | Container registry | resolves `image:<full commit sha>` to a digest | anonymous or [registry credentials](configuration.md#registry-credentials) |
 | Kubernetes | reads Argo CD `Application`s; optionally Jobs and pods, and starts backups for the [`backup` gate](gates.md#backup) | its ServiceAccount, read-only except the opt-in backup role |
 | Postgres | queue, locks, history, gate results, tokens, sessions, audit log | `DOORSTEP_DATABASE_URL` |
