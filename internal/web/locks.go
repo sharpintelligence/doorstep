@@ -12,7 +12,22 @@ import (
 type lockForm struct {
 	Reason    string
 	ExpiresIn string
-	Failed    bool
+}
+
+const locksPath = "/locks"
+
+type locksForm struct {
+	Failed      string
+	Global      lockForm
+	LockApp     string
+	AppLock     lockForm
+	BlockApp    string
+	BlockRef    string
+	BlockReason string
+}
+
+func (f locksForm) AppOpen() bool {
+	return f.Failed == "lock" || f.Failed == "block" || f.LockApp != "" || f.AppLock != (lockForm{}) || f.BlockApp != "" || f.BlockRef != "" || f.BlockReason != ""
 }
 
 type blockRow struct {
@@ -35,7 +50,8 @@ type locksView struct {
 	BlocksTotal int
 	lockCount   int
 	Events      []core.LockEvent
-	Form        lockForm
+	Form        locksForm
+	Choices     []App
 }
 
 func (v locksView) status() string {
@@ -86,16 +102,17 @@ func newFreezeProgress(l *core.Lock, now time.Time) *freezeProgress {
 }
 
 func (h *Handler) locksPage(w http.ResponseWriter, r *http.Request) {
-	h.renderLocks(w, r, http.StatusOK, "", lockForm{})
+	h.renderLocks(w, r, http.StatusOK, "", locksForm{})
 }
 
-func (h *Handler) renderLocks(w http.ResponseWriter, r *http.Request, status int, message string, form lockForm) {
+func (h *Handler) renderLocks(w http.ResponseWriter, r *http.Request, status int, message string, form locksForm) {
 	view, err := h.loadLocks(r.Context())
 	if err != nil {
 		h.internalError(w, r, err)
 		return
 	}
 	view.Form = form
+	view.Choices = h.apps
 	p := h.newPage(r, "Locks and blocks", "locks", view)
 	p.Error = message
 	p.Status = view.status()
