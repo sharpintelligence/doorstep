@@ -39,6 +39,10 @@ func validCatalog() Catalog {
 	}.Catalog()
 }
 
+func withHeaders(headers ...Header) func(*Catalog) {
+	return func(c *Catalog) { c.Notifications[1].Headers = headers }
+}
+
 func scheduleGate() Gate {
 	return Gate{
 		Type:     GateSchedule,
@@ -173,6 +177,137 @@ func TestCatalogValidate(t *testing.T) {
 			name:    "webhook url file relative",
 			mutate:  func(c *Catalog) { c.Notifications[1].URL = ""; c.Notifications[1].URLFile = "hook" },
 			wantErr: []string{`url_file: "hook" must be an absolute path`},
+		},
+		{
+			name: "webhook headers",
+			mutate: withHeaders(
+				Header{Name: "Authorization", ValueFile: "/etc/doorstep/ntfy-token"},
+				Header{Name: "X-Title", Value: "doorstep\tdeploys"},
+				Header{Name: "X-Priority", ValueEnv: "NTFY_PRIORITY"},
+			),
+		},
+		{
+			name:    "header name required",
+			mutate:  withHeaders(Header{Value: "x"}),
+			wantErr: []string{"notifications[1] (hook): headers[0].name: is required"},
+		},
+		{
+			name:    "header name not a token",
+			mutate:  withHeaders(Header{Name: "X Title", Value: "x"}),
+			wantErr: []string{`headers[0].name: "X Title" is not a valid HTTP header name`},
+		},
+		{
+			name:    "header name with colon",
+			mutate:  withHeaders(Header{Name: "X-Title:", Value: "x"}),
+			wantErr: []string{`headers[0].name: "X-Title:" is not a valid HTTP header name`},
+		},
+		{
+			name:    "header name non-ascii",
+			mutate:  withHeaders(Header{Name: "X-Tïtle", Value: "x"}),
+			wantErr: []string{`is not a valid HTTP header name`},
+		},
+		{
+			name:    "content type reserved",
+			mutate:  withHeaders(Header{Name: "content-type", Value: "text/plain"}),
+			wantErr: []string{`headers[0].name: "content-type" is set by doorstep`},
+		},
+		{
+			name: "headers set by the http client",
+			mutate: withHeaders(
+				Header{Name: "Host", Value: "x"},
+				Header{Name: "content-length", Value: "1"},
+				Header{Name: "Transfer-Encoding", Value: "chunked"},
+				Header{Name: "CONNECTION", Value: "close"},
+				Header{Name: "Upgrade", Value: "h2c"},
+				Header{Name: "Keep-Alive", Value: "timeout=5"},
+				Header{Name: "Proxy-Connection", Value: "close"},
+				Header{Name: "te", Value: "trailers"},
+				Header{Name: "Trailer", Value: "X-Sum"},
+			),
+			wantErr: []string{
+				`headers[0].name: "Host" is set by the HTTP client`,
+				`headers[1].name: "content-length" is set by the HTTP client`,
+				`headers[2].name: "Transfer-Encoding" is set by the HTTP client`,
+				`headers[3].name: "CONNECTION" is set by the HTTP client`,
+				`headers[4].name: "Upgrade" is set by the HTTP client`,
+				`headers[5].name: "Keep-Alive" is set by the HTTP client`,
+				`headers[6].name: "Proxy-Connection" is set by the HTTP client`,
+				`headers[7].name: "te" is set by the HTTP client`,
+				`headers[8].name: "Trailer" is set by the HTTP client`,
+			},
+		},
+		{
+			name:    "doorstep prefix reserved",
+			mutate:  withHeaders(Header{Name: "x-doorstep-event", Value: "x"}),
+			wantErr: []string{`headers[0].name: "x-doorstep-event" uses the X-Doorstep- prefix that doorstep reserves for its own headers`},
+		},
+		{
+			name:    "duplicate header ignoring case",
+			mutate:  withHeaders(Header{Name: "X-Tags", Value: "a"}, Header{Name: "x-tags", Value: "b"}),
+			wantErr: []string{"headers[1].name: duplicate of headers[0]"},
+		},
+		{
+			name:    "header without value",
+			mutate:  withHeaders(Header{Name: "X-Tags"}),
+			wantErr: []string{"headers[0].value, headers[0].value_env, headers[0].value_file: set exactly one"},
+		},
+		{
+			name:    "header with value and value_file",
+			mutate:  withHeaders(Header{Name: "Authorization", Value: "Bearer x", ValueFile: "/t"}),
+			wantErr: []string{"headers[0].value, headers[0].value_env, headers[0].value_file: set exactly one"},
+		},
+		{
+			name:    "header value with line break",
+			mutate:  withHeaders(Header{Name: "X-Title", Value: "a\r\nX-Injected: hidden-value"}),
+			wantErr: []string{"headers[0].value: must not contain control characters such as line breaks"},
+		},
+		{
+			name:    "header value_env invalid",
+			mutate:  withHeaders(Header{Name: "Authorization", ValueEnv: "NTFY-TOKEN"}),
+			wantErr: []string{`headers[0].value_env: "NTFY-TOKEN" is not a valid environment variable name`},
+		},
+		{
+			name:    "header value_file relative",
+			mutate:  withHeaders(Header{Name: "Authorization", ValueFile: "token"}),
+			wantErr: []string{`headers[0].value_file: "token" must be an absolute path`},
+		},
+		{
+			name: "secret header over plain http",
+			mutate: func(c *Catalog) {
+				c.Notifications[1].URL = "http://ntfy.example.com/doorstep"
+				c.Notifications[1].Headers = []Header{{Name: "Authorization", ValueFile: "/etc/doorstep/ntfy-token"}}
+			},
+			wantErr: []string{"notifications[1] (hook): url: plain http would send the headers from value_env or value_file unencrypted; use https, or set allow_http_auth: true if the network path is trusted"},
+		},
+		{
+			name: "secret header over plain http allowed",
+			mutate: func(c *Catalog) {
+				c.Notifications[1].URL = "http://ntfy.example.com/doorstep"
+				c.Notifications[1].Headers = []Header{{Name: "Authorization", ValueEnv: "NTFY_TOKEN"}}
+				c.Notifications[1].AllowHTTPAuth = true
+			},
+		},
+		{
+			name: "secret header over plain http to loopback",
+			mutate: func(c *Catalog) {
+				c.Notifications[1].URL = "http://127.0.0.1:8080/doorstep"
+				c.Notifications[1].Headers = []Header{{Name: "Authorization", ValueEnv: "NTFY_TOKEN"}}
+			},
+		},
+		{
+			name: "static header over plain http",
+			mutate: func(c *Catalog) {
+				c.Notifications[1].URL = "http://ntfy.example.com/doorstep"
+				c.Notifications[1].Headers = []Header{{Name: "X-Title", Value: "deploys"}}
+			},
+		},
+		{
+			name: "headers on slack",
+			mutate: func(c *Catalog) {
+				c.Notifications[0].Headers = []Header{{Name: "X-Title", Value: "deploys"}}
+				c.Notifications[0].AllowHTTPAuth = true
+			},
+			wantErr: []string{"notifications[0] (ops): headers: not allowed for type slack", "allow_http_auth: not allowed for type slack"},
 		},
 		{
 			name:    "webhook both secret sources",
@@ -1766,6 +1901,17 @@ func TestNotificationEndpoints(t *testing.T) {
 			endpoint:   SecretRef{Label: "notification hook url", File: "/u"},
 			secret:     SecretRef{Label: "notification hook secret", File: "/s"},
 			hasSecret:  true,
+			secretRefs: 2,
+		},
+		{
+			name: "webhook headers from env and file",
+			n: Notification{Name: "hook", Type: NotifyWebhook, URL: "https://x.example", Headers: []Header{
+				{Name: "Authorization", ValueFile: "/t"},
+				{Name: "X-Priority", ValueEnv: "PRIO"},
+				{Name: "X-Title", Value: "deploys"},
+			}},
+			endpoint:   SecretRef{Label: "notification hook url", Value: "https://x.example"},
+			secret:     SecretRef{Label: "notification hook secret"},
 			secretRefs: 2,
 		},
 		{

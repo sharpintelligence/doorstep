@@ -193,6 +193,12 @@ func validateNotification(r reporter, n Notification) {
 			{"secret_env", n.SecretEnv},
 			{"secret_file", n.SecretFile},
 		})
+		if len(n.Headers) > 0 {
+			r.addf("headers", "not allowed for type %s", n.Type)
+		}
+		if n.AllowHTTPAuth {
+			r.addf("allow_http_auth", "not allowed for type %s", n.Type)
+		}
 	case NotifyWebhook:
 		exactlyOne(r, []field{{"url", n.URL}, {"url_env", n.URLEnv}, {"url_file", n.URLFile}})
 		if n.SecretEnv != "" && n.SecretFile != "" {
@@ -202,6 +208,7 @@ func validateNotification(r reporter, n Notification) {
 		if n.URL != "" {
 			r.check("url", validateURL(n.URL, "url_env or url_file"))
 		}
+		validateHeaders(r, n)
 	case "":
 		r.addf("type", "is required (want slack or webhook)")
 	default:
