@@ -91,6 +91,9 @@ func (r *Repo) handleCreateGitCommit(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	tree, ok := r.trees[body.Tree]
+	if body.Tree == emptyTreeSHA {
+		tree, ok = &fakeTree{files: map[string][]byte{}}, true
+	}
 	if !ok || body.Message == "" {
 		WriteError(w, http.StatusUnprocessableEntity, "Tree SHA does not exist")
 		return
@@ -108,9 +111,18 @@ func (r *Repo) handleCreateGitCommit(w http.ResponseWriter, req *http.Request) {
 func (r *Repo) handleGetTree(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	tree, ok := r.trees[req.PathValue("sha")]
+	ref := req.PathValue("ref")
+	tree, ok := r.trees[ref]
 	if !ok {
-		WriteError(w, http.StatusNotFound, "Not Found")
+		c, found := r.resolveLocked(ref)
+		if !found {
+			WriteError(w, http.StatusNotFound, "Not Found")
+			return
+		}
+		tree, ok = &fakeTree{files: c.files}, true
+	}
+	if req.URL.Query().Get("recursive") != "" {
+		WriteJSON(w, http.StatusOK, map[string]any{"sha": ref, "tree": recursiveEntries(tree.files), "truncated": false})
 		return
 	}
 	entries := []map[string]string{}
@@ -125,7 +137,22 @@ func (r *Repo) handleGetTree(w http.ResponseWriter, req *http.Request) {
 			entries = append(entries, map[string]string{"path": name, "mode": treeMode, "type": "tree", "sha": r.treeLocked(subtree(tree.files, name))})
 		}
 	}
-	WriteJSON(w, http.StatusOK, map[string]any{"sha": req.PathValue("sha"), "tree": entries, "truncated": false})
+	WriteJSON(w, http.StatusOK, map[string]any{"sha": ref, "tree": entries, "truncated": false})
+}
+
+func recursiveEntries(files map[string][]byte) []map[string]string {
+	entries := []map[string]string{}
+	dirs := map[string]bool{}
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		for dir := range parentDirs(path) {
+			if !dirs[dir] {
+				dirs[dir] = true
+				entries = append(entries, map[string]string{"path": dir, "mode": treeMode, "type": "tree", "sha": objectID([]byte("tree " + dir))})
+			}
+		}
+		entries = append(entries, map[string]string{"path": path, "mode": "100644", "type": "blob", "sha": blobSHA(files[path])})
+	}
+	return entries
 }
 
 func (r *Repo) handleCreateTree(w http.ResponseWriter, req *http.Request) {
