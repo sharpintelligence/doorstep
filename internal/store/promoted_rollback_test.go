@@ -62,6 +62,10 @@ func TestLastSuccessfulPromotion(t *testing.T) {
 	if got, err := st.LastSuccessfulPromotion(t.Context(), ntfyProd, unknown); err != nil || got.ID != first.ID {
 		t.Errorf("LastSuccessfulPromotion(excluding commit %s) = %d, %v; want %d", docs.Commit.SHA, got.ID, err, first.ID)
 	}
+	redeploy := core.Deployment{Commit: docs.Commit, ContentVersion: v2}
+	if got, err := st.LastSuccessfulPromotion(t.Context(), ntfyProd, redeploy); err != nil || got.ID != first.ID {
+		t.Errorf("LastSuccessfulPromotion(excluding commit %s with another version) = %d, %v; want %d", docs.Commit.SHA, got.ID, err, first.ID)
+	}
 	mustBlock(t, st, core.Block{Target: ntfyProd, Commit: docs.Commit, Reason: "broke ntfy", CreatedBy: "user:alice"})
 	if got, err := st.LastSuccessfulPromotion(t.Context(), ntfyProd, core.Deployment{}); err != nil || got.ID != first.ID {
 		t.Errorf("LastSuccessfulPromotion() with %s blocked = %d, %v; want %d", docs.Commit.SHA, got.ID, err, first.ID)

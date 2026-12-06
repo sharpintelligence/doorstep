@@ -17,6 +17,9 @@ func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.
 	content, err := e.promoter.Content(ctx, d)
 	switch {
 	case err == nil:
+	case d.Kind == core.KindRollback && ctx.Err() == nil:
+		e.logFor(d).WarnContext(ctx, "reading the rollback target's content failed; promoting it without a content version", slog.String("error", err.Error()))
+		return e.promoteRollbackUnversioned(ctx, d)
 	case errors.Is(err, ErrPermanent):
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "read " + commitName(d.Commit) + ": " + err.Error()})
 	default:
@@ -33,6 +36,14 @@ func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.
 	}
 	version := content.Version()
 	pinning, err := e.transition(ctx, d, core.StatePinning, "resolved "+commitName(d.Commit)+" to content version "+version[:shortDigestLength], core.Lineage{ContentVersion: version})
+	if err != nil {
+		return d, Result{}, err
+	}
+	return pinning, Result{}, nil
+}
+
+func (e *Engine) promoteRollbackUnversioned(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
+	pinning, err := e.transition(ctx, d, core.StatePinning, "resolved "+commitName(d.Commit)+" without a content version", core.Lineage{})
 	if err != nil {
 		return d, Result{}, err
 	}

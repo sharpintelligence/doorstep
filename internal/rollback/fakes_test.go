@@ -205,7 +205,7 @@ func (f *fakeRepo) LastSuccessfulPromotion(_ context.Context, t core.Target, exc
 		if d.Target != t || d.State != core.StateSucceeded || !d.Promoted() || d.PinCommitSHA == "" {
 			continue
 		}
-		if exclude.Commit.SHA != "" && d.SameVersion(exclude) {
+		if exclude.Commit.SHA != "" && (d.Commit.SHA == exclude.Commit.SHA || d.SameVersion(exclude)) {
 			continue
 		}
 		blocked := slices.ContainsFunc(f.state.blocks, func(b core.Block) bool {

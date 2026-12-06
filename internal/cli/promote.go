@@ -136,7 +136,7 @@ func classifyPromoteError(err error) error {
 	switch {
 	case errors.Is(err, gitops.ErrForeignHead):
 		return fmt.Errorf("%w: %w", engine.ErrNeedsAttention, err)
-	case errors.Is(err, promote.ErrUnpromotable), errors.Is(err, gitops.ErrNoDeployBranch), errors.Is(err, gitops.ErrInvalidRequest),
+	case errors.Is(err, promote.ErrUnpromotable), errors.Is(err, promote.ErrTooManyFiles), errors.Is(err, gitops.ErrNoDeployBranch), errors.Is(err, gitops.ErrInvalidRequest),
 		errors.Is(err, github.ErrCommitNotFound), errors.Is(err, core.ErrSyncTargetNotFound), errors.Is(err, core.ErrSyncForbidden):
 		return fmt.Errorf("%w: %w", engine.ErrPermanent, err)
 	}

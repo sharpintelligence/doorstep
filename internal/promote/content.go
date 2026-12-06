@@ -13,7 +13,7 @@ import (
 
 const maxContentFiles = 10000
 
-var errTooManyFiles = fmt.Errorf("the app's paths hold more than %d files", maxContentFiles)
+var ErrTooManyFiles = fmt.Errorf("the app's paths hold more than %d files, too many to compare versions; narrow promote.paths", maxContentFiles)
 
 type Trees interface {
 	ReadCommit(ctx context.Context, b gitops.DeployBranch, sha string) (github.GitCommit, error)
@@ -98,7 +98,7 @@ func (s *Service) collect(ctx context.Context, app App, entry github.TreeEntry, 
 			return nil
 		}
 		if len(content) >= maxContentFiles {
-			return errTooManyFiles
+			return ErrTooManyFiles
 		}
 		content[p] = entry.SHA
 	}

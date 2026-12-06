@@ -327,3 +327,19 @@ func TestHandlePromotionWritesPendingBlockTrailers(t *testing.T) {
 		})
 	}
 }
+
+func TestHandlePromotedRollbackWithoutItsContent(t *testing.T) {
+	t.Parallel()
+
+	h, p := promotedHarness()
+	p.checkErr = fmt.Errorf("%w: too many files", engine.ErrPermanent)
+	d := promotedDeploy()
+	d.Kind, d.RollbackOfID, d.Source = core.KindRollback, new(core.DeploymentID(1)), core.SourceSystem
+	d = h.store.add(d)
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if got := h.store.deployment(d.ID); got.State != core.StateSucceeded || got.ContentVersion != "" || got.PinCommitSHA != pinSHA {
+		t.Fatalf("rollback is %s (%s) with version %q, want succeeded without a content version", got.State, got.FailureReason, got.ContentVersion)
+	}
+}

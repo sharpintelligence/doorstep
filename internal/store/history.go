@@ -96,7 +96,8 @@ WHERE a.name = $1
   AND d.image_repository = ''
   AND d.image_digest IS NULL
   AND d.pin_commit_sha IS NOT NULL
-  AND CASE WHEN $3::text = '' THEN d.commit_sha <> $4 ELSE d.content_version IS DISTINCT FROM $3 END
+  AND d.commit_sha <> $4
+  AND ($3::text = '' OR d.content_version IS DISTINCT FROM $3)
   AND NOT EXISTS (
       SELECT 1 FROM blocks b
       WHERE b.app_id = d.app_id AND b.commit_sha = d.commit_sha AND b.digest IS NULL AND b.cleared_at IS NULL
