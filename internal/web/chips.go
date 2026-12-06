@@ -35,15 +35,9 @@ const (
 )
 
 type chip struct {
-	Role  role
-	Icon  icon
-	Word  string
-	Title string
-}
-
-func (c chip) Titled(title string) chip {
-	c.Title = title
-	return c
+	Role role
+	Icon icon
+	Word string
 }
 
 type look struct {
@@ -72,6 +66,15 @@ func verdictChip(verdict string) chip {
 
 func flagChip(flag string) chip {
 	return newChip(flag, flagLook(flag))
+}
+
+func priorityChip(p core.Priority) *chip {
+	l := priorityLook(p)
+	if l.role == "" {
+		return nil
+	}
+	c := newChip(p.String(), l)
+	return &c
 }
 
 func roleChip(r core.Role) chip {
@@ -126,11 +129,20 @@ func verdictLook(c core.FailureClass) look {
 	return look{}
 }
 
+func priorityLook(p core.Priority) look {
+	switch p {
+	case core.PriorityUrgent, core.PriorityRollback:
+		return look{roleWait, iconAlert}
+	case core.PriorityNormal:
+	}
+	return look{}
+}
+
 func flagLook(flag string) look {
 	switch flag {
 	case "frozen", "locked":
 		return look{roleLock, iconLock}
-	case "migration", "urgent":
+	case "migration":
 		return look{roleWait, iconAlert}
 	case "in flight":
 		return look{roleRun, iconArc}

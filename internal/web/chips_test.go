@@ -67,6 +67,9 @@ func TestEveryStatusMapsToARole(t *testing.T) {
 	for _, f := range templateFlags(t) {
 		looks["flag "+f] = flagLook(f)
 	}
+	for _, p := range []core.Priority{core.PriorityUrgent, core.PriorityRollback} {
+		looks["priority "+p.String()] = priorityLook(p)
+	}
 	for _, r := range core.Roles() {
 		c := roleChip(r)
 		looks["role "+string(r)] = look{c.Role, c.Icon}
@@ -82,6 +85,26 @@ func TestEveryStatusMapsToARole(t *testing.T) {
 	for _, i := range icons() {
 		if !strings.Contains(string(sprite), `<symbol id="icon-`+string(i)+`" `) {
 			t.Errorf("icon %q has no symbol in the sprite", i)
+		}
+	}
+}
+
+func TestPriorityChips(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		priority core.Priority
+		want     *chip
+	}{
+		{core.PriorityNormal, nil},
+		{core.PriorityUrgent, &chip{Role: roleWait, Icon: iconAlert, Word: "urgent"}},
+		{core.PriorityRollback, &chip{Role: roleWait, Icon: iconAlert, Word: "rollback"}},
+		{core.Priority(150), nil},
+	}
+	for _, tt := range tests {
+		got := priorityChip(tt.priority)
+		if (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
+			t.Errorf("priorityChip(%v) = %+v, want %+v", tt.priority, got, tt.want)
 		}
 	}
 }
@@ -117,7 +140,6 @@ func TestChipLooks(t *testing.T) {
 		{flagChip("frozen"), chip{Role: roleLock, Icon: iconLock, Word: "frozen"}},
 		{flagChip("locked"), chip{Role: roleLock, Icon: iconLock, Word: "locked"}},
 		{flagChip("migration"), chip{Role: roleWait, Icon: iconAlert, Word: "migration"}},
-		{flagChip("urgent"), chip{Role: roleWait, Icon: iconAlert, Word: "urgent"}},
 		{flagChip("in flight"), chip{Role: roleRun, Icon: iconArc, Word: "in flight"}},
 		{flagChip("retry"), chip{Role: roleRun, Icon: iconRetry, Word: "retry"}},
 		{flagChip("rollback eligible"), chip{Role: roleFail, Icon: iconAlert, Word: "rollback eligible"}},
@@ -125,7 +147,6 @@ func TestChipLooks(t *testing.T) {
 		{flagChip("revoked"), chip{Role: roleNeutral, Icon: iconBan, Word: "revoked"}},
 		{flagChip("expired"), chip{Role: roleNeutral, Icon: iconClock, Word: "expired"}},
 		{roleChip(core.RoleAdmin), chip{Role: roleNeutral, Icon: iconUser, Word: "admin"}},
-		{flagChip("migration").Titled("label db"), chip{Role: roleWait, Icon: iconAlert, Word: "migration", Title: "label db"}},
 	}
 	for _, tt := range tests {
 		if tt.got != tt.want {

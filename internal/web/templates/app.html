@@ -32,7 +32,7 @@
 <th scope="row"><a href="/deployments/{{.Deployment.ID}}">#{{.Deployment.ID}}</a>{{if .InFlight}} {{template "chip" flagChip "in flight"}}{{end}}</th>
 <td>{{.Deployment.Kind}}</td>
 <td>{{template "state" .Deployment.State}}</td>
-<td>{{if eq .Priority.String "urgent"}}{{template "chip" flagChip "urgent"}}{{else}}{{.Priority}}{{end}}</td>
+<td>{{with priorityChip .Priority}}{{template "chip" .}}{{else}}{{.Priority}}{{end}}</td>
 <td>{{template "link" (commitLink .Deployment.Commit.Repository .Deployment.Commit.SHA)}}</td>
 <td>{{.Deployment.RequestedBy}}</td>
 <td>{{template "time" .EnqueuedAt}}</td>
@@ -78,7 +78,7 @@
 {{range .Content.History}}{{$d := .}}
 <tr>
 <th scope="row"><a href="/deployments/{{.ID}}">#{{.ID}}</a></th>
-<td>{{.Kind}}{{with .RollbackOfID}} of <a href="/deployments/{{.}}">#{{.}}</a>{{end}}{{if .Migration}} {{template "chip" (flagChip "migration").Titled .MigrationReason}}{{end}}</td>
+<td>{{.Kind}}{{with .RollbackOfID}} of <a href="/deployments/{{.}}">#{{.}}</a>{{end}}{{if .Migration}} {{template "chip" flagChip "migration"}}{{with .MigrationReason}}<br><span class="muted">{{.}}</span>{{end}}{{end}}</td>
 <td>{{template "state" .State}}{{with .SupersededByID}} by <a href="/deployments/{{.}}">#{{.}}</a>{{end}}</td>
 <td>{{template "link" (commitLink .Commit.Repository .Commit.SHA)}}</td>
 {{if eq .State "skipped"}}<td colspan="3" class="skip-reason">{{.SkipReason}}</td>{{else}}

@@ -134,7 +134,7 @@ func TestPagesRender(t *testing.T) {
 				`<code>HEAD</code>`,
 				`<a href="/apps/blog?before=7">Older deployments</a>`,
 				`rollback of <a href="/deployments/6">#6</a>`,
-				`<span class="chip chip-wait" title="label db-migration on #4"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-alert"/></svg>migration</span>`,
+				chipHTML(roleWait, iconAlert, "migration") + `<br><span class="muted">label db-migration on #4</span>`,
 				chipHTML(roleRun, iconArc, "in flight"),
 				chipHTML(roleLock, iconLock, "locked"),
 				chipHTML(roleWait, iconAlert, "urgent"),
