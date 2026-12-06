@@ -1,16 +1,14 @@
 # Promoted apps
 
-A promoted app is software that exists only in your GitOps repository: a Helm chart bumped by Renovate, digests in chart values, or `image:tag@sha256:...` in raw manifests. There is no image for doorstep to pin, so it deploys the repository's own content. Merging to `main` is the approval, and doorstep decides when that merge reaches the cluster, through the app's queue, gates, retries and locks.
-
-Examples that fit: ntfy as raw manifests, Grafana or another namespaced app with a database, kube-prometheus-stack, Traefik, cert-manager. Settings are in [configuration.md](configuration.md#promoted-apps); the design is [ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md).
+A promoted app is software that exists only in your GitOps repository: a Helm chart bumped by Renovate, digests in chart values, or `image:tag@sha256:...` in raw manifests. There is no image for doorstep to pin, so it deploys the repository's own content. Merging to `main` is the approval, and doorstep decides when that merge reaches the cluster, through the app's queue, gates, retries and locks. The settings and their rules are in [configuration.md](configuration.md#promoted-apps); the design is [ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md).
 
 ## How it works
 
-Each promoted app has its own branch, `deploy/<app>`, in the GitOps repository. The app's Argo CD Application tracks that branch instead of `main`. When a merge to `main` changes the app's content, doorstep queues it, runs the gates, then adds a commit to `deploy/<app>` carrying that merge's files and waits for Argo CD to sync exactly that commit. Argo CD still applies everything; doorstep never syncs or touches the cluster.
+Each promoted app has its own branch, `deploy/<app>`, in the GitOps repository, and its Argo CD Application tracks that branch instead of `main`. When a merge to `main` changes the app's content, doorstep queues it, runs the gates, then adds a commit to `deploy/<app>` carrying that merge's files and waits for Argo CD to sync exactly that commit. Argo CD still applies everything; doorstep never syncs or touches the cluster. Apps doorstep does not manage keep tracking `main`.
 
-Everything else about the repository stays as it is: the Application manifests live on `main` and are applied by whatever applies them today, and apps doorstep does not manage keep tracking `main`.
+## Examples
 
-## Configure the app
+A raw-manifest app such as ntfy:
 
 ```yaml
 apps:
@@ -20,61 +18,83 @@ apps:
       required_checks: [lint]
     promote:
       paths: [kubernetes/apps/ntfy, kubernetes/app-baseline]
-    argocd:
-      application: ntfy
 ```
 
-- `source.repo` is the GitOps repository and `source.branch` (default `main`) the branch whose merges approve changes.
-- `promote.paths` lists every directory or file the Application reads, across all its sources, including shared ones such as a baseline and files referenced from `helm.valueFiles`. Paths may be shared with other promoted apps; each promotes on its own.
-- `required_checks` names the GitOps repository's own CI.
-- Not allowed with `promote.paths`: `image`, `gitops`, `pin`, `deploy.mode`, `migrations` and `staging`. `auto_rollback` has no effect.
-- The GitHub App needs nothing beyond the [usual permissions](install.md#2-github-app).
+A chart such as kube-prometheus-stack. Its Application cannot read the chart from a Helm repository, so vendor the chart into the repository and point the Application at that path (every source on `deploy/kube-prometheus-stack`):
 
-Add the app only after every doorstep replica runs a release that supports promoted apps.
+```yaml
+apps:
+  - name: kube-prometheus-stack
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths:
+        - kubernetes/monitoring/kube-prometheus-stack
+        - kubernetes/monitoring/alerting
+    argocd:
+      application: kube-prometheus-stack
+      sync_timeout: 20m
+    gates:
+      after:
+        - type: health
+        - type: soak
+          duration: 10m
+```
+
+Traefik and other cluster-scoped components are configured the same way.
 
 ## Switch an Application to its branch
 
-1. Add the app to the configuration. doorstep creates `deploy/<app>` at the commit of `main` the Application last synced, so the branch starts with exactly what runs.
-2. Change the Application so that every source has `targetRevision: deploy/<app>`, including shared sources and `ref:` sources, and merge that to `main`.
+1. Make sure the Application exists, then add the app to the configuration. doorstep creates `deploy/<app>` at the `main` commit the Application last synced, or at the head of `main` when the Application has no usable synced revision, so check the Application is synced first.
+2. Change the Application so that every source has `targetRevision: deploy/<app>`, including shared and `ref:` sources, and merge that to `main`.
 3. Argo CD syncs the Application on the branch and finds the same content, so nothing changes in the cluster.
 
-Every source must be a path in the GitOps repository covered by `promote.paths`. An Application that reads a chart from a Helm repository, an OCI registry or another git repository is refused: its version lives in the Application manifest on `main`, where a bump would bypass doorstep.
+While the Application still tracks `main`, doorstep queues nothing for the app and only keeps the branch level with what the Application syncs, so the switch does not undo a merge that landed in between. None of that is a deployment, and the app has no rollback target until its first promotion. If `deploy/<app>` already exists, doorstep adopts it. To stop managing an app, remove it from the configuration, point the Application back at `main` and delete the branch.
 
-While the Application still tracks `main`, doorstep queues nothing for the app. It only keeps `deploy/<app>` level with whatever the Application syncs, by adding `track(<app>)` commits, so the switch never undoes a merge that landed in between. These commits are not deployments. The newest one is the baseline that later merges are compared with.
-
-If `deploy/<app>` already exists, doorstep adopts it as it is. To stop managing an app, remove it from the configuration, point the Application back at `main` and delete the branch in the GitOps repository.
+An Application source doorstep cannot promote (a chart from a Helm repository, an OCI registry or another git repository, or a source with neither `path` nor `ref`) is not rejected when you add the app. The first promotion fails as a `configuration` failure before anything is written, with a reason naming the source; fix the Application and request a deploy.
 
 ## What promotes
 
-Merging to `main` is the trigger. A merge is queued for the app when a file under `promote.paths` differs from what `deploy/<app>` runs, ignoring files that match the ignore patterns. Merges elsewhere in the repository, and changes that only touch ignored files, create no deployment for the app, not even a skipped one; they ship with the next change that does promote.
+A push is queued for the app when a file under `promote.paths` differs from what `deploy/<app>` runs, ignoring files that match the [ignore patterns](configuration.md#commits-that-change-nothing-deployable) (the built-ins and `source.ignore_paths`). Pushes that touch nothing the app runs create no deployment. A queued promotion whose change turns out to be empty by the time it runs, for example a revert merged while it waited, ends `skipped`. Manual and urgent deploys are never skipped.
 
-The queue works as for any app: a green merge waits for its `required_checks`, a newer merge supersedes an older one still waiting and carries its changes, and freezes, `before` and `after` gates, retries and `argocd.sync_timeout` apply. A promotion commit carries the whole repository tree from the merge, not only the app's paths, so content the app reads from an unlisted path such as a kustomize base under `../` is promoted too, but a change to it alone does not start a promotion until its path is listed. The Application manifest itself stays on `main` and is not promoted.
-
-### Ignore paths
-
-The [built-in patterns](configuration.md#commits-that-change-nothing-deployable) (Markdown, `docs/**`, `CODEOWNERS` and so on) and `source.ignore_paths` apply to the files under `promote.paths`. Add patterns for files that do not change what runs, such as a README beside the manifests. Set `source.default_ignore_paths: false` if a chart ships Markdown that Argo CD renders.
+The queue works as for any app: a green merge waits for its `required_checks`, a newer merge supersedes an older one still waiting and carries its changes, and freezes, gates, retries and `argocd.sync_timeout` apply. Blocked versions are not promoted automatically. The promotion carries the whole repository tree from the merge, so content the app reads from an unlisted path is promoted with it, but a change to that path alone does not start a promotion until the path is listed. The Application manifest is on the branch too, but Argo CD applies it from `main`.
 
 ## Watch a promotion
 
-- The app page (`/apps/<app>`), `doorstep deployments <app>` and `doorstep queue <app>` show queued, running and finished promotions like any app; the deployment page shows the gates and sync attempts. Gate results appear as commit statuses on the merged `main` commit, so the Renovate pull request shows how its promotion went.
-- `git log deploy/<app>` is the history of what the cluster ran: one `promote(<app>)` commit per deployment, naming the `main` commit it carries, with `Doorstep-Deployment` and `Doorstep-App-Commit` trailers. Compare it with `main` to see a pending change.
-- [Notifications](notifications.md) and GitHub deployments (environment = app name, on the GitOps repository) work as for any app.
-- [Following a deploy in the logs](operating.md#following-a-deploy-in-the-logs) applies unchanged.
+- The app page, `doorstep deployments <app>` and `doorstep queue <app>` show promotions like any app's deploys; the deployment page shows gates and sync attempts. Gate results are posted as commit statuses on the merged `main` commit, so the Renovate pull request shows how its promotion went.
+- `git log deploy/<app>` has one commit per deployment, naming the `main` commit it carries. Compare it with `main` to see a pending change.
+- [Notifications](notifications.md), GitHub deployments and the [log lines](operating.md#following-a-deploy-in-the-logs) work as for any app.
 
-A promotion is reached when Argo CD reports exactly the promotion commit as synced. If someone else writes to `deploy/<app>`, automatic promotions stop and fail with a reason naming that commit until an operator requests a deploy, which builds on top of it. The next promotion carries a `main` tree again, so a hotfix pushed to the branch lasts only until then unless it is also on `main`.
+If someone else writes to `deploy/<app>`, automatic promotions stop and fail with a reason naming that commit until an operator requests a deploy, which builds on top of it. The next promotion carries a `main` tree again, so a hotfix pushed to the branch lasts only until then unless it is also on `main`.
 
 ## Manual deploys
 
-`doorstep deploy <app> <sha>` queues a commit of `main` for the app, for example to promote a merge that was skipped or to redeploy one. `--urgent` runs it next. The app is promoted to that commit's content, so choose a commit whose checks you trust. See [operating.md](operating.md#deploys).
+`doorstep deploy <app> <sha>` queues a commit of `main`, for example to promote a change that was ignored or to redeploy one. `--urgent` runs it next. The app is promoted to that commit's content. See [operating.md](operating.md#deploys).
 
 ## Renovate
 
-doorstep expects the owner to merge each Renovate pull request after reviewing it; the merge is the approval and the soak before it is Renovate's. Typical settings: `minimumReleaseAge` so new releases age before a pull request is proposed, grouping for charts and images that must move together, and `automerge` off. doorstep reads whatever format Renovate writes, because it edits no files.
+The owner's merge of a Renovate pull request is the approval, so keep automerge off and let new releases age first:
+
+```json
+{
+  "minimumReleaseAge": "7 days",
+  "automerge": false,
+  "packageRules": [
+    {
+      "matchPackageNames": ["/prometheus/", "/grafana/"],
+      "groupName": "monitoring"
+    }
+  ]
+}
+```
+
+Group updates that must move together, so one merge is one promotion. doorstep edits no files, so it works with whatever format Renovate writes.
 
 ## Limits
 
-- **No staging.** `staging.enabled` is refused for promoted apps, which suits cluster-scoped components (Argo CD, CRDs, Traefik, operators) that cannot run twice in one cluster.
-- **Every source tracks `deploy/<app>`.** Sources on `main` or at a fixed revision fail the deployment, and a promoted app cannot share its Argo CD Application with another app.
-- **No Helm repository, OCI or external git sources.**
-- **Rollback and blocks.** As documented in [configuration.md](configuration.md#promoted-apps): promoted apps cannot be rolled back through doorstep yet, and `auto_rollback` has no effect. Revert the merge on `main` and let it promote.
-- **The branch cannot be protected** on a GitHub plan without rulesets. Treat the GitOps repository's admins and installed Apps as the writers of `deploy/<app>` ([security posture](architecture.md#security-posture)).
+- Staging is not available for promoted apps yet.
+- Every source of the Application must track `deploy/<app>`, and a promoted app cannot share its Application with another app ([configuration.md](configuration.md#promoted-apps)).
+- Helm repository, OCI and external git sources are not supported; vendor the chart into the repository.
+- Rollback, `auto_rollback` and the block commands for promoted apps: see [configuration.md](configuration.md#promoted-apps) for what is supported today.
+- Only add the app once every replica runs a release that supports promoted apps; the branch cannot be protected, see the [security posture](architecture.md#security-posture).
