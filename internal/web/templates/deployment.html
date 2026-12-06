@@ -46,6 +46,13 @@
 </section>
 {{end}}
 
+{{with .Content.Staging}}
+<section class="gate-group" aria-labelledby="staging-heading">
+<h2 id="staging-heading">Staging gates <span class="gate-summary">{{.Summary}}</span></h2>
+<div class="gate-rows">{{template "gate-rows" .Cards}}</div>
+</section>
+{{end}}
+
 {{with .Content.Before}}
 <section class="gate-group" aria-labelledby="before-heading">
 <h2 id="before-heading">Before gates <span class="gate-summary">{{.Summary}}</span></h2>
@@ -57,7 +64,7 @@
 </section>
 {{end}}
 
-{{if and (not .Content.Before) (not .Content.After)}}
+{{if and (not .Content.Before) (not .Content.Staging) (not .Content.After)}}
 <p class="muted">{{if eq $d.State "skipped"}}No gate ran: the deployment was skipped.{{else}}No gate has run for this deployment.{{end}}</p>
 {{end}}
 

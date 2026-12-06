@@ -50,6 +50,8 @@ func (p Plan) Phase(phase core.GatePhase) []Binding {
 		return p.Before
 	case core.GatePhaseAfter:
 		return p.After
+	case core.GatePhaseStaging:
+		return nil
 	default:
 		return nil
 	}

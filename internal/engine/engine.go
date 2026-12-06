@@ -191,7 +191,7 @@ func (e *Engine) stepFor(state core.State) (step, bool) {
 		return e.syncStep, true
 	case core.StateVerifying:
 		return e.verify, true
-	case core.StateSucceeded, core.StateFailed, core.StateCancelled, core.StateSuperseded, core.StateSkipped:
+	case core.StateStaging, core.StateSucceeded, core.StateFailed, core.StateCancelled, core.StateSuperseded, core.StateSkipped:
 		return nil, false
 	default:
 		return nil, false
