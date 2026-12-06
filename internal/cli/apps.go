@@ -83,12 +83,16 @@ func (w appWiring) gitops() gitops.Target {
 }
 
 func (w appWiring) argocd() argocd.Application {
-	return argocd.Application{
+	app := argocd.Application{
 		Namespace:   w.app.ArgoCD.Namespace,
 		Name:        w.app.ArgoCD.Application,
 		Repository:  string(w.app.GitOpsRepo()),
 		SyncTimeout: w.syncTimeout(),
 	}
+	if w.app.Promoted() {
+		app.DeployBranch = w.deployBranch().Name()
+	}
+	return app
 }
 
 func (w appWiring) syncTimeout() time.Duration {
@@ -157,7 +161,7 @@ func (c catalogApps) IgnorePaths(t core.Target) []string {
 
 func (c catalogApps) AutoRollback(t core.Target) bool {
 	a, ok := c.byTarget(t)
-	return ok && a.app.AutoRollback
+	return ok && a.app.AutoRollback && !a.app.Promoted()
 }
 
 func intakeApps(catalog config.Catalog) []intake.App {

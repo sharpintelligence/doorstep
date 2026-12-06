@@ -142,6 +142,14 @@ func (w *Writer) head(ctx context.Context, repo *github.Repo, b DeployBranch) (D
 	return h, nil
 }
 
+func (w *Writer) ReadCommit(ctx context.Context, b DeployBranch, sha string) (github.GitCommit, error) {
+	repo, err := w.deployRepo(ctx, b)
+	if err != nil {
+		return github.GitCommit{}, err
+	}
+	return w.commits.get(ctx, repo, sha)
+}
+
 func (w *Writer) CreateDeployBranch(ctx context.Context, b DeployBranch, sha string) error {
 	repo, err := w.deployRepo(ctx, b)
 	if err != nil {
