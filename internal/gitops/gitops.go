@@ -42,6 +42,7 @@ type Writer struct {
 	opts    Options
 	logger  *slog.Logger
 	commits *commitCache
+	trees   *treeCache
 }
 
 func New(repos RepoOpener, opts Options) *Writer {
@@ -61,7 +62,7 @@ func New(repos RepoOpener, opts Options) *Writer {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Writer{repos: repos, opts: opts, logger: logger, commits: &commitCache{entries: map[string]github.GitCommit{}, merged: map[string]bool{}}}
+	return &Writer{repos: repos, opts: opts, logger: logger, commits: &commitCache{entries: map[string]github.GitCommit{}, merged: map[string]bool{}}, trees: &treeCache{entries: map[string][]github.TreeEntry{}}}
 }
 
 func (w *Writer) Pin(ctx context.Context, req Request) (Result, error) {

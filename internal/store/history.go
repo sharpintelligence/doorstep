@@ -88,6 +88,22 @@ WHERE a.name = $1
 ORDER BY d.finished_at DESC, d.id DESC
 LIMIT 1`
 
+const lastSuccessfulPromotionSQL = `SELECT` + deploymentColumns + deploymentTables + `
+WHERE a.name = $1
+  AND a.environment = $2
+  AND d.state = 'succeeded'
+  AND d.finished_at IS NOT NULL
+  AND d.image_repository = ''
+  AND d.image_digest IS NULL
+  AND d.pin_commit_sha IS NOT NULL
+  AND CASE WHEN $3::text = '' THEN d.commit_sha <> $4 ELSE d.content_version IS DISTINCT FROM $3 END
+  AND NOT EXISTS (
+      SELECT 1 FROM blocks b
+      WHERE b.app_id = d.app_id AND b.commit_sha = d.commit_sha AND b.digest IS NULL AND b.cleared_at IS NULL
+  )
+ORDER BY d.finished_at DESC, d.id DESC
+LIMIT 1`
+
 const currentDeploymentSQL = `SELECT` + deploymentColumns + deploymentTables + `
 WHERE a.name = $1
   AND a.environment = $2
@@ -275,6 +291,20 @@ func (s *Store) LastSuccessfulDeployment(ctx context.Context, t core.Target, exc
 	}
 	if err != nil {
 		return core.Deployment{}, fmt.Errorf("last successful deployment of %s: %w", t, err)
+	}
+	return d, nil
+}
+
+func (s *Store) LastSuccessfulPromotion(ctx context.Context, t core.Target, exclude core.Deployment) (core.Deployment, error) {
+	if err := t.Validate(); err != nil {
+		return core.Deployment{}, fmt.Errorf("last successful promotion: %w", err)
+	}
+	d, err := scanDeployment(s.db.QueryRow(ctx, lastSuccessfulPromotionSQL, t.App, t.Environment, exclude.ContentVersion, exclude.Commit.SHA))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return core.Deployment{}, fmt.Errorf("last successful promotion of %s: %w", t, core.ErrNotFound)
+	}
+	if err != nil {
+		return core.Deployment{}, fmt.Errorf("last successful promotion of %s: %w", t, err)
 	}
 	return d, nil
 }

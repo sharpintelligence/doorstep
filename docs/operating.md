@@ -56,6 +56,12 @@ A rollback is a new deployment that re-pins an earlier digest, ahead of everythi
 
 Only one rollback per app runs at a time. Rolling back twice in a row skips blocked digests, so it lands on the version before both.
 
+### Promoted apps
+
+A [promoted app](configuration.md#promoted-apps) has no digest. Its version is the content of its `promote.paths`, without ignored files, so two deployments of different merges that change only ignored files run the same version. Rolling one back writes a forward `rollback(<app>)` commit to `deploy/<app>` carrying the target's tree; if the branch already carries that tree, no commit is written and the rollback waits for the commit it found. Without `--to`, the target is the last succeeded deployment with different content whose merge is not blocked. `auto_rollback` works as for image apps, and is skipped when the target runs the same content.
+
+The rollback blocks a change rather than a commit: the files that differ between the target's content and the rolled-back content, each with its rolled-back content (or its deletion). The change itself is still on `main`, so a later merge that leaves all of those files as they were, such as a values change beside a rolled-back chart bump, is not promoted: its deployment fails before promoting, naming the block and the files. A merge that changes any of them, such as a revert or a newer chart, promotes and is gated as usual. The block reaches git as a `Doorstep-Block: <owner/repo>@<sha>` trailer, naming the rolled-back merge, on the app's next promotion or rollback commit.
+
 ### Automatic rollback
 
 With `auto_rollback: true`, a deploy that fails after its pin (retries exhausted, a `version` failure, or a failed after gate) is rolled back to the last succeeded, unblocked digest, and the failed version is blocked. It does not happen when the target has the same digest, when no target exists, for a failed rollback (no loops), or across a [migration](#database-migrations). The `deploy.failed` notification always says what was done or why not.

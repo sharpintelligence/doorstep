@@ -276,6 +276,7 @@ func applyLineage(d *core.Deployment, l core.Lineage) {
 	set(&d.GitOpsRepository, l.GitOpsRepository)
 	set(&d.PinCommitSHA, l.PinCommitSHA)
 	set(&d.ArgoCDRevision, l.ArgoCDRevision)
+	set(&d.ContentVersion, l.ContentVersion)
 }
 
 type fakeResolver struct {
@@ -500,6 +501,7 @@ type fakeBlocks struct {
 	mu         sync.Mutex
 	blocked    *core.Block
 	blockedErr error
+	content    []core.Block
 	checked    int
 	trailers   core.BlockTrailers
 	trailerErr error
@@ -518,6 +520,17 @@ func (b *fakeBlocks) Blocked(context.Context, core.Target, core.Commit, core.Dig
 		return core.Block{}, false, nil
 	}
 	return *b.blocked, true, nil
+}
+
+func (b *fakeBlocks) Holding(_ context.Context, _ core.Target, content core.Content) (core.Block, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, block := range b.content {
+		if block.Holds(content) {
+			return block, true, nil
+		}
+	}
+	return core.Block{}, false, nil
 }
 
 func (b *fakeBlocks) PendingTrailers(context.Context, core.Target) (core.BlockTrailers, error) {

@@ -16,17 +16,22 @@ import (
 )
 
 type fakePromoter struct {
-	mu       sync.Mutex
-	checkErr error
-	err      error
-	head     string
-	requests []engine.PromoteRequest
+	mu        sync.Mutex
+	checkErr  error
+	err       error
+	head      string
+	content   core.Content
+	unchanged bool
+	requests  []engine.PromoteRequest
 }
 
-func (p *fakePromoter) CheckCandidate(context.Context, core.Deployment) error {
+func (p *fakePromoter) Content(context.Context, core.Deployment) (core.Content, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.checkErr
+	if p.content == nil {
+		return core.Content{"kubernetes/apps/ntfy/app.yaml": strings.Repeat("1", 40)}, p.checkErr
+	}
+	return p.content, p.checkErr
 }
 
 func (p *fakePromoter) Promote(_ context.Context, req engine.PromoteRequest) (engine.PinResult, error) {
@@ -36,7 +41,7 @@ func (p *fakePromoter) Promote(_ context.Context, req engine.PromoteRequest) (en
 	if p.err != nil {
 		return engine.PinResult{}, p.err
 	}
-	return engine.PinResult{Commit: core.Commit{Repository: gitopsRepo, SHA: pinSHA}, Changed: true}, nil
+	return engine.PinResult{Commit: core.Commit{Repository: gitopsRepo, SHA: pinSHA}, Changed: !p.unchanged}, nil
 }
 
 func (p *fakePromoter) Head(context.Context, core.Deployment) (string, error) {
@@ -131,10 +136,16 @@ func TestHandlePromotionFailures(t *testing.T) {
 			want:      "breaks ntfy",
 		},
 		{
-			name:      "rollback",
-			mutate:    func(d *core.Deployment) { d.Kind, d.RollbackOfID = core.KindRollback, new(core.DeploymentID(1)) },
+			name: "content still blocked",
+			configure: func(h *harness, p *fakePromoter) {
+				p.content = core.Content{"kubernetes/apps/ntfy/app.yaml": strings.Repeat("2", 40), "kubernetes/apps/ntfy/values.yaml": strings.Repeat("3", 40)}
+				h.blocks.content = []core.Block{{
+					ID: 4, Target: target, Commit: core.Commit{Repository: gitopsRepo, SHA: releasedSHA}, CreatedBy: "system:doorstep", Reason: "broke ntfy",
+					Files: []core.BlockFile{{Path: "kubernetes/apps/ntfy/app.yaml", Blob: strings.Repeat("2", 40)}, {Path: "kubernetes/apps/ntfy/old.yaml"}},
+				}}
+			},
 			wantState: core.StateResolving,
-			want:      "rolling back a promoted app is not supported yet",
+			want:      "broke ntfy; it still has the blocked content of kubernetes/apps/ntfy/app.yaml, kubernetes/apps/ntfy/old.yaml",
 		},
 		{
 			name:      "no promoter",
@@ -217,19 +228,102 @@ func TestHandlePromotionSkipsAnUnchangedVersion(t *testing.T) {
 	}
 }
 
-func TestFailedPromotionIsNotRollbackEligible(t *testing.T) {
+func TestFailedPromotionRollsBackAutomatically(t *testing.T) {
 	t.Parallel()
 
 	h, _ := promotedHarness()
-	h.sync.waitFn = degradedSync
+	rollbacks := withRollbacks(h, true)
+	to := promotedDeploy()
+	to.ID, to.State, to.Commit.SHA, to.PinCommitSHA = 41, core.StateSucceeded, releasedSHA, repinSHA
+	h.gates.set(core.GatePhaseAfter, failedGate("e2e", "ntfy is down"))
+	d := in(core.StateVerifying, promotedDeploy())
+	d.PinCommitSHA = pinSHA
+	d = h.store.add(d)
+	rollbacks.plan = engine.RollbackPlan{Outcome: engine.RollbackQueued, To: &to, Rollback: rollbackOf(d, to)}
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if requests := rollbacks.received(); len(requests) != 1 || requests[0].Deployment.ID != d.ID {
+		t.Fatalf("FailAndRollBack calls = %+v, want one for deployment %d", requests, d.ID)
+	}
+	recorded := h.store.recorded()
+	want := "rolling back automatically to example-user/homelab@aaaaaaaaaaaa (deployment 41)"
+	if last := recorded[len(recorded)-1]; !strings.Contains(last.Message, want) {
+		t.Errorf("event message = %q, want it to contain %q", last.Message, want)
+	}
+	if !lastEventData(t, h).RollbackEligible {
+		t.Error("rollback_eligible = false")
+	}
+}
+
+func TestHandlePromotionRecordsTheContentVersion(t *testing.T) {
+	t.Parallel()
+
+	h, p := promotedHarness()
+	p.content = core.Content{"kubernetes/apps/ntfy/app.yaml": strings.Repeat("4", 40)}
 	d := h.store.add(promotedDeploy())
 	if _, err := h.run(t, t.Context(), d.ID); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if got := h.store.deployment(d.ID); got.State != core.StateFailed {
-		t.Fatalf("deployment is %s, want failed", got.State)
+	if got := h.store.deployment(d.ID); got.State != core.StateSucceeded || got.ContentVersion != p.content.Version() {
+		t.Fatalf("deployment is %s with content version %q, want succeeded with %q", got.State, got.ContentVersion, p.content.Version())
 	}
-	if data := lastEventData(t, h); data.RollbackEligible {
-		t.Error("a failed promotion is marked rollback eligible, but promoted apps cannot be rolled back yet")
+}
+
+func TestHandlePromotedRollbackIgnoresContentBlocks(t *testing.T) {
+	t.Parallel()
+
+	h, p := promotedHarness()
+	p.unchanged = true
+	h.blocks.blocked = &core.Block{ID: 3, Target: target, Commit: core.Commit{Repository: gitopsRepo, SHA: appSHA}, CreatedBy: "user:bob"}
+	h.blocks.content = []core.Block{{
+		ID: 4, Target: target, Commit: core.Commit{Repository: gitopsRepo, SHA: appSHA}, CreatedBy: "user:bob",
+		Files: []core.BlockFile{{Path: "kubernetes/apps/ntfy/app.yaml", Blob: strings.Repeat("1", 40)}},
+	}}
+	d := promotedDeploy()
+	d.Kind, d.RollbackOfID, d.Source = core.KindRollback, new(core.DeploymentID(1)), core.SourceSystem
+	d = h.store.add(d)
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	got := h.store.deployment(d.ID)
+	if got.State != core.StateSucceeded || got.PinCommitSHA != pinSHA {
+		t.Fatalf("rollback is %s (%s) with pin %s, want succeeded waiting for %s", got.State, got.FailureReason, got.PinCommitSHA, pinSHA)
+	}
+	if h.blocks.checks() != 0 {
+		t.Errorf("checked blocks %d times for a rollback, want none", h.blocks.checks())
+	}
+}
+
+func TestHandlePromotionWritesPendingBlockTrailers(t *testing.T) {
+	t.Parallel()
+
+	blocked := core.Commit{Repository: gitopsRepo, SHA: releasedSHA}
+	tests := []struct {
+		name       string
+		unchanged  bool
+		wantMarked bool
+	}{
+		{name: "promotion commit written", wantMarked: true},
+		{name: "no commit written", unchanged: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h, p := promotedHarness()
+			p.unchanged = tt.unchanged
+			h.blocks.trailers = core.BlockTrailers{Blocks: []core.Digest{digestBad}, BlockedCommits: []core.Commit{blocked}}
+			d := h.store.add(promotedDeploy())
+			if _, err := h.run(t, t.Context(), d.ID); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			want := core.BlockTrailers{BlockedCommits: []core.Commit{blocked}}
+			if len(p.requests) != 1 || !slices.Equal(p.requests[0].Trailers.BlockedCommits, want.BlockedCommits) || len(p.requests[0].Trailers.Blocks) != 0 {
+				t.Fatalf("promote requests = %+v, want the pending commit blocks only", p.requests)
+			}
+			if marked := len(h.blocks.mirrored) == 1 && h.blocks.mirrored[0].commit.SHA == pinSHA; marked != tt.wantMarked {
+				t.Errorf("mirrored = %+v, want marked %v", h.blocks.mirrored, tt.wantMarked)
+			}
+		})
 	}
 }

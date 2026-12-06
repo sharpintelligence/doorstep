@@ -59,6 +59,7 @@ type Git interface {
 type Options struct {
 	Apps         []App
 	Branches     Branches
+	Trees        Trees
 	Applications Applications
 	Git          Git
 	Compare      deployable.Compare
@@ -72,6 +73,7 @@ type Service struct {
 	apps         map[core.Target]App
 	order        []core.Target
 	branches     Branches
+	trees        Trees
 	applications Applications
 	git          Git
 	compare      deployable.Compare
@@ -94,6 +96,7 @@ func New(opts Options) (*Service, error) {
 	s := &Service{
 		apps:         make(map[core.Target]App, len(opts.Apps)),
 		branches:     opts.Branches,
+		trees:        opts.Trees,
 		applications: opts.Applications,
 		git:          opts.Git,
 		compare:      opts.Compare,

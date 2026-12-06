@@ -301,7 +301,7 @@ apps:
 	}{
 		{name: "opted in", target: core.AppTarget("blog"), want: true},
 		{name: "default is off", target: core.AppTarget("shop")},
-		{name: "promoted apps cannot roll back yet", target: core.AppTarget("ntfy")},
+		{name: "promoted app opted in", target: core.AppTarget("ntfy"), want: true},
 		{name: "unknown app", target: core.AppTarget("wiki")},
 		{name: "other environment", target: core.Target{App: "blog", Environment: "staging"}},
 	}

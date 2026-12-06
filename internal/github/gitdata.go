@@ -13,6 +13,7 @@ var ErrNotFastForward = errors.New("ref update is not a fast forward")
 const (
 	TreeModeDirectory = "040000"
 	TreeTypeTree      = "tree"
+	TreeTypeBlob      = "blob"
 )
 
 type GitCommit struct {

@@ -25,12 +25,14 @@ type Observer interface {
 
 type Options struct {
 	Repository Repository
+	Contents   Contents
 	Observer   Observer
 	Logger     *slog.Logger
 }
 
 type Service struct {
 	repo     Repository
+	contents Contents
 	observer Observer
 	logger   *slog.Logger
 }
@@ -66,7 +68,7 @@ func New(opts Options) (*Service, error) {
 	if opts.Repository == nil {
 		return nil, errors.New("rollback: repository is required")
 	}
-	s := &Service{repo: opts.Repository, observer: opts.Observer, logger: opts.Logger}
+	s := &Service{repo: opts.Repository, contents: opts.Contents, observer: opts.Observer, logger: opts.Logger}
 	if s.observer == nil {
 		s.observer = nopObserver{}
 	}
@@ -132,8 +134,19 @@ func (r Request) validate() error {
 }
 
 func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error) {
+	prepared, err := s.prepareContent(ctx, req.Target, func(r Repository) (core.Deployment, core.Deployment, bool) {
+		bad, err := r.CurrentDeployment(ctx, req.Target)
+		if err != nil {
+			return core.Deployment{}, core.Deployment{}, false
+		}
+		to, err := selectTarget(ctx, r, req, bad)
+		return bad, to, err == nil
+	})
+	if err != nil {
+		return Result{}, err
+	}
 	var result Result
-	err := s.repo.InTx(ctx, func(tx Repository) error {
+	err = s.repo.InTx(ctx, func(tx Repository) error {
 		if err := tx.LockTarget(ctx, req.Target); err != nil {
 			return err
 		}
@@ -147,10 +160,11 @@ func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error)
 		if err != nil {
 			return err
 		}
-		if bad.Promoted() {
-			return fmt.Errorf("%w: rolling back promoted app %s is not supported yet; revert the change on %s instead", core.ErrNoRollbackTarget, req.Target, bad.Commit.Repository)
-		}
 		to, err := selectTarget(ctx, tx, req, bad)
+		if err != nil {
+			return err
+		}
+		plan, err := s.planFor(prepared, bad, to)
 		if err != nil {
 			return err
 		}
@@ -192,7 +206,7 @@ func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error)
 		if err != nil {
 			return err
 		}
-		recorded, ids, err := blockReplaced(ctx, tx, blockFor(req.Target, reason, req.Actor, bad, to), rb.ID)
+		recorded, ids, err := blockReplaced(ctx, tx, blockFor(req.Target, reason, req.Actor, bad, to, plan), rb.ID)
 		if err != nil {
 			return err
 		}
@@ -250,6 +264,9 @@ func openRollback(ctx context.Context, tx Repository, t core.Target) error {
 }
 
 func selectTarget(ctx context.Context, tx Repository, req Request, bad core.Deployment) (core.Deployment, error) {
+	if bad.Promoted() {
+		return selectPromotedTarget(ctx, tx, req, bad)
+	}
 	if req.ToDeployment == nil && req.ToDigest == "" {
 		to, err := tx.LastSuccessfulDeployment(ctx, req.Target, bad.Digest)
 		if errors.Is(err, core.ErrNotFound) {
@@ -305,7 +322,10 @@ func selectTarget(ctx context.Context, tx Repository, req Request, bad core.Depl
 	return to, nil
 }
 
-func blockFor(t core.Target, reason string, actor core.Actor, bad, to core.Deployment) core.Block {
+func blockFor(t core.Target, reason string, actor core.Actor, bad, to core.Deployment, plan contentPlan) core.Block {
+	if bad.Promoted() {
+		return contentBlockFor(t, reason, actor, bad, to, plan)
+	}
 	b := core.Block{
 		Target:       t,
 		Digest:       bad.Digest,
