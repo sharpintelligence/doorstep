@@ -39,6 +39,13 @@ func (r *changeReader) files(ctx context.Context, repository, base, head string)
 	return read.comparison, read.err
 }
 
+func (r *changeReader) seed(repository, base, head string, read filesRead) {
+	key := rangeKey{strings.ToLower(repository), base, head}
+	if _, ok := r.reads[key]; !ok {
+		r.reads[key] = read
+	}
+}
+
 func (s *Service) skipCheck(ctx context.Context, reader *changeReader, app App, commit core.Commit, log *slog.Logger) *deployable.Skip {
 	skip, ok := deployable.Check(ctx, deployable.Request{
 		Target:      app.Target,

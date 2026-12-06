@@ -342,6 +342,7 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 		wantReason   string
 		wantCompares int
 		wantRanges   int
+		wantCommits  int
 	}{
 		{
 			name:   "changed migration file without a trailer or label",
@@ -389,11 +390,11 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 			wantReason: "at least 1 files changed since 0000000, too many to inspect", wantCompares: 1,
 		},
 		{
-			name:   "unreadable file list",
+			name:   "invalid commit SHA",
 			policy: pathsOnly,
 			setup: func(h *migrationHarness) {
 				since(h)
-				h.changes.err = errBoom
+				h.changes.err = fmt.Errorf("compare: %w", github.ErrInvalidCommitSHA)
 			},
 			wantReason: "changed files since 0000000 unreadable", wantCompares: 1,
 		},
@@ -429,10 +430,29 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 			policy: intake.MigrationPolicy{Paths: []string{"db/migrations/**"}, Trailer: true},
 			setup: func(h *migrationHarness) {
 				since(h)
-				h.changes.set(shaBase, shaA, github.ComparisonAhead, changed("db/migrations/0012_add_column.sql")...)
-				h.source.ranges[shaBase+"..."+shaA] = github.CommitRange{Status: github.ComparisonAhead, Total: 1, Commits: []github.CommitInfo{{SHA: shaA, Message: "Doorstep-Migration: true"}}}
+				h.source.ranges[shaBase+"..."+shaA] = github.CommitRange{
+					Status: github.ComparisonAhead, Total: 1, Commits: []github.CommitInfo{{SHA: shaA, Message: "Doorstep-Migration: true"}},
+					Files: changed("db/migrations/0012_add_column.sql"),
+				}
 			},
-			wantReason: "changed db/migrations/0012_add_column.sql; trailer Doorstep-Migration in aaaaaaa", wantCompares: 1, wantRanges: 1,
+			wantReason: "changed db/migrations/0012_add_column.sql; trailer Doorstep-Migration in aaaaaaa", wantRanges: 1,
+		},
+		{
+			name:   "one compare serves paths and commits",
+			policy: intake.MigrationPolicy{Paths: []string{"db/migrations/**"}, Trailer: true},
+			setup: func(h *migrationHarness) {
+				since(h)
+				h.source.ranges[shaBase+"..."+shaA] = github.CommitRange{
+					Status: github.ComparisonAhead, Total: 60, Files: changed("main.go"), FilesTruncated: true,
+				}
+			},
+			wantReason: "at least 1 files changed since 0000000, too many to inspect; 60 commits since the last release, too many to inspect", wantRanges: 1,
+		},
+		{
+			name:       "baseline unknown to GitHub with the trailer",
+			policy:     intake.MigrationPolicy{Paths: []string{"db/migrations/**"}, Trailer: true},
+			setup:      since,
+			wantReason: "changed files since 0000000 unreadable", wantRanges: 1, wantCommits: 1,
 		},
 	}
 	for _, tt := range tests {
@@ -454,8 +474,8 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 				t.Errorf("file comparisons = %d, want %d", got, tt.wantCompares)
 			}
 			ranges, commits, pulls := h.source.counts()
-			if ranges != tt.wantRanges || commits != 0 || pulls != 0 {
-				t.Errorf("commit reads = %d ranges, %d commits, %d pull lists; want %d, 0, 0", ranges, commits, pulls, tt.wantRanges)
+			if ranges != tt.wantRanges || commits != tt.wantCommits || pulls != 0 {
+				t.Errorf("commit reads = %d ranges, %d commits, %d pull lists; want %d, %d, 0", ranges, commits, pulls, tt.wantRanges, tt.wantCommits)
 			}
 		})
 	}
@@ -477,6 +497,10 @@ func TestMigrationDetectionFailsClosed(t *testing.T) {
 		}},
 		{name: "commit read", policy: intake.MigrationPolicy{Trailer: true}, fail: func(h *migrationHarness, err error) { h.source.commitErr = err }},
 		{name: "pull request read", policy: labelsAndTrailer(), fail: func(h *migrationHarness, err error) { h.source.pullsErr = err }},
+		{name: "file comparison", policy: intake.MigrationPolicy{Paths: []string{"db/migrations/**"}}, fail: func(h *migrationHarness, err error) {
+			h.baselines.commits[core.Target{App: "blog-prod", Environment: "prod"}] = core.Commit{Repository: "Example-User/blog", SHA: shaBase}
+			h.changes.err = err
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

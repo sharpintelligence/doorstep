@@ -225,25 +225,22 @@ func (s *Service) detect(ctx context.Context, reader *migrationReader, app App, 
 	if comparable && baseline.SHA != commit.SHA {
 		base = baseline.SHA
 	}
-	var reasons []string
-	if len(app.Migrations.Paths) > 0 {
-		paths, err := s.changedMigrationPaths(ctx, reader, app, commit, base, comparable)
-		if err != nil {
-			return MigrationFlag{}, err
-		}
-		reasons = append(reasons, paths...)
-	}
+	var commits []string
 	if app.Migrations.readsCommits() {
-		commits, err := s.commitMigrations(ctx, reader, app, commit, base)
-		if err != nil {
+		if commits, err = commitMigrations(ctx, reader, app, commit, base); err != nil {
 			return MigrationFlag{}, err
 		}
-		reasons = append(reasons, commits...)
 	}
-	return flagFor(reasons), nil
+	var paths []string
+	if len(app.Migrations.Paths) > 0 {
+		if paths, err = changedMigrationPaths(ctx, reader, app, commit, base, comparable); err != nil {
+			return MigrationFlag{}, err
+		}
+	}
+	return flagFor(append(paths, commits...)), nil
 }
 
-func (s *Service) changedMigrationPaths(ctx context.Context, reader *migrationReader, app App, commit core.Commit, base string, comparable bool) ([]string, error) {
+func changedMigrationPaths(ctx context.Context, reader *migrationReader, app App, commit core.Commit, base string, comparable bool) ([]string, error) {
 	switch {
 	case !comparable:
 		return []string{"no earlier deploy from " + commit.Repository + " to compare changed files with"}, nil
@@ -251,18 +248,16 @@ func (s *Service) changedMigrationPaths(ctx context.Context, reader *migrationRe
 		return nil, nil
 	}
 	cmp, err := reader.changes.files(ctx, commit.Repository, base, commit.SHA)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		s.logger.WarnContext(ctx, "reading the changed files failed; flagging the release as a migration",
-			"app", app.Target.String(), "repository", commit.Repository, "base", base, "sha", commit.SHA, "error", err)
+	switch {
+	case errors.Is(err, github.ErrCommitNotFound), errors.Is(err, github.ErrInvalidCommitSHA):
 		return []string{"changed files since " + shortSHA(base) + " unreadable"}, nil
+	case err != nil:
+		return nil, err
 	}
 	return pathReasons(app.Migrations.Paths, base, cmp), nil
 }
 
-func (s *Service) commitMigrations(ctx context.Context, reader *migrationReader, app App, commit core.Commit, base string) ([]string, error) {
+func commitMigrations(ctx context.Context, reader *migrationReader, app App, commit core.Commit, base string) ([]string, error) {
 	read := reader.commitsSince(ctx, commit.Repository, base, commit.SHA)
 	if read.err != nil {
 		return nil, read.err
@@ -300,10 +295,12 @@ func (r *migrationReader) readRange(ctx context.Context, repository, base, head 
 	commits, err := r.source.Range(ctx, repository, base, head, MaxMigrationRange)
 	switch {
 	case errors.Is(err, github.ErrCommitNotFound):
+		r.changes.seed(repository, base, head, filesRead{err: err})
 		return r.headOnly(ctx, repository, head)
 	case err != nil:
 		return rangeRead{err: fmt.Errorf("compare %s...%s in %s: %w", base, head, repository, err)}
 	}
+	r.changes.seed(repository, base, head, filesRead{comparison: commits.Changes()})
 	switch commits.Status {
 	case github.ComparisonBehind, github.ComparisonIdentical:
 		return r.headOnly(ctx, repository, head)
