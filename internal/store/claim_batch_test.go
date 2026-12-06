@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -75,6 +76,7 @@ func (e *batchEnv) rollback(name, app, of string) {
 	d.Source = core.SourceSystem
 	target := e.ids[of]
 	d.RollbackOfID = &target
+	e.apps[name] = app
 	e.record(name, mustCreate(e.t, e.st, d, int(core.PriorityRollback)))
 }
 
@@ -523,6 +525,265 @@ func TestClaimBatchSerialisesAppsSharingAnApplication(t *testing.T) {
 			e.peers = sharing("prometheus", "grafana")
 			tt.run(e)
 		})
+	}
+}
+
+func (e *batchEnv) waits() map[string]string {
+	e.t.Helper()
+	entries, err := e.st.QueueEntries(e.t.Context(), "")
+	if err != nil {
+		e.t.Fatalf("QueueEntries: %v", err)
+	}
+	if err := e.st.FillWaits(e.t.Context(), entries, e.peers); err != nil {
+		e.t.Fatalf("FillWaits: %v", err)
+	}
+	waits := map[string]string{}
+	for _, entry := range entries {
+		w := entry.WaitingFor
+		if w == nil {
+			continue
+		}
+		name := e.names[entry.Deployment.ID]
+		switch w.Reason {
+		case core.WaitSharedApplication:
+			holder := e.names[w.DeploymentID]
+			if w.App != e.apps[holder] || w.ArgoCDApplication != "argocd/monitoring" {
+				e.t.Errorf("wait of %s = %+v, want %s of argocd/monitoring", name, *w, e.apps[holder])
+			}
+			waits[name] = holder
+		case core.WaitAppLocked, core.WaitGlobalFreeze:
+			locked := e.apps[name]
+			if w.Lock.Global {
+				locked = ""
+			}
+			if w.App != locked {
+				e.t.Errorf("wait of %s names app %q, want %q", name, w.App, locked)
+			}
+			waits[name] = string(w.Reason) + ":" + w.Lock.Owner
+		case core.WaitGatePending:
+			if w.RetryAt == nil || !w.RetryAt.Equal(entry.AvailableAt) || w.GateMessage != "outside the deploy window" {
+				e.t.Errorf("wait of %s = %+v, want a retry at %s with the gate message", name, *w, entry.AvailableAt)
+			}
+			waits[name] = string(w.Reason) + ":" + w.Gate
+		default:
+			e.t.Errorf("wait of %s has reason %q", name, w.Reason)
+		}
+	}
+	return waits
+}
+
+func (e *batchEnv) freeze(app, owner string, expiresIn time.Duration) {
+	e.t.Helper()
+	req := core.LockRequest{Owner: owner, Reason: "release"}
+	if app != "" {
+		req.Target = appTarget(app)
+	}
+	if expiresIn > 0 {
+		req.ExpiresIn = &expiresIn
+	}
+	mustFreeze(e.t, e.st, req)
+}
+
+func (e *batchEnv) beforeGate(name string, status core.GateStatus) {
+	e.t.Helper()
+	mustRecord(e.t, e.st, core.GateResult{
+		DeploymentID: e.ids[name], Name: "window", Type: "schedule", Phase: core.GatePhaseBefore, Status: status, Message: "outside the deploy window",
+	})
+}
+
+func TestFillWaits(t *testing.T) {
+	t.Parallel()
+
+	const normal = core.PriorityNormal
+	tests := []struct {
+		name  string
+		setup func(e *batchEnv)
+		want  map[string]string
+	}{
+		{
+			name: "a claimed deploy holds the next deploy of the other app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.deploy("g1", "grafana", normal)
+				e.deploy("g2", "grafana", normal)
+				e.claim("p1")
+			},
+			want: map[string]string{"g1": "p1"},
+		},
+		{
+			name: "an in-flight deploy holds the other app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.exec(startEntry, "p1")
+				e.deploy("g1", "grafana", normal)
+			},
+			want: map[string]string{"g1": "p1"},
+		},
+		{
+			name: "a queued rollback holds the other app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.finish("p1")
+				e.deploy("g1", "grafana", normal)
+				e.rollback("r1", "prometheus", "p1")
+			},
+			want: map[string]string{"g1": "r1"},
+		},
+		{
+			name: "queued deploys of both apps wait on nothing",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.deploy("g1", "grafana", normal)
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "a deploy delayed without a pending before gate shows no wait",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.beforeGate("g1", core.GatePassed)
+				e.exec(delayEntry, "g1")
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "a pending before gate outranks a shared Application",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.beforeGate("g1", core.GatePending)
+				e.exec(delayEntry, "g1")
+			},
+			want: map[string]string{"g1": "gate_pending:window"},
+		},
+		{
+			name: "a pending before gate due for its retry shows the shared wait",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.beforeGate("g1", core.GatePending)
+			},
+			want: map[string]string{"g1": "p1"},
+		},
+		{
+			name: "a deploy behind one held back by a gate waits for its own app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.deploy("g2", "grafana", core.PriorityUrgent)
+				e.exec(delayEntry, "g2")
+				prometheus := store.AppID(queryInt(e.t, e.st, "SELECT id FROM apps WHERE name = 'prometheus'"))
+				if d, ok, err := store.ClaimExcluding(e.t.Context(), e.st, "w2", testLease, []store.AppID{prometheus}); ok || err != nil {
+					e.t.Fatalf("claim of grafana = %s, %v, %v; want nothing while g2 waits for its gate", e.names[d.ID], ok, err)
+				}
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "an app that shares nothing does not wait",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("w1", "web", normal)
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "an app lock outranks a pending gate and a shared Application",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.beforeGate("g1", core.GatePending)
+				e.exec(delayEntry, "g1")
+				e.freeze("grafana", "alice", 0)
+			},
+			want: map[string]string{"g1": "app_locked:alice"},
+		},
+		{
+			name: "a global freeze holds every app",
+			setup: func(e *batchEnv) {
+				e.deploy("w1", "web", normal)
+				e.deploy("w2", "web", normal)
+				e.freeze("", "bob", time.Hour)
+			},
+			want: map[string]string{"w1": "global_freeze:bob"},
+		},
+		{
+			name: "a global freeze outranks a pending gate",
+			setup: func(e *batchEnv) {
+				e.deploy("w1", "web", normal)
+				e.beforeGate("w1", core.GatePending)
+				e.exec(delayEntry, "w1")
+				e.freeze("", "bob", 0)
+			},
+			want: map[string]string{"w1": "global_freeze:bob"},
+		},
+		{
+			name: "the lock without an expiry binds",
+			setup: func(e *batchEnv) {
+				e.deploy("w1", "web", normal)
+				e.freeze("web", "alice", 0)
+				e.freeze("", "bob", time.Hour)
+			},
+			want: map[string]string{"w1": "app_locked:alice"},
+		},
+		{
+			name: "the lock expiring last binds",
+			setup: func(e *batchEnv) {
+				e.deploy("w1", "web", normal)
+				e.freeze("web", "alice", time.Hour)
+				e.freeze("", "bob", 2*time.Hour)
+			},
+			want: map[string]string{"w1": "global_freeze:bob"},
+		},
+		{
+			name: "a rollback is never held by a lock",
+			setup: func(e *batchEnv) {
+				e.deploy("w0", "web", normal)
+				e.finish("w0")
+				e.rollback("r1", "web", "w0")
+				e.freeze("web", "alice", 0)
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "an in-flight deploy of the locked app shows no wait",
+			setup: func(e *batchEnv) {
+				e.deploy("w1", "web", normal)
+				e.deploy("w2", "web", normal)
+				e.exec(startEntry, "w1")
+				e.freeze("web", "alice", 0)
+			},
+			want: map[string]string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newBatchEnv(t, 10)
+			e.peers = sharing("prometheus", "grafana")
+			tt.setup(e)
+			if got := e.waits(); !maps.Equal(got, tt.want) {
+				t.Errorf("waits = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFillWaitsWithoutSharedApplications(t *testing.T) {
+	t.Parallel()
+
+	e := newBatchEnv(t, 10)
+	e.deploy("w1", "web", core.PriorityNormal)
+	e.freeze("web", "alice", 0)
+	if got, want := e.waits(), map[string]string{"w1": "app_locked:alice"}; !maps.Equal(got, want) {
+		t.Errorf("waits = %v, want %v", got, want)
 	}
 }
 
