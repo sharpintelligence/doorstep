@@ -269,7 +269,7 @@ func (h *Handler) unblock(w http.ResponseWriter, r *http.Request) {
 }
 
 func lockRequest(r *http.Request, principal auth.Principal, target *core.Target) (locks.Request, lockForm, string) {
-	form := lockForm{Reason: r.PostFormValue("reason"), ExpiresIn: strings.TrimSpace(r.PostFormValue("expires_in"))}
+	form := lockForm{Reason: r.PostFormValue("reason"), ExpiresIn: strings.TrimSpace(r.PostFormValue("expires_in")), Failed: true}
 	req := locks.Request{Target: target, Reason: form.Reason, Actor: principal.Actor, Role: principal.Role}
 	if form.ExpiresIn != "" {
 		d, err := time.ParseDuration(form.ExpiresIn)

@@ -12,6 +12,7 @@ import (
 type lockForm struct {
 	Reason    string
 	ExpiresIn string
+	Failed    bool
 }
 
 type blockRow struct {

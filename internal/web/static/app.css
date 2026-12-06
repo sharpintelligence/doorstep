@@ -71,6 +71,8 @@
   --radius-card: 10px;
   --radius-pill: 999px;
   --control-height: 36px;
+  --target-min: 32px;
+  --target-touch: 44px;
   --focus-ring: 2px solid var(--focus);
 }
 
@@ -180,7 +182,7 @@ pre {
   z-index: 1;
   display: flex;
   align-items: center;
-  min-height: 44px;
+  min-height: var(--target-touch);
   background: var(--surface);
   border-radius: var(--radius-control);
   padding: 0 var(--s-3);
@@ -1821,7 +1823,15 @@ form.app-panel {
 :is(td, tbody th, .facts dd, .lineage dd, ul.related, .app-now-head, .gate-links, .crumbs, .freeze, .app-pager) a:not(.button)::after {
   content: "";
   position: absolute;
-  inset: -0.5rem 0;
+  inset: calc((100% - var(--target-min)) / 2) 0;
+}
+
+.crumbs ol, .gate-links, .app-pager {
+  row-gap: var(--s-4);
+}
+
+ul.related li + li {
+  margin-top: var(--s-4);
 }
 
 details.row-action summary, details.detail summary, details.evidence summary, .freeze-release summary, .app-action summary {
@@ -1829,18 +1839,18 @@ details.row-action summary, details.detail summary, details.evidence summary, .f
 }
 
 details.cancel summary {
-  min-height: 32px;
+  min-height: var(--target-min);
 }
 
 .who button.link {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: var(--target-touch);
 }
 
 @media (max-width: 40rem), (pointer: coarse) {
   :root {
-    --control-height: 44px;
+    --control-height: var(--target-touch);
   }
 
   .freeze-release summary, .app-action summary {
@@ -1851,10 +1861,10 @@ details.cancel summary {
     display: flex;
     align-items: center;
     gap: var(--s-2);
-    min-height: 44px;
+    min-height: var(--target-touch);
   }
 
   details.cancel summary {
-    min-height: 44px;
+    min-height: var(--target-touch);
   }
 }

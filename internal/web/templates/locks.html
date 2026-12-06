@@ -29,13 +29,13 @@
 <p class="muted">No global freeze. Deploys run unless their app is locked.</p>
 </div>
 {{if $.CanOperate}}
-<details class="freeze-release"{{if or $.Content.Form.Reason $.Content.Form.ExpiresIn $.Error}} open{{end}}>
+<details class="freeze-release"{{if $.Content.Form.Failed}} open{{end}}>
 <summary>Freeze all apps</summary>
 <form method="post" action="/locks/global">
 {{template "csrf" $}}
 <p id="global_hint" class="hint">A global freeze stops new deploys of every app. Rollbacks still run.</p>
 <label for="global_reason">Reason</label>
-<input id="global_reason" name="reason" required maxlength="500" aria-describedby="{{describedBy "global_hint" (and $.Error "form-error")}}" value="{{$.Content.Form.Reason}}">
+<input id="global_reason" name="reason" required maxlength="500" aria-describedby="{{describedBy "global_hint" (and $.Content.Form.Failed "form-error")}}" value="{{$.Content.Form.Reason}}">
 <label for="global_expires_in">Expires in (optional, such as 2h)</label>
 <input id="global_expires_in" name="expires_in" maxlength="20" value="{{$.Content.Form.ExpiresIn}}">
 <button type="submit" class="danger">Freeze all apps</button>

@@ -236,12 +236,31 @@ func TestFailedFormsPointAtTheError(t *testing.T) {
 func TestOnlyTheFailedFormPointsAtTheError(t *testing.T) {
 	t.Parallel()
 
-	f := unlockedFakes()
-	f.rollbacks.unblockErr = core.ErrNotFound
-	rec := serve(t, newMux(t, f.options(io.Discard)), call{method: http.MethodPost, path: "/apps/blog/unblock", form: url.Values{"ref": {shaApp}}, principal: &deployer})
-	html := rec.Body.String()
-	if rec.Code != http.StatusNotFound || strings.Count(html, "form-error") != 1 {
-		t.Fatalf("status = %d; a failed unblock has no field, so only the message carries form-error:\n%s", rec.Code, html)
+	tests := []struct {
+		name  string
+		path  string
+		form  url.Values
+		setup func(f *fakes)
+	}{
+		{name: "unblock", path: "/apps/blog/unblock", form: url.Values{"ref": {shaApp}}, setup: func(f *fakes) { f.rollbacks.unblockErr = core.ErrNotFound }},
+		{name: "release", path: "/locks/global/release", form: url.Values{}, setup: func(f *fakes) { f.locks.unlockErr = core.ErrNotFound }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := unlockedFakes()
+			tt.setup(f)
+			rec := serve(t, newMux(t, f.options(io.Discard)), call{method: http.MethodPost, path: tt.path, form: tt.form, principal: &deployer})
+			html := rec.Body.String()
+			if rec.Code != http.StatusNotFound || strings.Count(html, "form-error") != 1 {
+				t.Fatalf("status = %d; the failed control has no field, so only the message carries form-error:\n%s", rec.Code, html)
+			}
+			for _, details := range disclosure.FindAllStringSubmatch(html, -1) {
+				if strings.Contains(details[1], " open") {
+					t.Errorf("an unrelated disclosure opened after the error: %s", details[1])
+				}
+			}
+		})
 	}
 }
 
@@ -261,13 +280,17 @@ func TestStylesheetKeepsFocusMotionAndTargets(t *testing.T) {
 	if !strings.Contains(motion, "animation-duration: 0.01ms !important") || !strings.Contains(motion, "transition-duration: 0.01ms !important") {
 		t.Error("reduced motion does not stop animations and transitions")
 	}
-	if !strings.Contains(block(t, css, ".skip:focus {"), "min-height: 44px") {
+	if !strings.Contains(block(t, css, ".skip:focus {"), "min-height: var(--target-touch)") {
 		t.Error("the skip link is under 44px high when shown")
 	}
-	if !strings.Contains(block(t, css, "@media (max-width: 40rem), (pointer: coarse) {\n  :root {"), "--control-height: 44px") {
+	tokens := properties(block(t, css, ":root {"))
+	if tokens["--target-min"] != "32px" || tokens["--target-touch"] != "44px" {
+		t.Errorf("target tokens = %q and %q, want 32px and 44px", tokens["--target-min"], tokens["--target-touch"])
+	}
+	if !strings.Contains(block(t, css, "@media (max-width: 40rem), (pointer: coarse) {\n  :root {"), "--control-height: var(--target-touch)") {
 		t.Error("form controls are under 44px high on phones and touch screens")
 	}
-	if !strings.Contains(block(t, css, ":is(td, tbody th, .facts dd, .lineage dd, ul.related, .app-now-head, .gate-links, .crumbs, .freeze, .app-pager) a:not(.button)::after {"), "inset: -0.5rem 0") {
+	if !strings.Contains(block(t, css, ":is(td, tbody th, .facts dd, .lineage dd, ul.related, .app-now-head, .gate-links, .crumbs, .freeze, .app-pager) a:not(.button)::after {"), "inset: calc((100% - var(--target-min)) / 2) 0") {
 		t.Error("links in tables are under 32px high")
 	}
 }
