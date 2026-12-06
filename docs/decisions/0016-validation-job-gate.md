@@ -9,7 +9,7 @@ Teams want to run their own validation after a deploy (smoke tests, API checks, 
 
 [ADR 0001](0001-go-and-core-design.md), decision 2, makes git the only thing doorstep writes and Argo CD the only applier, checkable in the RBAC manifests. Running a Job seems to need a write. [ADR 0008](0008-kubernetes-rest-client.md) keeps `internal/kube` GET-only and records every new resource doorstep reads in an ADR.
 
-Other constraints: the syncing step finishes only once the Application is synced to a revision containing the pin with no operation `Running`; the health gate fails an Application `Degraded` for a minute; gate state lives in evidence; evidence is shown in the UI and mirrored to GitHub; a rollback must be held back by nothing but Argo CD.
+Other constraints: the syncing step finishes only once the Application is synced to a revision containing the pin (for a promoted app, exactly its promotion commit or, for a rollback that wrote no commit, the head it found, [ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)) with no operation `Running`; the health gate fails an Application `Degraded` for a minute; gate state lives in evidence; evidence is shown in the UI and mirrored to GitHub; a rollback must be held back by nothing but Argo CD.
 
 ## Decision
 

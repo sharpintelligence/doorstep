@@ -122,10 +122,7 @@ func TestPinPullRequestResumes(t *testing.T) {
 			setup: func(t *testing.T, f *fixture) {
 				t.Helper()
 				f.repo.BlockMerges(1 << 30)
-				short := New(f.app, Options{PollInterval: time.Millisecond, MergeTimeout: 500 * time.Millisecond})
-				if _, err := short.Pin(t.Context(), pullRequestRequest()); !errors.Is(err, ErrMergeTimeout) {
-					t.Fatalf("Pin() error = %v, want ErrMergeTimeout", err)
-				}
+				f.leaveOpenPullRequest(t)
 				if pulls := f.repo.Pulls(); len(pulls) != 1 || pulls[0].State != "open" {
 					t.Fatalf("pull requests after timeout = %+v", pulls)
 				}
@@ -343,12 +340,10 @@ func TestPinPullRequestMergedElsewhere(t *testing.T) {
 func TestAbandon(t *testing.T) {
 	t.Parallel()
 
-	f := newFixture(t, Options{PollInterval: time.Millisecond, MergeTimeout: 500 * time.Millisecond})
+	f := newFixture(t, Options{PollInterval: time.Millisecond})
 	f.repo.Seed("main", kustomizationPath, kustomization(digestA))
 	f.repo.BlockMerges(1 << 30)
-	if _, err := f.writer.Pin(t.Context(), pullRequestRequest()); !errors.Is(err, ErrMergeTimeout) {
-		t.Fatalf("Pin() error = %v, want ErrMergeTimeout", err)
-	}
+	f.leaveOpenPullRequest(t)
 
 	for range 2 {
 		if err := f.writer.Abandon(t.Context(), pullRequestRequest()); err != nil {
@@ -388,6 +383,53 @@ func TestPinPullRequestRespectsCallerDeadline(t *testing.T) {
 	_, err := f.writer.Pin(ctx, pullRequestRequest())
 	if errors.Is(err, ErrMergeTimeout) || ctx.Err() == nil {
 		t.Fatalf("Pin() error = %v, want the caller's deadline", err)
+	}
+}
+
+type cancelDuringMerge struct {
+	cancel context.CancelFunc
+}
+
+func (c cancelDuringMerge) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodPut || !strings.HasSuffix(req.URL.Path, "/merge") {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	resp, err := http.DefaultTransport.RoundTrip(req.WithContext(context.WithoutCancel(req.Context())))
+	if err != nil {
+		return nil, err
+	}
+	c.cancel()
+	if err := req.Context().Err(); err != nil {
+		_ = resp.Body.Close()
+		return nil, err
+	}
+	return resp, nil
+}
+
+func TestPinPullRequestReportsMergeSentBeforeCancellation(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, Options{})
+	f.repo.Seed("main", kustomizationPath, kustomization(digestA))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	app, err := github.New(github.Options{
+		AppID:      f.srv.AppID,
+		PrivateKey: f.srv.PrivateKey,
+		BaseURL:    f.srv.URL,
+		HTTPClient: &http.Client{Transport: cancelDuringMerge{cancel: cancel}},
+	})
+	if err != nil {
+		t.Fatalf("github.New: %v", err)
+	}
+
+	got, err := New(app, Options{PollInterval: time.Millisecond}).Pin(ctx, pullRequestRequest())
+	if err != nil {
+		t.Fatalf("Pin() error = %v, want the merge that landed", err)
+	}
+	f.assertMerged(t, got, 1, digestA)
+	if slices.Contains(f.repo.Branches(), headBranch) {
+		t.Fatal("head branch was not deleted")
 	}
 }
 
@@ -520,5 +562,19 @@ func TestPinPullRequestUpdateBranchRefusals(t *testing.T) {
 				t.Fatalf("first pull request = %+v", first)
 			}
 		})
+	}
+}
+
+func (f *fixture) leaveOpenPullRequest(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.hook(func(method, path string) {
+		if method == http.MethodGet && path == "/repos/acme/gitops/pulls/1" {
+			cancel()
+		}
+	})
+	if _, err := f.writer.Pin(ctx, pullRequestRequest()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Pin() error = %v, want context.Canceled", err)
 	}
 }

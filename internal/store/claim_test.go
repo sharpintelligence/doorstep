@@ -35,7 +35,7 @@ func (e *claimEnv) exec(sql string, entry int) {
 
 func (e *claimEnv) expectClaim(worker string, want, wantAttempt int) {
 	e.t.Helper()
-	before := time.Now()
+	before := dbNow(e.t, e.st)
 	d, c, ok, err := e.st.Claim(e.t.Context(), worker, testLease)
 	if err != nil {
 		e.t.Fatalf("Claim: %v", err)
@@ -55,7 +55,7 @@ func (e *claimEnv) expectClaim(worker string, want, wantAttempt int) {
 	if c.Attempt != wantAttempt {
 		e.t.Errorf("Attempt = %d, want %d", c.Attempt, wantAttempt)
 	}
-	if c.LeaseExpiresAt.Before(before.Add(testLease-5*time.Second)) || c.LeaseExpiresAt.After(time.Now().Add(testLease+5*time.Second)) {
+	if c.LeaseExpiresAt.Before(before.Add(testLease)) || c.LeaseExpiresAt.After(dbNow(e.t, e.st).Add(testLease)) {
 		e.t.Errorf("LeaseExpiresAt = %v, want about %v from now", c.LeaseExpiresAt, testLease)
 	}
 	owner := ""
