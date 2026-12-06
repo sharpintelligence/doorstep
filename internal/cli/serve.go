@@ -350,7 +350,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		locks:         locksService,
 		lockEvents:    st,
 		blockList:     st,
-		rollbacks:     rollbackAPI,
+		rollbacks:     webRollbacks{RollbackService: rollbackAPI, eligibility: rollbacks},
 		blocks:        rollbacks,
 		deploys:       manualDeploys,
 		audit:         st,
@@ -557,4 +557,13 @@ func runServers(ctx context.Context, runs ...func(context.Context) error) error 
 	}
 	wg.Wait()
 	return errors.Join(errs...)
+}
+
+type webRollbacks struct {
+	api.RollbackService
+	eligibility *rollback.Service
+}
+
+func (w webRollbacks) Eligible(current *core.Deployment, to core.Deployment, blocks []core.Block) bool {
+	return w.eligibility.Eligible(current, to, blocks)
 }

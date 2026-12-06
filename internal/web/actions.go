@@ -150,7 +150,8 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	form := appForm{RollbackReason: r.PostFormValue("reason")}
+	toRaw := strings.TrimSpace(r.PostFormValue("to_deployment_id"))
+	form := appForm{RollbackTo: toRaw, RollbackReason: r.PostFormValue("reason")}
 	req := rollback.Request{
 		Target:           app.Target,
 		Reason:           form.RollbackReason,
@@ -158,7 +159,6 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 		Actor:            principal.Actor,
 		Role:             principal.Role,
 	}
-	toRaw := strings.TrimSpace(r.PostFormValue("to_deployment_id"))
 	if toRaw != "" {
 		to, err := parseID(toRaw)
 		if err != nil {

@@ -2,12 +2,15 @@ package store_test
 
 import (
 	"errors"
+	"log/slog"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/store"
@@ -761,5 +764,39 @@ func TestLockTarget(t *testing.T) {
 	}
 	if err := st.LockTarget(t.Context(), core.Target{}); err == nil {
 		t.Error("LockTarget(invalid target) succeeded")
+	}
+}
+
+func TestCountFailedSinceUsesTheFailedFinishedIndex(t *testing.T) {
+	t.Parallel()
+
+	url := storetest.DatabaseURL(t)
+	st, err := store.Open(t.Context(), url)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(st.Close)
+	if _, err := st.Migrate(t.Context(), slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	conn, err := storetest.Pool(t, url).Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(t.Context(), "SET enable_seqscan = off"); err != nil {
+		t.Fatalf("disable seqscan: %v", err)
+	}
+	rows, err := conn.Query(t.Context(), "EXPLAIN "+store.CountFailedSinceSQL, time.Now())
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("collect plan: %v", err)
+	}
+	if got := strings.Join(plan, "\n"); !strings.Contains(got, "deployments_failed_finished_idx") {
+		t.Errorf("plan does not use deployments_failed_finished_idx:\n%s", got)
 	}
 }

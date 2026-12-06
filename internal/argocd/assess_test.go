@@ -112,7 +112,7 @@ func TestAssess(t *testing.T) {
 			},
 		},
 		{
-			name:          "older or diverged commit",
+			name:          "older or diverged commit, or a stale status while the controller restarts",
 			app:           synced(otherSHA),
 			contained:     map[string]bool{otherSHA: false},
 			wantState:     core.SyncSynced,

@@ -46,7 +46,7 @@ func TestAppQueueShowsWhatTheNextDeployWaitsFor(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d", rec.Code)
 			}
-			want := `queued</span> <span class="muted">` + wantWaitHTML[name] + `</span>`
+			want := `<div class="app-note">` + wantWaitHTML[name] + `</div>`
 			if body := rec.Body.String(); !strings.Contains(body, want) {
 				t.Errorf("app page lacks %q:\n%s", want, body)
 			}
