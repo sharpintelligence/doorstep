@@ -140,6 +140,7 @@
 <div><dt>Image</dt><dd><code>{{$d.Image.Repository}}:{{$d.Image.Tag}}</code></dd></div>
 {{with $d.Digest}}<div><dt>Digest</dt><dd><code>{{.}}</code></dd></div>{{end}}
 {{with $d.PreviousDigest}}<div><dt>Replaced digest</dt><dd><code>{{.}}</code></dd></div>{{end}}
+{{with $d.ContentVersion}}<div><dt>Content version</dt><dd><code>{{.}}</code></dd></div>{{end}}
 {{with $d.PinCommitSHA}}<div><dt>Pin commit</dt><dd>{{template "link" (commitLink $d.GitOpsRepository .)}} in <code>{{$d.GitOpsRepository}}</code></dd></div>{{end}}
 {{with $d.ArgoCDRevision}}<div><dt>Argo CD revision</dt><dd>{{template "link" (revisionLink $d.GitOpsRepository .)}}</dd></div>{{end}}
 </dl>

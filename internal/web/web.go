@@ -28,6 +28,7 @@ type App struct {
 	Branch            string
 	GitOpsRepository  string
 	ArgoCDApplication string
+	Promoted          bool
 }
 
 type Options struct {

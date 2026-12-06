@@ -3,12 +3,14 @@ package rollback_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/rollback"
 )
 
@@ -27,8 +29,15 @@ func blob(c byte) string {
 type fakeContents struct {
 	mu       sync.Mutex
 	contents map[string]core.Content
+	carried  string
 	err      error
 	reads    int
+}
+
+func (f *fakeContents) Carried(context.Context, core.Target) (core.Commit, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return core.Commit{Repository: "acme/homelab", SHA: f.carried}, nil
 }
 
 func (f *fakeContents) Promoted(t core.Target) bool {
@@ -42,7 +51,11 @@ func (f *fakeContents) Content(_ context.Context, _ core.Target, sha string) (co
 	if f.err != nil {
 		return nil, f.err
 	}
-	return f.contents[sha], nil
+	content, ok := f.contents[sha]
+	if !ok {
+		return nil, fmt.Errorf("read %s: %w", sha, github.ErrCommitNotFound)
+	}
+	return content, nil
 }
 
 func (f *fakeRepo) addPromoted(d core.Deployment) core.Deployment {
@@ -277,5 +290,72 @@ func TestHoldingMatchesEveryBlockedFile(t *testing.T) {
 		if err != nil || found != tt.want || (found && got.ID != block.ID) {
 			t.Errorf("%s: Holding() = %d, %v, %v; want found %v", tt.name, got.ID, found, err, tt.want)
 		}
+	}
+}
+
+func TestBlockAPromotedCommit(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		ref       core.BlockRef
+		wantFiles []core.BlockFile
+		wantErr   error
+	}{
+		{name: "a change", ref: core.BlockRef{CommitSHA: sha4}, wantFiles: []core.BlockFile{{Path: chartPath, Blob: blob('d')}, {Path: extraPath, Blob: blob('f')}, {Path: valuesPath, Blob: blob('e')}}},
+		{name: "the carried content", ref: core.BlockRef{CommitSHA: sha2}, wantErr: core.ErrInvalidBlock},
+		{name: "a digest", ref: core.BlockRef{Digest: digestA}, wantErr: core.ErrInvalidBlock},
+		{name: "a commit not in the repository", ref: core.BlockRef{CommitSHA: shaOf('9')}, wantErr: core.ErrInvalidBlock},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeRepo()
+			h := seedPromoted(f)
+			h.contents.carried = sha3
+			svc := newPromotedService(t, f, h.contents)
+			block, created, err := svc.Block(t.Context(), rollback.BlockRequest{Target: ntfy, Ref: tt.ref, Reason: "breaks ntfy", Actor: alice})
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("Block() error = %v, want %v", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || !created || block.Commit != (core.Commit{Repository: "acme/homelab", SHA: sha4}) || !reflect.DeepEqual(block.Files, tt.wantFiles) {
+				t.Fatalf("Block() = %+v, %v, %v; want the files of %s that differ from what runs", block, created, err, sha4)
+			}
+		})
+	}
+}
+
+func TestRestoreBlocksOncePerDatabase(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeRepo()
+	svc := newPromotedService(t, f, &fakeContents{})
+	known := f.addBlock(core.Block{Target: ntfy, Commit: core.Commit{Repository: "acme/homelab", SHA: sha3}, CreatedBy: "user:bob", Reason: "added before the rebuild"})
+	f.addPromoted(promotedDeployment(core.StateSucceeded, sha1, core.Content{}))
+	restoredBlock := func(sha string) core.Block {
+		return core.Block{
+			Commit: core.Commit{Repository: "acme/homelab", SHA: sha}, Reason: "restored from deploy/ntfy commit " + sha5, BlockCommitSHA: sha5,
+			Files: []core.BlockFile{{Path: chartPath, Blob: blob('d')}},
+		}
+	}
+	if ok, err := svc.Restorable(t.Context(), ntfy); err != nil || !ok {
+		t.Fatalf("Restorable() = %v, %v; want true before the first rebuild, whatever else the app has", ok, err)
+	}
+	restored, err := svc.RestoreBlocks(t.Context(), ntfy, []core.Block{restoredBlock(sha4), restoredBlock(known.Commit.SHA)})
+	if err != nil || len(restored) != 1 || restored[0].Commit.SHA != sha4 || restored[0].CreatedBy != "system:doorstep" || restored[0].BlockCommitSHA != sha5 {
+		t.Fatalf("RestoreBlocks() = %+v, %v; want only the block Postgres did not hold, by system:doorstep", restored, err)
+	}
+	if got := f.snapshot().audit; len(got) != 1 || got[0].Action != core.AuditBlockCreate || got[0].Actor.String() != "system:doorstep" {
+		t.Errorf("audit = %+v, want one block.create by system:doorstep", got)
+	}
+	if ok, _ := svc.Restorable(t.Context(), ntfy); ok {
+		t.Error("Restorable() = true after the rebuild")
+	}
+	again, err := svc.RestoreBlocks(t.Context(), ntfy, []core.Block{restoredBlock(sha2)})
+	if err != nil || len(again) != 0 {
+		t.Errorf("RestoreBlocks() again = %+v, %v; want nothing restored", again, err)
 	}
 }

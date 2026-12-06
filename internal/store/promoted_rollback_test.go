@@ -140,3 +140,43 @@ func TestContentBlocks(t *testing.T) {
 		t.Error("a malformed content version was accepted")
 	}
 }
+
+func TestRestoredBlocksAndTheRestoreMarker(t *testing.T) {
+	t.Parallel()
+
+	st, _ := openMigrated(t)
+	if done, err := st.BlocksRestored(t.Context(), ntfyProd); err != nil || done {
+		t.Fatalf("BlocksRestored() = %v, %v; want false for a new app", done, err)
+	}
+	commit := core.Commit{Repository: "acme/homelab", SHA: randomSHA(t)}
+	if known, err := st.CommitEverBlocked(t.Context(), ntfyProd, commit.SHA); err != nil || known {
+		t.Fatalf("CommitEverBlocked() = %v, %v; want false", known, err)
+	}
+	restored := mustBlock(t, st, core.Block{
+		Target: ntfyProd, Commit: commit, Reason: "restored", CreatedBy: "system:doorstep",
+		Files: []core.BlockFile{{Path: "kubernetes/apps/ntfy/Chart.yaml"}}, BlockCommitSHA: pinSHA,
+	})
+	if restored.BlockCommitSHA != pinSHA {
+		t.Errorf("restored block mirror = %q, want %s", restored.BlockCommitSHA, pinSHA)
+	}
+	if trailers, err := st.PendingBlockTrailers(t.Context(), ntfyProd); err != nil || !trailers.IsZero() {
+		t.Errorf("PendingBlockTrailers() = %+v, %v; want none for a block already in git", trailers, err)
+	}
+	if _, err := st.ClearBlocks(t.Context(), ntfyProd, core.BlockRef{CommitSHA: commit.SHA}, "user:alice"); err != nil {
+		t.Fatalf("ClearBlocks: %v", err)
+	}
+	if known, err := st.CommitEverBlocked(t.Context(), ntfyProd, commit.SHA); err != nil || !known {
+		t.Errorf("CommitEverBlocked() after clearing = %v, %v; want true", known, err)
+	}
+	for range 2 {
+		if err := st.MarkBlocksRestored(t.Context(), ntfyProd); err != nil {
+			t.Fatalf("MarkBlocksRestored: %v", err)
+		}
+	}
+	if done, err := st.BlocksRestored(t.Context(), ntfyProd); err != nil || !done {
+		t.Errorf("BlocksRestored() = %v, %v; want true", done, err)
+	}
+	if done, _ := st.BlocksRestored(t.Context(), core.Target{App: "grafana", Environment: "prod"}); done {
+		t.Error("BlocksRestored() of another app = true")
+	}
+}
