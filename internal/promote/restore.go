@@ -20,9 +20,10 @@ type BlockRestorer interface {
 }
 
 type logEntry struct {
-	commit   github.GitCommit
-	trailers gitops.Trailers
-	carries  string
+	commit    github.GitCommit
+	trailers  gitops.Trailers
+	carries   string
+	promotion bool
 }
 
 func (s *Service) RestoreBlocksWith(r BlockRestorer) {
@@ -62,15 +63,23 @@ func (s *Service) restoreFromLog(ctx context.Context, app App) error {
 	if err != nil {
 		return err
 	}
-	entries, err := s.readLog(ctx, app, head.SHA)
+	entries, truncated, err := s.readLog(ctx, app, head.SHA)
 	if err != nil {
 		return err
+	}
+	if truncated {
+		s.logger.WarnContext(ctx, "the deploy branch log is longer than doorstep reads; blocks recorded further back are not restored",
+			slog.String("app", app.Target.App), slog.Int("commits", len(entries)), slog.String("oldest", entries[len(entries)-1].commit.SHA))
+		entries[len(entries)-1].promotion = false
 	}
 	var blocks []core.Block
 	decided := map[string]bool{}
 	for i, e := range entries {
+		if !e.promotion {
+			continue
+		}
 		for _, blocked := range e.trailers.BlockCommits {
-			if decided[blocked.SHA] {
+			if decided[blocked.SHA] || !strings.EqualFold(blocked.Repository, app.Branch.Repository) {
 				continue
 			}
 			decided[blocked.SHA] = true
@@ -88,17 +97,18 @@ func (s *Service) restoreFromLog(ctx context.Context, app App) error {
 			}
 		}
 		for _, unblocked := range e.trailers.UnblockCommits {
-			decided[unblocked.SHA] = true
+			if strings.EqualFold(unblocked.Repository, app.Branch.Repository) {
+				decided[unblocked.SHA] = true
+			}
 		}
-	}
-	if len(blocks) == 0 {
-		return nil
 	}
 	restored, err := s.restorer.RestoreBlocks(ctx, app.Target, blocks)
 	if err != nil {
 		return err
 	}
-	s.logger.InfoContext(ctx, "restored blocks from the deploy branch", slog.String("app", app.Target.App), slog.Int("blocks", len(restored)))
+	if len(restored) > 0 {
+		s.logger.InfoContext(ctx, "restored blocks from the deploy branch", slog.String("app", app.Target.App), slog.Int("blocks", len(restored)))
+	}
 	return nil
 }
 
@@ -125,40 +135,41 @@ func (s *Service) rebuiltBlock(ctx context.Context, app App, entries []logEntry,
 	}, nil
 }
 
-func (s *Service) readLog(ctx context.Context, app App, sha string) ([]logEntry, error) {
+func (s *Service) readLog(ctx context.Context, app App, sha string) ([]logEntry, bool, error) {
 	main, err := s.git.BranchHead(ctx, app.Branch.Repository, app.Branch.Main)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var entries []logEntry
 	for range maxLogDepth {
 		commit, err := s.trees.ReadCommit(ctx, app.Branch, sha)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		t := gitops.ParseMessage(commit.Message)
 		e := logEntry{commit: commit, trailers: t, carries: commit.SHA}
 		doorstep := t.App == app.Branch.App && strings.EqualFold(t.AppCommit.Repository, app.Branch.Repository)
 		if doorstep {
 			e.carries = t.AppCommit.SHA
+			e.promotion = t.Deployment != 0
 		}
 		entries = append(entries, e)
 		if doorstep && t.Deployment == 0 {
-			return entries, nil
+			return entries, false, nil
 		}
 		if !doorstep && main != "" {
 			onMain, err := s.git.Contains(ctx, app.Branch.Repository, commit.SHA, main)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			if onMain {
-				return entries, nil
+				return entries, false, nil
 			}
 		}
 		if len(commit.Parents) == 0 {
-			return entries, nil
+			return entries, false, nil
 		}
 		sha = commit.Parents[0]
 	}
-	return entries, nil
+	return entries, true, nil
 }

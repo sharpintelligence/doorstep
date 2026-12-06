@@ -31,7 +31,7 @@ func (s *Service) Carried(ctx context.Context, t core.Target) (core.Commit, erro
 		return core.Commit{}, err
 	}
 	if baseline.Head.SHA == "" {
-		return core.Commit{}, fmt.Errorf("promote: %s has no deploy branch yet", t)
+		return core.Commit{}, fmt.Errorf("%w: %s has no deploy branch yet", gitops.ErrNoDeployBranch, t)
 	}
 	return baseline.Carries(), nil
 }

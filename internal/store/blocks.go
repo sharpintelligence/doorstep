@@ -70,9 +70,14 @@ WHERE a.name = $1
   AND ($3::boolean OR b.cleared_at IS NULL)
 ORDER BY b.id DESC`
 
-const appHistorySQL = `
-SELECT EXISTS (SELECT 1 FROM deployments d JOIN apps a ON a.id = d.app_id WHERE a.name = $1 AND a.environment = $2)
-    OR EXISTS (SELECT 1 FROM blocks b JOIN apps a ON a.id = b.app_id WHERE a.name = $1 AND a.environment = $2)`
+const blocksRestoredSQL = `
+SELECT EXISTS (SELECT 1 FROM promoted_block_restores r JOIN apps a ON a.id = r.app_id WHERE a.name = $1 AND a.environment = $2)`
+
+const markBlocksRestoredSQL = `
+INSERT INTO promoted_block_restores (app_id) VALUES ($1) ON CONFLICT (app_id) DO NOTHING`
+
+const commitBlockedEverSQL = `
+SELECT EXISTS (SELECT 1 FROM blocks b JOIN apps a ON a.id = b.app_id WHERE a.name = $1 AND a.environment = $2 AND b.commit_sha = $3)`
 
 const listActiveContentBlocksSQL = `SELECT` + blockColumns + blockTables + `
 WHERE a.name = $1
@@ -465,13 +470,32 @@ func (s *Store) ActiveContentBlocks(ctx context.Context, t core.Target) ([]core.
 	return blocks, nil
 }
 
-func (s *Store) AppHasHistory(ctx context.Context, t core.Target) (bool, error) {
+func (s *Store) BlocksRestored(ctx context.Context, t core.Target) (bool, error) {
+	return s.exists(ctx, "blocks restored", blocksRestoredSQL, t)
+}
+
+func (s *Store) CommitEverBlocked(ctx context.Context, t core.Target, sha string) (bool, error) {
+	return s.exists(ctx, "blocks of commit "+sha, commitBlockedEverSQL, t, sha)
+}
+
+func (s *Store) MarkBlocksRestored(ctx context.Context, t core.Target) error {
+	appID, err := s.EnsureApp(ctx, t)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(ctx, markBlocksRestoredSQL, appID); err != nil {
+		return fmt.Errorf("mark blocks of %s restored: %w", t, err)
+	}
+	return nil
+}
+
+func (s *Store) exists(ctx context.Context, what, sql string, t core.Target, args ...any) (bool, error) {
 	if err := t.Validate(); err != nil {
-		return false, fmt.Errorf("app history: %w", err)
+		return false, fmt.Errorf("%s: %w", what, err)
 	}
 	var found bool
-	if err := s.db.QueryRow(ctx, appHistorySQL, t.App, t.Environment).Scan(&found); err != nil {
-		return false, fmt.Errorf("history of %s: %w", t, err)
+	if err := s.db.QueryRow(ctx, sql, append([]any{t.App, t.Environment}, args...)...).Scan(&found); err != nil {
+		return false, fmt.Errorf("%s of %s: %w", what, t, err)
 	}
 	return found, nil
 }

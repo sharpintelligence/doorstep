@@ -7,6 +7,8 @@ import (
 	"log/slog"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/gitops"
 )
 
 type Contents interface {
@@ -143,11 +145,17 @@ func (s *Service) contentBlock(ctx context.Context, req BlockRequest) (core.Bloc
 		return core.Block{}, fmt.Errorf("%w: %s is a promoted app and has no digests; block a commit", core.ErrInvalidBlock, req.Target)
 	}
 	carried, err := s.contents.Carried(ctx, req.Target)
+	if errors.Is(err, gitops.ErrNoDeployBranch) {
+		return core.Block{}, fmt.Errorf("%w: %w; nothing runs from it to compare with", core.ErrInvalidBlock, err)
+	}
 	if err != nil {
 		return core.Block{}, fmt.Errorf("read what %s runs: %w", req.Target, err)
 	}
 	blocked := core.Commit{Repository: carried.Repository, SHA: req.Ref.CommitSHA}
 	files, err := s.changedContent(ctx, req.Target, carried, blocked)
+	if errors.Is(err, github.ErrCommitNotFound) {
+		return core.Block{}, fmt.Errorf("%w: commit %s is not in %s", core.ErrInvalidBlock, req.Ref.CommitSHA, carried.Repository)
+	}
 	if err != nil {
 		return core.Block{}, err
 	}
@@ -161,8 +169,8 @@ func (s *Service) contentBlock(ctx context.Context, req BlockRequest) (core.Bloc
 var systemActor = core.Actor{Kind: core.ActorSystem, ID: "doorstep"}
 
 func (s *Service) Restorable(ctx context.Context, t core.Target) (bool, error) {
-	found, err := s.repo.AppHasHistory(ctx, t)
-	return !found, err
+	done, err := s.repo.BlocksRestored(ctx, t)
+	return !done, err
 }
 
 func (s *Service) RestoreBlocks(ctx context.Context, t core.Target, blocks []core.Block) ([]core.Block, error) {
@@ -172,11 +180,18 @@ func (s *Service) RestoreBlocks(ctx context.Context, t core.Target, blocks []cor
 		if err := tx.LockTarget(ctx, t); err != nil {
 			return err
 		}
-		found, err := tx.AppHasHistory(ctx, t)
-		if err != nil || found {
+		done, err := tx.BlocksRestored(ctx, t)
+		if err != nil || done {
 			return err
 		}
 		for _, b := range blocks {
+			known, err := tx.CommitEverBlocked(ctx, t, b.Commit.SHA)
+			if err != nil {
+				return err
+			}
+			if known {
+				continue
+			}
 			b.Target, b.CreatedBy = t, systemActor.String()
 			block, created, err := tx.CreateBlock(ctx, b)
 			if err != nil {
@@ -200,7 +215,7 @@ func (s *Service) RestoreBlocks(ctx context.Context, t core.Target, blocks []cor
 			}
 			restored = append(restored, block)
 		}
-		return nil
+		return tx.MarkBlocksRestored(ctx, t)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("restore blocks of %s: %w", t, err)

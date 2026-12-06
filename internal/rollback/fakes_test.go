@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ type fakeState struct {
 	priorities  map[core.DeploymentID]core.Priority
 	blocks      []core.Block
 	audit       []core.AuditEntry
+	restored    map[core.Target]bool
 	transitions []store.Transition
 	mirrored    []mirrorCall
 	nextID      core.DeploymentID
@@ -40,6 +42,7 @@ func (s fakeState) clone() fakeState {
 	}
 	c.blocks = slices.Clone(s.blocks)
 	c.audit = slices.Clone(s.audit)
+	c.restored = maps.Clone(s.restored)
 	c.transitions = slices.Clone(s.transitions)
 	c.mirrored = slices.Clone(s.mirrored)
 	return c
@@ -421,16 +424,27 @@ func (f *fakeRepo) ActiveContentBlocks(_ context.Context, t core.Target) ([]core
 	return out, nil
 }
 
-func (f *fakeRepo) AppHasHistory(_ context.Context, t core.Target) (bool, error) {
+func (f *fakeRepo) BlocksRestored(_ context.Context, t core.Target) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, d := range f.state.deployments {
-		if d.Target == t {
-			return true, nil
-		}
+	return f.state.restored[t], nil
+}
+
+func (f *fakeRepo) MarkBlocksRestored(_ context.Context, t core.Target) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.state.restored == nil {
+		f.state.restored = map[core.Target]bool{}
 	}
+	f.state.restored[t] = true
+	return nil
+}
+
+func (f *fakeRepo) CommitEverBlocked(_ context.Context, t core.Target, sha string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for _, b := range f.state.blocks {
-		if b.Target == t {
+		if b.Target == t && b.Commit.SHA == sha {
 			return true, nil
 		}
 	}

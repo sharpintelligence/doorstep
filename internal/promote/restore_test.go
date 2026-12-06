@@ -2,6 +2,7 @@ package promote
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -70,7 +71,9 @@ func TestRestoreRebuildsActiveBlocksFromTheLog(t *testing.T) {
 	commits := map[string]github.GitCommit{
 		shaA:   {SHA: shaA, Tree: "tx"},
 		shaB:   {SHA: shaB, Tree: "ty"},
-		h('0'): promotion(h('0'), "t0", h('9'), gitops.Trailers{}),
+		shaC:   {SHA: shaC, Tree: "ty"},
+		h('0'): promotion(h('0'), "t0", h('9'), gitops.Trailers{BlockCommits: []core.Commit{{Repository: homelab, SHA: shaC}}}),
+		h('5'): promotion(h('5'), "t4", h('4'), gitops.Trailers{Deployment: 6, Kind: core.KindDeploy, BlockCommits: []core.Commit{{Repository: "someone/else", SHA: shaC}}}),
 		h('1'): promotion(h('1'), "t1", h('0'), gitops.Trailers{Deployment: 2, Kind: core.KindDeploy, AppCommit: x}),
 		h('2'): promotion(h('2'), "t2", h('1'), gitops.Trailers{Deployment: 3, Kind: core.KindRollback, BlockCommits: []core.Commit{x}}),
 		h('3'): promotion(h('3'), "t3", h('2'), gitops.Trailers{Deployment: 4, Kind: core.KindDeploy, BlockCommits: []core.Commit{y}}),
@@ -85,7 +88,7 @@ func TestRestoreRebuildsActiveBlocksFromTheLog(t *testing.T) {
 	restorer := &fakeRestorer{restorable: true}
 	svc, err := New(Options{
 		Apps:         []App{{Target: ntfy, Branch: gitops.DeployBranch{App: "ntfy", Repository: homelab, Main: "main"}, Paths: []string{"apps/ntfy"}}},
-		Branches:     &fakeBranches{heads: map[string]gitops.DeployHead{"deploy/ntfy": {SHA: h('4')}}},
+		Branches:     &fakeBranches{heads: map[string]gitops.DeployHead{"deploy/ntfy": {SHA: h('5')}}},
 		Trees:        logTrees{commits: commits, trees: trees},
 		Applications: fakeApplications{},
 		Git:          fakeGit{main: shaC},
@@ -110,5 +113,43 @@ func TestRestoreRebuildsActiveBlocksFromTheLog(t *testing.T) {
 	}
 	if _, err := svc.Candidate(t.Context(), ntfy, shaC); err != nil || restorer.calls != 1 {
 		t.Errorf("second Candidate: %v after %d restore checks, want one check per process", err, restorer.calls)
+	}
+}
+
+func TestRestoreSkipsTheCutOffCommitOfALongLog(t *testing.T) {
+	t.Parallel()
+
+	commits := map[string]github.GitCommit{shaA: {SHA: shaA, Tree: "tx"}}
+	sha := func(i int) string { return fmt.Sprintf("%040x", i+1) }
+	for i := range maxLogDepth + 5 {
+		var t gitops.Trailers
+		t.Deployment, t.Kind = core.DeploymentID(i+1), core.KindDeploy
+		if i == maxLogDepth-1 {
+			t.BlockCommits = []core.Commit{{Repository: homelab, SHA: shaA}}
+		}
+		commits[sha(i)] = promotion(sha(i), "t1", sha(i+1), t)
+	}
+	trees := appTree("t1", '1', '2')
+	for k, v := range appTree("tx", '3', '2') {
+		trees[k] = v
+	}
+	restorer := &fakeRestorer{restorable: true}
+	svc, err := New(Options{
+		Apps:         []App{{Target: ntfy, Branch: gitops.DeployBranch{App: "ntfy", Repository: homelab, Main: "main"}, Paths: []string{"apps/ntfy"}}},
+		Branches:     &fakeBranches{heads: map[string]gitops.DeployHead{"deploy/ntfy": {SHA: sha(0)}}},
+		Trees:        logTrees{commits: commits, trees: trees},
+		Applications: fakeApplications{},
+		Git:          fakeGit{main: shaC},
+		Compare:      (&fakeCompare{}).compare,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	svc.RestoreBlocksWith(restorer)
+	if _, err := svc.Candidate(t.Context(), ntfy, shaC); err != nil {
+		t.Fatalf("Candidate: %v", err)
+	}
+	if len(restorer.restored) != 0 {
+		t.Errorf("restored = %+v, want nothing rebuilt from the commit where the walk stopped", restorer.restored)
 	}
 }
