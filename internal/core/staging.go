@@ -40,8 +40,8 @@ func (r StagingRun) Environment() string {
 
 func (r StagingRun) Validate() error {
 	switch {
-	case strings.TrimSpace(r.App) == "":
-		return fmt.Errorf("%w: no app", ErrInvalidStagingRun)
+	case !stagingAppName(r.App):
+		return fmt.Errorf("%w: app %q is not a DNS label", ErrInvalidStagingRun, r.App)
 	case r.Deployment <= 0:
 		return fmt.Errorf("%w: deployment id %d is not positive", ErrInvalidStagingRun, r.Deployment)
 	case !validStagingNonce(r.Nonce):
@@ -67,6 +67,18 @@ func ParseStagingEnvironment(app, name string) (StagingRun, error) {
 	}
 	run := StagingRun{App: app, Deployment: DeploymentID(id), Nonce: nonce}
 	return run, run.Validate()
+}
+
+func stagingAppName(s string) bool {
+	if s == "" || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func validStagingNonce(s string) bool {

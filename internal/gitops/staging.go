@@ -21,7 +21,10 @@ const (
 	stagingBranchMessage = "Create the doorstep staging branch\n\nThis branch holds one parameter file per staging run, under staging/<app>/, for an ApplicationSet to render. doorstep adds and deletes them; nothing else belongs here."
 )
 
-var ErrInvalidStagingRequest = errors.New("invalid staging request")
+var (
+	ErrInvalidStagingRequest = errors.New("invalid staging request")
+	ErrStagingFileMismatch   = errors.New("staging file describes a different run")
+)
 
 type StagingBranch struct {
 	Owner  string
@@ -120,10 +123,14 @@ func (w *Writer) Stage(ctx context.Context, t StagingTarget, run core.StagingRun
 		if err := w.ensureStagingBranch(ctx, repo, t.Branch); err != nil {
 			return err
 		}
-		_, err := repo.GetFile(ctx, result.Path, t.Branch)
+		existing, err := repo.GetFile(ctx, result.Path, t.Branch)
 		switch {
 		case err == nil:
-			return nil
+			if err := checkStagingFile(existing.Content, run, digest); err != nil {
+				return fmt.Errorf("%s on %s: %w", result.Path, t.Branch, err)
+			}
+			result.Commit, err = lastCommit(ctx, repo, t.Branch, result.Path)
+			return err
 		case !github.HasStatus(err, http.StatusNotFound):
 			return err
 		}
@@ -158,6 +165,29 @@ func (w *Writer) Stage(ctx context.Context, t StagingTarget, run core.StagingRun
 			slog.String("commit", result.Commit.SHA))
 	}
 	return result, nil
+}
+
+func checkStagingFile(content []byte, run core.StagingRun, digest core.Digest) error {
+	var f StagingFile
+	if err := json.Unmarshal(content, &f); err != nil {
+		return fmt.Errorf("%w: the existing file is not a staging file: %w", ErrStagingFileMismatch, err)
+	}
+	if f.App != run.App || f.Deployment != int64(run.Deployment) || f.Nonce != run.Nonce || f.Image.Digest != string(digest) {
+		return fmt.Errorf("%w: it stages %s of deployment %d (nonce %q), not %s of deployment %d",
+			ErrStagingFileMismatch, f.Image.Digest, f.Deployment, f.Nonce, digest, run.Deployment)
+	}
+	return nil
+}
+
+func lastCommit(ctx context.Context, repo *github.Repo, branch, filePath string) (core.Commit, error) {
+	commits, err := repo.ListCommits(ctx, branch, filePath, 1)
+	if err != nil {
+		return core.Commit{}, err
+	}
+	if len(commits) == 0 {
+		return core.Commit{}, fmt.Errorf("no commit on %s touches %s", branch, filePath)
+	}
+	return core.Commit{Repository: repo.FullName(), SHA: commits[0].SHA}, nil
 }
 
 func (w *Writer) ensureStagingBranch(ctx context.Context, repo *github.Repo, branch string) error {

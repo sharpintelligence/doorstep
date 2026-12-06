@@ -119,7 +119,7 @@ func (r *Repo) handleGetTree(w http.ResponseWriter, req *http.Request) {
 			WriteError(w, http.StatusNotFound, "Not Found")
 			return
 		}
-		tree, ok = &fakeTree{files: c.files}, true
+		tree = &fakeTree{files: c.files}
 	}
 	if req.URL.Query().Get("recursive") != "" {
 		WriteJSON(w, http.StatusOK, map[string]any{"sha": ref, "tree": recursiveEntries(tree.files), "truncated": false})

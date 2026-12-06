@@ -83,15 +83,16 @@ func TestStageIsIdempotentForARun(t *testing.T) {
 	f := newFixture(t, Options{})
 	f.repo.Seed("main", kustomizationPath, "images: []\n")
 	run := core.StagingRun{App: "blog", Deployment: 42, Nonce: "a1b2c3"}
-	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestA); err != nil {
+	first, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestA)
+	if err != nil {
 		t.Fatalf("Stage() error = %v", err)
 	}
 	f.repo.Seed("main", "apps/blog/other.yaml", "x: 1\n")
 	before := f.repo.Commits("doorstep-staging")
 
 	again, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestA)
-	if err != nil || again.Changed || again.Commit.SHA != "" {
-		t.Fatalf("second Stage() = %+v, %v; want no commit", again, err)
+	if err != nil || again.Changed || again.Commit != first.Commit {
+		t.Fatalf("second Stage() = %+v, %v; want no new commit and the commit that staged it (%s)", again, err, first.Commit.SHA)
 	}
 	if after := f.repo.Commits("doorstep-staging"); len(after) != len(before) {
 		t.Fatalf("second Stage() committed: %d commits, want %d", len(after), len(before))
@@ -103,6 +104,24 @@ func TestStageIsIdempotentForARun(t *testing.T) {
 	}
 	if after := f.repo.Commits("doorstep-staging"); len(after) != len(before)+1 {
 		t.Fatalf("staging branch has %d commits, want %d", len(after), len(before)+1)
+	}
+}
+
+func TestStageRefusesAFileOfAnotherRun(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, Options{})
+	f.repo.Seed("main", kustomizationPath, "images: []\n")
+	run := core.StagingRun{App: "blog", Deployment: 42, Nonce: "a1b2c3"}
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestA); err != nil {
+		t.Fatalf("Stage() error = %v", err)
+	}
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestB); !errors.Is(err, ErrStagingFileMismatch) {
+		t.Fatalf("Stage() with another digest error = %v, want ErrStagingFileMismatch", err)
+	}
+	f.repo.Commit("doorstep-staging", "hand edit", map[string]string{StagingPath(run): "not json"})
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestA); !errors.Is(err, ErrStagingFileMismatch) {
+		t.Fatalf("Stage() over a hand-edited file error = %v, want ErrStagingFileMismatch", err)
 	}
 }
 

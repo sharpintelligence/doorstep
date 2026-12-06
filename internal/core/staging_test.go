@@ -43,6 +43,16 @@ func TestStagingRunNameFitsAKubernetesName(t *testing.T) {
 	}
 }
 
+func TestStagingRunRejectsAppsThatAreNotDNSLabels(t *testing.T) {
+	t.Parallel()
+
+	for _, app := range []string{"", "a/b", "Blog", "-blog", "blog-", "blog_x"} {
+		if err := (StagingRun{App: app, Deployment: 1, Nonce: "abcdef"}).Validate(); !errors.Is(err, ErrInvalidStagingRun) {
+			t.Errorf("Validate() of app %q = %v", app, err)
+		}
+	}
+}
+
 func TestParseStagingEnvironmentRejects(t *testing.T) {
 	t.Parallel()
 
