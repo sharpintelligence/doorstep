@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -106,7 +107,7 @@ func TestStagerTargetsAndBranches(t *testing.T) {
 		Overlay:         "apps/blog-staging",
 		ImageRepository: "ghcr.io/example-user/blog",
 	}
-	if got := apps["blog"].stagingTarget(); got != want {
+	if got := apps["blog"].stagingTarget(); !reflect.DeepEqual(got, want) {
 		t.Errorf("stagingTarget() = %+v, want %+v", got, want)
 	}
 	if got := (stager{apps: apps}).branches(nil); len(got) != 1 || got[0] != want.StagingBranch {
@@ -187,5 +188,41 @@ apps:
 				t.Errorf("candidate = %+v, want %+v", writer.candidate, want)
 			}
 		})
+	}
+}
+
+func TestStagerStagesAPromotedAppAtItsMergedCommit(t *testing.T) {
+	t.Parallel()
+
+	apps := newCatalogApps(loadCatalog(t, `
+apps:
+  - name: ntfy
+    source:
+      repo: example-user/homelab
+    promote:
+      paths: [kubernetes/apps/ntfy, kubernetes/app-baseline]
+    staging:
+      enabled: true
+      path: kubernetes/staging/ntfy
+`))
+	want := gitops.StagingTarget{
+		StagingBranch: gitops.StagingBranch{Owner: "example-user", Repo: "homelab", Branch: config.PromotedStagingBranch},
+		GitOpsBranch:  "main",
+		Overlay:       "kubernetes/staging/ntfy",
+		Paths:         []string{"kubernetes/apps/ntfy", "kubernetes/app-baseline"},
+	}
+	if got := apps["ntfy"].stagingTarget(); !reflect.DeepEqual(got, want) {
+		t.Errorf("stagingTarget() = %+v, want %+v", got, want)
+	}
+	writer := &recordingStagingWriter{}
+	d := core.Deployment{
+		Target: core.AppTarget("ntfy"),
+		Commit: core.Commit{Repository: "example-user/homelab", SHA: "0123456789abcdef0123456789abcdef01234567"},
+	}
+	if err := (stager{writer: writer, apps: apps}).Stage(t.Context(), d, core.StagingRun{App: "ntfy", Deployment: 42, Nonce: "a1b2c3"}); err != nil {
+		t.Fatalf("Stage() error = %v", err)
+	}
+	if want := (gitops.StagingCandidate{Commit: d.Commit}); writer.candidate != want {
+		t.Errorf("candidate = %+v, want %+v", writer.candidate, want)
 	}
 }

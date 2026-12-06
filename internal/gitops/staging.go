@@ -53,6 +53,15 @@ type StagingTarget struct {
 	Overlay         string
 	ImageRepository string
 	PinSourceRef    bool
+	Paths           []string
+}
+
+func (t StagingTarget) Promoted() bool {
+	return len(t.Paths) > 0
+}
+
+func (t StagingTarget) repository() string {
+	return t.Owner + "/" + t.Repo
 }
 
 func (t StagingTarget) Validate() error {
@@ -66,8 +75,19 @@ func (t StagingTarget) Validate() error {
 	if err := validateRelative(t.Overlay); err != nil || t.Overlay == "" {
 		errs = append(errs, fmt.Errorf("staging overlay %q must be a relative path", t.Overlay))
 	}
-	if err := validateImageRepository(t.ImageRepository); err != nil {
-		errs = append(errs, err)
+	if !t.Promoted() {
+		if err := validateImageRepository(t.ImageRepository); err != nil {
+			errs = append(errs, err)
+		}
+		return errors.Join(errs...)
+	}
+	if t.ImageRepository != "" || t.PinSourceRef {
+		errs = append(errs, errors.New("a promoted app's staging target has no image and no source ref to pin"))
+	}
+	for _, p := range t.Paths {
+		if err := validateRelative(p); err != nil || p == "" {
+			errs = append(errs, fmt.Errorf("promoted path %q must be a relative path", p))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -78,7 +98,7 @@ type StagingFile struct {
 	Environment string         `json:"environment"`
 	Nonce       string         `json:"nonce"`
 	Namespace   string         `json:"namespace"`
-	Image       StagingImage   `json:"image"`
+	Image       StagingImage   `json:"image,omitzero"`
 	Overlay     StagingOverlay `json:"overlay"`
 	Source      StagingSource  `json:"source"`
 }
@@ -88,8 +108,25 @@ type StagingCandidate struct {
 	Commit core.Commit
 }
 
-func (c StagingCandidate) validate() error {
-	return errors.Join(c.Digest.Validate(), c.Commit.Validate())
+func (c StagingCandidate) validateFor(t StagingTarget) error {
+	if !t.Promoted() {
+		return errors.Join(c.Digest.Validate(), c.Commit.Validate())
+	}
+	errs := []error{c.Commit.Validate()}
+	if c.Digest != "" {
+		errs = append(errs, errors.New("a promoted app's candidate is a commit, not a digest"))
+	}
+	if !strings.EqualFold(c.Commit.Repository, t.repository()) {
+		errs = append(errs, fmt.Errorf("a promoted app's candidate commit must be in %s, not %s", t.repository(), c.Commit.Repository))
+	}
+	return errors.Join(errs...)
+}
+
+func (c StagingCandidate) label(image string) string {
+	if c.Digest != "" {
+		return image + "@" + string(c.Digest)[:min(len(c.Digest), shortDigestLength)]
+	}
+	return shortCommit(c.Commit)
 }
 
 type StagingImage struct {
@@ -105,9 +142,10 @@ type StagingOverlay struct {
 }
 
 type StagingSource struct {
-	Repository string `json:"repository"`
-	Commit     string `json:"commit"`
-	PinRef     bool   `json:"pin_ref"`
+	Repository string   `json:"repository"`
+	Commit     string   `json:"commit"`
+	PinRef     bool     `json:"pin_ref"`
+	Paths      []string `json:"paths,omitempty"`
 }
 
 type Staged struct {
@@ -128,7 +166,7 @@ func StagingPath(run core.StagingRun) string {
 }
 
 func (w *Writer) Stage(ctx context.Context, t StagingTarget, run core.StagingRun, candidate StagingCandidate) (Staged, error) {
-	if err := errors.Join(t.Validate(), run.Validate(), candidate.validate()); err != nil {
+	if err := errors.Join(t.Validate(), run.Validate(), candidate.validateFor(t)); err != nil {
 		return Staged{}, fmt.Errorf("%w: %w", ErrInvalidStagingRequest, err)
 	}
 	repo, err := w.repos.Repo(ctx, t.Owner, t.Repo)
@@ -151,15 +189,15 @@ func (w *Writer) Stage(ctx context.Context, t StagingTarget, run core.StagingRun
 		case !github.HasStatus(err, http.StatusNotFound):
 			return err
 		}
-		revision, err := repo.BranchSHA(ctx, t.GitOpsBranch)
+		revision, err := overlayRevision(ctx, repo, t, candidate)
 		if err != nil {
-			return fmt.Errorf("read the head of %s: %w", t.GitOpsBranch, err)
+			return err
 		}
 		content, err := stagingFile(t, run, candidate, revision)
 		if err != nil {
 			return err
 		}
-		message, err := stagingMessage("stage", "Stage", run.App, run.Deployment, run.Environment(), t.ImageRepository, candidate.Digest)
+		message, err := stagingMessage("stage", "Stage", run, run.Environment(), t.ImageRepository, candidate)
 		if err != nil {
 			return err
 		}
@@ -184,6 +222,17 @@ func (w *Writer) Stage(ctx context.Context, t StagingTarget, run core.StagingRun
 	return result, nil
 }
 
+func overlayRevision(ctx context.Context, repo *github.Repo, t StagingTarget, candidate StagingCandidate) (string, error) {
+	if t.Promoted() {
+		return candidate.Commit.SHA, nil
+	}
+	revision, err := repo.BranchSHA(ctx, t.GitOpsBranch)
+	if err != nil {
+		return "", fmt.Errorf("read the head of %s: %w", t.GitOpsBranch, err)
+	}
+	return revision, nil
+}
+
 func checkStagingFile(content []byte, run core.StagingRun, candidate StagingCandidate) error {
 	var f StagingFile
 	if err := json.Unmarshal(content, &f); err != nil {
@@ -191,12 +240,16 @@ func checkStagingFile(content []byte, run core.StagingRun, candidate StagingCand
 	}
 	if f.App != run.App || f.Deployment != int64(run.Deployment) || f.Nonce != run.Nonce || f.Image.Digest != string(candidate.Digest) {
 		return fmt.Errorf("%w: it stages %s of deployment %d (nonce %q), not %s of deployment %d",
-			ErrStagingFileMismatch, f.Image.Digest, f.Deployment, f.Nonce, candidate.Digest, run.Deployment)
+			ErrStagingFileMismatch, f.candidate().label(f.Image.Repository), f.Deployment, f.Nonce, candidate.label(f.Image.Repository), run.Deployment)
 	}
 	if f.Source.Commit != "" && f.Source.Commit != candidate.Commit.SHA {
 		return fmt.Errorf("%w: it stages commit %s, not %s", ErrStagingFileMismatch, f.Source.Commit, candidate.Commit.SHA)
 	}
 	return nil
+}
+
+func (f StagingFile) candidate() StagingCandidate {
+	return StagingCandidate{Digest: core.Digest(f.Image.Digest), Commit: core.Commit{Repository: f.Source.Repository, SHA: f.Source.Commit}}
 }
 
 func lastCommit(ctx context.Context, repo *github.Repo, branch, filePath string) (core.Commit, error) {
@@ -236,13 +289,15 @@ func stagingFile(t StagingTarget, run core.StagingRun, candidate StagingCandidat
 		Environment: run.Environment(),
 		Nonce:       run.Nonce,
 		Namespace:   run.Environment(),
-		Image: StagingImage{
+		Overlay:     StagingOverlay{Repository: t.repository(), Path: t.Overlay, Revision: revision},
+		Source:      StagingSource{Repository: candidate.Commit.Repository, Commit: candidate.Commit.SHA, PinRef: t.PinSourceRef, Paths: t.Paths},
+	}
+	if !t.Promoted() {
+		f.Image = StagingImage{
 			Repository: t.ImageRepository,
 			Digest:     string(candidate.Digest),
 			Reference:  t.ImageRepository + "@" + string(candidate.Digest),
-		},
-		Overlay: StagingOverlay{Repository: t.Owner + "/" + t.Repo, Path: t.Overlay, Revision: revision},
-		Source:  StagingSource{Repository: candidate.Commit.Repository, Commit: candidate.Commit.SHA, PinRef: t.PinSourceRef},
+		}
 	}
 	content, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
@@ -251,18 +306,22 @@ func stagingFile(t StagingTarget, run core.StagingRun, candidate StagingCandidat
 	return append(content, '\n'), nil
 }
 
-func stagingMessage(verb, title, app string, id core.DeploymentID, environment, image string, digest core.Digest) (string, error) {
-	trailers, err := Trailers{App: app, Deployment: id, Image: image, Digest: digest}.Format()
+func stagingMessage(verb, title string, run core.StagingRun, environment, image string, candidate StagingCandidate) (string, error) {
+	t := Trailers{App: run.App, Deployment: run.Deployment, AppCommit: candidate.Commit}
+	if candidate.Digest != "" {
+		t = Trailers{App: run.App, Deployment: run.Deployment, Image: image, Digest: candidate.Digest}
+	}
+	trailers, err := t.Format()
 	if err != nil {
 		return "", err
 	}
-	subject := verb + "(" + app + "): " + environment
-	if image != "" && digest != "" {
-		subject = verb + "(" + app + "): " + image + "@" + string(digest)[:min(len(digest), shortDigestLength)]
+	subject := verb + "(" + run.App + "): " + environment
+	if candidate.Digest != "" || candidate.Commit.SHA != "" {
+		subject = verb + "(" + run.App + "): " + candidate.label(image)
 	}
 	explanation := title + " staging environment " + environment
-	if id > 0 {
-		explanation += " of deployment " + strconv.FormatInt(int64(id), 10)
+	if run.Deployment > 0 {
+		explanation += " of deployment " + strconv.FormatInt(int64(run.Deployment), 10)
 	}
 	return subject + "\n\n" + explanation + ".\n\n" + trailers, nil
 }
@@ -317,11 +376,13 @@ func unstageMessage(filePath string, content []byte) (string, error) {
 	if err := json.Unmarshal(content, &f); err != nil || f.App != run.App {
 		f = StagingFile{}
 	}
-	digest, err := core.ParseDigest(f.Image.Digest)
-	if err != nil || validateImageRepository(f.Image.Repository) != nil {
-		return stagingMessage("unstage", "Tear down", run.App, run.Deployment, environment, "", "")
+	if digest, err := core.ParseDigest(f.Image.Digest); err == nil && validateImageRepository(f.Image.Repository) == nil {
+		return stagingMessage("unstage", "Tear down", run, environment, f.Image.Repository, StagingCandidate{Digest: digest})
 	}
-	return stagingMessage("unstage", "Tear down", run.App, run.Deployment, environment, f.Image.Repository, digest)
+	if commit := (core.Commit{Repository: f.Source.Repository, SHA: f.Source.Commit}); f.Image == (StagingImage{}) && len(f.Source.Paths) > 0 && commit.Validate() == nil {
+		return stagingMessage("unstage", "Tear down", run, environment, "", StagingCandidate{Commit: commit})
+	}
+	return stagingMessage("unstage", "Tear down", run, environment, "", StagingCandidate{})
 }
 
 func (w *Writer) StagingFiles(ctx context.Context, b StagingBranch) ([]StagedFile, error) {
