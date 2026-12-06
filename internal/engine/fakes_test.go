@@ -68,6 +68,7 @@ type fakeStore struct {
 	failGet      error
 	failRetry    error
 	failBaseline error
+	gateResults  []core.GateResult
 }
 
 func newFakeStore(c *clock) *fakeStore {
@@ -238,6 +239,18 @@ func (s *fakeStore) RetryState(_ context.Context, id core.DeploymentID) (engine.
 		return engine.RetryState{}, s.failRetry
 	}
 	return s.retryState(id), nil
+}
+
+func (s *fakeStore) ListGateResults(_ context.Context, id core.DeploymentID) ([]core.GateResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var results []core.GateResult
+	for _, r := range s.gateResults {
+		if r.DeploymentID == id {
+			results = append(results, r)
+		}
+	}
+	return results, nil
 }
 
 func (s *fakeStore) StagingRun(_ context.Context, id core.DeploymentID) (core.StagingRun, error) {

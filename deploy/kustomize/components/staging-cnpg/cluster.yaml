@@ -1,0 +1,24 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: app-db
+spec:
+  instances: 1
+  storage:
+    size: 10Gi
+  bootstrap:
+    recovery:
+      source: production
+  externalClusters:
+    - name: production
+      barmanObjectStore:
+        destinationPath: s3://example-backups/
+        endpointURL: https://s3.example.internal:9000
+        serverName: app-db
+        s3Credentials:
+          accessKeyId:
+            name: staging-backup-reader
+            key: ACCESS_KEY_ID
+          secretAccessKey:
+            name: staging-backup-reader
+            key: ACCESS_SECRET_KEY

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -131,7 +132,7 @@ func (e *Engine) runStaging(ctx context.Context, d core.Deployment, run core.Sta
 	if elapsed >= settings.Timeout {
 		next, result, err := e.failStaging(ctx, d, run, Failure{
 			Class:  core.FailureUnknown,
-			Reason: fmt.Sprintf("staging %s did not pass its staging gates within %s", run.Environment(), settings.Timeout),
+			Reason: e.stagingTimeoutReason(ctx, d, run, settings.Timeout),
 		})
 		return next, result, false, err
 	}
@@ -168,6 +169,31 @@ func (e *Engine) runStaging(ctx context.Context, d core.Deployment, run core.Sta
 	default:
 		return d, Result{}, false, fmt.Errorf("staging gates returned unknown status %q", outcome.Status)
 	}
+}
+
+func (e *Engine) stagingTimeoutReason(ctx context.Context, d core.Deployment, run core.StagingRun, timeout time.Duration) string {
+	reason := fmt.Sprintf("staging %s did not pass its staging gates within %s", run.Environment(), timeout)
+	var waiting []string
+	status, err := e.stager.Ready(ctx, d, run)
+	if err != nil {
+		e.logFor(d).WarnContext(ctx, "read the staging Application for the timeout reason", slog.Any("error", err))
+	} else if !status.Ready && status.Detail != "" {
+		waiting = append(waiting, status.Detail)
+	}
+	results, err := e.store.ListGateResults(ctx, d.ID)
+	if err != nil {
+		e.logFor(d).WarnContext(ctx, "read the staging gate results for the timeout reason", slog.Any("error", err))
+	} else {
+		for _, r := range results {
+			if r.Phase == core.GatePhaseStaging && r.Status == core.GatePending && r.Message != "" {
+				waiting = append(waiting, r.Name+": "+r.Message)
+			}
+		}
+	}
+	if len(waiting) == 0 {
+		return reason
+	}
+	return reason + "; last seen: " + strings.Join(waiting, "; ")
 }
 
 func (e *Engine) stagingError(ctx context.Context, d core.Deployment, run core.StagingRun, err error, action string) (core.Deployment, Result, error) {
