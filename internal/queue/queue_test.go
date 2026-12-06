@@ -434,8 +434,9 @@ func TestRunnerEndToEnd(t *testing.T) {
 func TestRunnerRecoversCrashedWorker(t *testing.T) {
 	t.Parallel()
 
-	st := storetest.Open(t)
-	q := queue.New(queue.Options{Store: st, Lease: time.Second})
+	st, databaseURL := storetest.OpenWithURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	q := queue.New(queue.Options{Store: st, Lease: time.Minute})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
@@ -446,39 +447,41 @@ func TestRunnerRecoversCrashedWorker(t *testing.T) {
 	if _, ok, err := q.Claim(ctx, "crashed"); err != nil || !ok {
 		t.Fatalf("Claim = %v, %v", ok, err)
 	}
+	if _, ok, err := q.Claim(ctx, "survivor"); err != nil || ok {
+		t.Fatalf("Claim before the lease expired = %v, %v, want no claim", ok, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE queue_entries SET lease_expires_at = now() - interval '1 second' WHERE deployment_id = $1", r.Deployment.ID); err != nil {
+		t.Fatalf("expire the lease: %v", err)
+	}
 
-	var mu sync.Mutex
-	var got queue.Claimed
-	handled := make(chan struct{})
+	handled := make(chan queue.Claimed, 1)
 	runner := queue.NewRunner(queue.RunnerOptions{
 		Source:       q,
 		WorkerID:     "survivor",
-		PollInterval: 100 * time.Millisecond,
+		PollInterval: time.Hour,
 	})
 	done := make(chan error, 1)
 	go func() {
 		done <- runner.Run(ctx, func(ctx context.Context, c queue.Claimed) (queue.Result, error) {
-			mu.Lock()
-			got = c
-			mu.Unlock()
 			if err := q.Complete(ctx, c.Deployment.ID, "survivor"); err != nil {
 				return queue.Result{}, err
 			}
-			close(handled)
+			handled <- c
 			return queue.Result{}, nil
 		})
 	}()
+	var got queue.Claimed
 	select {
-	case <-handled:
-	case <-time.After(15 * time.Second):
+	case got = <-handled:
+	case err := <-done:
+		t.Fatalf("Run returned before the survivor took over the expired lease: %v", err)
+	case <-time.After(10 * time.Second):
 		t.Fatal("survivor never took over the expired lease")
 	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("Run = %v", err)
 	}
-	mu.Lock()
-	defer mu.Unlock()
 	if got.Deployment.ID != r.Deployment.ID || got.Attempt != 2 || got.PreviousHolder != "crashed" {
 		t.Errorf("survivor handled %d at attempt %d from %q, want %d at attempt 2 from crashed", got.Deployment.ID, got.Attempt, got.PreviousHolder, r.Deployment.ID)
 	}
