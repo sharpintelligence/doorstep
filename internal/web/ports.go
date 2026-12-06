@@ -18,7 +18,7 @@ type History interface {
 	CurrentDeployment(ctx context.Context, t core.Target) (core.Deployment, error)
 	CurrentDeployments(ctx context.Context) ([]core.Deployment, error)
 	LatestDeployments(ctx context.Context) ([]core.Deployment, error)
-	ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error)
+	ListGateResultsFor(ctx context.Context, ids []core.DeploymentID) (map[core.DeploymentID][]core.GateResult, error)
 	CountFailedSince(ctx context.Context, since time.Time) (int, error)
 }
 

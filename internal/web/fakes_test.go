@@ -54,6 +54,7 @@ type fakeHistory struct {
 	currents  []core.Deployment
 	latest    []core.Deployment
 	failed    int
+	gateReads int
 	since     []time.Time
 	filters   []store.DeploymentFilter
 	bulk      int
@@ -120,10 +121,17 @@ func (f *fakeHistory) LatestDeployments(context.Context) ([]core.Deployment, err
 	return newest[:1], f.err
 }
 
-func (f *fakeHistory) ListGateResults(_ context.Context, id core.DeploymentID) ([]core.GateResult, error) {
+func (f *fakeHistory) ListGateResultsFor(_ context.Context, ids []core.DeploymentID) (map[core.DeploymentID][]core.GateResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.histories[id].Gates, f.err
+	f.gateReads++
+	out := map[core.DeploymentID][]core.GateResult{}
+	for _, id := range ids {
+		if gates := f.histories[id].Gates; gates != nil {
+			out[id] = gates
+		}
+	}
+	return out, f.err
 }
 
 func (f *fakeHistory) CountFailedSince(_ context.Context, since time.Time) (int, error) {

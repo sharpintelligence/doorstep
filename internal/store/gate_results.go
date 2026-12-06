@@ -55,6 +55,12 @@ FROM gate_results
 WHERE deployment_id = $1
 ORDER BY id`
 
+const selectGateResultsForSQL = `
+SELECT ` + gateResultColumns + `
+FROM gate_results
+WHERE deployment_id = ANY($1::bigint[])
+ORDER BY deployment_id, id`
+
 type gateEventData struct {
 	Gate   string          `json:"gate"`
 	Type   string          `json:"type"`
@@ -133,6 +139,27 @@ func (s *Store) ListGateResults(ctx context.Context, id core.DeploymentID) ([]co
 		return nil, fmt.Errorf("list gate results for deployment %d: %w", id, err)
 	}
 	return results, nil
+}
+
+func (s *Store) ListGateResultsFor(ctx context.Context, ids []core.DeploymentID) (map[core.DeploymentID][]core.GateResult, error) {
+	out := map[core.DeploymentID][]core.GateResult{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.Query(ctx, selectGateResultsForSQL, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list gate results: %w", err)
+	}
+	results, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.GateResult, error) {
+		return scanGateResult(row)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list gate results: %w", err)
+	}
+	for _, r := range results {
+		out[r.DeploymentID] = append(out[r.DeploymentID], r)
+	}
+	return out, nil
 }
 
 func validateGateResult(r core.GateResult) (json.RawMessage, error) {

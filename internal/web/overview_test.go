@@ -190,8 +190,8 @@ func TestWaitReasons(t *testing.T) {
 	queued := deployment(5, core.StateQueued)
 	rollback := queued
 	rollback.Kind = core.KindRollback
-	lock := &core.Lock{Target: blog}
-	freeze := &core.Lock{Global: true}
+	lock := &core.Lock{Target: blog, Kind: core.LockFreeze}
+	freeze := &core.Lock{Global: true, Kind: core.LockFreeze}
 	tests := []struct {
 		name         string
 		entry        core.QueueEntry
@@ -203,6 +203,7 @@ func TestWaitReasons(t *testing.T) {
 		{name: "freeze", entry: core.QueueEntry{Deployment: queued}, lock: lock, freeze: freeze, want: "Held by the freeze"},
 		{name: "app lock", entry: core.QueueEntry{Deployment: queued}, lock: lock, want: "Held by app lock"},
 		{name: "backing off", entry: core.QueueEntry{Deployment: queued, AvailableAt: later}, want: "Next attempt", at: true},
+		{name: "deployment locks do not hold", entry: core.QueueEntry{Deployment: queued}, lock: &core.Lock{Target: blog, Kind: core.LockDeployment}, want: "Waiting for a worker"},
 		{name: "rollbacks ignore locks", entry: core.QueueEntry{Deployment: rollback}, lock: lock, freeze: freeze, want: "Waiting for a worker"},
 	}
 	for _, tt := range tests {
@@ -230,13 +231,7 @@ func TestCurrentGate(t *testing.T) {
 		{name: "all settled shows the last", gates: []core.GateResult{gate("ci", core.GatePhaseBefore, core.GatePassed), gate("health", core.GatePhaseAfter, core.GateFailed)}, want: "health"},
 	}
 	for _, tt := range tests {
-		f := newFakes()
-		f.history.histories[1] = store.DeploymentHistory{Gates: tt.gates}
-		h := &Handler{history: f.history}
-		got, err := h.currentGate(t.Context(), 1)
-		if err != nil {
-			t.Fatalf("%s: %v", tt.name, err)
-		}
+		got := currentGate(tt.gates)
 		var name string
 		if got != nil {
 			name = got.Name
@@ -244,5 +239,37 @@ func TestCurrentGate(t *testing.T) {
 		if name != tt.want {
 			t.Errorf("%s: gate = %q, want %q", tt.name, name, tt.want)
 		}
+	}
+}
+
+func TestOverviewSortsOldFailuresByTheirCurrentState(t *testing.T) {
+	t.Parallel()
+
+	f, apps := fleetFakes()
+	for i, d := range f.history.latest {
+		if d.Target.App == "paperless" {
+			f.history.latest[i] = fleetDeployment("paperless", 415, core.StateFailed, 25*time.Hour)
+		}
+	}
+	opts := f.options(io.Discard)
+	opts.Apps = apps
+	rec := serve(t, newMux(t, opts), call{path: "/", principal: &viewer})
+	html := rec.Body.String()
+	var got []string
+	for _, m := range rowAppPattern.FindAllStringSubmatch(html, -1) {
+		got = append(got, m[1])
+	}
+	want := []string{"blog", "home-assistant", "immich", "wiki", "docs", "miniflux", "paperless"}
+	if !slices.Equal(got, want) {
+		t.Errorf("rows = %q, want %q", got, want)
+	}
+	if strings.Contains(html, "paperless failed") {
+		t.Error("status announces a failure older than the tile's window")
+	}
+	if !strings.Contains(html, chipHTML(roleFail, iconX, "failed")+` <a href="/deployments/415">#415</a>`) {
+		t.Error("the old failure is no longer shown in its row")
+	}
+	if f.history.gateReads != 1 {
+		t.Errorf("gate reads = %d, want one batch", f.history.gateReads)
 	}
 }
