@@ -35,9 +35,12 @@ spec:
             patches:
               - target: {kind: NetworkPolicy}
                 patch: |-
-                  - op: add
-                    path: /metadata/annotations
-                    value: {argocd.argoproj.io/sync-wave: "-2"}
+                  apiVersion: networking.k8s.io/v1
+                  kind: NetworkPolicy
+                  metadata:
+                    name: staging-network-policies
+                    annotations:
+                      argocd.argoproj.io/sync-wave: "-2"
         - repoURL: https://github.com/{{.overlay.repository}}.git
           targetRevision: "{{.overlay.revision}}"
           path: "{{.overlay.path}}"

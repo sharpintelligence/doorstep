@@ -878,3 +878,32 @@ func assertStagedConfigOptsIn(t *testing.T, staged string) {
 		t.Error("staged config.yaml is not examples/self-hosted/config.yaml plus staging and gates.staging: stage the production configuration")
 	}
 }
+
+func TestSelfHostedStagingRestoreMarkerAgrees(t *testing.T) {
+	t.Parallel()
+
+	const marker = "/var/lib/postgresql/.doorstep-restored"
+	script, err := os.ReadFile("examples/self-hosted-staging/restore.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := findDocument(t, "examples/self-hosted-staging/database.yaml", "Deployment", "doorstep-db")
+	container := database.lookup(t, "spec", "template", "spec", "containers", 0)
+	places := map[string]string{
+		"restore.sh":        string(script),
+		"container command": strings.Join(namesFromStrings(container.(map[string]any)["command"]), " "),
+		"readiness probe":   strings.Join(namesFromStrings(database.lookup(t, "spec", "template", "spec", "containers", 0, "readinessProbe", "exec", "command")), " "),
+	}
+	pattern := regexp.MustCompile(`/var/lib/postgresql/\S*restored`)
+	for place, text := range places {
+		found := pattern.FindAllString(text, -1)
+		if len(found) == 0 {
+			t.Errorf("%s names no restore marker", place)
+		}
+		for _, path := range found {
+			if path != marker {
+				t.Errorf("%s uses marker %s, want %s", place, path, marker)
+			}
+		}
+	}
+}
