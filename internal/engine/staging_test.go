@@ -331,6 +331,66 @@ func TestHandleStagingHoldsBeforeThePinUnderAFreeze(t *testing.T) {
 	}
 }
 
+func TestHandleStagingRechecksTheSharedApplicationBeforeThePin(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		health     core.HealthStatus
+		failed     []core.Deployment
+		wantFailed bool
+	}{
+		{name: "degraded after a peer's failed pin", health: core.HealthDegraded, failed: []core.Deployment{failedPin(41, "prometheus")}, wantFailed: true},
+		{name: "missing after a peer's failed pin", health: core.HealthMissing, failed: []core.Deployment{failedPin(41, "prometheus")}, wantFailed: true},
+		{name: "healthy again", health: core.HealthHealthy, failed: []core.Deployment{failedPin(41, "prometheus")}},
+		{name: "fix of the failed app", health: core.HealthDegraded, failed: []core.Deployment{failedPin(41, "prometheus"), failedPin(40, "blog")}},
+		{name: "no failed peer", health: core.HealthDegraded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := stagedHarness()
+			shared := &fakeShared{}
+			h.options.Shared = shared
+			h.lock = &fakeStagingLock{store: h.store}
+			h.lock.freeze(true)
+			d := h.store.add(deploy())
+
+			if _, err := h.run(t, t.Context(), d.ID); err != nil {
+				t.Fatalf("Handle under a freeze: %v", err)
+			}
+			if got := h.store.deployment(d.ID).State; got != core.StateStaging {
+				t.Fatalf("state = %s, want staging", got)
+			}
+
+			shared.failed = tt.failed
+			h.sync.health = []core.Health{{Status: tt.health}}
+			h.lock.freeze(false)
+			if _, err := h.run(t, t.Context(), d.ID); err != nil {
+				t.Fatalf("Handle after the freeze: %v", err)
+			}
+			got := h.store.deployment(d.ID)
+			if !tt.wantFailed {
+				if got.State != core.StateSucceeded {
+					t.Errorf("deployment = %s %q, want succeeded", got.State, got.FailureReason)
+				}
+				return
+			}
+			want := "Argo CD Application already " + string(tt.health) + " (last failure: app prometheus, deployment 41); roll back or fix prometheus, then deploy again"
+			if got.State != core.StateFailed || got.FailureReason != want {
+				t.Errorf("deployment = %s %q, want failed %q", got.State, got.FailureReason, want)
+			}
+			if pins := h.pins.pinRequests(); len(pins) != 0 {
+				t.Errorf("pin requests = %+v, want none", pins)
+			}
+			if abandoned := h.pins.abandoned(); len(abandoned) != 0 {
+				t.Errorf("abandoned pins = %+v, want none", abandoned)
+			}
+		})
+	}
+}
+
 func TestHandleStagingWithoutStagingConfigured(t *testing.T) {
 	t.Parallel()
 
