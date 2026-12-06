@@ -62,19 +62,18 @@ func themes(t *testing.T) map[string]theme {
 	if at < 0 {
 		t.Fatal("app.css has no dark colour scheme")
 	}
-	dark := theme{}
-	for name, value := range light {
-		dark[name] = value
-	}
 	overrides := properties(block(t, css[at+len(media):], ":root {"))
-	if len(overrides) == 0 {
-		t.Fatal("the dark colour scheme overrides no tokens")
-	}
+	dark := maps.Clone(light)
 	for name, value := range overrides {
 		if _, ok := light[name]; !ok {
 			t.Errorf("dark token %s has no light value", name)
 		}
 		dark[name] = value
+	}
+	for name, value := range light {
+		if _, ok := overrides[name]; !ok && hexColour.MatchString(value) {
+			t.Errorf("colour token %s has no dark value; give it one or alias another token with var()", name)
+		}
 	}
 	return map[string]theme{"light": light, "dark": dark}
 }
@@ -142,37 +141,58 @@ func TestStatusRolesAndTextMeetContrast(t *testing.T) {
 		fg, bg string
 		min    float64
 	}
+	all := themes(t)
+	light := all["light"]
+	isColour := func(name string) bool {
+		_, err := light.colour(name)
+		return err == nil
+	}
+	names := slices.Sorted(maps.Keys(light))
+	var surfaces, roles []string
+	for _, name := range names {
+		if name == "--bg" || strings.HasPrefix(name, "--surface") {
+			surfaces = append(surfaces, name)
+		}
+		if role, ok := strings.CutSuffix(name, "-fg"); ok {
+			roles = append(roles, role)
+		}
+	}
+	if len(surfaces) < 3 || len(roles) < 7 {
+		t.Fatalf("found surfaces %v and roles %v in app.css", surfaces, roles)
+	}
 	var pairs []pair
-	for _, role := range []string{"ok", "fail", "run", "wait", "neutral", "lock", "skip"} {
+	for _, role := range roles {
 		pairs = append(pairs,
-			pair{"--" + role + "-fg", "--" + role + "-bg", 6},
-			pair{"--" + role + "-border", "--" + role + "-bg", 3},
+			pair{role + "-fg", role + "-bg", 6},
+			pair{role + "-border", role + "-bg", 3},
 		)
 	}
-	for _, bg := range []string{"--bg", "--surface", "--surface-2", "--surface-hover", "--surface-pressed"} {
-		pairs = append(pairs, pair{"--text", bg, 7})
-	}
-	for _, bg := range []string{"--bg", "--surface", "--surface-2"} {
-		pairs = append(pairs,
-			pair{"--text-muted", bg, 4.5},
-			pair{"--accent", bg, 4.5},
-			pair{"--focus", bg, 3},
-		)
-	}
-	for _, bg := range []string{"--bg", "--surface"} {
-		pairs = append(pairs,
-			pair{"--accent-hover", bg, 4.5},
-			pair{"--fail-fg", bg, 4.5},
-			pair{"--border-strong", bg, 3},
-		)
-	}
-	for _, fill := range []string{"accent", "danger"} {
-		for _, state := range []string{"", "-hover", "-pressed"} {
-			pairs = append(pairs, pair{"--on-" + fill, "--" + fill + state, 4.5})
+	for _, name := range names {
+		if !isColour(name) {
+			continue
+		}
+		minimum := 0.0
+		switch {
+		case name == "--text":
+			minimum = 7
+		case strings.HasPrefix(name, "--text-"), strings.HasPrefix(name, "--accent"), name == "--fail-fg":
+			minimum = 4.5
+		case name == "--focus", name == "--border-strong":
+			minimum = 3
+		}
+		if minimum > 0 {
+			for _, bg := range surfaces {
+				pairs = append(pairs, pair{name, bg, minimum})
+			}
+		}
+		if fill, ok := strings.CutPrefix(name, "--on-"); ok {
+			for _, state := range []string{"", "-hover", "-pressed"} {
+				pairs = append(pairs, pair{name, "--" + fill + state, 4.5})
+			}
 		}
 	}
 
-	for name, th := range themes(t) {
+	for name, th := range all {
 		for _, p := range pairs {
 			fg, err := th.colour(p.fg)
 			if err != nil {
