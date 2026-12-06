@@ -54,8 +54,9 @@ API commands talk to a running server:
 | `doorstep lock [<app>\|--global] --reason [--for <duration>\|--until <time>]` / `unlock` / `locks` | freeze deploys |
 | `doorstep deployments <app> [--environment] [--state] [--kind] [--commit] [--digest] [--limit] [--cursor]` | history, newest first |
 | `doorstep deployment <id>` | one deployment with gates, events and lineage |
+| `doorstep queue <app>` | unfinished deployments in run order, and what the next one waits for |
 
-`deploy`, `cancel`, `rollback`, `blocks`, `locks`, `deployments` and `deployment` take `-o`/`--output` `table` or `json`.
+`deploy`, `cancel`, `rollback`, `blocks`, `locks`, `deployments`, `deployment` and `queue` take `-o`/`--output` `table` or `json`.
 
 Local commands read the database or cluster directly, with the same settings as `serve`:
 
@@ -269,7 +270,7 @@ A pin target must already exist: an `images` entry with that name, or a string a
 
 #### Apps that share an Application
 
-Argo CD reports sync and health for a whole Application, so apps with the same `argocd.namespace` and `argocd.application` deploy one at a time: while one of them has a deploy in flight, the others' deploys wait in `queued`. The app page's queue and `GET /apps/{app}/queue` name the deployment they wait for. The CLI has no queue command yet. A queued rollback of one that is ready to start goes before new deploys of the others. A deploy or rollback held in `queued` by a `before` gate, such as a closed deploy window or a pending external approval, does not hold the others, so another app may deploy while a rollback waits for its gate. Each app still has its own queue, batching, gates and `auto_rollback`.
+Argo CD reports sync and health for a whole Application, so apps with the same `argocd.namespace` and `argocd.application` deploy one at a time: while one of them has a deploy in flight, the others' deploys wait in `queued`. The app page's queue, the deployment page, `doorstep queue <app>` and the [API](api.md#queue-entries) name the deployment they wait for. A queued rollback of one that is ready to start goes before new deploys of the others. A deploy or rollback held in `queued` by a `before` gate, such as a closed deploy window or a pending external approval, does not hold the others, so another app may deploy while a rollback waits for its gate. Each app still has its own queue, batching, gates and `auto_rollback`.
 
 Waiting means a failure or automatic rollback is never blamed on another app's deploy that was running at the same time. It does not help when a deploy fails and stays pinned: the Application stays unhealthy, so the next deploy of any app that shares it fails too, and with `auto_rollback` that app rolls back without fixing anything. Roll back the app whose deploy failed first, and consider `auto_rollback: true` on every app that shares the Application so a bad version is undone before the next deploy starts.
 

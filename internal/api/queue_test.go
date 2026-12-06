@@ -14,6 +14,7 @@ import (
 
 	"github.com/sharpintelligence/doorstep/internal/api"
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/store"
 )
 
 type fakeQueue struct {
@@ -25,6 +26,15 @@ type fakeQueue struct {
 func (f *fakeQueue) AppEntries(_ context.Context, app string) ([]core.QueueEntry, error) {
 	f.calls = append(f.calls, app)
 	return f.entries[app], f.err
+}
+
+func (f *fakeQueue) DeploymentWait(_ context.Context, d core.Deployment) *core.QueueWait {
+	for _, e := range f.entries[d.Target.App] {
+		if e.Deployment.ID == d.ID {
+			return e.WaitingFor
+		}
+	}
+	return nil
 }
 
 type fakeApps map[string]bool
@@ -234,22 +244,67 @@ func TestGetQueueEntryFields(t *testing.T) {
 	}
 }
 
-func TestGetQueueWaitingForSharedApplication(t *testing.T) {
+func sampleWaits() map[string]*core.QueueWait {
+	expires := time.Date(2026, 11, 1, 14, 0, 0, 0, time.FixedZone("MST", -7*3600))
+	retry := expires.Add(-time.Hour)
+	return map[string]*core.QueueWait{
+		"shared": {Reason: core.WaitSharedApplication, App: "grafana", DeploymentID: 41, ArgoCDApplication: "argocd/monitoring"},
+		"app lock": {Reason: core.WaitAppLocked, App: "web", Lock: core.Lock{
+			Target: core.Target{App: "web", Environment: "prod"}, Kind: core.LockFreeze, Owner: "alice", Reason: "release", ExpiresAt: &expires,
+		}},
+		"global freeze": {Reason: core.WaitGlobalFreeze, Lock: core.Lock{Global: true, Kind: core.LockFreeze, Owner: "bob"}},
+		"gate":          {Reason: core.WaitGatePending, Gate: "window", GateMessage: "outside the deploy window", RetryAt: &retry},
+	}
+}
+
+func TestGetQueueWaitingFor(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]string{
+		"shared": `{"reason":"shared_argocd_application","app":"grafana","deployment_id":41,"argocd_application":"argocd/monitoring",` +
+			`"message":"waiting for grafana deployment #41, which shares Argo CD Application argocd/monitoring"}`,
+		"app lock": `{"reason":"app_locked","app":"web","owner":"alice","lock_reason":"release","expires_at":"2026-11-01T21:00:00Z",` +
+			`"message":"waiting for the lock on web held by alice: release, until 2026-11-01T21:00:00Z"}`,
+		"global freeze": `{"reason":"global_freeze","owner":"bob","message":"waiting for the global freeze held by bob"}`,
+		"gate": `{"reason":"gate_pending","gate":"window","gate_message":"outside the deploy window","retry_at":"2026-11-01T20:00:00Z",` +
+			`"message":"waiting for before gate window: outside the deploy window, retried at 2026-11-01T20:00:00Z"}`,
+	}
+	for name, wantWait := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			entry := sampleEntries()[1]
+			entry.Position = 1
+			entry.WaitingFor = sampleWaits()[name]
+			h := api.New(api.Options{
+				Queue: &fakeQueue{entries: map[string][]core.QueueEntry{"web": {entry}}},
+				Apps:  fakeApps{"web": true},
+			})
+			rec, _ := serve(t, h, http.MethodGet, "/api/v1/apps/web/queue")
+			want := `"lease_expires_at":null,"waiting_for":` + wantWait + `}]}` + "\n"
+			if got := rec.Body.String(); !strings.HasSuffix(got, want) {
+				t.Errorf("body =\n%s\nwant it to end with\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestGetDeploymentWaitingFor(t *testing.T) {
 	t.Parallel()
 
 	entry := sampleEntries()[1]
-	entry.Position = 1
-	entry.WaitingFor = &core.QueueWait{App: "grafana", DeploymentID: 41, ArgoCDApplication: "argocd/monitoring"}
-	h := api.New(api.Options{
-		Queue: &fakeQueue{entries: map[string][]core.QueueEntry{"web": {entry}}},
-		Apps:  fakeApps{"web": true},
-	})
-	rec, _ := serve(t, h, http.MethodGet, "/api/v1/apps/web/queue")
-	want := `"lease_expires_at":null,"waiting_for":{"reason":"shared_argocd_application","app":"grafana","deployment_id":41,` +
-		`"argocd_application":"argocd/monitoring",` +
-		`"message":"waiting for grafana deployment #41, which shares Argo CD Application argocd/monitoring"}}]}` + "\n"
-	if got := rec.Body.String(); !strings.HasSuffix(got, want) {
-		t.Errorf("body =\n%s\nwant it to end with\n%s", got, want)
+	entry.WaitingFor = sampleWaits()["global freeze"]
+	queue := &fakeQueue{entries: map[string][]core.QueueEntry{"web": {entry}}}
+	history := &fakeHistory{history: store.DeploymentHistory{Deployment: entry.Deployment}}
+	rec := serveHistory(t, api.Options{History: history, Queue: queue}, http.MethodGet, "/api/v1/deployments/9")
+	want := `,"waiting_for":{"reason":"global_freeze","owner":"bob","message":"waiting for the global freeze held by bob"}}` + "\n"
+	if got := rec.Body.String(); rec.Code != http.StatusOK || !strings.HasSuffix(got, want) {
+		t.Errorf("GET /deployments/9 = %d\n%s\nwant it to end with\n%s", rec.Code, got, want)
+	}
+
+	history.history.Deployment.ID = 10
+	rec = serveHistory(t, api.Options{History: history, Queue: queue}, http.MethodGet, "/api/v1/deployments/10")
+	if got := rec.Body.String(); strings.Contains(got, "waiting_for") {
+		t.Errorf("deployment without a wait has waiting_for:\n%s", got)
 	}
 }
 

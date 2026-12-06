@@ -115,6 +115,7 @@ type fakeQueue struct {
 	entries []core.QueueEntry
 	apps    []string
 	appApps []string
+	waits   map[core.DeploymentID]*core.QueueWait
 }
 
 func (f *fakeQueue) Entries(_ context.Context, app string) ([]core.QueueEntry, error) {
@@ -129,6 +130,12 @@ func (f *fakeQueue) AppEntries(_ context.Context, app string) ([]core.QueueEntry
 	defer f.mu.Unlock()
 	f.appApps = append(f.appApps, app)
 	return f.entries, nil
+}
+
+func (f *fakeQueue) DeploymentWait(_ context.Context, d core.Deployment) *core.QueueWait {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.waits[d.ID]
 }
 
 type fakeLocks struct {
