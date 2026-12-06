@@ -133,6 +133,7 @@ type fakeLocks struct {
 	lockErr   error
 	unlockErr error
 	listErr   error
+	lists     int
 }
 
 func (f *fakeLocks) Lock(_ context.Context, req locks.Request) (core.Lock, error) {
@@ -151,6 +152,9 @@ func (f *fakeLocks) Unlock(_ context.Context, target *core.Target, actor core.Ac
 }
 
 func (f *fakeLocks) List(context.Context) ([]core.Lock, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lists++
 	return f.locks, f.listErr
 }
 

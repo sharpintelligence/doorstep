@@ -405,7 +405,7 @@ thead th {
 
 dl.facts {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--s-1) var(--s-4);
 }
 
@@ -415,6 +415,8 @@ dl.facts dt {
 
 dl.facts dd {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .badge {
