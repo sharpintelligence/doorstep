@@ -15,12 +15,13 @@ const lineagePatchSQL = `image_digest = COALESCE(NULLIF($2::text, ''), image_dig
     previous_digest = COALESCE(NULLIF($3::text, ''), previous_digest),
     gitops_repository = COALESCE(NULLIF($4::text, ''), gitops_repository),
     pin_commit_sha = COALESCE(NULLIF($5::text, ''), pin_commit_sha),
-    argocd_revision = COALESCE(NULLIF($6::text, ''), argocd_revision)`
+    argocd_revision = COALESCE(NULLIF($6::text, ''), argocd_revision),
+    content_version = COALESCE(NULLIF($7::text, ''), content_version)`
 
 const setLineageSQL = `
 UPDATE deployments
 SET ` + lineagePatchSQL + `
-WHERE id = $1 AND state <> ALL($7::text[])
+WHERE id = $1 AND state <> ALL($8::text[])
 RETURNING app_id`
 
 const lineageRecordedMessage = "lineage recorded"
@@ -43,7 +44,7 @@ func (s *Store) SetLineage(ctx context.Context, id core.DeploymentID, l core.Lin
 	err = s.InTx(ctx, func(tx *Store) error {
 		var appID AppID
 		err := tx.db.QueryRow(ctx, setLineageSQL,
-			id, l.Digest, l.PreviousDigest, l.GitOpsRepository, l.PinCommitSHA, l.ArgoCDRevision, core.TerminalStates(),
+			id, l.Digest, l.PreviousDigest, l.GitOpsRepository, l.PinCommitSHA, l.ArgoCDRevision, l.ContentVersion, core.TerminalStates(),
 		).Scan(&appID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return tx.missedUpdate(ctx, id, func(current core.State) error {
@@ -79,9 +80,10 @@ const (
 	keyGitOpsRepository = "gitops_repository"
 	keyPinCommitSHA     = "pin_commit_sha"
 	keyArgoCDRevision   = "argocd_revision"
+	keyContentVersion   = "content_version"
 )
 
-var lineageKeys = []string{keyArgoCDRevision, keyGitOpsRepository, keyImageDigest, keyPinCommitSHA, keyPreviousDigest}
+var lineageKeys = []string{keyArgoCDRevision, keyContentVersion, keyGitOpsRepository, keyImageDigest, keyPinCommitSHA, keyPreviousDigest}
 
 func lineageFields(l core.Lineage) map[string]string {
 	fields := map[string]string{
@@ -90,6 +92,7 @@ func lineageFields(l core.Lineage) map[string]string {
 		keyGitOpsRepository: l.GitOpsRepository,
 		keyPinCommitSHA:     l.PinCommitSHA,
 		keyArgoCDRevision:   l.ArgoCDRevision,
+		keyContentVersion:   l.ContentVersion,
 	}
 	maps.DeleteFunc(fields, func(_, value string) bool { return value == "" })
 	return fields

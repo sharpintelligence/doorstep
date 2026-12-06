@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/auth"
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -17,6 +18,8 @@ type History interface {
 	CurrentDeployment(ctx context.Context, t core.Target) (core.Deployment, error)
 	CurrentDeployments(ctx context.Context) ([]core.Deployment, error)
 	LatestDeployments(ctx context.Context) ([]core.Deployment, error)
+	ListGateResultsFor(ctx context.Context, ids []core.DeploymentID) (map[core.DeploymentID][]core.GateResult, error)
+	CountFailedSince(ctx context.Context, since time.Time) (int, error)
 }
 
 type Queue interface {
@@ -37,6 +40,7 @@ type LockEvents interface {
 
 type Rollbacks interface {
 	Rollback(ctx context.Context, req rollback.Request) (rollback.Result, error)
+	Eligible(current *core.Deployment, to core.Deployment, blocks []core.Block) bool
 }
 
 type Blocks interface {

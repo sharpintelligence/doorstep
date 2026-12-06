@@ -56,6 +56,14 @@ A rollback is a new deployment that re-pins an earlier digest, ahead of everythi
 
 Only one rollback per app runs at a time. Rolling back twice in a row skips blocked digests (with `gitops.pin_source_ref`, also deployments of blocked commits), so it lands on the version before both. `--to` refuses a blocked target the same way.
 
+### Promoted apps
+
+A [promoted app](configuration.md#promoted-apps) has no digest. Its version is the content of its `promote.paths`, without ignored files, so two deployments of different merges that change only ignored files run the same version. Rolling one back writes a forward `rollback(<app>)` commit to `deploy/<app>` carrying the target's tree; if the branch already carries that tree, no commit is written and the rollback waits for the commit it found. Without `--to`, the target is the last succeeded deployment with different content whose merge is not blocked. `auto_rollback` works as for image apps, and is skipped when the target runs the same content.
+
+The rollback blocks a change rather than a commit: the files that differ between the target's content and the rolled-back content, each with its rolled-back content (or its deletion). The change itself is still on `main`, so a later merge that leaves all of those files as they were, such as a values change beside a rolled-back chart bump, is not promoted: intake keeps it tracked and does not queue it, and the app page lists the block with its files. A deploy queued before the block, or requested by hand, fails before promoting, naming the block and the files. A merge that changes any of them, such as a revert or a newer chart, promotes and is gated as usual. `doorstep block ntfy <sha>` blocks a merge's change the same way, against what `deploy/<app>` carries; it is refused when that merge has the content already running.
+
+Blocks reach git as `Doorstep-Block: <owner/repo>@<sha>` trailers, naming the blocked merge, and `Doorstep-Unblock` when cleared, on the app's next promotion or rollback commit. A promoted app keeps running content that `main` differs from after a rollback, so the first time doorstep sees the app's `deploy/<app>` in a database (a new database, or a restore from before the app was onboarded), it rebuilds the app's blocks from that log, as `system:doorstep`, before tracking any merge for it, skipping merges Postgres already has a block for. History and rollback targets are not rebuilt. If doorstep cannot read the content when an automatic rollback runs, it still rolls back but blocks only the failing merge's commit; that block lives in Postgres only, does not reach git, and stops nothing once `main` moves on, so check the app and block the change by hand if needed.
+
 ### Automatic rollback
 
 With `auto_rollback: true`, a deploy that fails after its pin (retries exhausted, a `version` failure, or a failed after gate) is rolled back to the last succeeded, unblocked digest, and the failed version is blocked. It does not happen when the target is the same version (the same digest, and with `gitops.pin_source_ref` the same commit), when no target exists, for a failed rollback (no loops), or across a [migration](#database-migrations). The `deploy.failed` notification always says what was done or why not.
@@ -81,7 +89,7 @@ doorstep locks
 doorstep unlock blog
 ```
 
-A freeze stops queued deploys of the app (or every app) from starting. Commits are still queued and run in order once it is released. Deploys already running finish, except that a deploy in `staging` finishes its staging run and then waits before the pin until the freeze is released ([staging.md](staging.md#freezes)); rollbacks are never frozen. The app page, `doorstep queue <app>` and the queued deployment's page name the freeze that holds the next deploy. Any deployer can release any freeze. Held locks are announced again every `locks.reminder_interval`. For recurring freezes use a [`schedule` gate](gates.md#schedule) instead.
+A freeze stops queued deploys of the app (or every app) from starting. Commits are still queued and run in order once it is released. Deploys already running finish, except that a deploy in `staging` finishes its staging run and then waits before the pin until the freeze is released ([staging.md](staging.md#freezes)); rollbacks are never frozen. The app page, `doorstep queue <app>` and the queued deployment's page name the freeze that holds the next deploy. Any deployer can release any freeze, and releasing it (or its expiry) usually starts the deploys it held within seconds rather than at their next check; one that was being checked at that moment waits for its next check. Held locks are announced again every `locks.reminder_interval`. For recurring freezes use a [`schedule` gate](gates.md#schedule) instead.
 
 A freeze holds everything for a while; a block stops one version until cleared.
 
@@ -96,7 +104,69 @@ Rolling back across a release that migrated the database puts old code on a new 
 
 ## Web UI
 
-`/` lists every app with what it runs; `/apps/<app>` shows the queue, blocks and history and has the deploy, rollback, block and lock forms; `/deployments/<id>` shows what a queued deploy waits for, where a deployment is (queued, before gates, pinning, syncing, after gates, done) or where it stopped, each after gate with its message and, for soak and Prometheus gates, a progress bar (time healthy of the soak, good samples of those required), passed before gates on one line, sync attempts with their diagnosis, a newest-first timeline, and the summary, lineage and cancel form beside them; `/locks` (Locks and blocks) shows the global freeze with the queued deploys it holds, app locks and blocked versions across all apps, each with its release or unblock control, and recent lock events; `/audit` filters the audit log by action and app; `/tokens` (admins) lists API tokens with when each was last used and creates new ones. While a global lock is held, a strip under the header of every page says who froze deploys, why and until when. The Locks and blocks item in the navigation carries a count of active locks plus blocked versions, and is left bare when none are active or the count cannot be read. Pages refresh every 5 seconds. Times show as relative and in UTC. Everything works without JavaScript.
+`/` counts deploys in flight, queued, failed in the last 24 hours and locked apps, then lists every app with what it runs, its in-flight deployment and current gate or what its next queued deploy is waiting on, its queue and lock; apps whose latest deployment failed in the last 24 hours come first, then in flight, queued, locked and the rest by name. `/apps/<app>` shows what runs, the deployment in flight and which step it is on, the queue (with what each queued deploy waits for), blocked versions and history (runs of consecutive skipped deployments fold into one row), with the deploy, rollback, lock and block forms in a side panel that drops below the history on phones. The rollback form rolls back to the last good version unless you pick another from the history page shown; "Roll back to this" on a history row preselects that one; `/deployments/<id>` shows what a queued deploy waits for, where a deployment is (queued, before gates, pinning, syncing, after gates, done) or where it stopped, each after gate with its message and, for soak and Prometheus gates, a progress bar (time healthy of the soak, good samples of those required), passed before gates on one line, sync attempts with their diagnosis, a newest-first timeline, and the summary, lineage and cancel form beside them; `/locks` (Locks and blocks) shows the global freeze with the queued deploys it holds, app locks and blocked versions across all apps, each with its release or unblock control, and recent lock events; `/audit` filters the audit log by action and app; `/tokens` (admins) lists API tokens with when each was last used and creates new ones. While a global lock is held, a strip under the header of every page says who froze deploys, why and until when. The Locks and blocks item in the navigation carries a count of active locks plus blocked versions, and is left bare when none are active or the count cannot be read. Pages refresh every 5 seconds. Times show as relative and in UTC. Everything works without JavaScript.
+
+## Upgrading Argo CD through doorstep
+
+An Application that manages Argo CD's own install is an ordinary [promoted app](promoted-apps.md) ([ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md)): merging the upgrade to the followed branch approves it, doorstep writes it to `deploy/argocd`, and Argo CD applies it to itself. Nothing is special-cased and no setting marks the app as self-managing. Recommended settings:
+
+```yaml
+apps:
+  - name: argocd
+    source:
+      repo: example-user/homelab
+    promote:
+      paths: [kubernetes/bootstrap/argocd]
+    argocd:
+      application: argocd
+      sync_timeout: 15m
+    retry:
+      max_attempts: 1
+    auto_rollback: true
+    gates:
+      after:
+        - type: health
+        - type: soak
+          duration: 10m
+        - type: prometheus
+          name: controller-up
+          query: min(up{job="argocd-application-controller"})
+          condition: "== 1"
+          no_data: fail
+```
+
+- **While Argo CD restarts.** doorstep reads the Application through the Kubernetes API, not through Argo CD, so it keeps working. A restarting controller does not update the Application's status, so it still shows the old revision and the deployment keeps waiting with `not_observed`. It succeeds once the Application reports the new revision synced and healthy.
+- **How long a failure takes to show.** `sync_timeout` is per attempt and a controller restart fits inside 15 minutes, so retrying a dead Argo CD only delays the alert: with `retry.max_attempts: 1` the deploy fails after 15 minutes, with `2` after about 31 (15 + 1 backoff + 15). The automatic rollback then waits its own `sync_timeout` before it can end as `rollback_failed`.
+- **What the soak sees.** doorstep reads the Application, and only the application controller writes its status. A controller that is crash-looping stops updating it, so the Application stays `Healthy` and the soak passes. The soak catches a broken version only while the controller is alive enough to report it, for example a degraded server or repo-server Deployment. Use the `prometheus` gate for the controller itself; the `job` label depends on how your ServiceMonitor is set up, and `no_data: fail` turns a missing series into a failure instead of waiting for the timeout. `min()` keeps one value when the controller runs as several replicas.
+- **Rollback.** A rollback of a promoted app is a forward commit to `deploy/argocd` carrying the content of the last good version, and `auto_rollback` applies as for image apps; [promoted-apps.md](promoted-apps.md) and [configuration.md](configuration.md#promoted-apps) describe it. Because the rollback is a git write that Argo CD must apply, a broken Argo CD can also fail its own rollback, which is repaired by hand as below.
+- **When the upgrade is broken.** With `auto_rollback`, doorstep writes the rollback to `deploy/argocd` like any other. If Argo CD can still sync, it applies the previous version. If it cannot, the write does no harm: nothing is applied. It leaves `deploy/argocd` at the last good content only when a rollback was written, which it is not when `auto_rollback` is off, no target exists, the target is the same version, or the failure came before the pin was written.
+- **A failed rollback of this app means act now.** You get `deploy.failed` and then a failed rollback (`rollback_failed` in [metrics](metrics.md)). The alert in metrics.md that matches `failed|rollback_failed` fires first; this one is narrower:
+
+```promql
+sum by (app) (max_over_time(doorstep_deployment_duration_seconds_count{app="argocd",outcome="rollback_failed"}[1h])) > 0
+```
+
+While Argo CD is down, other apps still start deploying, write their branches, time out and, with `auto_rollback`, fail and block versions that were fine.
+
+### Repairing a broken Argo CD
+
+1. [Freeze deploys globally](#freezing-deploys): `doorstep lock --global --reason "argo cd repair"`. Release it with `doorstep unlock --global` once Argo CD is healthy.
+2. Look at what is wrong: `kubectl -n argocd get pods` and the logs of the failing pod.
+3. Check out `deploy/argocd` (not `main`) and look at its head: the subject `rollback(argocd)` and a `Doorstep-App-Commit` trailer naming the last good `main` commit mean it holds the last good content. A subject `promote(argocd)` naming the broken commit means no rollback was written: revert the upgrade on `main` and let doorstep promote the revert, or write a forward commit to `deploy/argocd` restoring the earlier tree ([ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md)), then check out the new head.
+4. From that checkout, render the app with the release name and namespace the Application uses (`helm.releaseName`, destination namespace) and apply it server-side. `--force-conflicts` is needed because Argo CD owns the fields that differ between the broken and the good version:
+
+   ```sh
+   helm dependency build kubernetes/bootstrap/argocd >/dev/null   # needs registry access
+   helm template argocd kubernetes/bootstrap/argocd --namespace argocd --no-hooks \
+     | kubectl apply --server-side --force-conflicts --field-manager=doorstep-repair -f -
+   ```
+
+   For a kustomize install, replace the render with `kubectl kustomize kubernetes/bootstrap/argocd`. Nothing is pruned: resources the broken version added stay until Argo CD syncs again.
+5. Let Argo CD converge: it syncs the Application to the same content and reports synced and healthy. Then release the freeze.
+
+A rollback blocks the failed upgrade ([Blocks](#blocks)): it holds until a merge changes one of the files the upgrade changed, for example the chart version in `Chart.yaml`, so a merge that leaves them untouched, such as a `values.yaml` tweak, stays held back. List the block with `doorstep blocks argocd` and clear it with `doorstep unblock argocd <commit sha>` if you decide the upgrade is fine after all.
+
+Staging cannot cover this: Argo CD's install is cluster-scoped, so a staging copy of the app never exercises it. Read the upgrade notes and rely on the gates instead.
 
 ## Troubleshooting
 
@@ -120,3 +190,4 @@ Rolling back across a release that migrated the database puts old code on a new 
 | Webhook deliveries get `404` | No webhook secret is configured; set one or deactivate the webhook. |
 | Webhook deliveries fail with `401` | The webhook secret differs from the App's, or doorstep was not restarted after rotating it. The poller still picks up commits. |
 | `github api: 401` mentioning `Expiration time` | The host clock is off by more than a minute; run NTP. |
+| An Argo CD upgrade fails and its rollback fails too | Argo CD cannot apply the rollback. Follow [Repairing a broken Argo CD](#repairing-a-broken-argo-cd). |

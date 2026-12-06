@@ -54,7 +54,7 @@ You need Argo CD's ApplicationSet controller, an AppProject that bounds what sta
 
 ### AppProject
 
-List the GitOps repository in `sourceRepos`, and also the repository of each app that sets `gitops.pin_source_ref` ([below](#apps-that-pin-the-source-ref)), here doorstep's own; Argo CD refuses an Application with any source its project does not permit. Allow only `*-stage-*` namespaces and no cluster-scoped resource except `Namespace`, and refuse resources that would publish hostnames, request certificates or write backups, so an overlay that forgets to remove one still cannot create it:
+List the GitOps repository in `sourceRepos`, and also the repository of each app that sets `gitops.pin_source_ref` ([below](#apps-that-pin-the-source-ref)), here doorstep's own; Argo CD refuses an Application with any source its project does not permit. Allow only `*-stage-*` namespaces and no cluster-scoped resource except `Namespace`. Whitelist the namespaced kinds an app needs, so `Secret`, `ExternalSecret`, `Role` and `RoleBinding` are refused unless you add them, and also blacklist the resources that would publish hostnames, request certificates or write backups, so an overlay that forgets to remove one still cannot create it. The whitelist below is a starting point; add the kinds your overlays use. The read-only backup key of a database recovery is a `Secret` or `ExternalSecret` the project refuses by default: add exactly that kind, and give the project to no app that does not need it:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -72,6 +72,22 @@ spec:
   clusterResourceWhitelist:
     - group: ""
       kind: Namespace
+  namespaceResourceWhitelist:
+    - {group: apps, kind: Deployment}
+    - {group: apps, kind: StatefulSet}
+    - {group: apps, kind: DaemonSet}
+    - {group: batch, kind: Job}
+    - {group: batch, kind: CronJob}
+    - {group: autoscaling, kind: HorizontalPodAutoscaler}
+    - {group: policy, kind: PodDisruptionBudget}
+    - {group: networking.k8s.io, kind: NetworkPolicy}
+    - {group: "", kind: Service}
+    - {group: "", kind: ConfigMap}
+    - {group: "", kind: PersistentVolumeClaim}
+    - {group: "", kind: ServiceAccount}
+    - {group: postgresql.cnpg.io, kind: Cluster}
+    - {group: postgresql.cnpg.io, kind: Pooler}
+    - {group: barmancloud.cnpg.io, kind: ObjectStore}
   namespaceResourceBlacklist:
     - {group: networking.k8s.io, kind: Ingress}
     - {group: gateway.networking.k8s.io, kind: HTTPRoute}
@@ -158,9 +174,51 @@ patches:
 ```
 
 - Render exactly one `Namespace`; the `kustomize.namespace` override in the ApplicationSet renames it to the run's namespace.
-- Keep the staged copy inert: a default-deny NetworkPolicy, no production Secrets, no Ingress or routes, `ClusterIP` Services only, CronJobs suspended, and mail, webhooks and other outbound integrations off.
-- For an app with a CloudNativePG database, declare a `Cluster` that recovers from the production backups with a read-only object store key, so the candidate's migrations run against real data. The Application, and so the staging gates, wait until the `Cluster` is ready. For a migration release, a [`backup` gate](gates.md#backup) runs in the before phase, so staging recovers from that fresh backup when it writes to the same object store.
+- Keep the staged copy inert with the [safety profile](#safety-profile): a default-deny NetworkPolicy, no production Secrets, no Ingress or routes, `ClusterIP` Services only, CronJobs suspended, and mail, webhooks and other outbound integrations off.
+- For an app with a CloudNativePG database, declare a `Cluster` that recovers from the production backups with a read-only object store key, so the candidate's migrations run against real data. The Application, and so the staging gates, wait until the `Cluster` is ready. For a migration release, a [`backup` gate](gates.md#backup) runs in the before phase, so staging recovers from that fresh backup when it writes to the same object store. [Cloning the database](#cloning-the-database) has components for it, which compose with the safety profile.
 - A `job` gate in `gates.staging` without `job.namespace` reads its Job in the staging namespace. Render a RoleBinding there that gives doorstep's ServiceAccount `get` on Jobs, or install `components/job-gate` ([install.md](install.md#argo-cd-access)).
+
+### Safety profile
+
+A staged copy must never act on real systems. `deploy/kustomize/components/staging-safety` in this repository covers the part a kustomize overlay can enforce; the AppProject above covers the rest of the scope. Add the component to the staging overlay, next to the app's manifests:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - ../blog/base
+components:
+  - https://github.com/sharpintelligence/doorstep//deploy/kustomize/components/staging-safety?ref=<commit>
+```
+
+`deploy/kustomize/examples/staging` renders it end to end, and `examples/staging/appproject.yaml` is the AppProject. The component:
+
+- Renders `staging-default-deny`, which denies all ingress and egress for every pod in the namespace, and `staging-app-pods`, which lets pods without a `cnpg.io/cluster` label talk to pods in their own namespace and to DNS in `kube-system`. Nothing else leaves the namespace.
+- Sets `automountServiceAccountToken: false` on every Deployment, StatefulSet, DaemonSet, Job and CronJob pod template and on every ServiceAccount the overlay renders, so a staged pod has no API credentials.
+- Suspends every CronJob.
+- Sets every Service to `type: ClusterIP`.
+
+The patches select by kind, so they cover only what the overlay renders. Argo CD's `Rollout` and other custom workload kinds need the same patch added to your overlay. A Service that was a `NodePort` or `LoadBalancer` keeps `nodePort`, `loadBalancerIP` and similar fields, which a `ClusterIP` Service rejects: remove them in the overlay. An `ExternalName` Service keeps `externalName`, which a `ClusterIP` Service also rejects, and would point at an external host: delete such Services in the overlay.
+
+The component does not allow the pods of a CloudNativePG database. `staging-default-deny` blocks them completely, so the database overlay must add a policy for what CloudNativePG needs in a default-deny namespace; the `staging-cnpg` and `staging-cnpg-plugin` components in [Cloning the database](#cloning-the-database) include one (`staging-cnpg-network`). Those needs are: ingress from the operator's namespace on TCP 8000, ingress from the app's pods on TCP 5432, and egress to the API server and the backup object store ([ADR 0027](decisions/0027-ephemeral-staging-before-the-prod-pin.md), decision 8).
+
+Things the component cannot enforce, to check for each app:
+
+- [ ] The CNI enforces NetworkPolicy. A cluster that runs k3s with `--disable-network-policy`, or a CNI that ignores policies, gives no isolation and no error.
+- [ ] No pod uses `hostNetwork: true`, which bypasses NetworkPolicy.
+- [ ] DNS is the one egress path left open: a staged pod can still resolve names, so a hostile or buggy workload can leak data through DNS queries.
+- [ ] The overlay renders no bare `Pod` or `ReplicaSet`, and no custom workload kind the patches skip. Pods an operator creates, such as CloudNativePG instances, are not touched by the token setting.
+- [ ] The Namespace the overlay renders is the run's. Argo CD checks `destinations` against namespaced resources, not against the name of a cluster-scoped `Namespace`, so rely on the ApplicationSet's `kustomize.namespace` override and `FailOnSharedResource`, and review overlays that render a `Namespace` of their own.
+- [ ] The example overlay deletes the base's `ClusterRole` and `ClusterRoleBinding`; an overlay must not render cluster-scoped RBAC, which the AppProject refuses.
+
+- [ ] Mail, webhook, chat and other outbound integrations are off or point at nothing in the staging configuration. The component blocks the traffic, but an app that fails when a send fails will never go healthy.
+- [ ] Notification targets, payment, analytics and OAuth callbacks use test credentials or are disabled.
+- [ ] No Secret copied from production is in the overlay. The only credential taken from production is the read-only key of the backup object store.
+- [ ] The app does not start schedulers of its own, such as in-process cron, that act on external systems.
+- [ ] The overlay removes `Ingress`, route, `Certificate` and `DNSEndpoint` resources from the composed manifests where it can; the AppProject blacklist refuses them regardless.
+- [ ] The database is the recovered `Cluster` and no connection string points at the production instance.
+- [ ] For doorstep itself, nothing makes it write to GitHub, Argo CD or the GitOps repository, or claim work from the production database.
 
 ### Cloning the database
 
@@ -199,7 +257,7 @@ What to replace:
 - `destinationPath`, `endpointURL` and `serverName` name the production backup location and the production `Cluster`'s name in it. Rename the staging `Cluster`, and set `instances` and `storage`, to what the app's database settings expect.
 - `staging-backup-reader` is the `Secret` holding `ACCESS_KEY_ID` and `ACCESS_SECRET_KEY`. It must hold a read-only key for the backup bucket. Each run has a new namespace, so it cannot be created ahead: render it from a source that is not bound to one namespace, such as an ExternalSecret against a ClusterSecretStore or a cluster-wide sealed secret.
 - The NetworkPolicy `staging-cnpg` selects the pods labelled `cnpg.io/cluster`, which includes the recovery Job's pod. It admits the operator (namespace `cnpg-system`, pods `app.kubernetes.io/name: cloudnative-pg`) on TCP 8000 and 5432, admits and reaches the cluster's own pods on 8000 and 5432 so that `instances` above 1 replicate, admits the namespace's pods on 5432, and lets the cluster pods out to DNS, the Kubernetes API server and the object store. Replace the placeholder `192.0.2.10/32` (API server, port 6443) and `192.0.2.20/32` (object store, port 9000) with the real addresses. The API server rule is an `ipBlock` because on k3s the `kubernetes` Service address is translated before the policy is checked, so a namespace selector does not match it. For an object store inside the cluster, such as MinIO, replace the `ipBlock` with a `namespaceSelector` and `podSelector` for its pods and the pod port.
-- The second NetworkPolicy, `staging-cnpg-clients`, lets every pod in the namespace reach the database pods on 5432. Egress to DNS is not in it: it comes from the overlay's default-deny profile, which allows DNS and the namespace's own pods. Policies add up, so the profile and these two compose; the staged app can then reach its database and nothing else.
+- The second NetworkPolicy, `staging-cnpg-clients`, lets every pod in the namespace reach the database pods on 5432. Egress to DNS is not in it: it comes from the [safety profile](#safety-profile)'s `staging-default-deny` and `staging-app-pods`, which allow DNS and the namespace's own pods. Policies add up, so the profile and these two compose, with `staging-app-pods` skipping the pods labelled `cnpg.io/cluster` that `staging-cnpg` covers; the staged app can then reach its database and nothing else.
 - `serverName` under `externalClusters` is the production `Cluster`'s name in the object store: recovery must read that path, so it stays the production name. A `Cluster` archives to a path named after its own `metadata.name` unless an archiving stanza sets `serverName`, so if one is added by mistake, give it a staging-specific `serverName` such as `app-db-staging` to keep it off the production path. The read-only key remains the guarantee.
 
 What the clone does:

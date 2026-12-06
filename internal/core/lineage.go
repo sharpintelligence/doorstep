@@ -13,6 +13,7 @@ type Lineage struct {
 	GitOpsRepository string
 	PinCommitSHA     string
 	ArgoCDRevision   string
+	ContentVersion   string
 }
 
 func (l Lineage) IsZero() bool {
@@ -35,6 +36,9 @@ func (l Lineage) Validate() error {
 	}
 	if l.ArgoCDRevision != "" && strings.TrimSpace(l.ArgoCDRevision) == "" {
 		errs = append(errs, errors.New("argo cd revision must not be blank"))
+	}
+	if l.ContentVersion != "" {
+		errs = append(errs, ValidateContentVersion(l.ContentVersion))
 	}
 	return errors.Join(errs...)
 }

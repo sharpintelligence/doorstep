@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +52,11 @@ type fakeHistory struct {
 	pages     map[core.DeploymentID]store.DeploymentPage
 	histories map[core.DeploymentID]store.DeploymentHistory
 	current   *core.Deployment
+	currents  []core.Deployment
+	latest    []core.Deployment
+	failed    int
+	gateReads int
+	since     []time.Time
 	filters   []store.DeploymentFilter
 	bulk      int
 	err       error
@@ -64,6 +70,15 @@ func (f *fakeHistory) ListDeployments(_ context.Context, filter store.Deployment
 		return store.DeploymentPage{}, f.err
 	}
 	page := f.pages[filter.Before]
+	if len(filter.States) > 0 {
+		var matching []core.Deployment
+		for _, d := range page.Items {
+			if slices.Contains(filter.States, d.State) {
+				matching = append(matching, d)
+			}
+		}
+		page = store.DeploymentPage{Items: matching}
+	}
 	if filter.Limit > 0 && len(page.Items) > filter.Limit {
 		page.Items = page.Items[:filter.Limit]
 	}
@@ -93,6 +108,9 @@ func (f *fakeHistory) CurrentDeployments(context.Context) ([]core.Deployment, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bulk++
+	if f.currents != nil {
+		return f.currents, f.err
+	}
 	if f.current == nil {
 		return nil, f.err
 	}
@@ -103,11 +121,34 @@ func (f *fakeHistory) LatestDeployments(context.Context) ([]core.Deployment, err
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bulk++
+	if f.latest != nil {
+		return f.latest, f.err
+	}
 	newest := f.pages[0].Items
 	if len(newest) == 0 {
 		return nil, f.err
 	}
 	return newest[:1], f.err
+}
+
+func (f *fakeHistory) ListGateResultsFor(_ context.Context, ids []core.DeploymentID) (map[core.DeploymentID][]core.GateResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gateReads++
+	out := map[core.DeploymentID][]core.GateResult{}
+	for _, id := range ids {
+		if gates := f.histories[id].Gates; gates != nil {
+			out[id] = gates
+		}
+	}
+	return out, f.err
+}
+
+func (f *fakeHistory) CountFailedSince(_ context.Context, since time.Time) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.since = append(f.since, since)
+	return f.failed, f.err
 }
 
 type fakeQueue struct {
@@ -191,6 +232,11 @@ type fakeRollbacks struct {
 	blockLists  int
 	blockCounts int
 	listErr     error
+	pins        bool
+}
+
+func (f *fakeRollbacks) Eligible(current *core.Deployment, to core.Deployment, blocks []core.Block) bool {
+	return rollback.Eligible(f.pins, current, to, blocks)
 }
 
 func (f *fakeRollbacks) Rollback(_ context.Context, req rollback.Request) (rollback.Result, error) {

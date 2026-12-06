@@ -27,6 +27,7 @@ type DeleteFileRequest struct {
 const (
 	TreeModeDirectory = "040000"
 	TreeTypeTree      = "tree"
+	TreeTypeBlob      = "blob"
 )
 
 type GitCommit struct {

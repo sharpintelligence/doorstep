@@ -50,10 +50,11 @@ type PinResult struct {
 type PromoteRequest struct {
 	Deployment core.Deployment
 	Since      time.Time
+	Trailers   core.BlockTrailers
 }
 
 type Promoter interface {
-	CheckCandidate(ctx context.Context, d core.Deployment) error
+	Content(ctx context.Context, d core.Deployment) (core.Content, error)
 	Promote(ctx context.Context, req PromoteRequest) (PinResult, error)
 	Head(ctx context.Context, d core.Deployment) (string, error)
 }
@@ -104,6 +105,7 @@ type GateEvaluator interface {
 
 type BlockList interface {
 	Blocked(ctx context.Context, t core.Target, commit core.Commit, digest core.Digest) (core.Block, bool, error)
+	Holding(ctx context.Context, t core.Target, content core.Content) (core.Block, bool, error)
 	PendingTrailers(ctx context.Context, t core.Target) (core.BlockTrailers, error)
 	MarkMirrored(ctx context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit) error
 }

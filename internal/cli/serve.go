@@ -199,16 +199,6 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		probeAuth(probeCtx, &background, logger, authService)
 	}
 
-	rollbacks, err := rollback.New(rollback.Options{
-		Repository:    rollback.NewRepository(st),
-		Observer:      rollbackMetrics{recorder: m.Recorder()},
-		PinsSourceRef: apps.PinsSourceRef,
-		Logger:        logger,
-	})
-	if err != nil {
-		return err
-	}
-
 	links, err := notificationLinks(cfg)
 	if err != nil {
 		return err
@@ -230,6 +220,22 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		if err != nil {
 			return err
 		}
+	}
+	rollbackOpts := rollback.Options{
+		Repository:    rollback.NewRepository(st),
+		Observer:      rollbackMetrics{recorder: m.Recorder()},
+		PinsSourceRef: apps.PinsSourceRef,
+		Logger:        logger,
+	}
+	if promotions != nil {
+		rollbackOpts.Contents = promotions
+	}
+	rollbacks, err := rollback.New(rollbackOpts)
+	if err != nil {
+		return err
+	}
+	if promotions != nil {
+		promotions.RestoreBlocksWith(rollbacks)
 	}
 
 	var engineRuns []func(context.Context) error
@@ -339,7 +345,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		locks:         locksService,
 		lockEvents:    st,
 		blockList:     st,
-		rollbacks:     rollbackAPI,
+		rollbacks:     webRollbacks{RollbackService: rollbackAPI, eligibility: rollbacks},
 		blocks:        rollbacks,
 		deploys:       manualDeploys,
 		audit:         st,
@@ -545,4 +551,13 @@ func runServers(ctx context.Context, runs ...func(context.Context) error) error 
 	}
 	wg.Wait()
 	return errors.Join(errs...)
+}
+
+type webRollbacks struct {
+	api.RollbackService
+	eligibility *rollback.Service
+}
+
+func (w webRollbacks) Eligible(current *core.Deployment, to core.Deployment, blocks []core.Block) bool {
+	return w.eligibility.Eligible(current, to, blocks)
 }

@@ -113,7 +113,7 @@ curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicatio
 
 - `status` is `pending`, `passed` or `failed`; `message`, `url` and a `details` object are optional.
 - A test job can start when the `doorstep/<app>/after/e2e` commit status turns pending. Reports to an after gate are accepted only once the deployment is verifying, and to a staging gate only while it is staging (`409 gate_not_ready` otherwise).
-- `passed` and `failed` are final; repeating the same verdict is a harmless `200`.
+- `passed` and `failed` are final; repeating the same verdict is a harmless `200`. A final verdict usually makes the waiting deployment continue within seconds, on whichever doorstep replica holds it, instead of at its next check. A report that lands while doorstep is in the middle of checking that deployment waits for the next check.
 - List the token in the gate's `reporters`. Without it any `reporter` token can pass any external gate of any app.
 - The default `timeout` is `24h`. Give approvals in `before` longer and tests in `after` (the new version is already live) shorter.
 

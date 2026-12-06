@@ -1,27 +1,40 @@
 {{define "content"}}
 <div id="live"{{template "live" .}}>
 {{if .Content.Apps}}
+{{with .Content.Tiles}}
+<dl class="tiles">
+<div class="tile"><dt>In flight</dt><dd{{if .InFlight}} class="tile-run"{{end}}>{{.InFlight}}</dd></div>
+<div class="tile"><dt>Queued</dt><dd>{{.Queued}}</dd></div>
+<div class="tile"><dt>Failed, last 24 h</dt><dd{{if .Failed}} class="tile-fail"{{end}}>{{.Failed}}</dd></div>
+<div class="tile"><dt>Locked apps</dt><dd{{if .Locked}} class="tile-lock"{{end}}>{{.Locked}}</dd></div>
+</dl>
+{{end}}
+<div class="apps">
 <div class="table-scroll" role="region" aria-labelledby="apps-caption" tabindex="0">
 <table>
-<caption id="apps-caption">Configured apps, what they run and what is waiting</caption>
+<caption id="apps-caption">Configured apps, what they run and what is moving, most urgent first</caption>
 <thead>
-<tr><th scope="col">App</th><th scope="col">Running</th><th scope="col">Latest deployment</th><th scope="col">Queue</th><th scope="col">Lock</th></tr>
+<tr><th scope="col">App</th><th scope="col">Running</th><th scope="col">Activity</th><th scope="col">Queue</th><th scope="col">Lock</th></tr>
 </thead>
 <tbody>
-{{range .Content.Apps}}
+{{range $a := .Content.Apps}}
 <tr>
-<th scope="row"><a href="/apps/{{pathEscape .App.Name}}">{{.App.Name}}</a></th>
-<td>{{with .Current}}{{template "link" (commitLink .Commit.Repository .Commit.SHA)}}{{with .Digest}} <code title="{{.}}">{{shortDigest .}}</code>{{end}} {{template "state" .State}}{{else}}<span class="muted">nothing deployed</span>{{end}}</td>
-<td>{{with .Latest}}<a href="/deployments/{{.ID}}">#{{.ID}}</a> {{.Kind}} {{template "state" .State}} {{template "time" .CreatedAt}}{{else}}<span class="muted">none</span>{{end}}</td>
-<td>{{.QueueDepth}} waiting{{if .InFlight}}, {{.InFlight}} in flight{{end}}</td>
-<td>{{with .Lock}}{{template "chip" flagChip "locked"}} {{template "lock" .}}{{else}}<span class="muted">unlocked</span>{{end}}</td>
+<th scope="row"><a class="app-name" href="/apps/{{pathEscape .App.Name}}">{{.App.Name}}</a>{{with .App.Repository}}<span class="sub">{{.}}{{with $a.App.Branch}} · {{.}}{{end}}</span>{{end}}</th>
+<td>{{with .Current}}<span class="line">{{template "link" (commitLink .Commit.Repository .Commit.SHA)}}{{with .Digest}} <code class="muted" title="{{.}}">{{shortDigest .}}</code>{{end}}{{if ne .State "succeeded"}} {{template "state" .State}}{{end}}</span><span class="sub">since {{template "time" $a.Since}} (<a href="/deployments/{{.ID}}">#{{.ID}}</a>)</span>{{else}}<span class="muted">nothing deployed</span>{{end}}</td>
+<td>{{with .Activity}}<span class="line">{{template "state" .State}} <a href="/deployments/{{.ID}}">#{{.ID}}</a>{{if eq .Kind "rollback"}} <span class="muted">rollback</span>{{end}} <span class="muted">{{with $a.WhenLabel}}{{.}} {{end}}{{template "time" $a.WhenAt}}</span></span>{{template "detail" $a}}{{else}}<span class="muted">no deployments</span>{{end}}</td>
+<td>{{if .QueueDepth}}{{.QueueDepth}} waiting{{else}}<span class="muted">none</span>{{end}}</td>
+<td>{{with .Lock}}{{template "chip" flagChip "locked"}}<span class="sub">{{template "lock" .}}</span>{{else}}<span class="muted">open</span>{{end}}</td>
 </tr>
 {{end}}
 </tbody>
 </table>
+</div>
+<p class="hint">Rows sort by urgency: failed in the last 24 hours, in flight, queued, locked, then the rest by name.</p>
 </div>
 {{else}}
 <p>No apps are configured. Add apps to the configuration file and restart doorstep.</p>
 {{end}}
 </div>
 {{end}}
+
+{{define "detail"}}{{if .Gate}}{{with .Gate}}<span class="sub detail">{{if eq .Phase "before"}}Before{{else}}After{{end}} gate {{.Name}}: {{.Status}}{{with .Message}}. {{.}}{{end}}</span>{{end}}{{else if .Waiting}}{{with .Waiting}}<span class="sub detail">{{.Text}}{{with .At}} {{template "time" .}}{{end}}</span>{{end}}{{else if eq .Activity.State "failed"}}{{with .Activity.FailureReason}}<span class="sub detail">{{.}}</span>{{end}}{{else if eq .Activity.State "skipped"}}{{with .Activity.SkipReason}}<span class="sub detail">{{.}}</span>{{end}}{{end}}{{end}}

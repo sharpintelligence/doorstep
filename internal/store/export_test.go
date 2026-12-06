@@ -72,3 +72,5 @@ func SharedApplicationWaiters(ctx context.Context, s *Store) (int, error) {
 	err := s.db.QueryRow(ctx, sharedApplicationWaitersSQL).Scan(&n)
 	return n, err
 }
+
+const CountFailedSinceSQL = countFailedSinceSQL
