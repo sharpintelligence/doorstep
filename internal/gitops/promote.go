@@ -1,0 +1,353 @@
+package gitops
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github"
+)
+
+const (
+	DeployBranchPrefix = "deploy/"
+	shortSHALength     = 12
+)
+
+var (
+	ErrNoDeployBranch = errors.New("deploy branch does not exist")
+	ErrForeignHead    = errors.New("deploy branch head was not written by doorstep")
+)
+
+var workflowsPath = []string{".github", "workflows"}
+
+type DeployBranch struct {
+	App        string
+	Repository string
+	Main       string
+}
+
+func (b DeployBranch) Name() string {
+	return DeployBranchPrefix + b.App
+}
+
+func (b DeployBranch) Validate() error {
+	var errs []error
+	if !isDNSLabel(b.App) {
+		errs = append(errs, fmt.Errorf("app %q must be a DNS label", b.App))
+	}
+	if err := validateRepoName(b.Repository); err != nil {
+		errs = append(errs, err)
+	}
+	if err := validateBranch(b.Main); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func (b DeployBranch) owner() (string, string) {
+	owner, name, _ := strings.Cut(b.Repository, "/")
+	return owner, name
+}
+
+type DeployHead struct {
+	SHA       string
+	Tree      string
+	Carries   core.Commit
+	Trailers  Trailers
+	Doorstep  bool
+	Foreign   bool
+	Committed time.Time
+}
+
+type PromoteRequest struct {
+	Branch         DeployBranch
+	Deployment     core.DeploymentID
+	Kind           core.Kind
+	AppCommit      core.Commit
+	RollbackOf     *core.DeploymentID
+	Since          time.Time
+	BuildOnForeign bool
+}
+
+type PromoteResult struct {
+	Commit   core.Commit
+	Previous core.Commit
+	Changed  bool
+}
+
+func (r PromoteRequest) Validate() error {
+	errs := []error{r.Branch.Validate(), r.AppCommit.Validate()}
+	if r.Deployment <= 0 {
+		errs = append(errs, errors.New("deployment id must be positive"))
+	}
+	if !r.Kind.Valid() {
+		errs = append(errs, fmt.Errorf("unknown deployment kind %q", r.Kind))
+	}
+	if !strings.EqualFold(r.AppCommit.Repository, r.Branch.Repository) {
+		errs = append(errs, fmt.Errorf("commit %s is not in %s", r.AppCommit, r.Branch.Repository))
+	}
+	return errors.Join(errs...)
+}
+
+func (h DeployHead) writtenFor(req PromoteRequest) bool {
+	t := h.Trailers
+	return h.Doorstep && t.Deployment == req.Deployment && t.AppCommit.SHA == req.AppCommit.SHA &&
+		!h.Committed.Before(req.Since.Truncate(time.Second))
+}
+
+func (w *Writer) Head(ctx context.Context, b DeployBranch) (DeployHead, error) {
+	repo, err := w.deployRepo(ctx, b)
+	if err != nil {
+		return DeployHead{}, err
+	}
+	return w.head(ctx, repo, b)
+}
+
+func (w *Writer) head(ctx context.Context, repo *github.Repo, b DeployBranch) (DeployHead, error) {
+	sha, err := repo.BranchSHA(ctx, b.Name())
+	if errors.Is(err, github.ErrRefNotFound) {
+		return DeployHead{}, fmt.Errorf("%w: %s in %s", ErrNoDeployBranch, b.Name(), b.Repository)
+	}
+	if err != nil {
+		return DeployHead{}, err
+	}
+	commit, err := repo.GitCommit(ctx, sha)
+	if err != nil {
+		return DeployHead{}, err
+	}
+	h := DeployHead{SHA: sha, Tree: commit.Tree, Trailers: ParseMessage(commit.Message), Committed: commit.Committed}
+	h.Doorstep = h.Trailers.App == b.App && strings.EqualFold(h.Trailers.AppCommit.Repository, b.Repository)
+	if h.Doorstep {
+		h.Carries = h.Trailers.AppCommit
+		return h, nil
+	}
+	h.Carries = core.Commit{Repository: b.Repository, SHA: sha}
+	main, err := repo.BranchSHA(ctx, b.Main)
+	if err != nil {
+		return DeployHead{}, err
+	}
+	comparison, err := repo.Compare(ctx, sha, main)
+	if err != nil {
+		return DeployHead{}, err
+	}
+	h.Foreign = !comparison.HeadContainsBase()
+	return h, nil
+}
+
+func (w *Writer) CreateDeployBranch(ctx context.Context, b DeployBranch, sha string) error {
+	repo, err := w.deployRepo(ctx, b)
+	if err != nil {
+		return err
+	}
+	err = repo.CreateBranch(ctx, b.Name(), sha)
+	if errors.Is(err, github.ErrRefExists) {
+		return nil
+	}
+	if err == nil {
+		w.logger.InfoContext(ctx, "deploy branch created", slog.String("app", b.App), slog.String("branch", b.Name()), slog.String("commit", sha))
+	}
+	return err
+}
+
+func (w *Writer) Promote(ctx context.Context, req PromoteRequest) (PromoteResult, error) {
+	if err := req.Validate(); err != nil {
+		return PromoteResult{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+	repo, err := w.deployRepo(ctx, req.Branch)
+	if err != nil {
+		return PromoteResult{}, err
+	}
+	var result PromoteResult
+	err = w.retryFastForward(ctx, "promote "+req.Branch.App, func() error {
+		head, err := w.head(ctx, repo, req.Branch)
+		if err != nil {
+			return err
+		}
+		if head.writtenFor(req) {
+			result = PromoteResult{Commit: core.Commit{Repository: repo.FullName(), SHA: head.SHA}}
+			return nil
+		}
+		if head.Foreign && !req.BuildOnForeign {
+			return fmt.Errorf("%w: %s is at %s, which carries no %s trailer for %s and is not on %s",
+				ErrForeignHead, req.Branch.Name(), head.SHA, TrailerApp, req.Branch.App, req.Branch.Main)
+		}
+		subject, body, err := w.promotionMessage(req)
+		if err != nil {
+			return err
+		}
+		sha, err := w.writeOnto(ctx, repo, req.Branch, head, req.AppCommit.SHA, subject+"\n\n"+body)
+		if err != nil {
+			return err
+		}
+		result = PromoteResult{Commit: core.Commit{Repository: repo.FullName(), SHA: sha}, Previous: head.Carries, Changed: true}
+		return nil
+	})
+	if err != nil {
+		return PromoteResult{}, fmt.Errorf("promote %s for deployment %d: %w", req.Branch.App, req.Deployment, err)
+	}
+	w.logger.InfoContext(ctx, "promotion written",
+		slog.String("app", req.Branch.App),
+		slog.Int64("deployment", int64(req.Deployment)),
+		slog.String("app_commit", req.AppCommit.SHA),
+		slog.String("commit", result.Commit.SHA),
+		slog.Bool("changed", result.Changed))
+	return result, nil
+}
+
+func (w *Writer) Track(ctx context.Context, b DeployBranch, main core.Commit) (bool, error) {
+	if err := errors.Join(b.Validate(), main.Validate()); err != nil {
+		return false, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+	repo, err := w.deployRepo(ctx, b)
+	if err != nil {
+		return false, err
+	}
+	written := false
+	err = w.retryFastForward(ctx, "track "+b.App, func() error {
+		head, err := w.head(ctx, repo, b)
+		if err != nil {
+			return err
+		}
+		if head.Carries.SHA == main.SHA {
+			return nil
+		}
+		if head.Foreign {
+			return fmt.Errorf("%w: %s is at %s", ErrForeignHead, b.Name(), head.SHA)
+		}
+		trailers, err := Trailers{App: b.App, AppCommit: main}.Format()
+		if err != nil {
+			return err
+		}
+		subject := "track(" + b.App + "): " + shortCommit(main)
+		message := subject + "\n\nTrack " + formatAppCommit(main) + ", which the Argo CD Application of " + b.App + " runs from " + b.Main + ".\n\n" + trailers
+		if _, err := w.writeOnto(ctx, repo, b, head, main.SHA, message); err != nil {
+			return err
+		}
+		written = true
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("track %s at %s: %w", b.App, main.SHA, err)
+	}
+	if written {
+		w.logger.InfoContext(ctx, "deploy branch tracked", slog.String("app", b.App), slog.String("app_commit", main.SHA))
+	}
+	return written, nil
+}
+
+func (w *Writer) promotionMessage(req PromoteRequest) (string, string, error) {
+	t := Trailers{App: req.Branch.App, Deployment: req.Deployment, Kind: req.Kind, AppCommit: req.AppCommit}
+	if req.RollbackOf != nil {
+		t.RollbackOf = *req.RollbackOf
+	}
+	if w.opts.DeploymentURL != nil {
+		t.URL = w.opts.DeploymentURL(req.Deployment)
+	}
+	trailers, err := t.Format()
+	if err != nil {
+		return "", "", err
+	}
+	subject := "promote(" + req.Branch.App + "): " + shortCommit(req.AppCommit)
+	explanation := "Promote " + formatAppCommit(req.AppCommit) + " to " + req.Branch.App + "."
+	if req.Kind == core.KindRollback {
+		subject = "rollback(" + req.Branch.App + "): " + shortCommit(req.AppCommit)
+		explanation = "Roll " + req.Branch.App + " back to " + formatAppCommit(req.AppCommit) + ", reverting deployment " +
+			strconv.FormatInt(int64(t.RollbackOf), 10) + "."
+	}
+	return subject, explanation + "\n\n" + trailers, nil
+}
+
+func (w *Writer) writeOnto(ctx context.Context, repo *github.Repo, b DeployBranch, head DeployHead, mainSHA, message string) (string, error) {
+	main, err := repo.GitCommit(ctx, mainSHA)
+	if err != nil {
+		return "", err
+	}
+	tree, err := carryWorkflows(ctx, repo, main.Tree, head.Tree)
+	if err != nil {
+		return "", err
+	}
+	sha, err := repo.CreateCommit(ctx, message, tree, []string{head.SHA})
+	if err != nil {
+		return "", err
+	}
+	if err := repo.FastForwardBranch(ctx, b.Name(), sha); err != nil {
+		return "", err
+	}
+	return sha, nil
+}
+
+func carryWorkflows(ctx context.Context, repo *github.Repo, mainTree, headTree string) (string, error) {
+	want, err := subtreeSHA(ctx, repo, headTree, workflowsPath)
+	if err != nil {
+		return "", err
+	}
+	have, err := subtreeSHA(ctx, repo, mainTree, workflowsPath)
+	if err != nil {
+		return "", err
+	}
+	if want == have {
+		return mainTree, nil
+	}
+	return repo.CreateTree(ctx, mainTree, []github.TreeEntry{{
+		Path: strings.Join(workflowsPath, "/"),
+		Mode: github.TreeModeDirectory,
+		Type: github.TreeTypeTree,
+		SHA:  want,
+	}})
+}
+
+func subtreeSHA(ctx context.Context, repo *github.Repo, tree string, path []string) (string, error) {
+	for _, name := range path {
+		entries, err := repo.Tree(ctx, tree)
+		if err != nil {
+			return "", err
+		}
+		tree = ""
+		for _, e := range entries {
+			if e.Path == name && e.Type == github.TreeTypeTree {
+				tree = e.SHA
+			}
+		}
+		if tree == "" {
+			return "", nil
+		}
+	}
+	return tree, nil
+}
+
+func (w *Writer) retryFastForward(ctx context.Context, what string, attempt func() error) error {
+	for n := 1; ; n++ {
+		err := attempt()
+		switch {
+		case err == nil:
+			return nil
+		case !errors.Is(err, github.ErrNotFastForward):
+			return err
+		case n >= w.opts.MaxAttempts:
+			return fmt.Errorf("%w: %s after %d attempts: %w", ErrConflict, what, n, err)
+		}
+		delay := backoff(n)
+		w.logger.DebugContext(ctx, "deploy branch moved, retrying",
+			slog.String("write", what), slog.Int("attempt", n), slog.Duration("delay", delay), slog.Any("error", err))
+		if err := w.opts.Wait(ctx, delay); err != nil {
+			return err
+		}
+	}
+}
+
+func (w *Writer) deployRepo(ctx context.Context, b DeployBranch) (*github.Repo, error) {
+	if err := b.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+	owner, name := b.owner()
+	return w.repos.Repo(ctx, owner, name)
+}
+
+func shortCommit(c core.Commit) string {
+	return c.Repository + "@" + c.SHA[:min(len(c.SHA), shortSHALength)]
+}

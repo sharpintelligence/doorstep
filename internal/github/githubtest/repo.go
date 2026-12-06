@@ -41,11 +41,12 @@ type PullRequest struct {
 }
 
 type fakeCommit struct {
-	sha     string
-	message string
-	parents []string
-	files   map[string][]byte
-	seq     int
+	sha       string
+	message   string
+	parents   []string
+	files     map[string][]byte
+	seq       int
+	committed time.Time
 }
 
 type fakePull struct {
@@ -76,6 +77,8 @@ type Repo struct {
 	seq             int
 	branches        map[string]string
 	commits         map[string]*fakeCommit
+	trees           map[string]*fakeTree
+	blobs           map[string][]byte
 	pulls           []*fakePull
 	onRequest       func(method, path string)
 	putRejection    *rejection
@@ -92,6 +95,8 @@ func (s *Server) AddRepo(owner, name string, installationID int64) *Repo {
 		defaultBranch: "main",
 		branches:      make(map[string]string),
 		commits:       make(map[string]*fakeCommit),
+		trees:         make(map[string]*fakeTree),
+		blobs:         make(map[string][]byte),
 	}
 	s.mu.Lock()
 	if s.fakeRepos == nil {
@@ -296,6 +301,10 @@ func (s *Server) routeFakeRepos() {
 		"POST /repos/{owner}/{repo}/git/refs":                    (*Repo).handleCreateRef,
 		"DELETE /repos/{owner}/{repo}/git/refs/{ref...}":         (*Repo).handleDeleteRef,
 		"PATCH /repos/{owner}/{repo}/git/refs/{ref...}":          (*Repo).handleUpdateRef,
+		"GET /repos/{owner}/{repo}/git/commits/{sha}":            (*Repo).handleGetGitCommit,
+		"POST /repos/{owner}/{repo}/git/commits":                 (*Repo).handleCreateGitCommit,
+		"GET /repos/{owner}/{repo}/git/trees/{sha}":              (*Repo).handleGetTree,
+		"POST /repos/{owner}/{repo}/git/trees":                   (*Repo).handleCreateTree,
 		"GET /repos/{owner}/{repo}/commits":                      (*Repo).handleListCommits,
 		"GET /repos/{owner}/{repo}/commits/{sha}":                (*Repo).handleGetCommit,
 		"GET /repos/{owner}/{repo}/commits/{sha}/pulls":          (*Repo).handleCommitPulls,
@@ -496,16 +505,16 @@ func (r *Repo) handleUpdateRef(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	branch, ok := strings.CutPrefix(req.PathValue("ref"), "heads/")
-	_, exists := r.branches[branch]
+	head, exists := r.branches[branch]
 	switch {
-	case !body.Force:
-		WriteError(w, http.StatusUnprocessableEntity, "Update is not a fast forward")
-		return
 	case !ok || !exists:
 		WriteError(w, http.StatusUnprocessableEntity, "Reference does not exist")
 		return
 	case r.commits[body.SHA] == nil:
 		WriteError(w, http.StatusUnprocessableEntity, "Object does not exist")
+		return
+	case !body.Force && !r.isAncestorLocked(head, body.SHA):
+		WriteError(w, http.StatusUnprocessableEntity, "Update is not a fast forward")
 		return
 	}
 	r.branches[branch] = body.SHA
@@ -969,7 +978,14 @@ func (r *Repo) headLocked(p *fakePull) string {
 
 func (r *Repo) newCommitLocked(message string, parents []string, files map[string][]byte) *fakeCommit {
 	r.seq++
-	c := &fakeCommit{sha: objectID(fmt.Appendf(nil, "commit %d\x00%s\x00%s", r.seq, strings.Join(parents, ","), message)), message: message, parents: parents, files: files, seq: r.seq}
+	c := &fakeCommit{
+		sha:       objectID(fmt.Appendf(nil, "commit %d\x00%s\x00%s", r.seq, strings.Join(parents, ","), message)),
+		message:   message,
+		parents:   parents,
+		files:     files,
+		seq:       r.seq,
+		committed: time.Now(),
+	}
 	r.commits[c.sha] = c
 	return c
 }
