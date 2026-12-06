@@ -26,6 +26,10 @@ bd close <id>         # Complete work
 
 **Architecture in one line:** issues live in a local Dolt DB; sync uses `refs/dolt/data` on your git remote; `.beads/issues.jsonl` is a passive export. See https://github.com/gastownhall/beads/blob/main/docs/core-concepts/sync-concepts.md for details and anti-patterns.
 
+## This repository's profile: team-maintainer
+
+doorstep opts in to the team-maintainer profile below. Agents commit, push, open pull requests, and merge their own doorstep pull requests once an independent review is addressed and CI is green. Merging to `main` deploys the project's own homelab install, so after each merge watch that self-deploy (pod logs and the deployment's state in doorstep) until it succeeds, soak included, before merging the next; on a failed deploy, stop and fix forward. A pull request containing a Proposed ADR stays a draft and unmerged until the maintainer has read it. Pull requests in `sharpintelligence/homelab` are never merged by agents. Close a bead when its pull request merges.
+
 ## Agent Context Profiles
 
 The managed Beads block is task-tracking guidance, not permission to override repository, user, or orchestrator instructions.
