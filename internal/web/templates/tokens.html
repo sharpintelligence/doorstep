@@ -1,8 +1,8 @@
 {{define "content"}}
-<h1>API tokens</h1>
 {{if .Content.Tokens}}
+<div class="table-scroll" role="region" aria-labelledby="tokens-caption" tabindex="0">
 <table>
-<caption>Tokens for the API and CLI; only their hashes are stored</caption>
+<caption id="tokens-caption">Tokens for the API and CLI; only their hashes are stored</caption>
 <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Created</th><th scope="col">Expires</th><th scope="col">Last used</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody>
 {{range .Content.Tokens}}
@@ -18,6 +18,7 @@
 {{end}}
 </tbody>
 </table>
+</div>
 {{else}}
 <p class="muted">No API tokens yet.</p>
 {{end}}
