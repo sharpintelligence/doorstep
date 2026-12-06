@@ -66,6 +66,8 @@ type Options struct {
 	Logger       *slog.Logger
 }
 
+type Handoff func(ctx context.Context, repository, branch, sha string) error
+
 type Service struct {
 	apps         map[core.Target]App
 	order        []core.Target
@@ -75,6 +77,7 @@ type Service struct {
 	compare      deployable.Compare
 	interval     time.Duration
 	logger       *slog.Logger
+	handoff      Handoff
 }
 
 func New(opts Options) (*Service, error) {
@@ -117,6 +120,10 @@ func New(opts Options) (*Service, error) {
 		s.order = append(s.order, app.Target)
 	}
 	return s, nil
+}
+
+func (s *Service) HandHeadsTo(handoff Handoff) {
+	s.handoff = handoff
 }
 
 func (s *Service) App(t core.Target) (App, bool) {

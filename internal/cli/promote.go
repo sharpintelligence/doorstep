@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"context"
 	"log/slog"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
 	"github.com/sharpintelligence/doorstep/internal/config"
+	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/deployable"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
@@ -41,4 +43,20 @@ func newPromotions(in promoteInput) (*promote.Service, error) {
 type promoteGit struct {
 	intake.GitHub
 	githubAncestry
+}
+
+type headIntake interface {
+	TracksHead(ctx context.Context, repository, branch, sha string) (bool, error)
+	HandlePush(ctx context.Context, p intake.Push) ([]intake.Result, error)
+}
+
+func handHeadsTo(svc headIntake) promote.Handoff {
+	return func(ctx context.Context, repository, branch, sha string) error {
+		tracked, err := svc.TracksHead(ctx, repository, branch, sha)
+		if err != nil || tracked {
+			return err
+		}
+		_, err = svc.HandlePush(ctx, intake.Push{Repository: repository, Branch: branch, SHA: sha, Source: core.SourcePoll, PushedBy: intake.PollerActor})
+		return err
+	}
 }

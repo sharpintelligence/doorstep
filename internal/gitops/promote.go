@@ -24,6 +24,7 @@ const (
 var (
 	ErrNoDeployBranch = errors.New("deploy branch does not exist")
 	ErrForeignHead    = errors.New("deploy branch head was not written by doorstep")
+	ErrPromoted       = errors.New("deploy branch already carries a promotion")
 )
 
 var workflowsPath = []string{".github", "workflows"}
@@ -218,8 +219,18 @@ func (w *Writer) Track(ctx context.Context, b DeployBranch, main core.Commit) (b
 		if head.Carries.SHA == main.SHA {
 			return nil
 		}
-		if head.Foreign {
+		switch {
+		case head.Foreign:
 			return fmt.Errorf("%w: %s is at %s", ErrForeignHead, b.Name(), head.SHA)
+		case head.Trailers.Deployment != 0:
+			return fmt.Errorf("%w: %s is at %s, written by deployment %d", ErrPromoted, b.Name(), head.SHA, head.Trailers.Deployment)
+		}
+		newer, err := repo.Compare(ctx, head.Carries.SHA, main.SHA)
+		if err != nil {
+			return err
+		}
+		if !newer.HeadContainsBase() {
+			return nil
 		}
 		trailers, err := Trailers{App: b.App, AppCommit: main}.Format()
 		if err != nil {

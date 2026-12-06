@@ -25,6 +25,17 @@ func (f *fakeCandidates) Candidate(_ context.Context, _ core.Target, sha string)
 	return f.candidates[sha], f.err
 }
 
+type fakeDeployments struct {
+	mu         sync.Mutex
+	unfinished bool
+}
+
+func (f *fakeDeployments) Unfinished(context.Context, core.Target) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.unfinished, nil
+}
+
 func promotedApp() intake.App {
 	return intake.App{
 		Target:         core.AppTarget("ntfy"),
@@ -38,14 +49,20 @@ func promotedApp() intake.App {
 
 func newPromotedHarness(t *testing.T, candidates *fakeCandidates, apps ...intake.App) *harness {
 	t.Helper()
+	return newPromotedHarnessWith(t, candidates, &fakeDeployments{}, apps...)
+}
+
+func newPromotedHarnessWith(t *testing.T, candidates *fakeCandidates, deployments *fakeDeployments, apps ...intake.App) *harness {
+	t.Helper()
 	h := &harness{commits: newFakeCommits(), checks: newFakeChecks(), branches: newFakeBranches()}
 	svc, err := intake.New(intake.Options{
-		Apps:       append([]intake.App{promotedApp()}, apps...),
-		Commits:    h.commits,
-		Checks:     h.checks,
-		Branches:   h.branches,
-		Candidates: candidates,
-		Now:        newTickingClock().Now,
+		Apps:        append([]intake.App{promotedApp()}, apps...),
+		Commits:     h.commits,
+		Checks:      h.checks,
+		Branches:    h.branches,
+		Candidates:  candidates,
+		Deployments: deployments,
+		Now:         newTickingClock().Now,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -110,10 +127,11 @@ func TestPromotedAppTracksHeadsByCandidacy(t *testing.T) {
 	}
 
 	candidates.err = errors.New("github down")
-	if _, err := h.svc.TracksHead(t.Context(), "example-user/blog", "main", shaC); err == nil {
-		t.Error("TracksHead with a failing candidacy check = nil error")
+	if tracked, err := h.svc.TracksHead(t.Context(), "example-user/blog", "main", shaC); err != nil || tracked {
+		t.Errorf("TracksHead with a failing candidacy check = %v, %v; want untracked so HandlePush reports it per app", tracked, err)
 	}
-	if _, err := h.svc.HandlePush(t.Context(), push(shaC)); err == nil {
+	fresh := newPromotedHarness(t, &fakeCandidates{err: errors.New("github down")})
+	if _, err := fresh.svc.HandlePush(t.Context(), push(shaC)); err == nil {
 		t.Error("HandlePush with a failing candidacy check = nil error")
 	}
 }
@@ -127,17 +145,57 @@ func TestPromotedAppValidation(t *testing.T) {
 		candidates intake.Candidates
 		want       string
 	}{
-		{name: "no candidates", app: promotedApp(), want: "a promoted app needs candidates"},
+		{name: "no candidates", app: promotedApp(), want: "a promoted app needs candidates and deployments"},
 		{name: "image", app: func() intake.App { a := promotedApp(); a.ImageRepository = "ghcr.io/x/y"; return a }(), candidates: &fakeCandidates{}, want: "no image repository"},
 		{name: "migrations", app: func() intake.App { a := promotedApp(); a.Migrations = &intake.MigrationPolicy{Trailer: true}; return a }(), candidates: &fakeCandidates{}, want: "no migration detection"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := intake.New(intake.Options{Apps: []intake.App{tt.app}, Commits: newFakeCommits(), Checks: newFakeChecks(), Branches: newFakeBranches(), Candidates: tt.candidates})
+			opts := intake.Options{Apps: []intake.App{tt.app}, Commits: newFakeCommits(), Checks: newFakeChecks(), Branches: newFakeBranches(), Deployments: &fakeDeployments{}}
+			if tt.candidates != nil {
+				opts.Candidates = tt.candidates
+			}
+			_, err := intake.New(opts)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("New() error = %v, want %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestPromotedAppRevertSupersedesTheWaitingChange(t *testing.T) {
+	t.Parallel()
+
+	candidates := &fakeCandidates{candidates: map[string]bool{shaB: true}}
+	h := newPromotedHarness(t, candidates)
+	h.checks.set("example-user/blog", shaB, intake.Snapshot{})
+	h.push(t, push(shaB))
+
+	h.checks.set("example-user/blog", shaC, green("lint"))
+	results := h.push(t, push(shaC))
+	if len(results) != 1 || results[0].Commit.Commit.SHA != shaC || !results[0].Enqueued {
+		t.Fatalf("HandlePush(revert) = %+v, want the revert tracked and enqueued", results)
+	}
+	h.checks.set("example-user/blog", shaB, green("lint"))
+	h.poll(t)
+	queued := h.commits.queue.all()
+	if len(queued) != 1 || queued[0].Commit.SHA != shaC {
+		t.Errorf("queued %+v, want only the revert, which the claim-time check ends as skipped", queued)
+	}
+	tracked, err := h.svc.TracksHead(t.Context(), "example-user/blog", "main", shaC)
+	if err != nil || !tracked {
+		t.Errorf("TracksHead(revert) = %v, %v; want tracked so the poller stops handing it in", tracked, err)
+	}
+}
+
+func TestPromotedAppHeadIsACandidateWhileADeployIsUnfinished(t *testing.T) {
+	t.Parallel()
+
+	deployments := &fakeDeployments{unfinished: true}
+	h := newPromotedHarnessWith(t, &fakeCandidates{}, deployments)
+	h.checks.set("example-user/blog", shaC, intake.Snapshot{})
+	if results := h.push(t, push(shaC)); len(results) != 1 {
+		t.Fatalf("HandlePush during an unfinished deploy = %+v, want the head tracked", results)
 	}
 }

@@ -248,6 +248,13 @@ func TestOnboard(t *testing.T) {
 			sources: []argocd.Source{source("main", shaB)},
 		},
 		{
+			name:        "partly switched reads only sources on main",
+			heads:       map[string]gitops.DeployHead{"deploy/ntfy": carrying(shaA)},
+			sources:     []argocd.Source{source("deploy/ntfy", shaD), source("main", shaB)},
+			ancestors:   map[[2]string]bool{{shaA, shaD}: true, {shaA, shaB}: true},
+			wantTracked: []string{shaB},
+		},
+		{
 			name:      "switched to the deploy branch",
 			heads:     map[string]gitops.DeployHead{"deploy/ntfy": carrying(shaA)},
 			sources:   []argocd.Source{source("deploy/ntfy", shaD)},
@@ -281,5 +288,31 @@ func TestOnboard(t *testing.T) {
 				t.Errorf("tracked %v, want %v", tracked, tt.wantTracked)
 			}
 		})
+	}
+}
+
+func TestOnboardHandsTheHeadInOnceSwitched(t *testing.T) {
+	t.Parallel()
+
+	f := &fixture{
+		branches: &fakeBranches{heads: map[string]gitops.DeployHead{"deploy/ntfy": carrying(shaA)}},
+		apps:     &fakeApplications{sources: []argocd.Source{source("main", shaA)}},
+		git:      &fakeGit{main: shaC},
+	}
+	s := newService(t, f)
+	var handed []string
+	s.HandHeadsTo(func(_ context.Context, repository, branch, sha string) error {
+		handed = append(handed, repository+" "+branch+" "+sha)
+		return nil
+	})
+	if err := s.Onboard(t.Context()); err != nil || len(handed) != 0 {
+		t.Fatalf("Onboard() before the switch = %v, handed %v; want nothing handed in", err, handed)
+	}
+	f.apps.sources = []argocd.Source{source("deploy/ntfy", shaA)}
+	if err := s.Onboard(t.Context()); err != nil {
+		t.Fatalf("Onboard: %v", err)
+	}
+	if want := []string{homelab + " main " + shaC}; !slices.Equal(handed, want) {
+		t.Errorf("handed %v, want %v", handed, want)
 	}
 }

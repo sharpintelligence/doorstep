@@ -53,3 +53,7 @@ type Baselines interface {
 type Candidates interface {
 	Candidate(ctx context.Context, t core.Target, sha string) (bool, error)
 }
+
+type Deployments interface {
+	Unfinished(ctx context.Context, t core.Target) (bool, error)
+}

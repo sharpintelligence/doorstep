@@ -56,7 +56,7 @@ func (s *Service) onboard(ctx context.Context, app App) error {
 		return err
 	}
 	if tracksBranch(app, sources) {
-		return nil
+		return s.handOff(ctx, app)
 	}
 	synced := syncedRevision(app, sources)
 	if synced == "" || synced == head.Carries.SHA {
@@ -67,7 +67,22 @@ func (s *Service) onboard(ctx context.Context, app App) error {
 		return err
 	}
 	_, err = s.branches.Track(ctx, app.Branch, core.Commit{Repository: app.Branch.Repository, SHA: synced})
+	if errors.Is(err, gitops.ErrPromoted) {
+		log.InfoContext(ctx, "deploy branch already carries a promotion; not tracking", slog.String("error", err.Error()))
+		return nil
+	}
 	return err
+}
+
+func (s *Service) handOff(ctx context.Context, app App) error {
+	if s.handoff == nil {
+		return nil
+	}
+	head, err := s.git.BranchHead(ctx, app.Branch.Repository, app.Branch.Main)
+	if err != nil || head == "" {
+		return err
+	}
+	return s.handoff(ctx, app.Branch.Repository, app.Branch.Main, head)
 }
 
 func (s *Service) startingPoint(ctx context.Context, app App, sources []argocd.Source) (string, error) {
@@ -94,7 +109,7 @@ func (s *Service) startingPoint(ctx context.Context, app App, sources []argocd.S
 
 func syncedRevision(app App, sources []argocd.Source) string {
 	for _, source := range sources {
-		if source.Repository == app.repository() && core.ValidateCommitSHA(source.Revision) == nil {
+		if source.Repository == app.repository() && source.TargetRevision == app.Branch.Main && core.ValidateCommitSHA(source.Revision) == nil {
 			return source.Revision
 		}
 	}

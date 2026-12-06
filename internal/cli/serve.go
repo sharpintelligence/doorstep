@@ -255,6 +255,9 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	if err != nil {
 		return fmt.Errorf("intake: %w", err)
 	}
+	if promotions != nil && intakeWiring.service != nil && cfg.Intake.PollInterval <= 0 {
+		promotions.HandHeadsTo(handHeadsTo(intakeWiring.service))
+	}
 	var manualDeploys deployService
 	if commitAnnouncer != nil && intakeWiring.service != nil {
 		manualDeploys, err = newDeploys(deploysInput{
