@@ -40,6 +40,7 @@ type LockEvents interface {
 
 type Rollbacks interface {
 	Rollback(ctx context.Context, req rollback.Request) (rollback.Result, error)
+	Eligible(current *core.Deployment, to core.Deployment, blocks []core.Block) bool
 }
 
 type Blocks interface {

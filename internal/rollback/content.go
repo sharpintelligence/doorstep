@@ -141,10 +141,7 @@ func (s *Service) lastSuccessful(ctx context.Context, tx Repository, bad core.De
 }
 
 func (s *Service) sameVersion(bad, to core.Deployment) bool {
-	if bad.Promoted() {
-		return to.SameVersion(bad)
-	}
-	return s.version(bad).Matches(to)
+	return sameVersion(s.pinsSourceRef(bad.Target), bad, to)
 }
 
 func (s *Service) contentBlock(ctx context.Context, req BlockRequest) (core.Block, error) {

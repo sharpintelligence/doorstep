@@ -1,106 +1,173 @@
 {{define "meta"}}
 {{$app := .Content.App}}
-<dl class="facts">
-<dt>Source</dt><dd><code>{{$app.Repository}}</code> branch <code>{{$app.Branch}}</code></dd>
-{{with $app.GitOpsRepository}}<dt>GitOps repository</dt><dd><code>{{.}}</code></dd>{{end}}
-{{with $app.ArgoCDApplication}}<dt>Argo CD Application</dt><dd><code>{{.}}</code></dd>{{end}}
-</dl>
+<p class="app-meta"><code>{{$app.Repository}}</code> on <code>{{$app.Branch}}</code>{{with $app.GitOpsRepository}} · pins into <code>{{.}}</code>{{end}}{{with $app.ArgoCDApplication}} · Argo CD Application <code>{{.}}</code>{{end}}</p>
 {{end}}
+
+{{define "queue-note"}}{{$urgent := priorityChip .Priority}}{{if or $urgent .Deployment.Migration}}<div class="app-note">{{with $urgent}}{{template "chip" .}}{{end}}{{if .Deployment.Migration}} {{template "chip" flagChip "migration"}}{{end}}</div>{{end}}{{with .WaitingFor}}<div class="app-note">{{template "wait" .}}</div>{{end}}{{end}}
 
 {{define "content"}}
 {{$app := .Content.App}}
-<div id="live"{{template "live" .}}>
-{{with .Content.Lock}}<p class="banner" role="note">{{template "chip" flagChip "locked"}} {{$app.Name}} is locked by {{template "lock" .}}.</p>{{end}}
+{{$v := .Content}}
+<div class="app-layout">
+<div id="live" class="app-main"{{template "live" .}}>
+{{with $v.Lock}}<p class="banner" role="note">{{template "chip" flagChip "locked"}} {{$app.Name}} is locked by {{template "lock" .}}.</p>{{end}}
 
-<h2>Running</h2>
-{{with .Content.Current}}
-<p><a href="/deployments/{{.ID}}">Deployment #{{.ID}}</a> {{template "state" .State}}: commit {{template "link" (commitLink .Commit.Repository .Commit.SHA)}}{{with .Digest}}, digest <code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .PinCommitSHA}}, pinned in {{template "link" (commitLink $.Content.Current.GitOpsRepository .)}}{{end}}.</p>
+<section class="app-now" aria-labelledby="now-heading">
+<h2 id="now-heading" class="visually-hidden">Now</h2>
+<div class="app-now-part">
+<h3 class="app-now-label">Running</h3>
+{{with $v.Current}}
+<p class="app-now-head">{{template "state" .State}} <a href="/deployments/{{.ID}}">#{{.ID}}</a></p>
+<dl class="facts">
+<dt>Commit</dt><dd>{{template "link" (commitLink .Commit.Repository .Commit.SHA)}}</dd>
+{{with .Digest}}<dt>Digest</dt><dd><code title="{{.}}">{{shortDigest .}}</code></dd>{{end}}
+{{with .ContentVersion}}<dt>Content</dt><dd><code title="{{.}}">{{shortSHA .}}</code></dd>{{end}}
+{{with .PinCommitSHA}}<dt>Pin</dt><dd>{{template "link" (commitLink $v.Current.GitOpsRepository .)}} in <code>{{$v.Current.GitOpsRepository}}</code></dd>{{end}}
+</dl>
 {{else}}
 <p class="muted">Nothing has been deployed yet.</p>
 {{end}}
+</div>
+<div class="app-now-part">
+<h3 class="app-now-label">In flight</h3>
+{{with $v.InFlight}}{{$d := .Deployment}}
+<p class="app-now-head">{{template "state" $d.State}} <a href="/deployments/{{$d.ID}}">#{{$d.ID}}</a> <span class="muted">{{$d.Kind}} of {{template "link" (commitLink $d.Commit.Repository $d.Commit.SHA)}} by {{$d.RequestedBy}}, {{template "time" $d.CreatedAt}}</span></p>
+<ol class="app-phases" aria-label="Phases of #{{$d.ID}}">
+{{range .Steps}}<li class="app-phase app-phase-{{.Class}}"><span class="visually-hidden">{{.Name}}, {{.State}}</span></li>
+{{end}}</ol>
+<p class="app-phase-detail">Step {{.StepNumber}} of {{len .Steps}}: {{.StepName}}{{range $i, $g := .Gates}}{{if $i}} ·{{else}}:{{end}} {{$g.Name}} {{$g.Status}}{{with $g.Message}} ({{.}}){{end}}{{end}}</p>
+{{else}}
+<p class="muted">Nothing is in flight.</p>
+{{end}}
+</div>
+</section>
 
-<h2>Queue</h2>
-{{if .Content.Queue}}
+<section aria-labelledby="queue-heading">
+<h2 id="queue-heading">Queue <span class="app-count">{{len $v.Waiting}} waiting</span></h2>
+{{if $v.Waiting}}
 <div class="table-scroll" role="region" aria-labelledby="queue-caption" tabindex="0">
 <table>
-<caption id="queue-caption">Deployments waiting or running, in the order they run</caption>
-<thead><tr><th scope="col">#</th><th scope="col">Deployment</th><th scope="col">Kind</th><th scope="col">State</th><th scope="col">Priority</th><th scope="col">Commit</th><th scope="col">Requested by</th><th scope="col">Queued</th></tr></thead>
+<caption id="queue-caption">Deployments waiting, in the order they run</caption>
+<thead><tr><th scope="col">Next</th><th scope="col">Deployment</th><th scope="col">Commit</th><th scope="col">Requested</th></tr></thead>
 <tbody>
-{{range .Content.Queue}}
+{{range $v.Waiting}}
 <tr>
-<td>{{.Position}}</td>
-<th scope="row"><a href="/deployments/{{.Deployment.ID}}">#{{.Deployment.ID}}</a>{{if .InFlight}} {{template "chip" flagChip "in flight"}}{{end}}</th>
-<td>{{.Deployment.Kind}}</td>
-<td>{{template "state" .Deployment.State}}{{with .WaitingFor}} <span class="muted">{{template "wait" .}}</span>{{end}}</td>
-<td>{{with priorityChip .Priority}}{{template "chip" .}}{{else}}{{.Priority}}{{end}}</td>
+<td>{{.Next}}</td>
+<th scope="row" class="app-row-head">{{template "state" .Deployment.State}} <a href="/deployments/{{.Deployment.ID}}">#{{.Deployment.ID}}</a> {{.Deployment.Kind}}{{template "queue-note" .}}</th>
 <td>{{template "link" (commitLink .Deployment.Commit.Repository .Deployment.Commit.SHA)}}</td>
-<td>{{.Deployment.RequestedBy}}</td>
-<td>{{template "time" .EnqueuedAt}}</td>
+<td>{{.Deployment.RequestedBy}} · {{template "time" .EnqueuedAt}}</td>
 </tr>
 {{end}}
 </tbody>
 </table>
 </div>
 {{else}}
-<p class="muted">The queue is empty.</p>
+<p class="muted">Nothing is waiting.</p>
 {{end}}
+</section>
 
-<h2>Blocked versions</h2>
-{{if .Content.Blocks}}
-<div class="table-scroll" role="region" aria-labelledby="blocks-caption" tabindex="0">
-<table>
-<caption id="blocks-caption">Versions that will not be deployed automatically</caption>
-<thead><tr><th scope="col">Version</th><th scope="col">Reason</th><th scope="col">Blocked by</th><th scope="col">Since</th>{{if $.CanOperate}}<th scope="col"><span class="visually-hidden">Actions</span></th>{{end}}</tr></thead>
-<tbody>
-{{range .Content.Blocks}}
-<tr>
-<th scope="row">{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} commit <code>{{shortSHA .}}</code>{{end}}{{if .Files}}<br><span class="muted">held while these files are unchanged:</span><ul class="block-files">{{range .Files}}<li><code>{{.Path}}</code>{{if not .Blob}} (deleted){{end}}</li>{{end}}</ul>{{end}}</th>
-<td>{{.Reason}}</td>
-<td>{{.CreatedBy}}</td>
-<td>{{template "time" .CreatedAt}}</td>
-{{if $.CanOperate}}<td><details class="row-action"><summary>Unblock</summary><form method="post" action="/apps/{{pathEscape $app.Name}}/unblock">{{template "csrf" $}}<input type="hidden" name="ref" value="{{.Ref.String}}"><p class="hint">Lets this version be deployed again, automatically or by hand.</p><button type="submit" class="danger">Unblock this version</button></form></details></td>{{end}}
-</tr>
-{{end}}
-</tbody>
-</table>
+<section aria-labelledby="blocks-heading">
+<h2 id="blocks-heading">Blocked versions <span class="app-count">{{len $v.Blocks}}</span></h2>
+{{if $v.Blocks}}
+<ul class="app-blocks">
+{{range $v.Blocks}}
+<li class="app-block">
+{{template "chip" $v.BlockedChip}}
+<div class="app-block-body">
+<div>{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} commit <code>{{shortSHA .}}</code>{{end}}</div>
+{{if .Files}}<div class="app-note">held while these files are unchanged:</div><ul class="block-files">{{range .Files}}<li><code>{{.Path}}</code>{{if not .Blob}} (deleted){{end}}</li>{{end}}</ul>{{end}}
+<div class="app-note">{{.Reason}} · {{.CreatedBy}}, {{template "time" .CreatedAt}}{{with .RollbackID}} · by rollback <a href="/deployments/{{.}}">#{{.}}</a>{{end}}</div>
 </div>
+{{if $v.CanOperate}}<details class="row-action"><summary>Unblock</summary><form method="post" action="/apps/{{pathEscape $app.Name}}/unblock">{{template "csrf" $}}<input type="hidden" name="ref" value="{{.Ref.String}}"><p class="hint">Lets this version be deployed again, automatically or by hand.</p><button type="submit" class="danger">Unblock this version</button></form></details>{{end}}
+</li>
+{{end}}
+</ul>
 {{else}}
 <p class="muted">No versions are blocked.</p>
 {{end}}
+</section>
 
-<h2>History</h2>
-{{if .Content.History}}
+<section aria-labelledby="history-heading">
+<div class="app-section-head"><h2 id="history-heading">History</h2><span class="muted">Newest first · 25 per page</span></div>
+{{if $v.History}}
 <div class="table-scroll" role="region" aria-labelledby="history-caption" tabindex="0">
 <table>
 <caption id="history-caption">Deployments of {{$app.Name}}, newest first</caption>
-<thead><tr><th scope="col">Deployment</th><th scope="col">Kind</th><th scope="col">State</th><th scope="col">App commit</th><th scope="col">Digest</th><th scope="col">Pin commit</th><th scope="col">Argo CD revision</th><th scope="col">Requested</th>{{if $.CanOperate}}<th scope="col"><span class="visually-hidden">Actions</span></th>{{end}}</tr></thead>
+<thead><tr><th scope="col">State</th><th scope="col">Deployment</th><th scope="col">Commit · version</th><th scope="col">Requested</th>{{if $v.CanOperate}}<th scope="col"><span class="visually-hidden">Actions</span></th>{{end}}</tr></thead>
 <tbody>
-{{range .Content.History}}{{$d := .}}
-<tr>
-<th scope="row"><a href="/deployments/{{.ID}}">#{{.ID}}</a></th>
-<td>{{.Kind}}{{with .RollbackOfID}} of <a href="/deployments/{{.}}">#{{.}}</a>{{end}}{{if .Migration}} {{template "chip" flagChip "migration"}}{{with .MigrationReason}}<br><span class="muted">{{.}}</span>{{end}}{{end}}</td>
-<td>{{template "state" .State}}{{with .SupersededByID}} by <a href="/deployments/{{.}}">#{{.}}</a>{{end}}</td>
-<td>{{template "link" (commitLink .Commit.Repository .Commit.SHA)}}</td>
-{{if eq .State "skipped"}}<td colspan="3" class="skip-reason">{{.SkipReason}}</td>{{else}}
-<td>{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .ContentVersion}}content <code title="{{.}}">{{shortSHA .}}</code>{{end}}</td>
-<td>{{with .PinCommitSHA}}{{template "link" (commitLink $d.GitOpsRepository .)}}{{end}}</td>
-<td>{{with .ArgoCDRevision}}{{template "link" (revisionLink $d.GitOpsRepository .)}}{{end}}</td>{{end}}
-<td>{{.RequestedBy}}, {{template "time" .CreatedAt}}</td>
-{{if $.CanOperate}}<td>{{if and (eq .State "succeeded") (or .Digest (and $app.Promoted .PinCommitSHA))}}<details class="row-action"><summary>Roll back to this</summary><form method="post" action="/apps/{{pathEscape $app.Name}}/rollback">{{template "csrf" $}}<input type="hidden" name="to_deployment_id" value="{{.ID}}">{{if $app.Promoted}}<p class="hint">Writes the content of commit <code>{{shortSHA .Commit.SHA}}</code> from #{{.ID}} to <code>deploy/{{$app.Name}}</code>, cancels the deploy in flight and blocks the change it replaces.</p>{{else}}<p class="hint">Re-pins commit <code>{{shortSHA .Commit.SHA}}</code>, digest <code title="{{.Digest}}">{{shortDigest .Digest}}</code> from #{{.ID}}, cancels the deploy in flight and blocks the version it replaces.</p>{{end}}<label for="rollback_reason_{{.ID}}">Reason (optional)</label><input id="rollback_reason_{{.ID}}" name="reason" maxlength="500"><button type="submit" class="danger">Roll back to #{{.ID}}</button></form></details>{{end}}</td>{{end}}
+{{range $v.History}}{{$d := .Deployment}}
+{{if .Folded}}
+<tr class="app-skipped">
+<td>{{template "chip" .FoldChip}}</td>
+<th scope="row" class="app-row-head"><a href="/deployments/{{$d.ID}}">#{{$d.ID}}</a> {{if eq (len .Skipped) 2}}and{{else}}to{{end}} <a href="/deployments/{{.Oldest.ID}}">#{{.Oldest.ID}}</a>
+<div class="app-note">{{$d.SkipReason}}</div>
+</th>
+<td>{{template "link" (commitLink $d.Commit.Repository $d.Commit.SHA)}}</td>
+<td>{{$d.RequestedBy}} · {{template "time" $d.CreatedAt}}</td>
+{{if $v.CanOperate}}<td></td>{{end}}
 </tr>
+{{else}}
+<tr{{if eq $d.State "skipped"}} class="app-skipped"{{end}}>
+<td>{{template "state" $d.State}}</td>
+<th scope="row" class="app-row-head"><a href="/deployments/{{$d.ID}}">#{{$d.ID}}</a> {{$d.Kind}}{{with $d.RollbackOfID}} of <a href="/deployments/{{.}}">#{{.}}</a>{{end}}
+{{if .Running}}<div class="app-note">Running now</div>{{end}}
+{{if $d.Migration}}<div class="app-note">{{template "chip" flagChip "migration"}}{{with $d.MigrationReason}} {{.}}{{end}}</div>{{end}}
+{{with $d.SupersededByID}}<div class="app-note">Superseded by <a href="/deployments/{{.}}">#{{.}}</a></div>{{end}}
+{{with $d.SkipReason}}<div class="app-note">{{.}}</div>{{end}}
+{{with $d.FailureReason}}<div class="app-note">{{.}}</div>{{end}}
+</th>
+<td>{{template "link" (commitLink $d.Commit.Repository $d.Commit.SHA)}}{{with $d.Digest}} <code class="muted" title="{{.}}">{{shortDigest .}}</code>{{end}}{{with $d.ContentVersion}} content <code class="muted" title="{{.}}">{{shortSHA .}}</code>{{end}}</td>
+<td>{{$d.RequestedBy}} · {{template "time" $d.CreatedAt}}</td>
+{{if $v.CanOperate}}<td class="app-row-action">{{if .CanRollBack}}<a href="{{$v.RollbackURL $d.ID}}">Roll back to this</a>{{end}}</td>{{end}}
+</tr>
+{{end}}
 {{end}}
 </tbody>
 </table>
 </div>
-{{with .Content.Next}}<p><a href="{{$.Content.NextURL}}">Older deployments</a></p>{{end}}
-{{if .Content.Before}}<p><a href="/apps/{{pathEscape $app.Name}}">Newest deployments</a></p>{{end}}
+<div class="app-pager"><span class="muted">{{$v.Shown}}</span>{{if $v.Before}} <a href="/apps/{{pathEscape $app.Name}}">Newest deployments</a>{{end}}{{with $v.Next}} <a href="{{$v.NextURL}}">Older deployments</a>{{end}}</div>
 {{else}}
-<p class="muted">No deployments{{if .Content.Before}} on this page{{end}}.</p>
+<p class="muted">No deployments{{if $v.Before}} on this page{{end}}.</p>
+{{if $v.Before}}<p><a href="/apps/{{pathEscape $app.Name}}">Newest deployments</a></p>{{end}}
 {{end}}
-{{if .CanOperate}}
-<h2>Actions</h2>
-{{if .Content.Lock}}
-<details class="card">
+</section>
+</div>
+
+{{if $v.CanOperate}}
+<aside class="app-rail" aria-label="Operate {{$app.Name}}">
+{{if $v.CanDeploy}}
+<form method="post" action="/apps/{{pathEscape $app.Name}}/deployments" class="app-panel">
+<h2>Deploy a commit</h2>
+{{template "csrf" .}}
+<label for="commit_sha">Commit SHA</label>
+<input id="commit_sha" name="commit_sha" required minlength="40" maxlength="40" pattern="[0-9a-fA-F]{40}" autocomplete="off" spellcheck="false" placeholder="40 hex characters on {{$app.Branch}}" value="{{$v.Form.CommitSHA}}">
+<label for="deploy_reason">Reason (optional)</label>
+<input id="deploy_reason" name="reason" maxlength="500" value="{{$v.Form.DeployReason}}">
+<label class="check"><input type="checkbox" name="urgent" value="1"{{if $v.Form.Urgent}} checked{{end}}> Urgent: run ahead of normal deploys</label>
+<button type="submit">Queue deploy</button>
+<p class="hint">The commit must be on <code>{{$app.Branch}}</code> of <code>{{$app.Repository}}</code>. Before gates, including required checks, run when the deploy starts.</p>
+</form>
+{{end}}
+
+<div class="app-panel app-actions">
+<details id="rollback" class="app-action"{{if $v.RollbackOpen}} open{{end}}>
+<summary>Roll back {{$app.Name}}</summary>
+<form method="post" action="/apps/{{pathEscape $app.Name}}/rollback">
+{{template "csrf" .}}
+<label for="rollback_to">To</label>
+<select id="rollback_to" name="to_deployment_id">
+<option value="">Last good version: the newest successful, unblocked one{{if $app.Promoted}} with other content{{end}}</option>
+{{range $v.Rollback}}<option value="{{.Deployment.ID}}"{{if .Selected}} selected{{end}}>#{{.Deployment.ID}}{{if .Chosen}}, as chosen{{else}} · {{shortSHA .Deployment.Commit.SHA}} ({{relTime .Deployment.CreatedAt}}){{end}}</option>
+{{end}}</select>
+{{if $app.Promoted}}<p class="hint">Writes the content of that version to <code>deploy/{{$app.Name}}</code>, cancels the deploy in flight and blocks the change it replaces until one of its files changes on <code>{{$app.Branch}}</code>. The list holds the versions on this history page.</p>{{else}}<p class="hint">Re-pins that version, cancels the deploy in flight and blocks the version it replaces. The list holds the versions on this history page.</p>{{end}}
+<label for="rollback_reason">Reason (optional)</label>
+<input id="rollback_reason" name="reason" maxlength="500" value="{{$v.Form.RollbackReason}}">
+<button type="submit" class="danger">Roll back {{$app.Name}}{{with $v.RollbackTo}} to #{{.}}{{end}}</button>
+</form>
+</details>
+
+{{if $v.Lock}}
+<details class="app-action">
 <summary>Unlock {{$app.Name}}</summary>
 <form method="post" action="/apps/{{pathEscape $app.Name}}/unlock">
 {{template "csrf" .}}
@@ -109,60 +176,35 @@
 </form>
 </details>
 {{else}}
-<details class="card"{{if or .Content.Form.LockReason .Content.Form.LockExpiresIn}} open{{end}}>
+<details class="app-action"{{if or $v.Form.LockReason $v.Form.LockExpiresIn}} open{{end}}>
 <summary>Lock {{$app.Name}}</summary>
 <form method="post" action="/apps/{{pathEscape $app.Name}}/lock">
 {{template "csrf" .}}
 <p class="hint">A lock stops new deploys of {{$app.Name}}. Rollbacks still run.</p>
 <label for="lock_reason">Reason</label>
-<input id="lock_reason" name="reason" required maxlength="500" value="{{.Content.Form.LockReason}}">
+<input id="lock_reason" name="reason" required maxlength="500" value="{{$v.Form.LockReason}}">
 <label for="lock_expires_in">Expires in (optional, such as 2h)</label>
-<input id="lock_expires_in" name="expires_in" maxlength="20" value="{{.Content.Form.LockExpiresIn}}">
+<input id="lock_expires_in" name="expires_in" maxlength="20" value="{{$v.Form.LockExpiresIn}}">
 <button type="submit" class="danger">Lock</button>
 </form>
 </details>
 {{end}}
-{{end}}
-</div>
 
-{{if .CanOperate}}
-{{if .Content.CanDeploy}}
-<form method="post" action="/apps/{{pathEscape $app.Name}}/deployments" class="card">
-<h3>Deploy a commit</h3>
-{{template "csrf" .}}
-<p class="hint">The commit must be on <code>{{$app.Branch}}</code> of <code>{{$app.Repository}}</code>. Before gates, including required checks, run when the deploy starts.</p>
-<label for="commit_sha">Commit SHA</label>
-<input id="commit_sha" name="commit_sha" required minlength="40" maxlength="40" pattern="[0-9a-fA-F]{40}" autocomplete="off" spellcheck="false" value="{{.Content.Form.CommitSHA}}">
-<label for="deploy_reason">Reason (optional)</label>
-<input id="deploy_reason" name="reason" maxlength="500" value="{{.Content.Form.DeployReason}}">
-<label class="check"><input type="checkbox" name="urgent" value="1"{{if .Content.Form.Urgent}} checked{{end}}> Urgent: run ahead of normal deploys</label>
-<button type="submit">Queue deploy</button>
-</form>
-{{end}}
-
-<details class="card"{{if .Content.Form.RollbackReason}} open{{end}}>
-<summary>Roll back {{$app.Name}}</summary>
-<form method="post" action="/apps/{{pathEscape $app.Name}}/rollback">
-{{template "csrf" .}}
-{{if $app.Promoted}}<p class="hint">Writes the content of the last successful deployment with other, unblocked content to <code>deploy/{{$app.Name}}</code>, cancels the deploy in flight and blocks the change it replaces until one of its files changes on <code>{{$app.Branch}}</code>. To pick an older version use "Roll back to this" in the history.</p>{{else}}<p class="hint">Re-pins the last successful, unblocked version, cancels the deploy in flight and blocks the version it replaces. To pick an older version use "Roll back to this" in the history.</p>{{end}}
-<label for="rollback_reason">Reason (optional)</label>
-<input id="rollback_reason" name="reason" maxlength="500" value="{{.Content.Form.RollbackReason}}">
-<button type="submit" class="danger">Roll back</button>
-</form>
-</details>
-
-<details class="card"{{if or .Content.Form.BlockRef .Content.Form.BlockReason}} open{{end}}>
-<summary>Block a version of {{$app.Name}}</summary>
+<details class="app-action"{{if or $v.Form.BlockRef $v.Form.BlockReason}} open{{end}}>
+<summary>Block a version</summary>
 <form method="post" action="/apps/{{pathEscape $app.Name}}/block">
 {{template "csrf" .}}
 <p class="hint">Blocking does not deploy, cancel or roll back anything. It only stops automatic deploys of that version; rollbacks are never stopped.</p>
 {{if $app.Promoted}}<p class="hint">For {{$app.Name}}, blocking a commit holds back its change: the files that differ from what runs now, until one of them changes again.</p>
 <label for="block_ref">Full commit SHA on {{$app.Branch}}</label>{{else}}<label for="block_ref">Digest or full commit SHA</label>{{end}}
-<input id="block_ref" name="ref" required maxlength="71" autocomplete="off" spellcheck="false" value="{{.Content.Form.BlockRef}}">
+<input id="block_ref" name="ref" required maxlength="71" autocomplete="off" spellcheck="false" value="{{$v.Form.BlockRef}}">
 <label for="block_reason">Reason</label>
-<input id="block_reason" name="reason" required maxlength="500" value="{{.Content.Form.BlockReason}}">
+<input id="block_reason" name="reason" required maxlength="500" value="{{$v.Form.BlockReason}}">
 <button type="submit" class="danger">Block version</button>
 </form>
 </details>
+</div>
+</aside>
 {{end}}
+</div>
 {{end}}
