@@ -137,6 +137,15 @@ func (e *Engine) pin(ctx context.Context, d core.Deployment) (core.Deployment, R
 	if d.Digest == "" {
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "no digest to pin"})
 	}
+	if e.stagingFor(d.Target).Enabled {
+		unhealthy, err := e.unhealthyAfterPeerFailure(ctx, d)
+		if err != nil {
+			return d, Result{}, err
+		}
+		if unhealthy != "" {
+			return e.fail(ctx, d, Failure{Class: core.FailureTransient, Reason: unhealthy, KeepPin: true})
+		}
+	}
 	elapsed, err := e.elapsed(ctx, d)
 	if err != nil {
 		return d, Result{}, err

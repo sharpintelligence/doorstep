@@ -219,13 +219,6 @@ func (e *Engine) releaseStaging(ctx context.Context, d core.Deployment, run core
 		e.logFor(d).InfoContext(ctx, "staging passed; holding before the pin until its staging-lock gate passes", slog.Duration("retry_in", e.beforePoll))
 		return d, Result{RequeueAfter: e.beforePoll}, nil
 	}
-	unhealthy, err := e.unhealthyAfterPeerFailure(ctx, pinning)
-	if err != nil {
-		return pinning, Result{}, err
-	}
-	if unhealthy != "" {
-		return e.fail(ctx, pinning, Failure{Class: core.FailureTransient, Reason: unhealthy, KeepPin: true})
-	}
 	e.logFor(pinning).InfoContext(ctx, "staging passed; pinning", slog.String("environment", run.Environment()))
 	return pinning, Result{}, nil
 }

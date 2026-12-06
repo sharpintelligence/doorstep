@@ -391,6 +391,57 @@ func TestHandleStagingRechecksTheSharedApplicationBeforeThePin(t *testing.T) {
 	}
 }
 
+func TestHandleStagingRetriesTheSharedApplicationCheckBeforeWritingThePin(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"failed pins", "health"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := stagedHarness()
+			shared := &fakeShared{}
+			h.options.Shared = shared
+			h.lock = &fakeStagingLock{store: h.store}
+			h.lock.freeze(true)
+			d := h.store.add(deploy())
+			if _, err := h.run(t, t.Context(), d.ID); err != nil {
+				t.Fatalf("Handle under a freeze: %v", err)
+			}
+
+			shared.failed = []core.Deployment{failedPin(41, "prometheus")}
+			h.sync.health = []core.Health{{Status: core.HealthDegraded}}
+			outage := errors.New("argo is down")
+			if name == "failed pins" {
+				shared.err = outage
+			} else {
+				h.sync.healthE = outage
+			}
+			h.lock.freeze(false)
+			if _, err := h.run(t, t.Context(), d.ID); !errors.Is(err, outage) {
+				t.Fatalf("Handle during the outage = %v, want %v", err, outage)
+			}
+			if got := h.store.deployment(d.ID).State; got != core.StatePinning {
+				t.Fatalf("state = %s, want pinning", got)
+			}
+			if pins := h.pins.pinRequests(); len(pins) != 0 {
+				t.Fatalf("pin requests = %+v before the check passed, want none", pins)
+			}
+
+			shared.err = nil
+			h.sync.healthE = nil
+			if _, err := h.run(t, t.Context(), d.ID); err != nil {
+				t.Fatalf("Handle on retry: %v", err)
+			}
+			if got := h.store.deployment(d.ID); got.State != core.StateFailed || !strings.HasPrefix(got.FailureReason, "Argo CD Application already degraded") {
+				t.Errorf("deployment = %s %q, want failed on the unhealthy Application", got.State, got.FailureReason)
+			}
+			if pins := h.pins.pinRequests(); len(pins) != 0 {
+				t.Errorf("pin requests = %+v, want none", pins)
+			}
+		})
+	}
+}
+
 func TestHandleStagingWithoutStagingConfigured(t *testing.T) {
 	t.Parallel()
 
