@@ -239,17 +239,19 @@ func TestCarried(t *testing.T) {
 	})
 	t.Run("a failing deploy branch read", func(t *testing.T) {
 		t.Parallel()
-		s := newService(t, &fixture{branches: &fakeBranches{err: errors.New("github down")}})
-		_, err := s.Carried(t.Context(), ntfy)
-		if err == nil || errors.Is(err, gitops.ErrNoDeployBranch) {
-			t.Errorf("Carried() error = %v, want the read error", err)
+		errGitHubDown := errors.New("github down")
+		s := newService(t, &fixture{branches: &fakeBranches{err: errGitHubDown}})
+		if _, err := s.Carried(t.Context(), ntfy); !errors.Is(err, errGitHubDown) {
+			t.Errorf("Carried() error = %v, want %v", err, errGitHubDown)
 		}
 	})
 	t.Run("an app that is not promoted", func(t *testing.T) {
 		t.Parallel()
 		s := newService(t, &fixture{})
-		if _, err := s.Carried(t.Context(), core.AppTarget("blog")); err == nil {
-			t.Error("Carried() for an image app = nil error")
+		blog := core.AppTarget("blog")
+		_, err := s.Carried(t.Context(), blog)
+		if err == nil || !strings.Contains(err.Error(), blog.String()) || errors.Is(err, gitops.ErrNoDeployBranch) {
+			t.Errorf("Carried() for an app that is not promoted error = %v, want one naming %s", err, blog)
 		}
 	})
 }
