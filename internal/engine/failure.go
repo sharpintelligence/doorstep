@@ -289,7 +289,7 @@ func (e *Engine) announceFailure(ctx context.Context, failed core.Deployment, f 
 
 func rollbackEligible(f Failure, decision Decision) bool {
 	d := f.Deployment
-	if d.Kind != core.KindDeploy || (d.PinCommitSHA == "" && d.Digest == "") {
+	if d.Kind != core.KindDeploy || d.Promoted() || (d.PinCommitSHA == "" && d.Digest == "") {
 		return false
 	}
 	if f.Stage != core.StateSyncing && f.Stage != core.StateVerifying {

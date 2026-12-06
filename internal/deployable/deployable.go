@@ -34,12 +34,13 @@ type Baselines interface {
 type Compare func(ctx context.Context, repository, base, head string) (github.FileComparison, error)
 
 type Request struct {
-	Target      core.Target
-	Commit      core.Commit
-	IgnorePaths []string
-	Baselines   Baselines
-	Compare     Compare
-	Logger      *slog.Logger
+	Target         core.Target
+	Commit         core.Commit
+	IgnorePaths    []string
+	MigrationPaths []string
+	Baselines      Baselines
+	Compare        Compare
+	Logger         *slog.Logger
 }
 
 type Skip struct {
@@ -82,7 +83,7 @@ func Check(ctx context.Context, r Request) (Skip, bool) {
 			"baseline", baseline.Commit.SHA, "comparison", string(cmp.Status), "files", len(cmp.Files), "truncated", cmp.Truncated)
 		return Skip{}, false
 	}
-	if !onlyIgnored(r.IgnorePaths, cmp.Files) {
+	if touchesAny(r.MigrationPaths, cmp.Files) || !onlyIgnored(r.IgnorePaths, cmp.Files) {
 		return Skip{}, false
 	}
 	paths := make([]string, 0, len(cmp.Files))
@@ -100,6 +101,15 @@ func containsAll(have, want []string) bool {
 		}
 	}
 	return true
+}
+
+func touchesAny(patterns []string, files []github.ChangedFile) bool {
+	for _, f := range files {
+		if pathglob.MatchAny(patterns, f.Path) || (f.PreviousPath != "" && pathglob.MatchAny(patterns, f.PreviousPath)) {
+			return true
+		}
+	}
+	return false
 }
 
 func onlyIgnored(patterns []string, files []github.ChangedFile) bool {

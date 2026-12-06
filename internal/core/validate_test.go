@@ -254,10 +254,12 @@ func TestDeploymentValidate(t *testing.T) {
 			d.Migration = true
 			d.MigrationReason = "a\xffb"
 		}, wantErr: []string{"UTF-8"}},
-		{name: "missing target and image", mutate: func(d *Deployment) {
+		{name: "missing target", mutate: func(d *Deployment) {
 			d.Target = Target{}
-			d.Image = ImageRef{}
-		}, wantErr: []string{"target app", "target environment", "image repository", "image tag"}},
+		}, wantErr: []string{"target app", "target environment"}},
+		{name: "promoted without image", mutate: func(d *Deployment) { d.Image = ImageRef{} }},
+		{name: "image without tag", mutate: func(d *Deployment) { d.Image.Tag = "" }, wantErr: []string{"image tag"}},
+		{name: "image without repository", mutate: func(d *Deployment) { d.Image.Repository = "" }, wantErr: []string{"image repository"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

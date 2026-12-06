@@ -11,7 +11,56 @@ import (
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
 )
+
+type cancelAfterPut struct {
+	base   http.RoundTripper
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterPut) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := c.base.RoundTrip(req)
+	if err != nil || req.Method != http.MethodPut {
+		return resp, err
+	}
+	c.cancel()
+	if ctxErr := req.Context().Err(); ctxErr != nil {
+		_ = resp.Body.Close()
+		return nil, ctxErr
+	}
+	return resp, nil
+}
+
+func TestPinCommitWriteCompletesWhenCallerCancelsMidRequest(t *testing.T) {
+	t.Parallel()
+
+	srv := githubtest.NewServer(t)
+	repo := srv.AddRepo("acme", "gitops", installationID)
+	repo.Seed("main", kustomizationPath, kustomization(digestA))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	app, err := github.New(github.Options{
+		AppID:      srv.AppID,
+		PrivateKey: srv.PrivateKey,
+		BaseURL:    srv.URL,
+		HTTPClient: &http.Client{Transport: cancelAfterPut{base: http.DefaultTransport, cancel: cancel}},
+	})
+	if err != nil {
+		t.Fatalf("github.New: %v", err)
+	}
+
+	got, err := New(app, Options{}).Pin(ctx, deployRequest())
+	if err != nil {
+		t.Fatalf("Pin() error = %v", err)
+	}
+	if sha, _ := repo.BranchSHA("main"); got.Commit.SHA != sha || !got.Changed {
+		t.Fatalf("Pin() = %+v, want the commit on main (%s)", got, sha)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("caller context was not cancelled")
+	}
+}
 
 func TestPinCommitFirstPin(t *testing.T) {
 	t.Parallel()

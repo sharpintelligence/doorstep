@@ -18,10 +18,14 @@ func TestStateTransitionMatrix(t *testing.T) {
 		{StateQueued, StateCancelled}:     true,
 		{StateQueued, StateSuperseded}:    true,
 		{StateQueued, StateSkipped}:       true,
+		{StateResolving, StateStaging}:    true,
 		{StateResolving, StatePinning}:    true,
 		{StateResolving, StateFailed}:     true,
 		{StateResolving, StateCancelled}:  true,
 		{StateResolving, StateSuperseded}: true,
+		{StateStaging, StatePinning}:      true,
+		{StateStaging, StateFailed}:       true,
+		{StateStaging, StateCancelled}:    true,
 		{StatePinning, StateSyncing}:      true,
 		{StatePinning, StateFailed}:       true,
 		{StatePinning, StateCancelled}:    true,
@@ -87,6 +91,7 @@ func TestStateClassification(t *testing.T) {
 	}{
 		{state: StateQueued, claimable: true},
 		{state: StateResolving, active: true, claimable: true},
+		{state: StateStaging, active: true, claimable: true},
 		{state: StatePinning, active: true, claimable: true},
 		{state: StateSyncing, active: true, claimable: true},
 		{state: StateVerifying, active: true, claimable: true},
@@ -210,7 +215,7 @@ func TestStatesRoundTrip(t *testing.T) {
 			t.Errorf("ParseState(%q) = %q, %v", s, got, err)
 		}
 	}
-	if len(ActiveStates()) != 4 {
-		t.Errorf("ActiveStates() = %v, want 4 states", ActiveStates())
+	if len(ActiveStates()) != 5 {
+		t.Errorf("ActiveStates() = %v, want 5 states", ActiveStates())
 	}
 }

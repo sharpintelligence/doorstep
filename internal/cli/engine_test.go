@@ -103,6 +103,9 @@ type fakeGitOps struct {
 	abandons []gitops.Request
 	pinned   gitops.Pinned
 	current  []gitops.Target
+	ref      string
+	refErr   error
+	refReads []string
 }
 
 func (f *fakeGitOps) Current(_ context.Context, t gitops.Target) (gitops.Pinned, error) {
@@ -110,6 +113,13 @@ func (f *fakeGitOps) Current(_ context.Context, t gitops.Target) (gitops.Pinned,
 	defer f.mu.Unlock()
 	f.current = append(f.current, t)
 	return f.pinned, f.err
+}
+
+func (f *fakeGitOps) SourceRef(_ context.Context, _ gitops.Target, revision string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refReads = append(f.refReads, revision)
+	return f.ref, f.refErr
 }
 
 func (f *fakeGitOps) Pin(_ context.Context, req gitops.Request) (gitops.Result, error) {
@@ -218,6 +228,53 @@ func TestPinWriterCurrent(t *testing.T) {
 			}
 			if len(fake.current) != tt.wantCalls || (tt.wantCalls > 0 && !reflect.DeepEqual(fake.current[0], target)) {
 				t.Errorf("gitops Current calls = %+v", fake.current)
+			}
+		})
+	}
+}
+
+func TestPinWriterSourceRef(t *testing.T) {
+	t.Parallel()
+
+	plain := gitops.Target{App: "blog", Owner: "example-user", Repo: "homelab", Branch: "main", ImageRepository: "ghcr.io/example-user/blog", Kustomize: &gitops.KustomizeImage{Name: "ghcr.io/example-user/blog"}, Mode: gitops.ModeCommit}
+	pinning := plain
+	pinning.SourceRef = &gitops.SourceRef{Host: "github.com", Repository: "example-user/blog"}
+	pinCommit := strings.Repeat("f", 40)
+	tests := []struct {
+		name          string
+		target        gitops.Target
+		app           string
+		ref           string
+		err           error
+		want          string
+		wantPins      bool
+		wantPermanent bool
+		wantErr       bool
+		wantReads     int
+	}{
+		{name: "app does not pin the source ref", target: plain, app: "blog"},
+		{name: "pinned ref", target: pinning, app: "blog", ref: adapterSHA, want: adapterSHA, wantPins: true, wantReads: 1},
+		{name: "no remote entries", target: pinning, app: "blog", err: gitops.ErrPinNotFound, wantPins: true, wantReads: 1},
+		{name: "entries unparseable", target: pinning, app: "blog", err: gitops.ErrUnsupportedYAML, wantPins: true, wantReads: 1},
+		{name: "file missing at the revision", target: pinning, app: "blog", err: &github.APIError{StatusCode: 404}, wantPins: true, wantReads: 1},
+		{name: "transient", target: pinning, app: "blog", err: &github.APIError{StatusCode: 502}, wantPins: true, wantErr: true, wantReads: 1},
+		{name: "invalid target", target: pinning, app: "blog", err: gitops.ErrInvalidRequest, wantPins: true, wantErr: true, wantPermanent: true, wantReads: 1},
+		{name: "unknown app", target: pinning, app: "other", wantErr: true, wantPermanent: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeGitOps{ref: tt.ref, refErr: tt.err}
+			p := pinWriter{writer: fake, targets: map[core.Target]gitops.Target{core.AppTarget("blog"): tt.target}}
+			got, pins, err := p.SourceRef(t.Context(), core.Deployment{ID: 7, Target: core.AppTarget(tt.app)}, pinCommit)
+			if (err != nil) != tt.wantErr || errors.Is(err, engine.ErrPermanent) != tt.wantPermanent {
+				t.Fatalf("SourceRef() error = %v, want error %t permanent %t", err, tt.wantErr, tt.wantPermanent)
+			}
+			if got != tt.want || pins != tt.wantPins {
+				t.Errorf("SourceRef() = %q, %t; want %q, %t", got, pins, tt.want, tt.wantPins)
+			}
+			if len(fake.refReads) != tt.wantReads || (tt.wantReads > 0 && fake.refReads[0] != pinCommit) {
+				t.Errorf("gitops SourceRef reads = %q", fake.refReads)
 			}
 		})
 	}
@@ -417,31 +474,18 @@ func TestAnnouncingRollbacks(t *testing.T) {
 type fakeStatusReader struct {
 	status core.SyncStatus
 	err    error
-	asked  []core.Target
+	asked  []string
 }
 
-func (f *fakeStatusReader) Status(_ context.Context, t core.Target) (core.SyncStatus, error) {
-	f.asked = append(f.asked, t)
+func (f *fakeStatusReader) Inspect(_ context.Context, namespace, name string) (core.SyncStatus, error) {
+	f.asked = append(f.asked, namespace+"/"+name)
 	return f.status, f.err
 }
 
 func TestArgoApplications(t *testing.T) {
 	t.Parallel()
 
-	catalog := loadCatalog(t, `
-apps:
-  - name: blog
-    source:
-      repo: example-user/blog
-    image:
-      repository: ghcr.io/example-user/blog
-    gitops:
-      repo: example-user/homelab
-      path: apps/blog
-    argocd:
-      application: blog-prod
-      namespace: gitops
-`)
+	started := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name      string
 		namespace string
@@ -457,12 +501,13 @@ apps:
 			namespace: "gitops",
 			app:       "blog-prod",
 			status: core.SyncStatus{
-				State:          core.SyncSynced,
-				Revision:       adapterSHA,
-				OperationPhase: "Succeeded",
-				Health:         core.Health{Status: core.HealthHealthy, Message: "all good"},
+				State:              core.SyncSynced,
+				Revision:           adapterSHA,
+				OperationPhase:     "Succeeded",
+				OperationStartedAt: started,
+				Health:             core.Health{Status: core.HealthHealthy, Message: "all good"},
 			},
-			want:      gates.Application{SyncStatus: gates.SyncSynced, Revision: adapterSHA, Health: gates.HealthHealthy, HealthMessage: "all good", OperationPhase: gates.OperationSucceeded},
+			want:      gates.Application{SyncStatus: gates.SyncSynced, Revision: adapterSHA, Health: gates.HealthHealthy, HealthMessage: "all good", OperationPhase: gates.OperationSucceeded, OperationStartedAt: started},
 			wantAsked: true,
 		},
 		{
@@ -482,10 +527,12 @@ apps:
 			wantAsked: true,
 		},
 		{
-			name:      "not configured",
-			namespace: "argocd",
-			app:       "blog",
-			wantErr:   gates.ErrApplicationNotFound,
+			name:      "staging application",
+			namespace: "gitops",
+			app:       "blog-prod",
+			status:    core.SyncStatus{State: core.SyncSynced, Health: core.Health{Status: core.HealthProgressing}},
+			want:      gates.Application{SyncStatus: gates.SyncSynced, Health: gates.HealthProgressing},
+			wantAsked: true,
 		},
 		{
 			name:      "deleted in the cluster",
@@ -508,7 +555,7 @@ apps:
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			reader := &fakeStatusReader{status: tt.status, err: tt.err}
-			got, err := newArgoApplications(reader, catalog).Application(t.Context(), tt.namespace, tt.app)
+			got, err := newArgoApplications(reader).Application(t.Context(), tt.namespace, tt.app)
 			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
 				t.Errorf("Application() error = %v, want %v", err, tt.wantErr)
 			}
@@ -518,8 +565,8 @@ apps:
 			if asked := len(reader.asked) > 0; asked != tt.wantAsked {
 				t.Errorf("asked Argo CD = %t, want %t", asked, tt.wantAsked)
 			}
-			if tt.wantAsked && reader.asked[0] != core.AppTarget("blog") {
-				t.Errorf("asked for %v, want blog", reader.asked[0])
+			if tt.wantAsked && reader.asked[0] != tt.namespace+"/"+tt.app {
+				t.Errorf("asked for %v, want %s/%s", reader.asked[0], tt.namespace, tt.app)
 			}
 		})
 	}

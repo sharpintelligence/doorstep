@@ -25,6 +25,7 @@ func TestRetryState(t *testing.T) {
 		t.Fatalf("RetryState before retries = %+v, %v", got, err)
 	}
 
+	retriedFrom := dbNow(t, st)
 	retries := []string{
 		`{"retry":{"attempt":1,"delay_ms":60000,"max_attempts":3}}`,
 		`{"note":"not a retry"}`,
@@ -44,8 +45,8 @@ func TestRetryState(t *testing.T) {
 		t.Fatalf("RetryState = %+v, %v, want %+v", got, err, want)
 	}
 	elapsed, err := st.TimeInState(t.Context(), d.ID, core.StateSyncing)
-	if err != nil || elapsed > measureSlack {
-		t.Fatalf("TimeInState after the self-transition = %v, %v, want a fresh start", elapsed, err)
+	if limit := dbNow(t, st).Sub(retriedFrom); err != nil || elapsed < 0 || elapsed > limit {
+		t.Fatalf("TimeInState after the self-transition = %v, %v, want at most %v", elapsed, err, limit)
 	}
 	if e := lastEvent(t, st, d.ID, core.EventTransition); e.from != "syncing" || e.to != "syncing" {
 		t.Errorf("last event = %+v", e)

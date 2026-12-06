@@ -18,12 +18,15 @@ type Request struct {
 	Deployment core.Deployment
 	Phase      core.GatePhase
 	Previous   *core.GateResult
+	Staging    *core.StagingRun
 }
 
 type Evaluation struct {
 	Status   core.GateStatus
 	Message  string
 	Evidence json.RawMessage
+	Progress string
+	Deadline time.Time
 }
 
 type Binding struct {
@@ -38,8 +41,9 @@ type Binding struct {
 }
 
 type Plan struct {
-	Before []Binding
-	After  []Binding
+	Before  []Binding
+	Staging []Binding
+	After   []Binding
 }
 
 func (p Plan) Phase(phase core.GatePhase) []Binding {
@@ -48,6 +52,8 @@ func (p Plan) Phase(phase core.GatePhase) []Binding {
 		return p.Before
 	case core.GatePhaseAfter:
 		return p.After
+	case core.GatePhaseStaging:
+		return p.Staging
 	default:
 		return nil
 	}

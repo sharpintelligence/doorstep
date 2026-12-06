@@ -17,11 +17,17 @@ apps:
     gitops:
       repo: example-user/homelab
       path: apps/doorstep
+      pin_source_ref: true
     argocd:
       sync_timeout: 15m
     migrations:
+      paths: [internal/store/migrations/**]
       trailer: true
     gates:
+      before:
+        - type: checks
+        - type: backup
+          cronjob: doorstep/doorstep-db-backup
       after:
         - type: health
         - type: soak
@@ -29,15 +35,21 @@ apps:
     auto_rollback: true
 ```
 
-The Argo CD Application for the overlay needs automated sync with self-heal, so the escape hatch below works without doorstep. doorstep pins only the image digest; a change to `deploy/kustomize/base` also needs the overlay's `?ref=` bumped by hand.
+The `backup` gate runs your database's existing backup before a release with migrations is pinned, and holds it until the backup succeeds ([gates.md](gates.md#backup)). The overlay names a CronJob `doorstep-db-backup` in the `doorstep` namespace and binds `components/backup-gate` there; point it at your own backup CronJob, or use `cnpg: <namespace>/<cluster>` for a CloudNativePG database, with the RoleBinding in that namespace.
+
+In your copy of the overlay, point `resources` and `components` at the repository, at a commit of `main`: `github.com/sharpintelligence/doorstep//deploy/kustomize/base?ref=<full commit SHA>`. With `pin_source_ref`, each self-deploy sets every such `?ref=` to the deployed commit in the same pin commit as the digest ([configuration.md](configuration.md#pinning-the-source-ref)), so a change to `deploy/kustomize` ships with the image and a rollback or a reverted pin commit restores both.
+
+The Argo CD Application for the overlay needs automated sync with self-heal, so the escape hatch below works without doorstep.
+
+To stage self-deploys ([staging.md](staging.md)), give doorstep a staging overlay that does not take `deploy/kustomize/base` itself: with `pin_source_ref`, its ApplicationSet renders the base from the deployed commit, as [Apps that pin the source ref](staging.md#apps-that-pin-the-source-ref) shows, and the staging AppProject must list `https://github.com/sharpintelligence/doorstep.git` in `sourceRepos`. An overlay that composed the base through its own `?ref=` would stage the new image against the previous deploy's manifests.
 
 ## What happens during a self-deploy
 
-1. The running doorstep pins the new digest and waits for Argo CD.
+1. The running doorstep pins the new digest and manifests and waits for Argo CD.
 2. The rolling update starts a new pod next to the old one. It migrates the database and only then becomes ready; the old version keeps working on the migrated schema.
-3. The old pod stops and hands over; the new one resumes the deployment from Postgres and runs `health` and the 10-minute `soak`.
+3. The old pod stops and hands over; the new one resumes the deployment from Postgres and runs `health` and the 10-minute `soak`. Its log shows `deployment resumed` with the old pod as `previous_holder`, then `soak started` with the soak's `deadline` ([log lines](operating.md#following-a-deploy-in-the-logs)). The old pod records itself as the holder only from the release that added `previous_holder`, so the first upgrade onto that release, and the first upgrade after running an older one, log `deployment resumed` without it.
 
-Only the new version can finish the soak, so `succeeded` proves the new engine works. A new version that never becomes ready leaves the old pod serving, and the old engine fails and rolls back the deploy. Automatic rollback is withheld for releases with migrations; take a database backup before merging one.
+Only the new version can finish the soak, so `succeeded` proves the new engine works. A new version that never becomes ready leaves the old pod serving, and the old engine fails and rolls back the deploy. Automatic rollback is withheld for releases with migrations; the `backup` gate has taken a backup before they were pinned.
 
 While doorstep works, roll back like any app: `doorstep rollback doorstep`.
 
@@ -61,4 +73,4 @@ When doorstep itself is broken, revert its pin in git; Argo CD restores the prev
 
 3. Once the old version is up, block the bad release (`doorstep block doorstep <sha> --reason ...`, and the same for its digest) so it is not queued again, and `doorstep unlock doorstep` once a fix is merged.
 
-If the previous version refuses to start with `database schema is newer than this doorstep binary`, the release cannot be reverted: roll forward to a fix, or restore the backup and then revert. Releases before migration `00012` cannot run on a newer schema at all, so take a backup before upgrading across it.
+If the previous version refuses to start with `database schema is newer than this doorstep binary`, the release cannot be reverted: roll forward to a fix, or restore the backup the `backup` gate took and then revert. Releases before migration `00012` cannot run on a newer schema at all, so going back across it also needs that backup.

@@ -1,7 +1,6 @@
 package gates_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/gates"
+	"github.com/sharpintelligence/doorstep/internal/logging/logtest"
 	"github.com/sharpintelligence/doorstep/internal/metrics"
 )
 
@@ -241,37 +241,21 @@ type harness struct {
 	store    *fakeStore
 	metrics  *fakeMetrics
 	observer *recordingObserver
-	logs     *syncBuffer
+	logs     *logtest.Recorder
 	eval     *gates.Evaluator
-}
-
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }
 
 func newHarness(t *testing.T, plan gates.Plan, mutate ...func(*gates.Options)) *harness {
 	t.Helper()
-	h := &harness{clock: newClock(), metrics: &fakeMetrics{}, observer: &recordingObserver{}, logs: &syncBuffer{}}
+	logger, logs := logtest.New()
+	h := &harness{clock: newClock(), metrics: &fakeMetrics{}, observer: &recordingObserver{}, logs: logs}
 	h.store = newStore(h.clock)
 	opts := gates.Options{
 		Store:     h.store,
 		Plans:     map[string]gates.Plan{"web": plan},
 		Metrics:   h.metrics,
 		Observers: []gates.Observer{h.observer},
-		Logger:    slog.New(slog.NewTextHandler(h.logs, nil)),
+		Logger:    logger,
 		Now:       h.clock.Now,
 	}
 	for _, m := range mutate {

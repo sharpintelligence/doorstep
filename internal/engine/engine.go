@@ -26,7 +26,9 @@ type Options struct {
 	Store       DeploymentStore
 	Resolver    DigestResolver
 	Pins        PinWriter
+	Promoter    Promoter
 	Sync        SyncWatcher
+	Shared      SharedApplications
 	Gates       GateEvaluator
 	Blocks      BlockList
 	Rollbacks   AutoRollbacker
@@ -35,6 +37,9 @@ type Options struct {
 	Metrics     Metrics
 	Policy      FailurePolicy
 	SyncTimeout func(core.Target) (time.Duration, bool)
+	Staging     func(core.Target) StagingSettings
+	Stager      Stager
+	StagingLock StagingLock
 	Logger      *slog.Logger
 	Now         func() time.Time
 
@@ -52,7 +57,9 @@ type Engine struct {
 	store       DeploymentStore
 	resolver    DigestResolver
 	pins        PinWriter
+	promoter    Promoter
 	sync        SyncWatcher
+	shared      SharedApplications
 	gates       GateEvaluator
 	blocks      BlockList
 	rollbacks   AutoRollbacker
@@ -61,6 +68,9 @@ type Engine struct {
 	metrics     Metrics
 	policy      FailurePolicy
 	syncTimeout func(core.Target) (time.Duration, bool)
+	staging     func(core.Target) StagingSettings
+	stager      Stager
+	stagingLock StagingLock
 	logger      *slog.Logger
 	now         func() time.Time
 
@@ -89,6 +99,8 @@ func New(opts Options) (*Engine, error) {
 		{opts.Gates == nil, "a gate evaluator"},
 		{opts.Blocks == nil, "a block list"},
 		{opts.SyncTimeout == nil, "the sync timeout of each app"},
+		{opts.Staging != nil && opts.Stager == nil, "a stager for apps that stage"},
+		{opts.Staging != nil && opts.StagingLock == nil, "a staging lock for apps that stage"},
 	}
 	for _, r := range required {
 		if r.missing {
@@ -102,7 +114,9 @@ func New(opts Options) (*Engine, error) {
 		store:          opts.Store,
 		resolver:       opts.Resolver,
 		pins:           opts.Pins,
+		promoter:       opts.Promoter,
 		sync:           opts.Sync,
+		shared:         opts.Shared,
 		gates:          opts.Gates,
 		blocks:         opts.Blocks,
 		rollbacks:      opts.Rollbacks,
@@ -111,6 +125,9 @@ func New(opts Options) (*Engine, error) {
 		metrics:        opts.Metrics,
 		policy:         opts.Policy,
 		syncTimeout:    opts.SyncTimeout,
+		staging:        opts.Staging,
+		stager:         opts.Stager,
+		stagingLock:    opts.StagingLock,
 		logger:         opts.Logger,
 		now:            opts.Now,
 		beforePoll:     orDefault(opts.BeforePollInterval, DefaultBeforePollInterval),
@@ -182,6 +199,8 @@ func (e *Engine) stepFor(state core.State) (step, bool) {
 		return e.admit, true
 	case core.StateResolving:
 		return e.resolve, true
+	case core.StateStaging:
+		return e.stage, true
 	case core.StatePinning:
 		return e.pin, true
 	case core.StateSyncing:
@@ -198,8 +217,8 @@ func (e *Engine) stepFor(state core.State) (step, bool) {
 func (e *Engine) interrupted(ctx context.Context, d core.Deployment, err error) (Result, error) {
 	conflict := errors.Is(err, core.ErrStateConflict)
 	leaseLost := errors.Is(context.Cause(ctx), core.ErrLeaseLost)
-	if d.State == core.StatePinning && (conflict || leaseLost) {
-		e.abandonIfStopped(ctx, d.ID)
+	if conflict || leaseLost {
+		e.cleanUpIfStopped(ctx, d)
 	}
 	switch {
 	case ctx.Err() != nil:
@@ -212,17 +231,25 @@ func (e *Engine) interrupted(ctx context.Context, d core.Deployment, err error) 
 	}
 }
 
-func (e *Engine) abandonIfStopped(ctx context.Context, id core.DeploymentID) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.cleanupTimeout)
-	defer cancel()
-	d, err := e.store.Get(ctx, id)
-	if err != nil {
-		e.logger.WarnContext(ctx, "reload interrupted deployment", slog.Int64("deployment_id", int64(id)), slog.String("error", err.Error()))
+func (e *Engine) cleanUpIfStopped(ctx context.Context, d core.Deployment) {
+	if d.State != core.StatePinning && d.State != core.StateStaging {
 		return
 	}
-	if d.State == core.StateCancelled || d.State == core.StateSuperseded {
-		e.abandon(ctx, d)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.cleanupTimeout)
+	defer cancel()
+	current, err := e.store.Get(ctx, d.ID)
+	if err != nil {
+		e.logger.WarnContext(ctx, "reload interrupted deployment", slog.Int64("deployment_id", int64(d.ID)), slog.String("error", err.Error()))
+		return
 	}
+	if current.State != core.StateCancelled && current.State != core.StateSuperseded {
+		return
+	}
+	if d.State == core.StateStaging {
+		e.unstageStopped(ctx, current)
+		return
+	}
+	e.abandon(ctx, current)
 }
 
 func (e *Engine) abandon(ctx context.Context, d core.Deployment) {
@@ -245,6 +272,7 @@ func (e *Engine) elapsed(ctx context.Context, d core.Deployment) (time.Duration,
 func (e *Engine) logFor(d core.Deployment) *slog.Logger {
 	return e.logger.With(
 		slog.Int64("deployment_id", int64(d.ID)),
+		slog.String("app", d.Target.App),
 		slog.String("target", d.Target.String()),
 		slog.String("kind", string(d.Kind)),
 		slog.String("state", string(d.State)),

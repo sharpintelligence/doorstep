@@ -24,15 +24,17 @@ type Observer interface {
 }
 
 type Options struct {
-	Repository Repository
-	Observer   Observer
-	Logger     *slog.Logger
+	Repository    Repository
+	Observer      Observer
+	PinsSourceRef func(core.Target) bool
+	Logger        *slog.Logger
 }
 
 type Service struct {
-	repo     Repository
-	observer Observer
-	logger   *slog.Logger
+	repo          Repository
+	observer      Observer
+	pinsSourceRef func(core.Target) bool
+	logger        *slog.Logger
 }
 
 type Request struct {
@@ -66,9 +68,12 @@ func New(opts Options) (*Service, error) {
 	if opts.Repository == nil {
 		return nil, errors.New("rollback: repository is required")
 	}
-	s := &Service{repo: opts.Repository, observer: opts.Observer, logger: opts.Logger}
+	s := &Service{repo: opts.Repository, observer: opts.Observer, pinsSourceRef: opts.PinsSourceRef, logger: opts.Logger}
 	if s.observer == nil {
 		s.observer = nopObserver{}
+	}
+	if s.pinsSourceRef == nil {
+		s.pinsSourceRef = func(core.Target) bool { return false }
 	}
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
@@ -147,7 +152,10 @@ func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error)
 		if err != nil {
 			return err
 		}
-		to, err := selectTarget(ctx, tx, req, bad)
+		if bad.Promoted() {
+			return fmt.Errorf("%w: rolling back promoted app %s is not supported yet; revert the change on %s instead", core.ErrNoRollbackTarget, req.Target, bad.Commit.Repository)
+		}
+		to, err := s.selectTarget(ctx, tx, req, bad)
 		if err != nil {
 			return err
 		}
@@ -246,11 +254,24 @@ func openRollback(ctx context.Context, tx Repository, t core.Target) error {
 	return nil
 }
 
-func selectTarget(ctx context.Context, tx Repository, req Request, bad core.Deployment) (core.Deployment, error) {
+func (s *Service) version(d core.Deployment) core.Version {
+	v := core.Version{Digest: d.Digest}
+	if d.Digest != "" && s.pinsSourceRef(d.Target) {
+		v.CommitSHA = d.Commit.SHA
+	}
+	return v
+}
+
+func (s *Service) successFilter(t core.Target, exclude core.Version) store.SuccessFilter {
+	return store.SuccessFilter{Exclude: exclude, CommitBlocks: s.pinsSourceRef(t)}
+}
+
+func (s *Service) selectTarget(ctx context.Context, tx Repository, req Request, bad core.Deployment) (core.Deployment, error) {
+	running := s.version(bad)
 	if req.ToDeployment == nil && req.ToDigest == "" {
-		to, err := tx.LastSuccessfulDeployment(ctx, req.Target, bad.Digest)
+		to, err := tx.LastSuccessfulDeployment(ctx, req.Target, s.successFilter(req.Target, running))
 		if errors.Is(err, core.ErrNotFound) {
-			return core.Deployment{}, fmt.Errorf("%w: no earlier successful deployment of %s with another unblocked digest", core.ErrNoRollbackTarget, req.Target)
+			return core.Deployment{}, fmt.Errorf("%w: no earlier successful deployment of %s with another unblocked version", core.ErrNoRollbackTarget, req.Target)
 		}
 		return to, err
 	}
@@ -289,10 +310,14 @@ func selectTarget(ctx context.Context, tx Repository, req Request, bad core.Depl
 		return core.Deployment{}, fmt.Errorf("%w: deployment %d is %s; only a succeeded deployment can be rolled back to", core.ErrInvalidRollback, to.ID, to.State)
 	case to.Digest == "":
 		return core.Deployment{}, fmt.Errorf("%w: deployment %d has no digest", core.ErrInvalidRollback, to.ID)
-	case to.ID == bad.ID, to.Digest == bad.Digest:
-		return core.Deployment{}, fmt.Errorf("%w: %s is what deployment %d runs; pick an earlier version", core.ErrInvalidRollback, to.Digest, bad.ID)
+	case to.ID == bad.ID, running.Matches(to):
+		return core.Deployment{}, fmt.Errorf("%w: %s is what deployment %d runs; pick an earlier version", core.ErrInvalidRollback, s.version(to), bad.ID)
 	}
-	block, found, err := tx.ActiveBlock(ctx, req.Target, core.BlockRef{Digest: to.Digest})
+	ref := core.BlockRef{Digest: to.Digest}
+	if s.pinsSourceRef(req.Target) {
+		ref.CommitSHA = to.Commit.SHA
+	}
+	block, found, err := tx.ActiveBlock(ctx, req.Target, ref)
 	if err != nil {
 		return core.Deployment{}, err
 	}
@@ -312,6 +337,9 @@ func blockFor(t core.Target, reason string, actor core.Actor, bad, to core.Deplo
 	}
 	if bad.Commit.SHA != to.Commit.SHA {
 		b.Commit = bad.Commit
+	}
+	if bad.Digest == to.Digest {
+		b.Digest = ""
 	}
 	return b
 }

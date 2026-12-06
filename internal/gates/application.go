@@ -29,6 +29,13 @@ func applicationOf(app config.App) applicationRef {
 	return applicationRef{namespace: app.ArgoCD.Namespace, name: app.ArgoCD.Application}
 }
 
+func (a applicationRef) forRequest(req Request) applicationRef {
+	if req.Staging == nil {
+		return a
+	}
+	return applicationRef{namespace: a.namespace, name: req.Staging.Environment()}
+}
+
 func (a applicationRef) String() string {
 	return a.namespace + "/" + a.name
 }

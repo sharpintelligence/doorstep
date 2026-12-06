@@ -17,6 +17,7 @@ const (
 	flagShutdownDelay     = "shutdown-delay"
 	flagShutdownTimeout   = "shutdown-timeout"
 	flagPublicURL         = "public-url"
+	flagStaged            = "staged"
 	flagLogLevel          = "log-level"
 	flagLogFormat         = "log-format"
 	flagDatabaseURLFile   = "database-url-file"

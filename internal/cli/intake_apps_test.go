@@ -28,6 +28,11 @@ func TestIntakeAppsMigrationPolicy(t *testing.T) {
 			migrations: &config.Migrations{Labels: []string{"db-migration", "schema"}, Trailer: new(false)},
 			want:       &intake.MigrationPolicy{Labels: []string{"db-migration", "schema"}},
 		},
+		{
+			name:       "paths",
+			migrations: &config.Migrations{Paths: []string{"db/migrations/**"}, Trailer: new(false)},
+			want:       &intake.MigrationPolicy{Paths: []string{"db/migrations/**"}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

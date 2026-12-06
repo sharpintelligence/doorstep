@@ -45,6 +45,7 @@ func newRootCommand(stdout, stderr io.Writer, lookupEnv LookupEnv) *cobra.Comman
 		newCancelCommand(lookupEnv),
 		newDeploymentsCommand(lookupEnv),
 		newDeploymentCommand(lookupEnv),
+		newQueueCommand(lookupEnv),
 		newRollbackCommand(lookupEnv),
 		newBlockCommand(lookupEnv),
 		newUnblockCommand(lookupEnv),

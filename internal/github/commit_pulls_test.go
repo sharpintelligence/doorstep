@@ -34,13 +34,13 @@ func TestClientCommitRange(t *testing.T) {
 			name: "ahead lists commits oldest first", base: first, head: fourth, limit: 50,
 			want: CommitRange{Status: ComparisonAhead, Total: 3, Commits: []CommitInfo{
 				{SHA: second, Message: "second\n\nDoorstep-Migration: true"}, {SHA: third, Message: "third"}, {SHA: fourth, Message: "fourth"},
-			}},
+			}, Files: []ChangedFile{{Path: "a.txt"}}},
 		},
 		{
 			name: "limit caps the commits but not the total", base: first, head: fourth, limit: 2,
 			want: CommitRange{Status: ComparisonAhead, Total: 3, Commits: []CommitInfo{
 				{SHA: second, Message: "second\n\nDoorstep-Migration: true"}, {SHA: third, Message: "third"},
-			}},
+			}, Files: []ChangedFile{{Path: "a.txt"}}},
 		},
 		{name: "identical", base: third, head: third, limit: 50, want: CommitRange{Status: ComparisonIdentical}},
 		{name: "behind", base: fourth, head: second, limit: 50, want: CommitRange{Status: ComparisonBehind}},
@@ -69,7 +69,8 @@ func TestClientCommitRange(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CommitRange: %v", err)
 			}
-			if got.Status != tt.want.Status || got.Total != tt.want.Total || !slices.Equal(got.Commits, tt.want.Commits) {
+			if got.Status != tt.want.Status || got.Total != tt.want.Total || !slices.Equal(got.Commits, tt.want.Commits) ||
+				!slices.Equal(got.Files, tt.want.Files) || got.FilesTruncated {
 				t.Errorf("CommitRange = %+v, want %+v", got, tt.want)
 			}
 		})
@@ -86,6 +87,7 @@ func TestClientCommitRangeRejectsBadResponses(t *testing.T) {
 	}{
 		{name: "unknown status", body: map[string]any{"status": "sideways"}, want: `unexpected status "sideways"`},
 		{name: "malformed commit SHA", body: map[string]any{"status": "ahead", "total_commits": 1, "commits": []any{map[string]any{"sha": "nope"}}}, want: "invalid commit SHA"},
+		{name: "unnamed file", body: map[string]any{"status": "ahead", "files": []any{map[string]any{"status": "added"}}}, want: "a changed file has no name"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

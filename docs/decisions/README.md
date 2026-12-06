@@ -6,30 +6,33 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 
 | ADR | Title | Status | Date |
 | --- | --- | --- | --- |
-| [0001](0001-go-and-core-design.md) | Go, and doorstep's core design | Accepted | 2026-11-30 |
-| [0002](0002-rollback-is-a-new-deployment.md) | A rollback is a new deployment | Accepted | 2026-11-23 |
-| [0003](0003-queue-batching-and-urgent.md) | Queue batching and urgent deploys | Accepted | 2026-12-04 |
-| [0004](0004-freeze-locks.md) | Freeze locks stop new deploys, not recovery | Accepted | 2026-11-30 |
-| [0005](0005-pin-commits-and-trailers.md) | Pin commits, byte-preserving edits and trailers | Accepted | 2026-11-30 |
+| [0001](0001-go-and-core-design.md) | Go, and doorstep's core design | Accepted | 2026-12-06 |
+| [0002](0002-rollback-is-a-new-deployment.md) | A rollback is a new deployment | Accepted | 2026-12-05 |
+| [0003](0003-queue-batching-and-urgent.md) | Queue batching and urgent deploys | Accepted | 2026-12-06 |
+| [0004](0004-freeze-locks.md) | Freeze locks stop new deploys, not recovery | Accepted | 2026-12-05 |
+| [0005](0005-pin-commits-and-trailers.md) | Pin commits, byte-preserving edits and trailers | Accepted | 2026-12-06 |
 | [0006](0006-notifications-are-best-effort.md) | Notifications are best effort | Accepted | 2026-11-23 |
 | [0007](0007-authentication-and-roles.md) | Authentication and roles | Accepted | 2026-11-30 |
-| [0008](0008-kubernetes-rest-client.md) | A small Kubernetes REST client, one get and watch per wait | Accepted | 2026-11-30 |
-| [0009](0009-blocks-in-postgres-mirrored-to-git.md) | Blocks live in Postgres and are mirrored to git | Accepted | 2026-11-24 |
-| [0010](0010-webhooks-and-polling-safety-net.md) | Webhooks plus a polling safety net | Accepted | 2026-11-24 |
-| [0011](0011-built-in-gates-and-deploy-schedules.md) | Built-in gates and deploy schedules | Accepted | 2026-11-30 |
-| [0012](0012-deployment-engine.md) | The deployment engine | Accepted | 2026-11-30 |
+| [0008](0008-kubernetes-rest-client.md) | A small Kubernetes REST client, one get and watch per wait | Accepted | 2026-12-06 |
+| [0009](0009-blocks-in-postgres-mirrored-to-git.md) | Blocks live in Postgres and are mirrored to git | Accepted | 2026-12-06 |
+| [0010](0010-webhooks-and-polling-safety-net.md) | Webhooks plus a polling safety net | Accepted | 2026-12-05 |
+| [0011](0011-built-in-gates-and-deploy-schedules.md) | Built-in gates and deploy schedules | Accepted | 2026-12-05 |
+| [0012](0012-deployment-engine.md) | The deployment engine | Accepted | 2026-12-05 |
 | [0013](0013-prometheus-query-gate.md) | Prometheus query gate | Accepted | 2026-11-24 |
-| [0014](0014-external-gates-and-commit-status-mirror.md) | External gates and the commit status mirror | Accepted | 2026-11-24 |
-| [0015](0015-migration-aware-releases.md) | Migration-aware releases | Accepted | 2026-11-30 |
-| [0016](0016-validation-job-gate.md) | The validation Job gate reads a PostSync hook | Accepted | 2026-11-30 |
-| [0017](0017-retry-before-rollback.md) | Retry before rollback | Accepted | 2026-11-24 |
+| [0014](0014-external-gates-and-commit-status-mirror.md) | External gates and the commit status mirror | Accepted | 2026-12-05 |
+| [0015](0015-migration-aware-releases.md) | Migration-aware releases | Accepted | 2026-12-06 |
+| [0016](0016-validation-job-gate.md) | The validation Job gate reads a PostSync hook | Accepted | 2026-12-05 |
+| [0017](0017-retry-before-rollback.md) | Retry before rollback | Accepted | 2026-12-06 |
 | [0018](0018-server-rendered-web-ui.md) | Server-rendered web UI | Accepted | 2026-11-24 |
-| [0019](0019-manual-deploys-and-cancellation.md) | Manual deploys and cancellation | Accepted | 2026-11-24 |
-| [0020](0020-automatic-rollback.md) | Automatic rollback | Accepted | 2026-11-24 |
+| [0019](0019-manual-deploys-and-cancellation.md) | Manual deploys and cancellation | Accepted | 2026-12-05 |
+| [0020](0020-automatic-rollback.md) | Automatic rollback | Accepted | 2026-12-06 |
 | [0021](0021-mvp-acceptance-evidence.md) | MVP acceptance evidence | Accepted | 2026-11-30 |
-| [0022](0022-self-hosting-follows-main.md) | Self-hosting follows main | Accepted | 2026-11-28 |
+| [0022](0022-self-hosting-follows-main.md) | Self-hosting follows main | Accepted | 2026-12-06 |
 | [0023](0023-one-release-schema-compatibility.md) | One-release schema compatibility | Accepted | 2026-11-24 |
-| [0024](0024-skip-commits-that-change-nothing-deployable.md) | Skip commits that change nothing deployable | Accepted | 2026-12-04 |
+| [0024](0024-skip-commits-that-change-nothing-deployable.md) | Skip commits that change nothing deployable | Accepted | 2026-12-05 |
+| [0025](0025-promoted-apps-deploy-through-forward-only-branches.md) | Promoted apps deploy through forward-only deploy branches | Accepted | 2026-12-06 |
+| [0026](0026-promoted-app-versions-and-blocks.md) | A promoted app's version is the content of its paths | Accepted | 2026-12-05 |
+| [0027](0027-ephemeral-staging-before-the-prod-pin.md) | Ephemeral staging before the prod pin | Accepted | 2026-12-06 |
 
 ## When to write one
 

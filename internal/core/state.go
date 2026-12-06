@@ -11,6 +11,7 @@ type State string
 const (
 	StateQueued     State = "queued"
 	StateResolving  State = "resolving"
+	StateStaging    State = "staging"
 	StatePinning    State = "pinning"
 	StateSyncing    State = "syncing"
 	StateVerifying  State = "verifying"
@@ -30,6 +31,7 @@ func States() []State {
 	return []State{
 		StateQueued,
 		StateResolving,
+		StateStaging,
 		StatePinning,
 		StateSyncing,
 		StateVerifying,
@@ -66,7 +68,7 @@ func (s State) Active() bool {
 }
 
 func ActiveStates() []State {
-	return []State{StateResolving, StatePinning, StateSyncing, StateVerifying}
+	return []State{StateResolving, StateStaging, StatePinning, StateSyncing, StateVerifying}
 }
 
 func ClaimableStates() []State {
@@ -87,7 +89,8 @@ func (s State) Transition(to State) error {
 func transitions() map[State][]State {
 	return map[State][]State{
 		StateQueued:    {StateResolving, StateFailed, StateCancelled, StateSuperseded, StateSkipped},
-		StateResolving: {StatePinning, StateFailed, StateCancelled, StateSuperseded},
+		StateResolving: {StateStaging, StatePinning, StateFailed, StateCancelled, StateSuperseded},
+		StateStaging:   {StatePinning, StateFailed, StateCancelled},
 		StatePinning:   {StateSyncing, StateFailed, StateCancelled},
 		StateSyncing:   {StateSyncing, StateVerifying, StateFailed, StateCancelled},
 		StateVerifying: {StateSucceeded, StateFailed, StateCancelled},
