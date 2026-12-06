@@ -624,7 +624,6 @@ func (l *loseResponse) RoundTrip(req *http.Request) (*http.Response, error) {
 		}, nil
 	case l.cancel != nil:
 		l.cancel()
-		return nil, req.Context().Err()
 	}
 	return nil, errResponseLost
 }
@@ -716,6 +715,9 @@ func TestPinPullRequestRechecksWhenResponseIsLost(t *testing.T) {
 			if tt.elsewhere {
 				if head := f.mainSHA(t); got.Commit.SHA != head || !got.Changed || got.PullRequest != 1 {
 					t.Fatalf("Pin() = %+v, want merge commit %s of #1", got, head)
+				}
+				if tt.cancel && slices.Contains(f.repo.Branches(), headBranch) {
+					t.Fatalf("head branch %s was not deleted after the caller cancelled", headBranch)
 				}
 				return
 			}
