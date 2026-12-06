@@ -11,20 +11,22 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/intake"
 	"github.com/sharpintelligence/doorstep/internal/metrics"
+	"github.com/sharpintelligence/doorstep/internal/promote"
 	"github.com/sharpintelligence/doorstep/internal/queue"
 	"github.com/sharpintelligence/doorstep/internal/store"
 )
 
 type intakeInput struct {
-	config    config.Config
-	catalog   config.Catalog
-	githubApp *github.App
-	store     *store.Store
-	maxBatch  func(app string) int
-	readFile  func(string) ([]byte, error)
-	recorder  *metrics.Recorder
-	announcer announcer
-	logger    *slog.Logger
+	config     config.Config
+	catalog    config.Catalog
+	githubApp  *github.App
+	store      *store.Store
+	maxBatch   func(app string) int
+	readFile   func(string) ([]byte, error)
+	recorder   *metrics.Recorder
+	announcer  announcer
+	promotions *promote.Service
+	logger     *slog.Logger
 }
 
 type intakeWiring struct {
@@ -52,16 +54,26 @@ func newIntake(ctx context.Context, in intakeInput) (intakeWiring, error) {
 		commits = announcingCommits{Commits: commits, announcer: in.announcer}
 	}
 	observer := intakeObserver{recorder: in.recorder}
+	var (
+		candidates  intake.Candidates
+		deployments intake.Deployments
+	)
+	if in.promotions != nil {
+		candidates = in.promotions
+		deployments = unfinishedDeploys{store: in.store}
+	}
 	service, err := intake.New(intake.Options{
-		Apps:       apps,
-		Commits:    commits,
-		Checks:     intake.GitHub{Clients: in.githubApp},
-		Branches:   intake.GitHub{Clients: in.githubApp},
-		Migrations: intake.GitHub{Clients: in.githubApp},
-		Changes:    intake.GitHub{Clients: in.githubApp},
-		Baselines:  in.store,
-		Observer:   observer,
-		Logger:     in.logger,
+		Apps:        apps,
+		Commits:     commits,
+		Checks:      intake.GitHub{Clients: in.githubApp},
+		Branches:    intake.GitHub{Clients: in.githubApp},
+		Migrations:  intake.GitHub{Clients: in.githubApp},
+		Changes:     intake.GitHub{Clients: in.githubApp},
+		Baselines:   in.store,
+		Candidates:  candidates,
+		Deployments: deployments,
+		Observer:    observer,
+		Logger:      in.logger,
 	})
 	if err != nil {
 		return intakeWiring{}, err
@@ -157,4 +169,21 @@ func (o intakeObserver) MigrationDetectionFailed(app string) {
 func (o intakeObserver) CommitSkipped(app string) {
 	o.recorder.CommitSkipped(app)
 	o.recorder.DeploymentFinished(app, metrics.OutcomeSkipped, 0)
+}
+
+type unfinishedDeploys struct {
+	store *store.Store
+}
+
+func (u unfinishedDeploys) Unfinished(ctx context.Context, t core.Target) (bool, error) {
+	page, err := u.store.ListDeployments(ctx, store.DeploymentFilter{
+		App:         t.App,
+		Environment: t.Environment,
+		States:      core.ClaimableStates(),
+		Limit:       1,
+	})
+	if err != nil {
+		return false, err
+	}
+	return len(page.Items) > 0, nil
 }

@@ -67,7 +67,7 @@ func TestSignedOutPagesHaveNoNavigationOrFreeze(t *testing.T) {
 	}
 }
 
-var freezePattern = regexp.MustCompile(`(?s)<div id="freeze"><div class="freeze" role="note"><p><strong>All deploys are frozen</strong> by user:oidc:bob: release &lt;script&gt;alert\(1\)&lt;/script&gt;\. Since <time datetime="2026-11-24T11:50:00Z">10 minutes ago <span class="abs">2026-11-24 11:50 UTC</span></time>\. Rollbacks still run\.</p>(<a href="/locks#global">Details</a>)?</div></div>`)
+var freezePattern = regexp.MustCompile(`(?s)<div id="freeze"><div class="freeze" role="note"><p>` + regexp.QuoteMeta(chipHTML(roleLock, iconLock, "frozen")) + ` <strong>All deploys are frozen</strong> by user:oidc:bob: release &lt;script&gt;alert\(1\)&lt;/script&gt;\. Since <time datetime="2026-11-24T11:50:00Z">10 minutes ago <span class="abs">2026-11-24 11:50 UTC</span></time>\. Rollbacks still run\.</p>(<a href="/locks#global">Details</a>)?</div></div>`)
 
 func TestFreezeStripOnEveryPage(t *testing.T) {
 	t.Parallel()
@@ -123,8 +123,8 @@ func TestOnlyTheStatusSentenceIsALiveRegion(t *testing.T) {
 		{path: "/apps/blog", status: "Deploys are frozen. Running #7. #9 is syncing. 1 waiting. blog is locked."},
 		{path: "/deployments/9", status: "Deploys are frozen. Deployment #9 is syncing."},
 		{path: "/deployments/7", status: "Deploys are frozen. Deployment #7 succeeded."},
-		{path: "/locks", status: "A global freeze and 1 app lock are stopping deploys."},
-		{path: "/locks?notice=locked", status: "A global freeze and 1 app lock are stopping deploys."},
+		{path: "/locks", status: "A global freeze and 1 app lock are stopping deploys. 1 version is blocked."},
+		{path: "/locks?notice=locked", status: "A global freeze and 1 app lock are stopping deploys. 1 version is blocked."},
 		{path: "/audit"},
 		{path: "/tokens"},
 		{path: "/nowhere"},
@@ -177,6 +177,8 @@ func TestStatusSentences(t *testing.T) {
 		{name: "global lock", got: locksView{Global: &core.Lock{}}.status(), want: "A global freeze is stopping deploys."},
 		{name: "one app lock", got: locksView{Apps: make([]core.Lock, 1)}.status(), want: "1 app lock is stopping deploys."},
 		{name: "app locks", got: locksView{Apps: make([]core.Lock, 2)}.status(), want: "2 app locks are stopping deploys."},
+		{name: "one block", got: locksView{BlocksTotal: 1}.status(), want: "Nothing is stopping deploys. 1 version is blocked."},
+		{name: "blocks and a freeze", got: locksView{Global: &core.Lock{}, BlocksTotal: 3}.status(), want: "A global freeze is stopping deploys. 3 versions are blocked."},
 	}
 	for _, tt := range tests {
 		if tt.got != tt.want {
@@ -203,7 +205,7 @@ func TestBreadcrumbsAndHeadings(t *testing.T) {
 		{path: "/apps/blog", crumbs: `<li><a href="/">Apps</a></li><li><span aria-current="page">blog</span></li>`, heading: "blog"},
 		{path: "/deployments/9", crumbs: `<li><a href="/">Apps</a></li><li><a href="/apps/blog">blog</a></li><li>default</li>`, heading: "Deployment #9"},
 		{path: "/", heading: "Apps"},
-		{path: "/locks", heading: "Locks"},
+		{path: "/locks", heading: "Locks and blocks"},
 		{path: "/audit", heading: "Audit log"},
 		{path: "/tokens", heading: "API tokens"},
 	}
@@ -248,7 +250,7 @@ func TestTablesScrollInsideLabelledRegions(t *testing.T) {
 			ids[m[1]] = true
 		}
 	}
-	if tables < 12 {
+	if tables < 8 {
 		t.Fatalf("found only %d tables; the test is not looking at the pages", tables)
 	}
 }

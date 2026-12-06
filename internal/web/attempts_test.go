@@ -127,30 +127,11 @@ func TestAttemptsFrom(t *testing.T) {
 	}
 }
 
-func TestVerdictClass(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]string{
-		"version":       "badge bad",
-		"configuration": "badge warn",
-		"transient":     "badge active",
-		"Transient":     "badge active",
-		"unknown":       "badge muted",
-		"":              "badge muted",
-		"<script>":      "badge muted",
-	}
-	for verdict, want := range tests {
-		if got := verdictClass(verdict); got != want {
-			t.Errorf("verdictClass(%q) = %q, want %q", verdict, got, want)
-		}
-	}
-}
-
 func TestAttemptsSectionHasNoDisclosures(t *testing.T) {
 	t.Parallel()
 
 	html := body(t, get(t, "/deployments/10", viewer))
-	start, end := strings.Index(html, "<h2>Attempts</h2>"), strings.Index(html, "<h2>Events</h2>")
+	start, end := strings.Index(html, `id="attempts-heading"`), strings.Index(html, `id="timeline-heading"`)
 	if start < 0 || end < start {
 		t.Fatalf("no attempts section:\n%s", html)
 	}

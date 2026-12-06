@@ -27,6 +27,27 @@ Behaviour behind each action is in [operating.md](operating.md). A manual deploy
 
 A deployment has `id`, `app`, `environment`, `kind` (`deploy` or `rollback`), `state`, `trigger` (`source`, `requested_by`), `commit`, `image` (`repository`, `tag`, `digest`, `previous_digest`), `gitops.commit_sha` (the pin commit), `argocd.revision`, `failure_reason`, `migration`, `migration_reason`, `skip_reason` (why a `skipped` deployment did not deploy), links (`parent_id` for retries, `rollback_of_id`, `superseded_by_id`) and timestamps. Empty fields are omitted; ignore unknown ones.
 
+## Queue entries
+
+`GET /apps/{app}/queue` returns `app`, `depth` (entries not in flight) and `entries` in run order, each with `position`, `deployment_id`, `environment`, `kind`, `state`, `priority`, `commit_sha`, `source`, `requested_by`, `enqueued_at`, `available_at`, `attempts`, `in_flight` and `lease_expires_at`. When nothing of the app is in flight, the entry next in line has `waiting_for` if something holds it, with a `reason`, a readable `message` and the fields of that reason. Only the first reason that applies is given, in this order:
+
+| `reason` | Held by | Fields |
+| --- | --- | --- |
+| `app_locked` | a [freeze](operating.md#freezing-deploys) of the app | `app`, `owner`, `lock_reason`, `expires_at` |
+| `global_freeze` | a global freeze | `owner`, `lock_reason`, `expires_at` |
+| `gate_pending` | a pending `before` [gate](gates.md), checked again at `retry_at` | `gate`, `gate_message`, `retry_at` |
+| `shared_argocd_application` | another app's deployment sharing its [Argo CD Application](configuration.md#apps-that-share-an-application) | `app`, `deployment_id`, `argocd_application` |
+
+When an app freeze and a global freeze both hold it, the one that lasts longer is named: one without an expiry, otherwise the later `expires_at`. Rollbacks are never frozen. Empty fields are omitted.
+
+```json
+{"reason": "shared_argocd_application", "app": "grafana", "deployment_id": 41, "argocd_application": "argocd/monitoring", "message": "waiting for grafana deployment #41, which shares Argo CD Application argocd/monitoring"}
+{"reason": "app_locked", "app": "blog", "owner": "user:alice", "lock_reason": "database maintenance", "expires_at": "2026-12-05T14:00:00Z", "message": "waiting for the lock on blog held by user:alice: database maintenance, until 2026-12-05T14:00:00Z"}
+{"reason": "gate_pending", "gate": "window", "gate_message": "outside the deploy window", "retry_at": "2026-12-05T12:01:00Z", "message": "waiting for before gate window: outside the deploy window, retried at 2026-12-05T12:01:00Z"}
+```
+
+`GET /deployments/{id}` of that queued deployment has the same `waiting_for` next to `deployment`. If doorstep cannot work out the reason, the queue and the deployment are returned without it.
+
 ## Errors
 
 ```json

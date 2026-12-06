@@ -118,7 +118,10 @@ func TestPagesRender(t *testing.T) {
 				`hx-get="/" hx-select="#live" hx-select-oob="#status:innerHTML,#freeze:innerHTML" hx-swap="outerHTML" hx-trigger="every 5s"`,
 				`<time datetime="2026-11-24T11:50:00Z">10 minutes ago <span class="abs">2026-11-24 11:50 UTC</span></time>`,
 				`<p id="status" class="status" aria-live="polite">Deploys are frozen. 1 deploy in flight, 1 waiting. 1 app locked.</p>`,
-				`<span class="badge ok">succeeded</span>`,
+				chipHTML(roleOK, iconCheck, "succeeded"),
+				chipHTML(roleLock, iconLock, "frozen"),
+				chipHTML(roleNeutral, iconUser, "viewer"),
+				`<svg class="sprite" aria-hidden="true" focusable="false">`,
 			},
 			reject: []string{hostile},
 		},
@@ -131,9 +134,10 @@ func TestPagesRender(t *testing.T) {
 				`<code>HEAD</code>`,
 				`<a href="/apps/blog?before=7">Older deployments</a>`,
 				`rollback of <a href="/deployments/6">#6</a>`,
-				`<span class="badge warn" title="label db-migration on #4">migration</span>`,
-				`<span class="badge active">in flight</span>`,
-				"urgent",
+				chipHTML(roleWait, iconAlert, "migration") + `<br><span class="muted">label db-migration on #4</span>`,
+				chipHTML(roleRun, iconArc, "in flight"),
+				chipHTML(roleLock, iconLock, "locked"),
+				chipHTML(roleWait, iconAlert, "urgent"),
 				`action="/apps/blog/deployments"`,
 				`action="/apps/blog/block"`,
 				`action="/apps/blog/unblock"`,
@@ -166,9 +170,9 @@ func TestPagesRender(t *testing.T) {
 				"&lt;script&gt;alert(1)&lt;/script&gt;",
 				`<a href="https://ci.example/run/1" rel="noopener noreferrer">logs_url</a>`,
 				"&lt;b&gt;x&lt;/b&gt;",
-				"before gates", "after gates",
-				`<span class="badge bad">failed</span>`,
-				`<span class="badge active">pending</span>`,
+				`<h2 id="before-heading">Before gates <span class="gate-summary">1 failed</span></h2>`, `<h2 id="after-heading">After gates <span class="gate-summary">1 pending</span></h2>`,
+				chipHTML(roleFail, iconX, "failed"),
+				chipHTML(roleWait, iconClock, "pending"),
 				"Only the newest events are shown",
 				`href="https://github.example/acme/homelab/commit/` + shaPin + `"`,
 				`<dt>Argo CD revision</dt><dd><code>HEAD</code></dd>`,
@@ -178,45 +182,45 @@ func TestPagesRender(t *testing.T) {
 				`hx-trigger="every 5s"`,
 				"label db-migration on #4",
 			},
-			reject: []string{hostile, `href="javascript:`, ">url</a>", "<h2>Attempts</h2>", `class="badge active">retry`},
+			reject: []string{hostile, `href="javascript:`, ">url</a>", "Sync attempts", `#icon-retry"/></svg>retry`},
 		},
 		{
 			name: "failed deployment with retries shows each attempt and the final decision",
 			path: "/deployments/10",
 			want: []string{
-				"<h2>Attempts</h2>", "Attempt 1 of 3", "Attempt 2 of 3", "Attempt 3 of 3 (final)",
-				`<span class="badge active">transient</span>`, `<span class="badge muted">unknown</span>`, `<span class="badge bad">version</span>`,
+				`<h2 id="attempts-heading">Sync attempts</h2>`, "Attempt 1 of 3", "Attempt 2 of 3", "Attempt 3 of 3 (final)",
+				chipHTML(roleRun, iconRetry, "transient"), chipHTML(roleNeutral, iconAlert, "unknown"), chipHTML(roleFail, iconX, "version"),
 				"transient: image pull failing on node pi-3",
 				"Sync result", "degraded",
 				"Retrying as attempt 2 after 1m0s", "Retrying as attempt 3 after 2m0s",
-				"Decision: retries_exhausted", `<span class="badge bad">rollback eligible</span>`,
+				"Decision: retries_exhausted", chipHTML(roleFail, iconAlert, "rollback eligible"),
 				`<th scope="row">image_pull</th><td>pi-3</td><td>2</td><td>ImagePullBackOff</td><td></td><td>back-off pulling image</td>`,
 				`<td>137</td>`,
 				`<div class="table-scroll" role="region" aria-labelledby="findings-1" tabindex="0">`,
 				`<caption id="findings-1">Findings for attempt 1</caption>`,
 				"<li><code>pi-3</code></li>", "<li>pi-3 pulled nothing for 9m</li>",
 				"Pods were not inspected",
-				`<span class="badge active">retry</span>`,
+				chipHTML(roleRun, iconRetry, "retry"),
 			},
 		},
 		{
 			name:      "hostile diagnosis text is escaped and never linked",
 			path:      "/deployments/11",
 			principal: deployer,
-			want:      []string{"<h2>Attempts</h2>", "&lt;script&gt;alert(1)&lt;/script&gt;", "javascript:alert(1)"},
+			want:      []string{"Sync attempts", "&lt;script&gt;alert(1)&lt;/script&gt;", "javascript:alert(1)"},
 			reject:    []string{hostile, `href="javascript:`, `href="https://evil.example`, "<details>"},
 		},
 		{
 			name:   "finished deployment does not poll",
 			path:   "/deployments/7",
-			want:   []string{`<span class="badge ok">succeeded</span>`, `<div id="live">`},
+			want:   []string{chipHTML(roleOK, iconCheck, "succeeded"), `<div id="live">`},
 			reject: []string{"hx-get", "hx-trigger", `action="/deployments/7/cancel"`},
 		},
 		{
 			name:      "locks",
 			path:      "/locks",
 			principal: deployer,
-			want:      []string{"All apps are locked by user:oidc:bob: release &lt;script&gt;", `action="/locks/global/release"`, `action="/apps/blog/unlock"`, "db work", "locked"},
+			want:      []string{`<p class="freeze-reason">release &lt;script&gt;alert(1)&lt;/script&gt;</p>`, `action="/locks/global/release"`, `action="/apps/blog/unlock"`, "db work", "locked"},
 			reject:    []string{hostile, `action="/locks/global"`},
 		},
 		{
@@ -573,8 +577,8 @@ func TestOverviewQueriesDoNotGrowWithApps(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	if !slices.Equal(f.queue.apps, []string{""}) {
-		t.Errorf("queue reads = %q, want one read of every app", f.queue.apps)
+	if !slices.Equal(f.queue.apps, []string{""}) || len(f.queue.appApps) != 0 {
+		t.Errorf("queue reads = %q and with waits %q, want one read of every app without waits", f.queue.apps, f.queue.appApps)
 	}
 	if f.history.bulk != 2 || len(f.history.filters) != 0 {
 		t.Errorf("history reads = %d bulk and %d per app, want 2 bulk and none per app", f.history.bulk, len(f.history.filters))

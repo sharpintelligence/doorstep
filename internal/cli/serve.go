@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,10 +25,12 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/gates"
 	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/gitops"
 	"github.com/sharpintelligence/doorstep/internal/locks"
 	"github.com/sharpintelligence/doorstep/internal/logging"
 	"github.com/sharpintelligence/doorstep/internal/metrics"
 	"github.com/sharpintelligence/doorstep/internal/notify"
+	"github.com/sharpintelligence/doorstep/internal/promote"
 	"github.com/sharpintelligence/doorstep/internal/queue"
 	"github.com/sharpintelligence/doorstep/internal/registry"
 	"github.com/sharpintelligence/doorstep/internal/rollback"
@@ -73,6 +77,8 @@ func newServeCommand(lookupEnv LookupEnv) *cobra.Command {
 		"time allowed for in-flight requests on shutdown (env "+config.EnvShutdownTimeout+")")
 	flags.StringVar(&overrides.Server.PublicURL, flagPublicURL, defaults.Server.PublicURL,
 		"external base URL of doorstep, used for links in notifications and GitHub deployment statuses, and required for sign-in (https unless loopback); links are left out when empty (env "+config.EnvPublicURL+")")
+	flags.BoolVar(&overrides.Staged, flagStaged, false,
+		"run as a staged copy: serve the UI, API and health endpoints from the database, start no worker, intake, poller, sweep, mirror or notifier, connect to nothing outside and refuse writes (env "+config.EnvStaged+")")
 	bindLogFlags(flags, &overrides)
 	bindDatabaseFlags(flags, &overrides)
 	bindKubernetesFlags(flags, &overrides)
@@ -88,6 +94,12 @@ func resolveServeConfig(changed func(name string) bool, overrides config.Config,
 	cfg, err := resolveConfig(changed, overrides, file, lookupEnv)
 	if err != nil {
 		return config.Config{}, config.Catalog{}, err
+	}
+	if changed(flagStaged) {
+		cfg.Staged = overrides.Staged
+	}
+	if cfg.Staged {
+		cfg.GitHub.WebhookSecret, cfg.GitHub.WebhookSecretFile = "", ""
 	}
 	if changed(flagRegistryAuthFile) {
 		cfg.Registry.CredentialsFile = overrides.Registry.CredentialsFile
@@ -112,30 +124,38 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	if err != nil {
 		return err
 	}
-	if err := in.catalog.CheckSecrets(in.lookupEnv, config.ReadSecretFile); err != nil {
+	catalog := in.catalog
+	if cfg.Staged {
+		catalog = stagedCatalog(catalog)
+		logger.InfoContext(ctx, "staged mode: no worker, intake, poller, sweep, mirrors or notifier, no outside connections, writes refused")
+	} else if err := catalog.CheckSecrets(in.lookupEnv, config.ReadSecretFile); err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
 	if in.configPath != "" {
 		logger.InfoContext(ctx, "configuration loaded",
 			slog.String("path", in.configPath),
-			slog.Int("apps", len(in.catalog.Apps)),
-			slog.Int("notifications", len(in.catalog.Notifications)),
+			slog.Int("apps", len(catalog.Apps)),
+			slog.Int("notifications", len(catalog.Notifications)),
 		)
 	}
-	if len(in.catalog.Apps) == 0 {
+	if len(catalog.Apps) == 0 {
 		logger.WarnContext(ctx, "no apps configured")
 	}
-	githubApp, err := newGitHubApp(cfg.GitHub, os.ReadFile, logger)
-	if err != nil {
-		return err
-	}
-	logGitHubApp(ctx, logger, cfg.GitHub, githubApp)
-	watcher, err := engineWatcher(cfg, in.catalog, in.lookupEnv, githubApp, logger)
-	if err != nil {
-		return err
+	var githubApp *github.App
+	var watcher *argocd.Watcher
+	if !cfg.Staged {
+		githubApp, err = newGitHubApp(cfg.GitHub, os.ReadFile, logger)
+		if err != nil {
+			return err
+		}
+		logGitHubApp(ctx, logger, cfg.GitHub, githubApp)
+		watcher, err = engineWatcher(cfg, catalog, in.lookupEnv, githubApp, logger)
+		if err != nil {
+			return err
+		}
 	}
 
-	if cfg.Registry.CredentialsFile != "" {
+	if cfg.Registry.CredentialsFile != "" && !cfg.Staged {
 		creds, err := registry.LoadDockerConfigFile(cfg.Registry.CredentialsFile)
 		if err != nil {
 			return fmt.Errorf("registry credentials: %w", err)
@@ -154,20 +174,20 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	}
 	logger.InfoContext(ctx, "database ready", slog.Any("applied_migrations", migrationVersions(applied)))
 
-	apps := newCatalogApps(in.catalog)
-	q := queue.New(queue.Options{Store: st, MaxBatch: apps.MaxBatch, Logger: logger})
+	apps := newCatalogApps(catalog)
+	q := queue.New(queue.Options{Store: st, MaxBatch: apps.MaxBatch, Shared: apps.SharedApplication, Logger: logger})
 	build := buildinfo.Read()
 	m := metrics.New(metrics.Options{Logger: logger, Build: build, QueueDepth: q.Depth})
-	dispatcher, err := newNotifier(in.catalog, cfg, in.lookupEnv, githubApp, logger, m.Recorder())
+	dispatcher, err := newNotifier(catalog, cfg, in.lookupEnv, githubApp, logger, m.Recorder())
 	if err != nil {
 		return fmt.Errorf("notifications: %w", err)
 	}
 	defer drainNotifications(ctx, dispatcher, cfg.Server.ShutdownTimeout, logger)
-	locksService, reminder, err := newLocks(st, cfg.Locks, newLockNotifier(dispatcher, in.catalog), logger)
+	locksService, reminder, err := newLocks(st, cfg.Locks, newLockNotifier(dispatcher, catalog), logger)
 	if err != nil {
 		return err
 	}
-	authService, err := newAuthService(cfg, in.catalog.Auth, auth.NewRepository(st), in.lookupEnv, logger)
+	authService, err := newAuthService(cfg, catalog.Auth, auth.NewRepository(st), in.lookupEnv, logger)
 	if err != nil {
 		return fmt.Errorf("authentication: %w", err)
 	}
@@ -175,36 +195,67 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	defer background.Wait()
 	probeCtx, stopProbe := context.WithCancel(ctx)
 	defer stopProbe()
-	probeAuth(probeCtx, &background, logger, authService)
+	if !cfg.Staged {
+		probeAuth(probeCtx, &background, logger, authService)
+	}
 
 	rollbacks, err := rollback.New(rollback.Options{
-		Repository: rollback.NewRepository(st),
-		Observer:   rollbackMetrics{recorder: m.Recorder()},
-		Logger:     logger,
+		Repository:    rollback.NewRepository(st),
+		Observer:      rollbackMetrics{recorder: m.Recorder()},
+		PinsSourceRef: apps.PinsSourceRef,
+		Logger:        logger,
 	})
 	if err != nil {
 		return err
 	}
 
+	links, err := notificationLinks(cfg)
+	if err != nil {
+		return err
+	}
+	var writer *gitops.Writer
+	if githubApp != nil {
+		writer = gitops.New(githubApp, gitops.Options{DeploymentURL: links.DeploymentURL, Logger: logger})
+	}
+	var promotions *promote.Service
+	if !cfg.Staged {
+		promotions, err = newPromotions(promoteInput{
+			catalog:   catalog,
+			githubApp: githubApp,
+			watcher:   watcher,
+			writer:    writer,
+			interval:  cfg.Intake.PollInterval,
+			logger:    logger,
+		})
+		if err != nil {
+			return err
+		}
+	}
+
 	var engineRuns []func(context.Context) error
 	var rollbackAPI api.RollbackService = rollbacks
 	var commitAnnouncer announcer
-	if watcher != nil {
+	switch {
+	case cfg.Staged:
+		logger.InfoContext(ctx, "engine not started: staged mode")
+	case watcher != nil:
 		wiring, err := newEngine(engineInput{
-			config:    cfg,
-			catalog:   in.catalog,
-			apps:      apps,
-			store:     st,
-			queue:     q,
-			githubApp: githubApp,
-			watcher:   watcher,
-			locks:     locksService,
-			blocks:    rollbacks,
-			rollbacks: rollbacks,
-			notifier:  dispatcher,
-			recorder:  m.Recorder(),
-			logger:    logger,
-			lookupEnv: in.lookupEnv,
+			config:     cfg,
+			catalog:    catalog,
+			apps:       apps,
+			store:      st,
+			queue:      q,
+			githubApp:  githubApp,
+			writer:     writer,
+			watcher:    watcher,
+			locks:      locksService,
+			blocks:     rollbacks,
+			rollbacks:  rollbacks,
+			promotions: promotions,
+			notifier:   dispatcher,
+			recorder:   m.Recorder(),
+			logger:     logger,
+			lookupEnv:  in.lookupEnv,
 		})
 		if err != nil {
 			return fmt.Errorf("engine: %w", err)
@@ -214,29 +265,36 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		rollbackAPI = announcingRollbacks{rollbacks: rollbacks, announcer: wiring.engine}
 		commitAnnouncer = wiring.engine
 		logger.InfoContext(ctx, "engine started", slog.Int("apps", len(apps)))
-	} else {
+	default:
 		logger.InfoContext(ctx, "engine idle: no apps configured")
 	}
 
-	intakeWiring, err := newIntake(ctx, intakeInput{
-		config:    cfg,
-		catalog:   in.catalog,
-		githubApp: githubApp,
-		store:     st,
-		maxBatch:  apps.MaxBatch,
-		readFile:  config.ReadSecretFile,
-		recorder:  m.Recorder(),
-		announcer: commitAnnouncer,
-		logger:    logger,
-	})
-	if err != nil {
-		return fmt.Errorf("intake: %w", err)
+	intakeWiring := intakeWiring{routes: map[string]http.Handler{}}
+	if !cfg.Staged {
+		intakeWiring, err = newIntake(ctx, intakeInput{
+			config:     cfg,
+			catalog:    catalog,
+			githubApp:  githubApp,
+			store:      st,
+			maxBatch:   apps.MaxBatch,
+			readFile:   config.ReadSecretFile,
+			recorder:   m.Recorder(),
+			announcer:  commitAnnouncer,
+			promotions: promotions,
+			logger:     logger,
+		})
+		if err != nil {
+			return fmt.Errorf("intake: %w", err)
+		}
+	}
+	if promotions != nil && intakeWiring.service != nil && cfg.Intake.PollInterval <= 0 {
+		promotions.HandHeadsTo(handHeadsTo(intakeWiring.service))
 	}
 	var manualDeploys deployService
 	if commitAnnouncer != nil && intakeWiring.service != nil {
 		manualDeploys, err = newDeploys(deploysInput{
 			store:     st,
-			catalog:   in.catalog,
+			catalog:   catalog,
 			githubApp: githubApp,
 			intake:    intakeWiring.service,
 			announcer: commitAnnouncer,
@@ -247,7 +305,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		}
 	}
 
-	gateReports, err := gates.NewReporter(st, in.catalog)
+	gateReports, err := gates.NewReporter(st, catalog)
 	if err != nil {
 		return err
 	}
@@ -263,7 +321,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		Blocks:        rollbacks,
 		Deploys:       manualDeploys,
 		GateReports:   gateReports,
-		KnownApp:      knownApp(in.catalog),
+		KnownApp:      knownApp(catalog),
 		Authenticator: principalAuthenticator{},
 		Middleware:    authenticator.RequireRole(core.RoleViewer),
 	})
@@ -275,11 +333,12 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	}
 	webRoutes, err := newWeb(webInput{
 		config:        cfg,
-		catalog:       in.catalog,
+		catalog:       catalog,
 		history:       st,
 		queue:         q,
 		locks:         locksService,
 		lockEvents:    st,
+		blockList:     st,
 		rollbacks:     rollbackAPI,
 		blocks:        rollbacks,
 		deploys:       manualDeploys,
@@ -296,6 +355,9 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	maps.Copy(appRoutes, webRoutes)
 	mainRoutes := wrapRoutes(appRoutes, authenticator.Middleware)
 	maps.Copy(mainRoutes, intakeWiring.routes)
+	if cfg.Staged {
+		mainRoutes = wrapRoutes(mainRoutes, refuseWrites)
+	}
 	checks := map[string]server.Check{"postgres": st.Ping}
 	newServer := func(routes map[string]http.Handler) *server.Server {
 		return server.New(server.Options{
@@ -317,10 +379,14 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		slog.Any("build", build),
 	)
 
-	runs := []func(context.Context) error{
-		func(ctx context.Context) error { return reminder.Run(ctx, locks.SweepInterval) },
+	runs := []func(context.Context) error{}
+	if !cfg.Staged {
+		runs = append(runs, func(ctx context.Context) error { return reminder.Run(ctx, locks.SweepInterval) })
 	}
 	runs = append(runs, intakeWiring.runs...)
+	if promotions != nil {
+		runs = append(runs, promotions.Run)
+	}
 	runs = append(runs, engineRuns...)
 	if cfg.Server.MetricsListenAddr == "" {
 		maps.Copy(mainRoutes, metricsRoutes)
@@ -426,6 +492,35 @@ func knownApp(catalog config.Catalog) api.KnownApp {
 		_, ok := catalog.App(app)
 		return ok
 	}
+}
+
+func stagedCatalog(c config.Catalog) config.Catalog {
+	c.Notifications = nil
+	c.Auth.OIDC = nil
+	c.Auth.GitHub = nil
+	c.Apps = slices.Clone(c.Apps)
+	for i := range c.Apps {
+		c.Apps[i].Notify = nil
+	}
+	return c
+}
+
+func refuseWrites(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next.ServeHTTP(w, r)
+		default:
+			if strings.HasPrefix(r.URL.Path, api.Prefix) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"error":{"code":"staged_read_only","message":"staged mode is read-only"}}`+"\n")
+				return
+			}
+			http.Error(w, "staged mode is read-only", http.StatusForbidden)
+		}
+	})
 }
 
 func wrapRoutes(routes map[string]http.Handler, middleware func(http.Handler) http.Handler) map[string]http.Handler {

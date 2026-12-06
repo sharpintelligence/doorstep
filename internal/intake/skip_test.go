@@ -355,6 +355,22 @@ func TestSkipDoesNotDetectMigrations(t *testing.T) {
 	}
 }
 
+func TestChangeToMigrationPathIsNeverSkipped(t *testing.T) {
+	t.Parallel()
+
+	app := defaultIgnoreApp("prod")
+	app.Migrations = &intake.MigrationPolicy{Paths: []string{"db/migrations/**"}}
+	h := newSkipHarness(t, app)
+	h.deployed(app.Target, shaBase)
+	h.checks.set("example-user/blog", shaA, green("test"))
+	h.changes.set(shaBase, shaA, github.ComparisonAhead, changed("db/migrations/README.md")...)
+
+	r := h.push(t, push(shaA))
+	if len(r) != 1 || r[0].Skipped || !r[0].Enqueued {
+		t.Fatalf("HandlePush = %+v, want the commit enqueued", r)
+	}
+}
+
 func TestAppsWithoutIgnorePathsNeverCompare(t *testing.T) {
 	t.Parallel()
 

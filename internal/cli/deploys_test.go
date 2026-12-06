@@ -218,6 +218,7 @@ func TestNewWebServesTheStore(t *testing.T) {
 		queue:         queue.New(queue.Options{Store: st}),
 		locks:         locksService,
 		lockEvents:    st,
+		blockList:     st,
 		rollbacks:     rollbacks,
 		blocks:        rollbacks,
 		audit:         st,

@@ -1,66 +1,90 @@
+{{define "clock"}}<time datetime="{{.ISO}}">{{.Text}}</time>{{end}}
+
+{{define "evidence"}}{{range evidenceLinks .Evidence}}<a href="{{.URL}}" rel="noopener noreferrer">{{.Text}}</a> {{end}}{{with prettyJSON .Evidence}}<details class="evidence"><summary>Evidence</summary><pre>{{.}}</pre></details>{{end}}{{end}}
+
 {{define "content"}}
 <div id="live"{{template "live" .}}>
 {{$d := .Content.Deployment}}
-<h2>Summary</h2>
-<dl class="facts">
-<dt>State</dt><dd>{{template "state" $d.State}}</dd>
-<dt>Kind</dt><dd>{{$d.Kind}}{{with $d.RollbackOfID}}, rolling back <a href="/deployments/{{.}}">#{{.}}</a>{{end}}{{with $d.ParentID}}, retry of <a href="/deployments/{{.}}">#{{.}}</a>{{end}}</dd>
-{{with $d.SupersededByID}}<dt>Superseded by</dt><dd><a href="/deployments/{{.}}">#{{.}}</a></dd>{{end}}
-<dt>Requested</dt><dd>{{$d.RequestedBy}} via {{$d.Source}}, {{template "time" $d.CreatedAt}}</dd>
-{{with $d.StartedAt}}<dt>Started</dt><dd>{{template "time" .}}</dd>{{end}}
-{{with $d.FinishedAt}}<dt>Finished</dt><dd>{{template "time" .}}</dd>{{end}}
-{{if $d.Migration}}<dt>Database migration</dt><dd><span class="badge warn">migration</span> {{$d.MigrationReason}}</dd>{{end}}
-{{with $d.FailureReason}}<dt>Failure</dt><dd class="failure">{{.}}</dd>{{end}}
-{{with $d.SkipReason}}<dt>Not deployed</dt><dd>{{.}}</dd>{{end}}
-</dl>
-
-<h2>Lineage</h2>
-<dl class="facts">
-<dt>App commit</dt><dd>{{template "link" (commitLink $d.Commit.Repository $d.Commit.SHA)}} in <code>{{$d.Commit.Repository}}</code></dd>
-<dt>Image</dt><dd><code>{{$d.Image.Repository}}:{{$d.Image.Tag}}</code></dd>
-{{with $d.Digest}}<dt>Digest</dt><dd><code>{{.}}</code></dd>{{end}}
-{{with $d.PreviousDigest}}<dt>Replaced digest</dt><dd><code>{{.}}</code></dd>{{end}}
-{{with $d.PinCommitSHA}}<dt>Pin commit</dt><dd>{{template "link" (commitLink $d.GitOpsRepository .)}} in <code>{{$d.GitOpsRepository}}</code></dd>{{end}}
-{{with $d.ArgoCDRevision}}<dt>Argo CD revision</dt><dd>{{template "link" (revisionLink $d.GitOpsRepository .)}}</dd>{{end}}
-</dl>
-
-<h2>Gates</h2>
-{{range .Content.Phases}}
-<div class="table-scroll" role="region" aria-labelledby="gates-{{.Phase}}" tabindex="0">
-<table>
-<caption id="gates-{{.Phase}}">{{.Phase}} gates</caption>
-<thead><tr><th scope="col">Gate</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Message</th><th scope="col">Started</th><th scope="col">Finished</th><th scope="col">Evidence</th></tr></thead>
-<tbody>
-{{range .Results}}
-<tr>
-<th scope="row">{{.Name}}</th>
-<td>{{.Type}}</td>
-<td><span class="{{gateClass .Status}}">{{.Status}}</span></td>
-<td>{{.Message}}</td>
-<td>{{template "time" .StartedAt}}</td>
-<td>{{with .FinishedAt}}{{template "time" .}}{{end}}</td>
-<td>{{range evidenceLinks .Evidence}}<a href="{{.URL}}" rel="noopener noreferrer">{{.Text}}</a> {{end}}{{with prettyJSON .Evidence}}<details><summary>Evidence</summary><pre>{{.}}</pre></details>{{end}}</td>
-</tr>
+<section class="phase-card" aria-labelledby="phase-heading">
+<div class="phase-head"><h2 id="phase-heading">Progress</h2>{{template "state" $d.State}}</div>
+<ol class="stepper">
+{{range $step := .Content.Steps}}
+<li class="step step-{{.State}}{{with .Role}} step-{{.}}{{end}}"{{if eq .State "current"}} aria-current="step"{{end}}>
+<span class="step-bar"></span>
+<span class="step-label">{{with .Icon}}<svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-{{.}}"/></svg>{{else}}<span class="step-dot"></span>{{end}}{{.Label}}<span class="visually-hidden">, {{.Spoken}}</span></span>
+<span class="step-time">{{with .At}}{{if eq $step.State "current"}}since {{end}}{{template "clock" .}}{{end}}{{with .Took}} · {{.}}{{end}}{{with .Note}}{{.}}{{end}}</span>
+</li>
 {{end}}
-</tbody>
-</table>
+</ol>
+</section>
+
+{{with $d.FailureReason}}<p class="failure-callout"><strong>Failure:</strong> {{.}}</p>{{end}}
+
+<div class="deploy-columns">
+<div class="deploy-main">
+{{with .Content.After}}
+<section class="gate-group" aria-labelledby="after-heading">
+<h2 id="after-heading">After gates <span class="gate-summary">{{.Summary}}</span></h2>
+{{range $i, $g := .Cards}}
+<article class="gate-card">
+<div class="gate-head">
+<h3>{{.Name}}</h3>
+<span class="gate-type">{{.Type}}{{with .Detail}} · {{.}}{{end}}</span>
+{{template "chip" gateChip .Status}}
+<span class="gate-when">{{template "clock" .Started}}{{with .Finished}} to {{template "clock" .}}{{end}}</span>
 </div>
+{{with .Message}}<p class="gate-message">{{.}}</p>{{end}}
+{{with .Progress}}
+<div class="gate-progress">
+<progress max="{{.Max}}" value="{{.Value}}" aria-labelledby="after-progress-{{$i}}">{{.Text}}</progress>
+<p><span id="after-progress-{{$i}}">{{.Text}}</span>{{with .End}}<span>{{.}}</span>{{end}}</p>
+</div>
+{{end}}
+<div class="gate-links">{{template "evidence" .}}</div>
+</article>
+{{end}}
+</section>
+{{end}}
+
+{{with .Content.Staging}}
+<section class="gate-group" aria-labelledby="staging-heading">
+<h2 id="staging-heading">Staging gates <span class="gate-summary">{{.Summary}}</span></h2>
+<div class="gate-rows">{{template "gate-rows" .Cards}}</div>
+</section>
+{{end}}
+
+{{with .Content.Before}}
+<section class="gate-group" aria-labelledby="before-heading">
+<h2 id="before-heading">Before gates <span class="gate-summary">{{.Summary}}</span></h2>
+{{if .Collapsed}}
+<ul class="gate-passed">{{range .Cards}}<li>{{template "chip" gateChip .Status}} <strong>{{.Name}}</strong> <span class="gate-type">{{.Type}}</span></li>{{end}}</ul>
 {{else}}
+<div class="gate-rows">{{template "gate-rows" .Cards}}</div>
+{{end}}
+</section>
+{{end}}
+
+{{if and (not .Content.Before) (not .Content.Staging) (not .Content.After)}}
 <p class="muted">{{if eq $d.State "skipped"}}No gate ran: the deployment was skipped.{{else}}No gate has run for this deployment.{{end}}</p>
 {{end}}
 
 {{with .Content.Attempts}}
-<h2>Attempts</h2>
+<section class="gate-group" aria-labelledby="attempts-heading">
+<h2 id="attempts-heading">Sync attempts</h2>
 {{range .}}
-<section class="attempt">
+<article class="attempt">
 {{$number := .Number}}
+<div class="gate-head">
 <h3>Attempt {{.Number}}{{if .MaxAttempts}} of {{.MaxAttempts}}{{end}}{{if .Final}} (final){{end}}</h3>
-<p>{{template "time" .OccurredAt}}{{with .Verdict}} <span class="{{verdictClass .}}">{{.}}</span>{{end}}{{with .Summary}} {{.}}{{end}}</p>
-{{if not .HasDiagnosis}}{{with .Message}}<p>{{.}}</p>{{end}}{{end}}
+{{with .Verdict}}{{template "chip" verdictChip .}}{{end}}
+<span class="gate-when">{{template "time" .OccurredAt}}</span>
+</div>
+{{with .Summary}}<p class="gate-message">{{.}}</p>{{end}}
+{{if not .HasDiagnosis}}{{with .Message}}<p class="gate-message">{{.}}</p>{{end}}{{end}}
 <dl class="facts">
 {{with .SyncReason}}<dt>Sync result</dt><dd>{{.}}</dd>{{end}}
 {{if .Final}}
-<dt>Next</dt><dd>{{with .Decision}}Decision: {{.}}{{else}}Failed{{end}}{{if .RollbackEligible}} <span class="badge bad">rollback eligible</span>{{end}}</dd>
+<dt>Next</dt><dd>{{with .Decision}}Decision: {{.}}{{else}}Failed{{end}}{{if .RollbackEligible}} {{template "chip" flagChip "rollback eligible"}}{{end}}</dd>
 {{else if .NextAttempt}}
 <dt>Next</dt><dd>Retrying as attempt {{.NextAttempt}}{{if .Delay}} after {{.Delay}}{{end}}</dd>
 {{end}}
@@ -81,28 +105,66 @@
 {{with .Nodes}}<p><strong>Nodes</strong></p><ul>{{range .}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
 {{with .Evidence}}<p><strong>Evidence</strong></p><ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{if .PodsNotInspected}}<p class="hint">Pods were not inspected; the diagnosis is based on Argo CD messages.</p>{{end}}
+</article>
+{{end}}
 </section>
 {{end}}
-{{end}}
 
-<h2>Events</h2>
+<section class="gate-group" aria-labelledby="timeline-heading">
+<h2 id="timeline-heading">Timeline <span class="gate-summary">newest first, times in UTC</span></h2>
 {{if .Content.EventsTruncated}}<p class="hint">Only the newest events are shown.</p>{{end}}
 <ol class="timeline">
-{{range .Content.Events}}
-<li>{{template "time" .OccurredAt}} <strong>{{.Type}}</strong>{{if .To}} {{with .From}}{{.}} → {{end}}{{.To}}{{end}}{{with .Message}}: {{.}}{{end}}{{with .Actor}} <span class="muted">({{.}})</span>{{end}}{{if isRetry .}} <span class="badge active">retry</span>{{end}}</li>
+{{range .Content.Timeline}}
+<li>
+{{template "clock" .At}}
+<span class="timeline-mark"><span class="timeline-dot dot-{{.Tone}}"></span></span>
+<span class="timeline-text"><strong>{{.Type}}</strong>{{if .To}} {{with .From}}{{.}} → {{end}}{{.To}}{{end}}{{with .Message}}: {{.}}{{end}}{{with .Actor}} <span class="muted">({{.}})</span>{{end}}{{if .Retry}} {{template "chip" flagChip "retry"}}{{end}}</span>
+</li>
 {{end}}
 </ol>
+</section>
+</div>
 
-{{with .Content.Rollbacks}}
-<h2>Rollbacks</h2>
-<ul>{{range .}}<li><a href="/deployments/{{.ID}}">#{{.ID}}</a> {{template "state" .State}} {{template "time" .CreatedAt}}</li>{{end}}</ul>
+<aside class="deploy-side" aria-label="Deployment details">
+<section class="side-card" aria-labelledby="summary-heading">
+<h2 id="summary-heading">Summary</h2>
+<dl class="facts">
+{{with .Content.WaitingFor}}<dt>Waiting</dt><dd>{{template "wait" .}}</dd>{{end}}
+<dt>Kind</dt><dd>{{$d.Kind}}{{with $d.RollbackOfID}}, rolling back <a href="/deployments/{{.}}">#{{.}}</a>{{end}}{{with $d.ParentID}}, retry of <a href="/deployments/{{.}}">#{{.}}</a>{{end}}</dd>
+{{with $d.SupersededByID}}<dt>Superseded by</dt><dd><a href="/deployments/{{.}}">#{{.}}</a></dd>{{end}}
+<dt>Requested</dt><dd>{{template "time" $d.CreatedAt}}</dd>
+<dt>By</dt><dd>{{$d.RequestedBy}} via {{$d.Source}}</dd>
+{{with $d.StartedAt}}<dt>Started</dt><dd>{{template "time" .}}</dd>{{end}}
+{{with $d.FinishedAt}}<dt>Finished</dt><dd>{{template "time" .}}</dd>{{end}}
+{{with $d.SkipReason}}<dt>Not deployed</dt><dd>{{.}}</dd>{{end}}
+{{if $d.Migration}}<dt>Database migration</dt><dd>{{template "chip" flagChip "migration"}} {{$d.MigrationReason}}</dd>{{end}}
+</dl>
+</section>
+
+<section class="side-card" aria-labelledby="lineage-heading">
+<h2 id="lineage-heading">Lineage</h2>
+<dl class="lineage">
+<div><dt>App commit</dt><dd>{{template "link" (commitLink $d.Commit.Repository $d.Commit.SHA)}} in <code>{{$d.Commit.Repository}}</code></dd></div>
+<div><dt>Image</dt><dd><code>{{$d.Image.Repository}}:{{$d.Image.Tag}}</code></dd></div>
+{{with $d.Digest}}<div><dt>Digest</dt><dd><code>{{.}}</code></dd></div>{{end}}
+{{with $d.PreviousDigest}}<div><dt>Replaced digest</dt><dd><code>{{.}}</code></dd></div>{{end}}
+{{with $d.PinCommitSHA}}<div><dt>Pin commit</dt><dd>{{template "link" (commitLink $d.GitOpsRepository .)}} in <code>{{$d.GitOpsRepository}}</code></dd></div>{{end}}
+{{with $d.ArgoCDRevision}}<div><dt>Argo CD revision</dt><dd>{{template "link" (revisionLink $d.GitOpsRepository .)}}</dd></div>{{end}}
+</dl>
+</section>
+
+{{if or .Content.Rollbacks .Content.Retries}}
+<section class="side-card" aria-labelledby="related-heading">
+<h2 id="related-heading">Related</h2>
+{{with .Content.Rollbacks}}<h3>Rollbacks</h3>
+<ul class="related">{{range .}}<li><a href="/deployments/{{.ID}}">#{{.ID}}</a> {{template "state" .State}} {{template "time" .CreatedAt}}</li>{{end}}</ul>{{end}}
+{{with .Content.Retries}}<h3>Retries</h3>
+<ul class="related">{{range .}}<li><a href="/deployments/{{.ID}}">#{{.ID}}</a> {{template "state" .State}} {{template "time" .CreatedAt}}</li>{{end}}</ul>{{end}}
+</section>
 {{end}}
-{{with .Content.Retries}}
-<h2>Retries</h2>
-<ul>{{range .}}<li><a href="/deployments/{{.ID}}">#{{.ID}}</a> {{template "state" .State}} {{template "time" .CreatedAt}}</li>{{end}}</ul>
-{{end}}
+
 {{if .Content.CanCancel}}
-<details class="card"{{if .Content.CancelReason}} open{{end}}>
+<details class="side-card cancel"{{if .Content.CancelReason}} open{{end}}>
 <summary>Cancel deployment #{{$d.ID}}</summary>
 <form method="post" action="/deployments/{{$d.ID}}/cancel">
 {{template "csrf" .}}
@@ -113,5 +175,18 @@
 </form>
 </details>
 {{end}}
+</aside>
+</div>
 </div>
 {{end}}
+
+{{define "gate-rows"}}{{range .}}
+<div class="gate-row">
+{{template "chip" gateChip .Status}}
+<strong>{{.Name}}</strong>
+<span class="gate-type">{{.Type}}</span>
+<span class="gate-message">{{.Message}}</span>
+<span class="gate-when">{{template "clock" .Started}}{{with .Finished}} to {{template "clock" .}}{{end}}</span>
+<div class="gate-links">{{template "evidence" .}}</div>
+</div>
+{{end}}{{end}}

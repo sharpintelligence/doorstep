@@ -407,7 +407,7 @@ func TestLastSuccessfulDeployment(t *testing.T) {
 		return got
 	}
 
-	if _, err := st.LastSuccessfulDeployment(t.Context(), web, ""); !errors.Is(err, core.ErrNotFound) {
+	if _, err := st.LastSuccessfulDeployment(t.Context(), web, store.SuccessFilter{}); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("no history: error = %v, want ErrNotFound", err)
 	}
 
@@ -431,23 +431,27 @@ func TestLastSuccessfulDeployment(t *testing.T) {
 	tests := []struct {
 		name    string
 		target  core.Target
-		exclude core.Digest
+		exclude core.Version
 		want    core.DeploymentID
 		wantErr error
 	}{
 		{name: "latest finish wins over latest id", target: web, want: slowDone.ID},
-		{name: "exclude the bad digest finds the rollback", target: web, exclude: otherDigest, want: rollback.ID},
-		{name: "exclude the rollback digest", target: web, exclude: testDigest, want: slowDone.ID},
+		{name: "exclude the bad digest finds the rollback", target: web, exclude: core.Version{Digest: otherDigest}, want: rollback.ID},
+		{name: "exclude the rollback digest", target: web, exclude: core.Version{Digest: testDigest}, want: slowDone.ID},
 		{name: "unknown target", target: core.Target{App: "nope", Environment: "prod"}, wantErr: core.ErrNotFound},
 		{name: "invalid target", target: core.Target{App: "web"}},
-		{name: "invalid digest", target: web, exclude: "latest", wantErr: core.ErrInvalidDigest},
+		{name: "exclude the digest at another commit", target: web, exclude: core.Version{Digest: otherDigest, CommitSHA: otherSHA}, want: slowDone.ID},
+		{name: "exclude the digest at its commit", target: web, exclude: core.Version{Digest: otherDigest, CommitSHA: slowDone.Commit.SHA}, want: rollback.ID},
+		{name: "invalid digest", target: web, exclude: core.Version{Digest: "latest"}, wantErr: core.ErrInvalidDigest},
+		{name: "invalid commit", target: web, exclude: core.Version{Digest: otherDigest, CommitSHA: "main"}, wantErr: core.ErrInvalidCommitSHA},
+		{name: "commit without digest", target: web, exclude: core.Version{CommitSHA: slowDone.Commit.SHA}},
 	}
 	t.Run("lookups", func(t *testing.T) {
 		t.Parallel()
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
-				got, err := st.LastSuccessfulDeployment(t.Context(), tt.target, tt.exclude)
+				got, err := st.LastSuccessfulDeployment(t.Context(), tt.target, store.SuccessFilter{Exclude: tt.exclude})
 				if tt.want == 0 {
 					if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
 						t.Errorf("error = %v, want %v", err, tt.wantErr)
@@ -468,14 +472,85 @@ func TestLastSuccessfulDeployment(t *testing.T) {
 		ref := newDeployment("nodigest")
 		pinned := succeed(mustCreate(t, st, ref, 0), testDigest)
 		mustCreateIn(t, st, ref, core.StateSucceeded)
-		for _, exclude := range []core.Digest{"", otherDigest} {
-			got, err := st.LastSuccessfulDeployment(t.Context(), ref.Target, exclude)
+		for _, exclude := range []core.Version{{}, {Digest: otherDigest}} {
+			got, err := st.LastSuccessfulDeployment(t.Context(), ref.Target, store.SuccessFilter{Exclude: exclude})
 			if err != nil || got.ID != pinned.ID {
 				t.Errorf("exclude %q: got %d, %v; want %d, the latest with a digest", exclude, got.ID, err, pinned.ID)
 			}
 		}
-		if _, err := st.LastSuccessfulDeployment(t.Context(), ref.Target, testDigest); !errors.Is(err, core.ErrNotFound) {
+		if _, err := st.LastSuccessfulDeployment(t.Context(), ref.Target, store.SuccessFilter{Exclude: core.Version{Digest: testDigest}}); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("excluding the only digest: error = %v, want ErrNotFound", err)
 		}
 	})
+}
+
+func TestFailedPins(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	endPinned := func(d core.Deployment, to core.State) core.Deployment {
+		t.Helper()
+		d = mustAdvance(t, st, d, core.StateSyncing)
+		tr := store.Transition{ID: d.ID, From: core.StateSyncing, To: to}
+		if to == core.StateFailed {
+			tr.FailureReason = "degraded"
+		}
+		got, err := st.TransitionDeployment(t.Context(), tr)
+		if err != nil {
+			t.Fatalf("end %d as %s: %v", d.ID, to, err)
+		}
+		return got
+	}
+	failPinned := func(d core.Deployment) core.Deployment {
+		t.Helper()
+		return endPinned(mustCreate(t, st, d, 0), core.StateFailed)
+	}
+	rollBack := func(failed core.Deployment) {
+		t.Helper()
+		rb := newDeployment(failed.Target.App)
+		rb.Kind = core.KindRollback
+		rb.RollbackOfID = &failed.ID
+		mustAdvance(t, st, mustCreate(t, st, rb, 100), core.StateSucceeded)
+	}
+
+	mustCreateIn(t, st, newDeployment("prometheus"), core.StateSucceeded)
+	prometheus := failPinned(newDeployment("prometheus"))
+	mustCreateIn(t, st, newDeployment("prometheus"), core.StateFailed)
+	rollBack(failPinned(newDeployment("grafana")))
+	mustCreateIn(t, st, newDeployment("alertmanager"), core.StateSucceeded)
+	mustCreateIn(t, st, newDeployment("alertmanager"), core.StateFailed)
+	failPinned(newDeployment("web"))
+	staging := newDeployment("loki")
+	staging.Target.Environment = "staging"
+	failPinned(staging)
+	loki := failPinned(newDeployment("loki"))
+	older := mustCreate(t, st, newDeployment("thanos"), 0)
+	endPinned(mustCreate(t, st, newDeployment("thanos"), 100), core.StateFailed)
+	mustAdvance(t, st, older, core.StateSucceeded)
+	older = mustCreate(t, st, newDeployment("tempo"), 0)
+	mustAdvance(t, st, mustCreate(t, st, newDeployment("tempo"), 100), core.StateSucceeded)
+	tempo := endPinned(older, core.StateFailed)
+	mustCreateIn(t, st, newDeployment("mimir"), core.StateSucceeded)
+	mustCreateIn(t, st, newDeployment("mimir"), core.StateCancelled)
+	cancelled := endPinned(mustCreate(t, st, newDeployment("pyroscope"), 0), core.StateCancelled)
+
+	var group []core.Target
+	for _, app := range []string{"prometheus", "grafana", "alertmanager", "loki", "thanos", "tempo", "mimir", "pyroscope", "absent"} {
+		group = append(group, core.Target{App: app, Environment: "prod"})
+	}
+	got, err := st.FailedPins(t.Context(), group)
+	if err != nil {
+		t.Fatalf("FailedPins: %v", err)
+	}
+	if want := []core.DeploymentID{cancelled.ID, tempo.ID, loki.ID, prometheus.ID}; !slices.Equal(ids(got), want) {
+		t.Fatalf("FailedPins = %v, want %v", ids(got), want)
+	}
+	if got[2].Target.App != "loki" || got[2].FailureReason != "degraded" {
+		t.Errorf("FailedPins[2] = %s %q, want loki %q", got[2].Target, got[2].FailureReason, "degraded")
+	}
+
+	none, err := st.FailedPins(t.Context(), nil)
+	if err != nil || len(none) != 0 {
+		t.Errorf("FailedPins(nil) = %v, %v; want none", ids(none), err)
+	}
 }

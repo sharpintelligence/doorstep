@@ -11,7 +11,8 @@ import (
 const queuePath = Prefix + "apps/{app}/queue"
 
 type QueueReader interface {
-	Entries(ctx context.Context, app string) ([]core.QueueEntry, error)
+	AppEntries(ctx context.Context, app string) ([]core.QueueEntry, error)
+	DeploymentWait(ctx context.Context, d core.Deployment) *core.QueueWait
 }
 
 type AppCatalog interface {
@@ -39,6 +40,43 @@ type queueEntry struct {
 	Attempts       int               `json:"attempts"`
 	InFlight       bool              `json:"in_flight"`
 	LeaseExpiresAt *time.Time        `json:"lease_expires_at"`
+	WaitingFor     *queueWait        `json:"waiting_for,omitempty"`
+}
+
+type queueWait struct {
+	Reason            core.WaitReason   `json:"reason"`
+	App               string            `json:"app,omitempty"`
+	DeploymentID      core.DeploymentID `json:"deployment_id,omitempty"`
+	ArgoCDApplication string            `json:"argocd_application,omitempty"`
+	Owner             string            `json:"owner,omitempty"`
+	LockReason        string            `json:"lock_reason,omitempty"`
+	ExpiresAt         *time.Time        `json:"expires_at,omitempty"`
+	Gate              string            `json:"gate,omitempty"`
+	GateMessage       string            `json:"gate_message,omitempty"`
+	RetryAt           *time.Time        `json:"retry_at,omitempty"`
+	Message           string            `json:"message"`
+}
+
+func newQueueWait(w *core.QueueWait) *queueWait {
+	if w == nil {
+		return nil
+	}
+	out := &queueWait{
+		Reason:            w.Reason,
+		App:               w.App,
+		DeploymentID:      w.DeploymentID,
+		ArgoCDApplication: w.ArgoCDApplication,
+		Gate:              w.Gate,
+		GateMessage:       w.GateMessage,
+		RetryAt:           utc(w.RetryAt),
+		Message:           w.String(),
+	}
+	if w.Reason == core.WaitAppLocked || w.Reason == core.WaitGlobalFreeze {
+		out.Owner = w.Lock.Owner
+		out.LockReason = w.Lock.Reason
+		out.ExpiresAt = utc(w.Lock.ExpiresAt)
+	}
+	return out
 }
 
 func (a *api) registerQueue(mux *http.ServeMux) {
@@ -48,7 +86,7 @@ func (a *api) registerQueue(mux *http.ServeMux) {
 
 func (a *api) getQueue(w http.ResponseWriter, r *http.Request) {
 	app := r.PathValue("app")
-	entries, err := a.queue.Entries(r.Context(), app)
+	entries, err := a.queue.AppEntries(r.Context(), app)
 	if err != nil {
 		a.internalError(w, r, err)
 		return
@@ -79,6 +117,7 @@ func (a *api) getQueue(w http.ResponseWriter, r *http.Request) {
 			Attempts:       e.Attempts,
 			InFlight:       e.InFlight(),
 			LeaseExpiresAt: utc(e.LeaseExpiresAt),
+			WaitingFor:     newQueueWait(e.WaitingFor),
 		})
 	}
 	writeJSON(w, http.StatusOK, resp)
