@@ -170,7 +170,7 @@ func TestPagesRender(t *testing.T) {
 				"&lt;script&gt;alert(1)&lt;/script&gt;",
 				`<a href="https://ci.example/run/1" rel="noopener noreferrer">logs_url</a>`,
 				"&lt;b&gt;x&lt;/b&gt;",
-				"before gates", "after gates",
+				`<h2 id="before-heading">Before gates <span class="gate-summary">1 failed</span></h2>`, `<h2 id="after-heading">After gates <span class="gate-summary">1 pending</span></h2>`,
 				chipHTML(roleFail, iconX, "failed"),
 				chipHTML(roleWait, iconClock, "pending"),
 				"Only the newest events are shown",
@@ -182,13 +182,13 @@ func TestPagesRender(t *testing.T) {
 				`hx-trigger="every 5s"`,
 				"label db-migration on #4",
 			},
-			reject: []string{hostile, `href="javascript:`, ">url</a>", "<h2>Attempts</h2>", `#icon-retry"/></svg>retry`},
+			reject: []string{hostile, `href="javascript:`, ">url</a>", "Sync attempts", `#icon-retry"/></svg>retry`},
 		},
 		{
 			name: "failed deployment with retries shows each attempt and the final decision",
 			path: "/deployments/10",
 			want: []string{
-				"<h2>Attempts</h2>", "Attempt 1 of 3", "Attempt 2 of 3", "Attempt 3 of 3 (final)",
+				`<h2 id="attempts-heading">Sync attempts</h2>`, "Attempt 1 of 3", "Attempt 2 of 3", "Attempt 3 of 3 (final)",
 				chipHTML(roleRun, iconRetry, "transient"), chipHTML(roleNeutral, iconAlert, "unknown"), chipHTML(roleFail, iconX, "version"),
 				"transient: image pull failing on node pi-3",
 				"Sync result", "degraded",
@@ -207,7 +207,7 @@ func TestPagesRender(t *testing.T) {
 			name:      "hostile diagnosis text is escaped and never linked",
 			path:      "/deployments/11",
 			principal: deployer,
-			want:      []string{"<h2>Attempts</h2>", "&lt;script&gt;alert(1)&lt;/script&gt;", "javascript:alert(1)"},
+			want:      []string{"Sync attempts", "&lt;script&gt;alert(1)&lt;/script&gt;", "javascript:alert(1)"},
 			reject:    []string{hostile, `href="javascript:`, `href="https://evil.example`, "<details>"},
 		},
 		{
@@ -220,7 +220,7 @@ func TestPagesRender(t *testing.T) {
 			name:      "locks",
 			path:      "/locks",
 			principal: deployer,
-			want:      []string{"All apps are locked by user:oidc:bob: release &lt;script&gt;", `action="/locks/global/release"`, `action="/apps/blog/unlock"`, "db work", "locked"},
+			want:      []string{`<p class="freeze-reason">release &lt;script&gt;alert(1)&lt;/script&gt;</p>`, `action="/locks/global/release"`, `action="/apps/blog/unlock"`, "db work", "locked"},
 			reject:    []string{hostile, `action="/locks/global"`},
 		},
 		{
@@ -577,8 +577,8 @@ func TestOverviewQueriesDoNotGrowWithApps(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	if !slices.Equal(f.queue.apps, []string{""}) {
-		t.Errorf("queue reads = %q, want one read of every app", f.queue.apps)
+	if !slices.Equal(f.queue.apps, []string{""}) || len(f.queue.appApps) != 0 {
+		t.Errorf("queue reads = %q and with waits %q, want one read of every app without waits", f.queue.apps, f.queue.appApps)
 	}
 	if f.history.bulk != 2 || len(f.history.filters) != 0 {
 		t.Errorf("history reads = %d bulk and %d per app, want 2 bulk and none per app", f.history.bulk, len(f.history.filters))

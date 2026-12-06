@@ -5,12 +5,13 @@ import "slices"
 type GatePhase string
 
 const (
-	GatePhaseBefore GatePhase = "before"
-	GatePhaseAfter  GatePhase = "after"
+	GatePhaseBefore  GatePhase = "before"
+	GatePhaseStaging GatePhase = "staging"
+	GatePhaseAfter   GatePhase = "after"
 )
 
 func GatePhases() []GatePhase {
-	return []GatePhase{GatePhaseBefore, GatePhaseAfter}
+	return []GatePhase{GatePhaseBefore, GatePhaseStaging, GatePhaseAfter}
 }
 
 func (p GatePhase) Valid() bool {
@@ -35,3 +36,5 @@ func AggregateGateStatus(results []GateResult) GateStatus {
 	}
 	return status
 }
+
+const StagingLockGate = "staging-lock"

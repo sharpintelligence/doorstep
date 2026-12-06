@@ -3,7 +3,7 @@
 <p class="app-meta"><code>{{$app.Repository}}</code> on <code>{{$app.Branch}}</code>{{with $app.GitOpsRepository}} · pins into <code>{{.}}</code>{{end}}{{with $app.ArgoCDApplication}} · Argo CD Application <code>{{.}}</code>{{end}}</p>
 {{end}}
 
-{{define "queue-note"}}{{$urgent := priorityChip .Priority}}{{if or $urgent .Deployment.Migration}}<div class="app-note">{{with $urgent}}{{template "chip" .}}{{end}}{{if .Deployment.Migration}} {{template "chip" flagChip "migration"}}{{end}}</div>{{end}}{{end}}
+{{define "queue-note"}}{{$urgent := priorityChip .Priority}}{{if or $urgent .Deployment.Migration}}<div class="app-note">{{with $urgent}}{{template "chip" .}}{{end}}{{if .Deployment.Migration}} {{template "chip" flagChip "migration"}}{{end}}</div>{{end}}{{with .WaitingFor}}<div class="app-note">{{template "wait" .}}</div>{{end}}{{end}}
 
 {{define "content"}}
 {{$app := .Content.App}}

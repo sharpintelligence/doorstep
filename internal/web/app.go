@@ -26,7 +26,7 @@ type appForm struct {
 	BlockReason    string
 }
 
-type phaseStep struct {
+type nowStep struct {
 	Name  string
 	State string
 	Class string
@@ -34,18 +34,18 @@ type phaseStep struct {
 
 type inFlightView struct {
 	Deployment core.Deployment
-	Steps      []phaseStep
+	Steps      []nowStep
 	Phase      core.GatePhase
 	Gates      []core.GateResult
 }
 
-func (v inFlightView) current() (int, phaseStep) {
+func (v inFlightView) current() (int, nowStep) {
 	for i, s := range v.Steps {
 		if s.Class == "current" {
 			return i + 1, s
 		}
 	}
-	return 0, phaseStep{}
+	return 0, nowStep{}
 }
 
 func (v inFlightView) StepNumber() int {
@@ -215,7 +215,7 @@ func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID
 	if view.Current, err = h.running(ctx, app.Target, view.replaced); err != nil {
 		return appView{}, err
 	}
-	entries, err := h.queue.Entries(ctx, app.Name)
+	entries, err := h.queue.AppEntries(ctx, app.Name)
 	if err != nil {
 		return appView{}, fmt.Errorf("queue of %s: %w", app.Name, err)
 	}
@@ -250,8 +250,8 @@ func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID
 }
 
 func (h *Handler) inFlight(ctx context.Context, d core.Deployment) (*inFlightView, error) {
-	v := &inFlightView{Deployment: d, Steps: phaseSteps(d.State)}
-	v.Phase = map[core.State]core.GatePhase{core.StateResolving: core.GatePhaseBefore, core.StateVerifying: core.GatePhaseAfter}[d.State]
+	v := &inFlightView{Deployment: d, Steps: nowSteps(d.State)}
+	v.Phase = map[core.State]core.GatePhase{core.StateResolving: core.GatePhaseBefore, core.StateStaging: core.GatePhaseStaging, core.StateVerifying: core.GatePhaseAfter}[d.State]
 	if v.Phase == "" {
 		return v, nil
 	}
@@ -270,15 +270,15 @@ func (h *Handler) inFlight(ctx context.Context, d core.Deployment) (*inFlightVie
 	return v, nil
 }
 
-var phaseNames = []string{"queued", "before gates", "pinning", "syncing", "after gates", "done"}
+var nowStepNames = []string{"queued", "before gates", "pinning", "syncing", "after gates", "done"}
 
-func phaseSteps(s core.State) []phaseStep {
+func nowSteps(s core.State) []nowStep {
 	current := map[core.State]int{
-		core.StateResolving: 1, core.StatePinning: 2, core.StateSyncing: 3, core.StateVerifying: 4,
+		core.StateResolving: 1, core.StateStaging: 2, core.StatePinning: 2, core.StateSyncing: 3, core.StateVerifying: 4,
 	}[s]
-	steps := make([]phaseStep, len(phaseNames))
-	for i, name := range phaseNames {
-		step := phaseStep{Name: name, State: "not reached", Class: "todo"}
+	steps := make([]nowStep, len(nowStepNames))
+	for i, name := range nowStepNames {
+		step := nowStep{Name: name, State: "not reached", Class: "todo"}
 		switch {
 		case i < current:
 			step.State, step.Class = "done", "done"

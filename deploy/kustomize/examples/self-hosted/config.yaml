@@ -19,11 +19,17 @@ apps:
     gitops:
       repo: example-user/homelab
       path: apps/doorstep
+      pin_source_ref: true
     argocd:
       sync_timeout: 15m
     migrations:
+      paths: [internal/store/migrations/**]
       trailer: true
     gates:
+      before:
+        - type: checks
+        - type: backup
+          cronjob: doorstep/doorstep-db-backup
       after:
         - type: health
         - type: soak

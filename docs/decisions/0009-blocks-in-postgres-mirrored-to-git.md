@@ -1,7 +1,7 @@
 # 0009: Blocks live in Postgres and are mirrored to git
 
 - Status: Accepted
-- Date: 2026-12-05
+- Date: 2026-12-06
 
 ## Context
 
@@ -14,9 +14,9 @@ A block also needs a key. ADR 0001 blocks digests, but intake knows only the com
 
 ## Decision
 
-- **Postgres is the operational source of truth.** A `blocks` row records a block per app with a digest, a commit SHA (with its source repository), or both. A rollback blocks the replaced deployment's digest and, unless the target was built from the same commit, its commit. Lookups match either key. A promoted app's block is a content block instead: it names a blocked `main` commit and the files of the change it holds, by path and blob SHA, and holds a candidate while all of them are unchanged ([ADR 0026](0026-promoted-app-versions-and-blocks.md)). The row is written in the same transaction as the rollback request (cancel, enqueue, block, audit), or as a manual block or unblock with its audit row, and takes effect at once.
+- **Postgres is the operational source of truth.** A `blocks` row records a block per app with a digest, a commit SHA (with its source repository), or both. A rollback blocks the replaced deployment's digest and, unless the target was built from the same commit, its commit. When the target has the same digest, which only an app with `gitops.pin_source_ref` rolls back to ([ADR 0005](0005-pin-commits-and-trailers.md)), only the commit is blocked. Lookups match either key. A promoted app's block is a content block instead: it names a blocked `main` commit and the files of the change it holds, by path and blob SHA, and holds a candidate while all of them are unchanged ([ADR 0026](0026-promoted-app-versions-and-blocks.md)). The row is written in the same transaction as the rollback request (cancel, enqueue, block, audit), or as a manual block or unblock with its audit row, and takes effect at once.
 - **Intake refuses blocked commits** where it enqueues, inside the settle transaction, under the app row lock that rollback requests also take. **The engine refuses blocked digests** right after resolving a deploy. Content blocks are checked at the same two points: intake leaves a blocked candidate open in the settle transaction, and the engine refuses it in `resolving` after reading its tree. The queue and store do not refuse enqueues, and rollbacks are never refused.
-- **Git is an eventually consistent mirror.** A digest block or a promoted app's content block not yet in git, and such a block cleared after its block reached git but before its unblock did, are the app's *pending trailers*. The engine adds them to the app's next pin commit, or a promoted app's next promotion commit, as `Doorstep-Block` and `Doorstep-Unblock` and then records that commit's SHA on the rows. A rollback that writes a pin or promotion commit therefore carries its own block, as ADR 0001 describes. doorstep does not read blocks back from git, except that a promoted app's blocks are rebuilt from its `deploy/<app>` log when Postgres has no deployment of the app ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)).
+- **Git is an eventually consistent mirror.** A digest block or a promoted app's content block not yet in git, and such a block cleared after its block reached git but before its unblock did, are the app's *pending trailers*. The engine adds them to the app's next pin commit, or a promoted app's next promotion commit, as `Doorstep-Block` and `Doorstep-Unblock` and then records that commit's SHA on the rows. A rollback that writes a pin or promotion commit therefore carries its own block, as ADR 0001 describes, except an image app's commit-only block: a rollback between two commits with one digest writes a pin commit with no `Doorstep-Block`, and its block exists only in Postgres. doorstep does not read blocks back from git, except that a promoted app's blocks are rebuilt from its `deploy/<app>` log when Postgres has no deployment of the app ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)).
 - **No empty commits and no write path of their own.** A block or unblock with no pin or promotion commit to ride on waits for the next one. The Git Data API writes promotion commits ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)), never a commit made only to carry a trailer.
 
 ## Options considered
@@ -39,6 +39,6 @@ Intake would enqueue a blocked commit anyway, and the deploy would fail after re
 
 ## Consequences
 
-- The `blocks` table (migration 00008) is the record of what is blocked. `LastSuccessfulDeployment` skips blocked digests and, for promoted apps, blocked content, so neither automatic nor operator rollbacks pick a blocked target.
+- The `blocks` table (migration 00008) is the record of what is blocked. `LastSuccessfulDeployment` skips blocked digests, for an app with `gitops.pin_source_ref` deployments of blocked commits, and for promoted apps blocked content, so neither automatic nor operator rollbacks pick a blocked target; a rollback to a named deployment or digest is refused the same way. Image apps without the option are unaffected by commit blocks when a target is chosen, since their versions are digests.
 - The engine calls `BlockList.Blocked` after resolving a deploy, `PendingTrailers` before every pin and `MarkMirrored` after a pin that wrote a commit.
-- Commit-only blocks of image apps live in Postgres only: their trailers carry digests. The `owner/repo@<sha>` value form is used only for promoted apps' content blocks, which have no digest.
+- Commit-only blocks of image apps live in Postgres only: their trailers carry digests. The `owner/repo@<sha>` value form is used only for promoted apps' content blocks, which have no digest. Restoring from git alone loses an image app's commit-only blocks, including the block a same-digest rollback writes, so the replaced commit could be deployed again.

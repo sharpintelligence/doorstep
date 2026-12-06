@@ -1,8 +1,10 @@
 package gitops
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -576,5 +578,150 @@ func (f *fixture) leaveOpenPullRequest(t *testing.T) {
 	})
 	if _, err := f.writer.Pin(ctx, pullRequestRequest()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Pin() error = %v, want context.Canceled", err)
+	}
+}
+
+var errResponseLost = errors.New("connection reset")
+
+type loseResponse struct {
+	path        string
+	forward     bool
+	status      int
+	before      func()
+	afterReread func()
+	cancel      context.CancelFunc
+	lost        atomic.Bool
+	rereads     atomic.Int32
+}
+
+func (l *loseResponse) RoundTrip(req *http.Request) (*http.Response, error) {
+	if l.afterReread != nil && l.lost.Load() && req.Method == http.MethodGet &&
+		strings.HasSuffix(req.URL.Path, "/pulls/1") && l.rereads.Add(1) == 1 {
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		l.afterReread()
+		return resp, err
+	}
+	if req.Method != http.MethodPut || !strings.HasPrefix(req.URL.Path, l.path) || l.lost.Swap(true) {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	if l.before != nil {
+		l.before()
+	}
+	if l.forward {
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			return nil, err
+		}
+		_ = resp.Body.Close()
+	}
+	switch {
+	case l.status != 0:
+		return &http.Response{
+			StatusCode: l.status,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"message":"upstream timed out"}`)),
+			Request:    req,
+		}, nil
+	case l.cancel != nil:
+		l.cancel()
+	}
+	return nil, errResponseLost
+}
+
+func TestPinPullRequestRechecksWhenResponseIsLost(t *testing.T) {
+	t.Parallel()
+
+	const (
+		mergePath   = "/repos/acme/gitops/pulls/1/merge"
+		contentPath = "/repos/acme/gitops/contents/"
+	)
+	mergeElsewhere := func(t *testing.T, f *fixture) {
+		t.Helper()
+		if err := f.mergeAsSomeoneElse(t.Context(), 1); err != nil {
+			t.Errorf("merge as someone else: %v", err)
+		}
+	}
+	tests := []struct {
+		name        string
+		path        string
+		forward     bool
+		status      int
+		cancel      bool
+		before      func(*testing.T, *fixture)
+		afterReread func(*testing.T, *fixture)
+		elsewhere   bool
+		wantErr     error
+		wantStatus  int
+		wantMain    core.Digest
+	}{
+		{name: "merge landed", path: mergePath, forward: true},
+		{name: "merge landed and caller cancelled", path: mergePath, forward: true, cancel: true, elsewhere: true},
+		{name: "merge landed behind a 502", path: mergePath, forward: true, status: http.StatusBadGateway},
+		{name: "merge landed behind a 504", path: mergePath, forward: true, status: http.StatusGatewayTimeout},
+		{name: "merge seen on a later re-read", path: mergePath, afterReread: mergeElsewhere, elsewhere: true},
+		{name: "merge never sent", path: mergePath, wantErr: errResponseLost},
+		{name: "merge failed with a 502", path: mergePath, status: http.StatusBadGateway, wantStatus: http.StatusBadGateway},
+		{
+			name: "someone else merged a different head",
+			path: mergePath,
+			before: func(t *testing.T, f *fixture) {
+				t.Helper()
+				f.repo.Commit(headBranch, "edit", map[string]string{kustomizationPath: kustomization(digestD)})
+				mergeElsewhere(t, f)
+			},
+			wantErr:  errResponseLost,
+			wantMain: digestD,
+		},
+		{name: "head commit landed", path: contentPath, forward: true},
+		{name: "head commit landed behind a 504", path: contentPath, forward: true, status: http.StatusGatewayTimeout},
+		{name: "head commit never sent", path: contentPath, wantErr: errResponseLost},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			transport := &loseResponse{path: tt.path, forward: tt.forward, status: tt.status}
+			if tt.cancel {
+				transport.cancel = cancel
+			}
+			f := newFixtureWithTransport(t, Options{}, transport)
+			f.repo.Seed("main", kustomizationPath, kustomization(digestA))
+			if tt.before != nil {
+				transport.before = func() { tt.before(t, f) }
+			}
+			if tt.afterReread != nil {
+				transport.afterReread = func() { tt.afterReread(t, f) }
+			}
+
+			got, err := f.writer.Pin(ctx, pullRequestRequest())
+			if !transport.lost.Load() {
+				t.Fatal("no response was lost")
+			}
+			if tt.wantErr != nil || tt.wantStatus != 0 {
+				if tt.wantErr != nil && !errors.Is(err, tt.wantErr) || tt.wantStatus != 0 && !github.HasStatus(err, tt.wantStatus) {
+					t.Fatalf("Pin() error = %v, want %v / status %d", err, tt.wantErr, tt.wantStatus)
+				}
+				want := cmp.Or(tt.wantMain, digestA)
+				if content := f.mainFile(t, kustomizationPath); content != kustomization(want) {
+					t.Fatalf("main =\n%s\nwant digest %s", content, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Pin() error = %v", err)
+			}
+			if tt.elsewhere {
+				if head := f.mainSHA(t); got.Commit.SHA != head || !got.Changed || got.PullRequest != 1 {
+					t.Fatalf("Pin() = %+v, want merge commit %s of #1", got, head)
+				}
+				if tt.cancel && slices.Contains(f.repo.Branches(), headBranch) {
+					t.Fatalf("head branch %s was not deleted after the caller cancelled", headBranch)
+				}
+				return
+			}
+			f.assertMerged(t, got, 1, digestA)
+		})
 	}
 }

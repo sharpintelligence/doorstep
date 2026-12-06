@@ -34,6 +34,8 @@ const (
 
 	EnvKubePodDiagnostics = "DOORSTEP_KUBE_POD_DIAGNOSTICS"
 
+	EnvStaged = "DOORSTEP_STAGED"
+
 	MinLockReminderInterval  = time.Minute
 	MinPollInterval          = 10 * time.Second
 	DefaultEngineConcurrency = 4
@@ -52,6 +54,7 @@ type Config struct {
 	Kubernetes Kubernetes
 	Intake     Intake
 	Engine     Engine
+	Staged     bool
 }
 
 type Server struct {
@@ -139,6 +142,7 @@ func FromEnv(base Config, lookup func(string) (string, bool)) (Config, error) {
 		lookupDuration(lookup, EnvPollInterval, &cfg.Intake.PollInterval),
 		lookupInt(lookup, EnvEngineConcurrency, &cfg.Engine.Concurrency),
 		lookupBool(lookup, EnvKubePodDiagnostics, &cfg.Kubernetes.PodDiagnostics),
+		lookupBool(lookup, EnvStaged, &cfg.Staged),
 	)
 	if v, ok := lookup(EnvLogLevel); ok {
 		cfg.Log.Level = v

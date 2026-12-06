@@ -1,18 +1,18 @@
 # Gates
 
-Gates decide whether a deployment may continue. **Before** gates must pass before the pin is written; **after** gates must pass once Argo CD has synced it. The defaults are `checks` before and `health` after. Settings are in [configuration.md](configuration.md#gate-settings).
+Gates decide whether a deployment may continue. **Before** gates must pass before the pin is written; **after** gates must pass once Argo CD has synced it. For an app with [staging](staging.md), **staging** gates must pass against the candidate in its temporary namespace before the pin. The defaults are `checks` before, `staging-health` (a `health` gate) in staging and `health` after. Settings are in [configuration.md](configuration.md#gate-settings).
 
 | Gate | Phase | Passes when | On rollbacks |
 | --- | --- | --- | --- |
 | [`checks`](#checks) | before | the commit's required checks succeeded | skipped |
 | [`lock`](#lock) | before | no freeze lock covers the app | skipped |
 | [`schedule`](#schedule) | before | inside the deploy windows | skipped unless `apply_to_rollbacks` |
-| [`backup`](#backup) | before | your backup webhook reports done | skipped unless `apply_to_rollbacks` |
-| [`external`](#external) | either | another system posted `passed` | skipped unless `apply_to_rollbacks` |
-| [`health`](#health) | after | the Application is synced and healthy | runs |
-| [`soak`](#soak) | after | it stays healthy for `duration` | skipped |
+| [`backup`](#backup) | before | the app's backup finished | skipped unless `apply_to_rollbacks` |
+| [`external`](#external) | any | another system posted `passed` | skipped unless `apply_to_rollbacks` |
+| [`health`](#health) | after, staging | the Application is synced and healthy | runs |
+| [`soak`](#soak) | after, staging | it stays healthy for `duration` | skipped |
 | [`prometheus`](#prometheus) | after | a PromQL query stays good | skipped |
-| [`job`](#job) | after | a PostSync validation Job succeeded | skipped |
+| [`job`](#job) | after, staging | a PostSync validation Job succeeded | skipped |
 
 ## How gates behave
 
@@ -23,6 +23,12 @@ Gates decide whether a deployment may continue. **Before** gates must pass befor
 - A rollback re-pins a digest that already passed its gates, so most gates are skipped for it, and the skips are recorded. `health` always runs.
 
 Every result is mirrored to a GitHub commit status `doorstep/<app>/<phase>/<gate>` (for example `doorstep/blog/after/health`) on the deployed commit, unless `source.statuses: false`. Descriptions are fixed (`Gate passed`) because anyone who can read the repository sees them; `source.status_messages: true` posts the gate's message instead. doorstep's own `doorstep/` statuses never count as CI.
+
+## Staging gates
+
+`gates.staging` runs while the deployment is `staging`, once the run's Application exists, is synced and has no operation running. `health` and `soak` read the staging Application instead of `argocd.application`; a `job` gate without `job.namespace` reads its Job in the staging namespace, which the staging overlay must let doorstep read (a RoleBinding in the overlay, or `components/job-gate`). `external` gates accept reports only while the deployment is `staging`. `checks`, `schedule`, `backup` and `lock` stay before gates, and `prometheus` stays an after gate, because staging has no production traffic.
+
+A staging gate without its own `timeout` runs until `staging.timeout` (default `30m`) runs out, which also covers the database recovery. When the configured staging gates have passed, doorstep adds `staging-lock`, a `lock` gate that is pending while a freeze covers the app: the staging environment is torn down and the deployment waits in `staging` until the freeze is lifted, then pins without staging again ([staging.md](staging.md#freezes)).
 
 ## checks
 
@@ -106,14 +112,43 @@ curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicatio
 ```
 
 - `status` is `pending`, `passed` or `failed`; `message`, `url` and a `details` object are optional.
-- A test job can start when the `doorstep/<app>/after/e2e` commit status turns pending. Reports to an after gate are accepted only once the deployment is verifying (`409 gate_not_ready` before).
+- A test job can start when the `doorstep/<app>/after/e2e` commit status turns pending. Reports to an after gate are accepted only once the deployment is verifying, and to a staging gate only while it is staging (`409 gate_not_ready` otherwise).
 - `passed` and `failed` are final; repeating the same verdict is a harmless `200`.
 - List the token in the gate's `reporters`. Without it any `reporter` token can pass any external gate of any app.
 - The default `timeout` is `24h`. Give approvals in `before` longer and tests in `after` (the new version is already live) shorter.
 
 ## backup
 
-Asks your webhook to back up the database before the pin, and holds the deploy until it is done. By default it runs only for releases [flagged as containing migrations](operating.md#database-migrations) (`when: migration`); `when: always` runs it for every deploy. It runs after every other before gate has passed, so the backup is taken right before the pin. Whatever takes the backup is yours; doorstep only sends HTTP.
+Takes a database backup right before the pin and holds the deploy until it finishes. By default it runs only for releases [flagged as containing migrations](operating.md#database-migrations) (`when: migration`); `when: always` runs it for every deploy. It runs after every other before gate has passed, so the backup is fresh; for an app with [staging](staging.md) that is also before staging starts, so the staging database can recover from it. It fails when the backup fails or is still running at its `timeout` (`30m`); nothing is pinned either way.
+
+Name the backup the app already has, in one of three forms:
+
+```yaml
+gates:
+  before:
+    - type: backup
+      cronjob: blog/db-backup
+```
+
+- **`cronjob: <namespace>/<name>`** starts a run of an existing CronJob, like `kubectl create job --from=cronjob/<name>`: a Job named `doorstep-<deployment>-<gate>-<run id>` from the CronJob's job template, owned by the CronJob, with the labels `app.kubernetes.io/managed-by: doorstep`, `doorstep/app`, `doorstep/deployment`, `doorstep/gate` and `doorstep/run` (a random run id). `Complete` passes and `Failed` fails with the Job's reason. Keep the CronJob's history limits above 0 and any `ttlSecondsAfterFinished` above a few minutes: a Job removed before doorstep reads its result fails the gate.
+- **`cnpg: <namespace>/<cluster>`** creates a CloudNativePG `Backup` of that cluster with the same name and labels. The method follows the cluster: its WAL archiver plugin (such as Barman Cloud) if it has one, otherwise `barmanObjectStore`, otherwise `volumeSnapshot`; a cluster with none fails the gate. Phase `completed` passes; `failed` fails with the Backup's error.
+- **`webhook`** asks your own endpoint to take it, [below](#backup-webhook), for anything else.
+
+The first two need `components/backup-gate` and a RoleBinding in that namespace ([install.md](install.md#argo-cd-access)). A missing CronJob or cluster, a request Kubernetes rejects (`400`, `422`, such as an admission policy denying the Job), or an existing object with the run's name but another `doorstep/run` label fails the gate at once. Other API errors, `403` and `5xx` included, are retried until the timeout. Old Jobs follow the CronJob's history limits.
+
+After a `cnpg` run succeeds, doorstep deletes older `Backup` objects it created for the same cluster, keeping the newest `keep` (default `3`, the new one included; `keep: 0` turns this off):
+
+```yaml
+- type: backup
+  cnpg: api/api-db
+  keep: 5
+```
+
+It deletes a `Backup` only if it carries `app.kubernetes.io/managed-by: doorstep` and this app's `doorstep/app` label, belongs to this cluster, used a plugin or `barmanObjectStore`, and is in phase `completed`. Backups you or a `ScheduledBackup` created, running or failed ones, and the run that just finished are never touched. Deleting a `Backup` removes only the Kubernetes object: CloudNativePG does not delete the backup from the object store, so it stays in the bucket, recovery from the object store can still use it, and the cluster's or `ObjectStore`'s `retentionPolicy` still decides when it goes; set one, or the bucket grows. When the run used `volumeSnapshot`, doorstep deletes nothing, and it never deletes a `volumeSnapshot` Backup: a `Backup` can own its `VolumeSnapshot`s (`snapshotOwnerReference: backup`), so deleting it would delete them. Volume snapshots have no retention policy, so prune those Backups and snapshots yourself. A failed delete is logged as a warning and recorded in the gate's evidence; the gate still passes and the next run tries again.
+
+### Backup webhook
+
+doorstep only sends HTTP; whatever takes the backup is yours.
 
 doorstep `POST`s the same JSON on its first call and every poll (at most every 15 seconds, 20 second timeout):
 

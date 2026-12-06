@@ -59,9 +59,18 @@ func (f *fixture) dispatch(method, path string) {
 
 func newFixture(t *testing.T, opts Options) *fixture {
 	t.Helper()
+	return newFixtureWithTransport(t, opts, nil)
+}
+
+func newFixtureWithTransport(t *testing.T, opts Options, transport http.RoundTripper) *fixture {
+	t.Helper()
 	srv := githubtest.NewServer(t)
 	repo := srv.AddRepo("acme", "gitops", installationID)
-	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
+	var client *http.Client
+	if transport != nil {
+		client = &http.Client{Transport: transport}
+	}
+	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL, HTTPClient: client})
 	if err != nil {
 		t.Fatalf("github.New: %v", err)
 	}

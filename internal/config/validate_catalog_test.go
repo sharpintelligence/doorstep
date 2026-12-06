@@ -39,6 +39,10 @@ func validCatalog() Catalog {
 	}.Catalog()
 }
 
+func withHeaders(headers ...Header) func(*Catalog) {
+	return func(c *Catalog) { c.Notifications[1].Headers = headers }
+}
+
 func scheduleGate() Gate {
 	return Gate{
 		Type:     GateSchedule,
@@ -173,6 +177,137 @@ func TestCatalogValidate(t *testing.T) {
 			name:    "webhook url file relative",
 			mutate:  func(c *Catalog) { c.Notifications[1].URL = ""; c.Notifications[1].URLFile = "hook" },
 			wantErr: []string{`url_file: "hook" must be an absolute path`},
+		},
+		{
+			name: "webhook headers",
+			mutate: withHeaders(
+				Header{Name: "Authorization", ValueFile: "/etc/doorstep/ntfy-token"},
+				Header{Name: "X-Title", Value: "doorstep\tdeploys"},
+				Header{Name: "X-Priority", ValueEnv: "NTFY_PRIORITY"},
+			),
+		},
+		{
+			name:    "header name required",
+			mutate:  withHeaders(Header{Value: "x"}),
+			wantErr: []string{"notifications[1] (hook): headers[0].name: is required"},
+		},
+		{
+			name:    "header name not a token",
+			mutate:  withHeaders(Header{Name: "X Title", Value: "x"}),
+			wantErr: []string{`headers[0].name: "X Title" is not a valid HTTP header name`},
+		},
+		{
+			name:    "header name with colon",
+			mutate:  withHeaders(Header{Name: "X-Title:", Value: "x"}),
+			wantErr: []string{`headers[0].name: "X-Title:" is not a valid HTTP header name`},
+		},
+		{
+			name:    "header name non-ascii",
+			mutate:  withHeaders(Header{Name: "X-Tïtle", Value: "x"}),
+			wantErr: []string{`is not a valid HTTP header name`},
+		},
+		{
+			name:    "content type reserved",
+			mutate:  withHeaders(Header{Name: "content-type", Value: "text/plain"}),
+			wantErr: []string{`headers[0].name: "content-type" is set by doorstep`},
+		},
+		{
+			name: "headers set by the http client",
+			mutate: withHeaders(
+				Header{Name: "Host", Value: "x"},
+				Header{Name: "content-length", Value: "1"},
+				Header{Name: "Transfer-Encoding", Value: "chunked"},
+				Header{Name: "CONNECTION", Value: "close"},
+				Header{Name: "Upgrade", Value: "h2c"},
+				Header{Name: "Keep-Alive", Value: "timeout=5"},
+				Header{Name: "Proxy-Connection", Value: "close"},
+				Header{Name: "te", Value: "trailers"},
+				Header{Name: "Trailer", Value: "X-Sum"},
+			),
+			wantErr: []string{
+				`headers[0].name: "Host" is set by the HTTP client`,
+				`headers[1].name: "content-length" is set by the HTTP client`,
+				`headers[2].name: "Transfer-Encoding" is set by the HTTP client`,
+				`headers[3].name: "CONNECTION" is set by the HTTP client`,
+				`headers[4].name: "Upgrade" is set by the HTTP client`,
+				`headers[5].name: "Keep-Alive" is set by the HTTP client`,
+				`headers[6].name: "Proxy-Connection" is set by the HTTP client`,
+				`headers[7].name: "te" is set by the HTTP client`,
+				`headers[8].name: "Trailer" is set by the HTTP client`,
+			},
+		},
+		{
+			name:    "doorstep prefix reserved",
+			mutate:  withHeaders(Header{Name: "x-doorstep-event", Value: "x"}),
+			wantErr: []string{`headers[0].name: "x-doorstep-event" uses the X-Doorstep- prefix that doorstep reserves for its own headers`},
+		},
+		{
+			name:    "duplicate header ignoring case",
+			mutate:  withHeaders(Header{Name: "X-Tags", Value: "a"}, Header{Name: "x-tags", Value: "b"}),
+			wantErr: []string{"headers[1].name: duplicate of headers[0]"},
+		},
+		{
+			name:    "header without value",
+			mutate:  withHeaders(Header{Name: "X-Tags"}),
+			wantErr: []string{"headers[0].value, headers[0].value_env, headers[0].value_file: set exactly one"},
+		},
+		{
+			name:    "header with value and value_file",
+			mutate:  withHeaders(Header{Name: "Authorization", Value: "Bearer x", ValueFile: "/t"}),
+			wantErr: []string{"headers[0].value, headers[0].value_env, headers[0].value_file: set exactly one"},
+		},
+		{
+			name:    "header value with line break",
+			mutate:  withHeaders(Header{Name: "X-Title", Value: "a\r\nX-Injected: hidden-value"}),
+			wantErr: []string{"headers[0].value: must not contain control characters such as line breaks"},
+		},
+		{
+			name:    "header value_env invalid",
+			mutate:  withHeaders(Header{Name: "Authorization", ValueEnv: "NTFY-TOKEN"}),
+			wantErr: []string{`headers[0].value_env: "NTFY-TOKEN" is not a valid environment variable name`},
+		},
+		{
+			name:    "header value_file relative",
+			mutate:  withHeaders(Header{Name: "Authorization", ValueFile: "token"}),
+			wantErr: []string{`headers[0].value_file: "token" must be an absolute path`},
+		},
+		{
+			name: "secret header over plain http",
+			mutate: func(c *Catalog) {
+				c.Notifications[1].URL = "http://ntfy.example.com/doorstep"
+				c.Notifications[1].Headers = []Header{{Name: "Authorization", ValueFile: "/etc/doorstep/ntfy-token"}}
+			},
+			wantErr: []string{"notifications[1] (hook): url: plain http would send the headers from value_env or value_file unencrypted; use https, or set allow_http_auth: true if the network path is trusted"},
+		},
+		{
+			name: "secret header over plain http allowed",
+			mutate: func(c *Catalog) {
+				c.Notifications[1].URL = "http://ntfy.example.com/doorstep"
+				c.Notifications[1].Headers = []Header{{Name: "Authorization", ValueEnv: "NTFY_TOKEN"}}
+				c.Notifications[1].AllowHTTPAuth = true
+			},
+		},
+		{
+			name: "secret header over plain http to loopback",
+			mutate: func(c *Catalog) {
+				c.Notifications[1].URL = "http://127.0.0.1:8080/doorstep"
+				c.Notifications[1].Headers = []Header{{Name: "Authorization", ValueEnv: "NTFY_TOKEN"}}
+			},
+		},
+		{
+			name: "static header over plain http",
+			mutate: func(c *Catalog) {
+				c.Notifications[1].URL = "http://ntfy.example.com/doorstep"
+				c.Notifications[1].Headers = []Header{{Name: "X-Title", Value: "deploys"}}
+			},
+		},
+		{
+			name: "headers on slack",
+			mutate: func(c *Catalog) {
+				c.Notifications[0].Headers = []Header{{Name: "X-Title", Value: "deploys"}}
+				c.Notifications[0].AllowHTTPAuth = true
+			},
+			wantErr: []string{"notifications[0] (ops): headers: not allowed for type slack", "allow_http_auth: not allowed for type slack"},
 		},
 		{
 			name:    "webhook both secret sources",
@@ -717,14 +852,14 @@ func TestCatalogValidate(t *testing.T) {
 			mutate: func(c *Catalog) {
 				c.Apps[0].Gates.Before = append(c.Apps[0].Gates.Before, Gate{Type: GateHealth, Name: "early", Timeout: durPtr(time.Minute)})
 			},
-			wantErr: []string{"gates.before[1].type: health gates run only in gates.after"},
+			wantErr: []string{"gates.before[1].type: health gates run only in gates.staging and gates.after"},
 		},
 		{
 			name: "soak gate before deploy",
 			mutate: func(c *Catalog) {
 				c.Apps[0].Gates.Before = []Gate{{Type: GateSoak, Name: "soak", Duration: Duration(time.Minute)}}
 			},
-			wantErr: []string{"gates.before[0].type: soak gates run only in gates.after"},
+			wantErr: []string{"gates.before[0].type: soak gates run only in gates.staging and gates.after"},
 		},
 		{
 			name:    "gate timeout zero",
@@ -922,9 +1057,47 @@ func TestCatalogValidate(t *testing.T) {
 			wantErr: []string{"gates.before[1].webhook.secret_env, gates.before[1].webhook.secret_file: set exactly one"},
 		},
 		{
-			name:    "backup gate needs a webhook",
+			name:    "backup gate needs a source",
 			mutate:  withBackup(func(g *Gate) { g.Webhook = nil }),
-			wantErr: []string{"gates.before[1].webhook: is required for type backup"},
+			wantErr: []string{"gates.before[1]: set exactly one of webhook, cronjob or cnpg for type backup"},
+		},
+		{name: "backup gate from a cronjob", mutate: withBackup(func(g *Gate) { g.Webhook, g.CronJob = nil, "blog/db-backup" })},
+		{name: "backup gate from a cloudnativepg cluster", mutate: withBackup(func(g *Gate) { g.Webhook, g.CNPG = nil, "blog/db" })},
+		{name: "backup gate keeping every backup", mutate: withBackup(func(g *Gate) { g.Webhook, g.CNPG, g.Keep = nil, "blog/db", new(0) })},
+		{
+			name:    "backup gate keep must not be negative",
+			mutate:  withBackup(func(g *Gate) { g.Webhook, g.CNPG, g.Keep = nil, "blog/db", new(-1) }),
+			wantErr: []string{"gates.before[1].keep: must be 0 or more"},
+		},
+		{
+			name:    "backup gate keep needs cnpg",
+			mutate:  withBackup(func(g *Gate) { g.Webhook, g.CronJob, g.Keep = nil, "blog/db-backup", new(2) }),
+			wantErr: []string{"gates.before[1].keep: only allowed with cnpg"},
+		},
+		{
+			name:    "backup gate with two sources",
+			mutate:  withBackup(func(g *Gate) { g.CronJob = "blog/db-backup" }),
+			wantErr: []string{"gates.before[1]: set exactly one of webhook, cronjob or cnpg for type backup"},
+		},
+		{
+			name:    "backup gate cronjob needs a namespace",
+			mutate:  withBackup(func(g *Gate) { g.Webhook, g.CronJob = nil, "db-backup" }),
+			wantErr: []string{`gates.before[1].cronjob: "db-backup" must be <namespace>/<name>`},
+		},
+		{
+			name:    "backup gate cronjob name too long",
+			mutate:  withBackup(func(g *Gate) { g.Webhook, g.CronJob = nil, "blog/"+strings.Repeat("a", 53) }),
+			wantErr: []string{"gates.before[1].cronjob: name", "must be at most 52 characters"},
+		},
+		{
+			name:    "backup gate cnpg namespace must be a DNS label",
+			mutate:  withBackup(func(g *Gate) { g.Webhook, g.CNPG = nil, "Blog/db" }),
+			wantErr: []string{`gates.before[1].cnpg: namespace "Blog" must be a DNS label`},
+		},
+		{
+			name:    "backup gate cnpg name must be a DNS subdomain",
+			mutate:  withBackup(func(g *Gate) { g.Webhook, g.CNPG = nil, "blog/db/x" }),
+			wantErr: []string{`gates.before[1].cnpg: name "db/x"`},
 		},
 		{
 			name:    "backup gate needs exactly one url source",
@@ -989,6 +1162,15 @@ func TestCatalogValidate(t *testing.T) {
 			wantErr: []string{"gates.before[0].when: not allowed for type checks", "gates.before[0].webhook: not allowed for type checks"},
 		},
 		{
+			name: "other gates reject backup sources",
+			mutate: func(c *Catalog) {
+				c.Apps[0].Gates.Before[0].CronJob = "blog/db-backup"
+				c.Apps[0].Gates.Before[0].CNPG = "blog/db"
+				c.Apps[0].Gates.Before[0].Keep = new(1)
+			},
+			wantErr: []string{"gates.before[0].cronjob: not allowed for type checks", "gates.before[0].cnpg: not allowed for type checks", "gates.before[0].keep: not allowed for type checks"},
+		},
+		{
 			name:   "retry defaults",
 			mutate: func(c *Catalog) { c.Apps[0].Retry = &Retry{} },
 		},
@@ -1046,7 +1228,23 @@ func TestCatalogValidate(t *testing.T) {
 		{
 			name:    "migrations with nothing to match",
 			mutate:  func(c *Catalog) { c.Apps[0].Migrations = &Migrations{Trailer: new(false)} },
-			wantErr: []string{"apps[0] (blog): migrations: set at least one label or enable trailer"},
+			wantErr: []string{"apps[0] (blog): migrations: set at least one label or path, or enable trailer"},
+		},
+		{
+			name: "migrations with paths only",
+			mutate: func(c *Catalog) {
+				c.Apps[0].Migrations = &Migrations{Paths: []string{"internal/store/migrations/**"}, Trailer: new(false)}
+			},
+		},
+		{
+			name: "migrations bad paths",
+			mutate: func(c *Catalog) {
+				c.Apps[0].Migrations = &Migrations{Paths: []string{"/db/*.sql", "db/**", "db/**"}}
+			},
+			wantErr: []string{
+				"migrations.paths[0]:",
+				"migrations.paths[2]: duplicate of migrations.paths[1]",
+			},
 		},
 		{
 			name: "migrations bad labels",
@@ -1218,7 +1416,7 @@ func TestCatalogValidate(t *testing.T) {
 			mutate: func(c *Catalog) {
 				c.Apps[0].Gates.Before = append(c.Apps[0].Gates.Before, jobGate())
 			},
-			wantErr: []string{"gates.before[1].type: job gates run only in gates.after"},
+			wantErr: []string{"gates.before[1].type: job gates run only in gates.staging and gates.after"},
 		},
 		{
 			name: "job gate needs a job block",
@@ -1460,6 +1658,34 @@ func TestCatalogValidate(t *testing.T) {
 			name: "same kustomization with different images",
 			mutate: func(c *Catalog) {
 				c.Apps[1].GitOps = c.Apps[0].GitOps
+				c.Apps[1].Pin = Pin{Kustomize: &KustomizePin{Image: "ghcr.io/example-user/sidecar"}}
+			},
+			wantErr: nil,
+		},
+		{
+			name:    "pin_source_ref with a kustomize pin",
+			mutate:  func(c *Catalog) { c.Apps[0].GitOps.PinSourceRef = true },
+			wantErr: nil,
+		},
+		{
+			name:    "pin_source_ref with a yaml pin",
+			mutate:  func(c *Catalog) { c.Apps[1].GitOps.PinSourceRef = true },
+			wantErr: []string{"apps[1] (api): gitops.pin_source_ref: needs a kustomize pin"},
+		},
+		{
+			name: "two apps pin the source ref in one kustomization",
+			mutate: func(c *Catalog) {
+				c.Apps[0].GitOps.PinSourceRef = true
+				c.Apps[1].GitOps = c.Apps[0].GitOps
+				c.Apps[1].Pin = Pin{Kustomize: &KustomizePin{Image: "ghcr.io/example-user/sidecar"}}
+			},
+			wantErr: []string{"apps[1] (api): gitops.pin_source_ref: apps[0] (blog) already pins the source ref in this kustomization"},
+		},
+		{
+			name: "one of two apps in a kustomization pins the source ref",
+			mutate: func(c *Catalog) {
+				c.Apps[1].GitOps = c.Apps[0].GitOps
+				c.Apps[1].GitOps.PinSourceRef = true
 				c.Apps[1].Pin = Pin{Kustomize: &KustomizePin{Image: "ghcr.io/example-user/sidecar"}}
 			},
 			wantErr: nil,
@@ -1722,6 +1948,17 @@ func TestNotificationEndpoints(t *testing.T) {
 			endpoint:   SecretRef{Label: "notification hook url", File: "/u"},
 			secret:     SecretRef{Label: "notification hook secret", File: "/s"},
 			hasSecret:  true,
+			secretRefs: 2,
+		},
+		{
+			name: "webhook headers from env and file",
+			n: Notification{Name: "hook", Type: NotifyWebhook, URL: "https://x.example", Headers: []Header{
+				{Name: "Authorization", ValueFile: "/t"},
+				{Name: "X-Priority", ValueEnv: "PRIO"},
+				{Name: "X-Title", Value: "deploys"},
+			}},
+			endpoint:   SecretRef{Label: "notification hook url", Value: "https://x.example"},
+			secret:     SecretRef{Label: "notification hook secret"},
 			secretRefs: 2,
 		},
 		{

@@ -27,10 +27,11 @@ const (
 )
 
 type Application struct {
-	Namespace   string
-	Name        string
-	Repository  string
-	SyncTimeout time.Duration
+	Namespace    string
+	Name         string
+	Repository   string
+	DeployBranch string
+	SyncTimeout  time.Duration
 }
 
 func (a Application) String() string {
@@ -126,6 +127,18 @@ func (w *Watcher) Status(ctx context.Context, t core.Target) (core.SyncStatus, e
 	return w.read(ctx, t, "")
 }
 
+func (w *Watcher) Inspect(ctx context.Context, namespace, name string) (core.SyncStatus, error) {
+	app := Application{Namespace: namespace, Name: name}
+	if namespace == "" || name == "" {
+		return core.SyncStatus{}, fmt.Errorf("argocd: %w: an application needs a namespace and a name", core.ErrSyncTargetNotFound)
+	}
+	var obj application
+	if err := w.client.Get(ctx, applicationPath(app), nil, &obj); err != nil {
+		return apiFailure(app, err)
+	}
+	return assess(obj, "", "", nil, w.now()), nil
+}
+
 func (w *Watcher) Workloads(ctx context.Context, t core.Target) ([]core.Workload, error) {
 	app, ok := w.apps[t]
 	if !ok {
@@ -156,7 +169,7 @@ func (w *Watcher) read(ctx context.Context, t core.Target, pin string) (core.Syn
 		return apiFailure(app, err)
 	}
 	contains := newContainment(w, app, pin)
-	return assess(obj, app.Repository, pin, contains.check(ctx), w.now()), nil
+	return assessFor(obj, app, pin, contains.check(ctx), w.now()), nil
 }
 
 func (w *Watcher) WaitSynced(ctx context.Context, t core.Target, revision string) (core.SyncStatus, error) {
@@ -229,7 +242,7 @@ func (r *waitRun) loop(ctx context.Context) (core.SyncStatus, error) {
 }
 
 func (r *waitRun) observe(ctx context.Context, obj application) (core.SyncStatus, bool, error) {
-	status := assess(obj, r.app.Repository, r.pin, r.contains.check(ctx), r.watcher.now())
+	status := assessFor(obj, r.app, r.pin, r.contains.check(ctx), r.watcher.now())
 	r.last, r.observed = status, true
 	r.logTransitions(ctx, status)
 	switch {
@@ -376,7 +389,7 @@ func newContainment(w *Watcher, app Application, pin string) *containment {
 }
 
 func (c *containment) check(ctx context.Context) func(string) bool {
-	if c.watcher.ancestry == nil || c.app.Repository == "" {
+	if c.watcher.ancestry == nil || c.app.Repository == "" || c.app.DeployBranch != "" {
 		return nil
 	}
 	return func(revision string) bool {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -17,6 +18,9 @@ import (
 const (
 	maxRestarts       = 3
 	mergeWriteTimeout = 30 * time.Second
+	recheckTimeout    = 30 * time.Second
+	recheckAttempts   = 3
+	recheckDelay      = 2 * time.Second
 	supersededMarker  = "Closed by doorstep: the pin conflicted with the base branch, so doorstep opened it again from the current base."
 )
 
@@ -27,14 +31,14 @@ type pullRun struct {
 	repo    *github.Repo
 	req     Request
 	head    string
-	desired string
+	desired pinState
 	path    string
 }
 
 func (w *Writer) pinPullRequest(ctx context.Context, repo *github.Repo, req Request) (Result, error) {
 	runCtx, cancel := context.WithTimeoutCause(ctx, w.opts.MergeTimeout, ErrMergeTimeout)
 	defer cancel()
-	run := &pullRun{w: w, repo: repo, req: req, head: req.headBranch(), desired: req.Target.desiredValue(req.Digest)}
+	run := &pullRun{w: w, repo: repo, req: req, head: req.headBranch(), desired: req.desired()}
 	for restarts := 0; ; restarts++ {
 		result, err := run.once(runCtx)
 		switch {
@@ -73,12 +77,12 @@ func (r *pullRun) once(ctx context.Context) (Result, error) {
 	if existing != nil && existing.Merged {
 		if !r.req.Repin {
 			return Result{}, fmt.Errorf("%w: #%d was merged as %s, but %s no longer holds %s",
-				ErrPinOverwritten, existing.Number, existing.MergeCommitSHA, t.Branch, r.desired)
+				ErrPinOverwritten, existing.Number, existing.MergeCommitSHA, t.Branch, r.req.Digest)
 		}
 		existing = nil
 	}
-	previous := t.digestOf(current)
-	expected, err := writeValue(editorFor(t), base.Content, r.desired)
+	previous := t.digestOf(current.value)
+	expected, err := writePin(t, base.Content, r.desired)
 	if err != nil {
 		return Result{}, err
 	}
@@ -175,8 +179,18 @@ func (r *pullRun) syncHead(ctx context.Context, expected []byte, message string)
 			Content: expected,
 			SHA:     file.SHA,
 		})
+		if outcomeUnknown(err) && r.headHolds(ctx, expected) {
+			return nil
+		}
 		return err
 	})
+}
+
+func (r *pullRun) headHolds(ctx context.Context, expected []byte) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recheckTimeout)
+	defer cancel()
+	file, err := r.repo.GetFile(ctx, r.path, r.head)
+	return err == nil && bytes.Equal(file.Content, expected)
 }
 
 func (r *pullRun) poll(ctx context.Context, number int) (Result, error) {
@@ -243,11 +257,11 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 	if current == r.desired {
 		return Result{}, false, fmt.Errorf("%s already holds the pin: %w", t.Branch, errRestart)
 	}
-	expected, err := writeValue(editorFor(t), base.Content, r.desired)
+	expected, err := writePin(t, base.Content, r.desired)
 	if err != nil {
 		return Result{}, false, err
 	}
-	previous := t.digestOf(current)
+	previous := t.digestOf(current.value)
 	subject, body, err := r.w.message(r.req, previous)
 	if err != nil {
 		return Result{}, false, err
@@ -273,6 +287,9 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 		r.w.logger.DebugContext(ctx, "pin pull request not mergeable yet", slog.Int("pull_request", pr.Number), slog.Any("error", err))
 		return Result{}, false, nil
 	}
+	if outcomeUnknown(err) {
+		sha, err = r.mergedAs(ctx, pr.Number, pr.HeadSHA, err)
+	}
 	if err != nil {
 		return Result{}, false, err
 	}
@@ -283,6 +300,34 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 		Changed:     true,
 		PullRequest: pr.Number,
 	}, true, nil
+}
+
+func (r *pullRun) mergedAs(ctx context.Context, number int, headSHA string, mergeErr error) (string, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recheckTimeout)
+	defer cancel()
+	for attempt := 1; ; attempt++ {
+		pr, err := r.repo.GetPullRequest(ctx, number)
+		switch {
+		case err == nil && pr.Merged && pr.MergeCommitSHA != "" && pr.HeadSHA == headSHA:
+			r.w.logger.InfoContext(ctx, "pin pull request merged despite the merge request failing",
+				slog.Int("pull_request", number), slog.Any("error", mergeErr))
+			return pr.MergeCommitSHA, nil
+		case err == nil && pr.State != github.PullStateOpen, attempt == recheckAttempts:
+			return "", mergeErr
+		}
+		if r.w.opts.Wait(ctx, recheckDelay) != nil {
+			return "", mergeErr
+		}
+	}
+}
+
+func outcomeUnknown(err error) bool {
+	var apiErr *github.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.StatusCode >= http.StatusInternalServerError
+	}
+	var urlErr *url.Error
+	return errors.As(err, &urlErr)
 }
 
 func (r *pullRun) supersede(ctx context.Context, pr github.PullRequest) {

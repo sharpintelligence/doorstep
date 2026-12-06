@@ -87,7 +87,7 @@ func TestAppNowCardWithNothingDeployedOrInFlight(t *testing.T) {
 	}
 }
 
-func TestPhaseSteps(t *testing.T) {
+func TestNowSteps(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -96,17 +96,18 @@ func TestPhaseSteps(t *testing.T) {
 	}{
 		{core.StateQueued, "current todo todo todo todo todo"},
 		{core.StateResolving, "done current todo todo todo todo"},
+		{core.StateStaging, "done done current todo todo todo"},
 		{core.StatePinning, "done done current todo todo todo"},
 		{core.StateSyncing, "done done done current todo todo"},
 		{core.StateVerifying, "done done done done current todo"},
 	}
 	for _, tt := range tests {
 		var classes []string
-		for _, s := range phaseSteps(tt.state) {
+		for _, s := range nowSteps(tt.state) {
 			classes = append(classes, s.Class)
 		}
 		if got := strings.Join(classes, " "); got != tt.want {
-			t.Errorf("phaseSteps(%s) = %q, want %q", tt.state, got, tt.want)
+			t.Errorf("nowSteps(%s) = %q, want %q", tt.state, got, tt.want)
 		}
 	}
 }

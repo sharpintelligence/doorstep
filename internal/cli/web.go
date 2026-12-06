@@ -36,6 +36,7 @@ type webInput struct {
 	queue         web.Queue
 	locks         web.Locks
 	lockEvents    web.LockEvents
+	blockList     web.BlockList
 	rollbacks     web.Rollbacks
 	blocks        web.Blocks
 	deploys       deployService
@@ -59,6 +60,7 @@ func newWeb(in webInput) (map[string]http.Handler, error) {
 		Queue:        in.queue,
 		Locks:        in.locks,
 		LockEvents:   in.lockEvents,
+		BlockList:    in.blockList,
 		Rollbacks:    in.rollbacks,
 		Blocks:       in.blocks,
 		Deploys:      in.deploys,

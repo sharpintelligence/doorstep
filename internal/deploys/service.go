@@ -33,6 +33,7 @@ type App struct {
 	Repository      string
 	Branch          string
 	ImageRepository string
+	Promoted        bool
 }
 
 type Commits interface {
@@ -121,8 +122,8 @@ func (a App) validate() error {
 	if strings.TrimSpace(a.Branch) == "" {
 		errs = append(errs, errors.New("branch must not be empty"))
 	}
-	if strings.TrimSpace(a.ImageRepository) == "" {
-		errs = append(errs, errors.New("image repository must not be empty"))
+	if a.Promoted != (strings.TrimSpace(a.ImageRepository) == "") {
+		errs = append(errs, errors.New("an image repository is required, except for a promoted app"))
 	}
 	return errors.Join(errs...)
 }
@@ -159,6 +160,10 @@ func (s *Service) Deploy(ctx context.Context, req Request) (Result, error) {
 		migrationReason = ""
 	}
 
+	image := core.ImageRef{Repository: app.ImageRepository, Tag: req.CommitSHA}
+	if app.Promoted {
+		image = core.ImageRef{}
+	}
 	var result Result
 	err = s.repo.InTx(ctx, func(tx Repository) error {
 		if err := tx.LockTarget(ctx, req.Target); err != nil {
@@ -177,7 +182,7 @@ func (s *Service) Deploy(ctx context.Context, req Request) (Result, error) {
 			Source:          core.SourceAPI,
 			RequestedBy:     req.Actor.String(),
 			Commit:          commit,
-			Image:           core.ImageRef{Repository: app.ImageRepository, Tag: req.CommitSHA},
+			Image:           image,
 			Migration:       migration,
 			MigrationReason: core.CleanMigrationReason(migrationReason),
 		}, priority(req.Urgent))
