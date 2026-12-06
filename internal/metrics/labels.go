@@ -1,7 +1,5 @@
 package metrics
 
-import "slices"
-
 const unknownLabel = "unknown"
 
 type Outcome string
@@ -116,10 +114,6 @@ func (k GateKind) label() string {
 	default:
 		return unknownLabel
 	}
-}
-
-func GateKinds() []GateKind {
-	return slices.Clone(allGates)
 }
 
 type NotificationType string
