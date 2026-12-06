@@ -32,6 +32,7 @@ type locksView struct {
 	Apps        []core.Lock
 	Blocks      []blockRow
 	BlocksTotal int
+	lockCount   int
 	Events      []core.LockEvent
 	Form        lockForm
 }
@@ -97,7 +98,8 @@ func (h *Handler) renderLocks(w http.ResponseWriter, r *http.Request, status int
 	p := h.newPage(r, "Locks and blocks", "locks", view)
 	p.Error = message
 	p.Status = view.status()
-	p.setFreeze(view.Global)
+	p.setLocks(view.Global, view.lockCount)
+	p.setBlocks(view.BlocksTotal)
 	p.Live = "/locks"
 	h.render(w, r, status, "locks", p)
 }
@@ -108,6 +110,7 @@ func (h *Handler) loadLocks(ctx context.Context) (locksView, error) {
 	if err != nil {
 		return locksView{}, fmt.Errorf("list locks: %w", err)
 	}
+	view.lockCount = len(locks)
 	for _, l := range locks {
 		if l.Global {
 			view.Global = &l

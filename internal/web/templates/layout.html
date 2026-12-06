@@ -19,7 +19,7 @@
 <nav class="primary" aria-label="Main">
 <ul>
 <li><a href="/"{{if eq .Nav "apps"}} aria-current="page"{{end}}>Apps</a></li>
-<li><a href="/locks"{{if eq .Nav "locks"}} aria-current="page"{{end}}>Locks and blocks</a></li>
+<li><a href="/locks"{{if eq .Nav "locks"}} aria-current="page"{{end}}>Locks and blocks<span id="nav-active">{{template "navActive" .}}</span></a></li>
 <li><a href="/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>Audit</a></li>
 {{if .IsAdmin}}<li><a href="/tokens"{{if eq .Nav "tokens"}} aria-current="page"{{end}}>Tokens</a></li>{{end}}
 </ul>
@@ -52,7 +52,9 @@
 
 {{define "csrf"}}<input type="hidden" name="csrf_token" value="{{.CSRF}}">{{end}}
 
-{{define "live"}}{{with .Live}} hx-get="{{.}}" hx-select="#live" hx-select-oob="#status:innerHTML,#freeze:innerHTML" hx-swap="outerHTML" hx-trigger="every 5s"{{end}}{{end}}
+{{define "navActive"}}{{with .Active}}<span class="badge" aria-hidden="true">{{.}}</span><span class="visually-hidden">, {{.}} active</span>{{end}}{{end}}
+
+{{define "live"}}{{with .Live}} hx-get="{{.}}" hx-select="#live" hx-select-oob="#status:innerHTML,#freeze:innerHTML,#nav-active:innerHTML" hx-swap="outerHTML" hx-trigger="every 5s"{{end}}{{end}}
 
 {{define "time"}}<time datetime="{{isoTime .}}">{{relTime .}} <span class="abs">{{absTime .}}</span></time>{{end}}
 
