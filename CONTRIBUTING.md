@@ -17,7 +17,7 @@ CI also runs `just lint-manifests`, `just vuln` and an image build. `just deadco
 `just test` runs `go test -race -shuffle=on -count=1 ./...`. Postgres tests read `DOORSTEP_TEST_DATABASE_URL` and skip without it; `DOORSTEP_TEST_REQUIRE_DATABASE=true` makes them fail instead, as in CI:
 
 ```sh
-container=$(docker run -d --rm -e POSTGRES_PASSWORD=doorstep -p 127.0.0.1:0:5432 postgres:18-alpine)
+container=$(docker run -d --rm -e POSTGRES_PASSWORD=doorstep -p 127.0.0.1:0:5432 postgres:18-alpine -c max_locks_per_transaction=512 -c max_connections=500)
 port=$(docker port "$container" 5432 | cut -d: -f2)
 export DOORSTEP_TEST_DATABASE_URL="postgres://postgres:doorstep@127.0.0.1:$port/postgres?sslmode=disable"
 export DOORSTEP_TEST_REQUIRE_DATABASE=true
@@ -25,7 +25,7 @@ just test
 docker stop "$container"
 ```
 
-Each test gets its own schema (`storetest.Open(t)`), so they run in parallel. Tests never call real GitHub, registries, clusters or identity providers: use the fakes in `internal/github/githubtest`, `internal/registry/registrytest` and `internal/argocd/argocdtest`. `internal/cli/engine_integration_test.go` runs the real server end to end against them.
+Each test gets its own schema (`storetest.Open(t)`), so they run in parallel; `max_locks_per_transaction=512` keeps Postgres from failing with `out of shared memory` when many schemas migrate and drop at once. Tests never call real GitHub, registries, clusters or identity providers: use the fakes in `internal/github/githubtest`, `internal/registry/registrytest` and `internal/argocd/argocdtest`. `internal/cli/engine_integration_test.go` runs the real server end to end against them.
 
 Tests also check non-Go files: `docs/docs_test.go` (links resolve; `docs/configuration.md` lists every setting, flag and environment variable) and `deploy/kustomize/manifests_test.go` (the manifests match the code and stay locked down).
 
