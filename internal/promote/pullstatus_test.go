@@ -15,7 +15,6 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
-	"github.com/sharpintelligence/doorstep/internal/intake"
 )
 
 type fakeContentBlocks struct {
@@ -42,13 +41,38 @@ func (f *fakeContentBlocks) ActiveContentBlocks(context.Context, core.Target) ([
 	return f.blocks, f.err
 }
 
+type repoGitHub struct {
+	client *github.Client
+}
+
+func (g repoGitHub) split(repository string) (string, string) {
+	owner, name, _ := strings.Cut(repository, "/")
+	return owner, name
+}
+
+func (g repoGitHub) CompareFiles(ctx context.Context, repository, base, head string) (github.FileComparison, error) {
+	owner, name := g.split(repository)
+	return g.client.CompareFiles(ctx, owner, name, base, head)
+}
+
+func (g repoGitHub) OpenPullRequests(ctx context.Context, repository, base string, limit int) ([]github.PullRequest, error) {
+	owner, name := g.split(repository)
+	return g.client.OpenPullRequests(ctx, owner, name, base, limit)
+}
+
+func (g repoGitHub) CreateCommitStatus(ctx context.Context, repository, sha string, req github.CommitStatusRequest) error {
+	owner, name := g.split(repository)
+	return g.client.CreateCommitStatus(ctx, owner, name, sha, req)
+}
+
 type githubGit struct {
-	intake.GitHub
+	repoGitHub
 	fakeGit
 }
 
 func (g githubGit) BranchHead(ctx context.Context, repository, branch string) (string, error) {
-	return g.GitHub.BranchHead(ctx, repository, branch)
+	owner, name := g.split(repository)
+	return g.client.BranchHead(ctx, owner, name, branch)
 }
 
 type pullCompare struct {
@@ -111,7 +135,11 @@ func newPullFixture(t *testing.T, apps ...App) *pullFixture {
 		t.Fatalf("github.New: %v", err)
 	}
 	writer := gitops.New(client, gitops.Options{})
-	gh := intake.GitHub{Clients: client}
+	repoClient, err := client.RepoClient(context.Background(), "example-user", "homelab")
+	if err != nil {
+		t.Fatalf("RepoClient: %v", err)
+	}
+	gh := repoGitHub{client: repoClient}
 	f := &pullFixture{
 		srv:     srv,
 		repo:    repo,
@@ -125,7 +153,7 @@ func newPullFixture(t *testing.T, apps ...App) *pullFixture {
 		Branches:     writer,
 		Trees:        writer,
 		Applications: fakeApplications{},
-		Git:          githubGit{GitHub: gh},
+		Git:          githubGit{repoGitHub: gh},
 		Compare:      gh.CompareFiles,
 		PullStatuses: gh,
 		PullCompare:  f.compare.files,

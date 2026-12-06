@@ -197,10 +197,10 @@ func (s *Service) pullChanges(ctx context.Context, app App, main, head string) (
 	}
 	changes := core.Content{}
 	for _, f := range comparison.Files {
-		if f.PreviousPath != "" && app.counts(f.PreviousPath) {
+		if f.PreviousPath != "" && app.Counts(f.PreviousPath) {
 			changes[f.PreviousPath] = ""
 		}
-		if app.counts(f.Path) {
+		if app.Counts(f.Path) {
 			changes[f.Path] = ""
 		}
 	}
