@@ -1,7 +1,7 @@
 # 0026: A promoted app's version is the content of its paths
 
-- Status: Proposed
-- Date: 2026-12-04
+- Status: Accepted
+- Date: 2026-12-05
 
 ## Context
 

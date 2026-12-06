@@ -1,7 +1,7 @@
 # 0025: Promoted apps deploy through forward-only deploy branches
 
-- Status: Proposed
-- Date: 2026-12-04
+- Status: Accepted
+- Date: 2026-12-05
 
 ## Context
 
@@ -13,10 +13,10 @@ Constraints:
 
 - doorstep never writes to the cluster or triggers a sync ([ADR 0001](0001-go-and-core-design.md), decision 2). What a prod Application runs can only change through git.
 - The GitOps repository may be a private repository on a GitHub plan without rulesets or branch protection. Nothing in it, `main` or any other ref, can be restricted to the doorstep App, so the design cannot depend on protection. Its administrators and the installed GitHub Apps are its only writers.
-- Git history is the audit record of what was deployed, what each rollback reverted and which versions are blocked: pin commits carry it in trailers ([ADR 0005](0005-pin-commits-and-trailers.md), [ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)), and doorstep does not rebuild state from them ([ADR 0001](0001-go-and-core-design.md), decision 3). Apps without pin commits need the same record.
+- Git history is the audit record of what was deployed, what each rollback reverted and which versions are blocked: pin commits carry it in trailers ([ADR 0005](0005-pin-commits-and-trailers.md), [ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)), and doorstep does not rebuild an image app's state from them ([ADR 0001](0001-go-and-core-design.md), decision 3). Apps without pin commits need the same record.
 - The doorstep App holds *Contents* write on the GitOps repository but not *Workflows*, and GitHub refuses a ref update by an App that brings in changes to workflow files without it. Pushes made with an App's installation token trigger GitHub Actions.
 - An Application can read several sources. In a typical layout every app under `kubernetes/apps/` has `kubernetes/app-baseline` as a second source, and kube-prometheus-stack reads `kubernetes/monitoring/alerting` beside its chart. The Application manifests themselves live on `main` and are applied by an app-of-apps.
-- The Argo CD watcher treats a deploy as reached when the Application's synced revision is the pin commit or a commit that contains it.
+- For an image app, the Argo CD watcher treats a deploy as reached when the Application's synced revision is the pin commit or a commit that contains it.
 
 Apps built from a repository doorstep follows are outside this decision. They keep their own repository as the trigger and pin digests to the GitOps branch as today; a deploy branch exists only because promoted apps have no other repository doorstep manages.
 

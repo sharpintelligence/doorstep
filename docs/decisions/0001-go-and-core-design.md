@@ -1,11 +1,11 @@
 # 0001: Go, and doorstep's core design
 
 - Status: Accepted
-- Date: 2026-11-30
+- Date: 2026-12-05
 
 ## Context
 
-Argo CD keeps the cluster matching git. It does not decide which build goes into git, in what order, who holds the lock, whether the deploy worked, or what to do when it did not. Homelabs fill that gap with image updater bots or hand-edited tags, which leave no queue, no record and no rollback. doorstep fills it: it watches app CI, queues and locks deploys per app, writes image digests to the GitOps repository (commit or pull request), waits for Argo CD to report synced and healthy, checks gates and rolls back by committing the previous version.
+Argo CD keeps the cluster matching git. It does not decide which build goes into git, in what order, who holds the lock, whether the deploy worked, or what to do when it did not. Homelabs fill that gap with image updater bots or hand-edited tags, which leave no queue, no record and no rollback. doorstep fills it: it watches app CI, queues and locks deploys per app, writes image digests to the GitOps repository (commit or pull request), or promotes third-party apps described in the GitOps repository through per-app deploy branches ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)), waits for Argo CD to report synced and healthy, checks gates and rolls back by committing the previous version.
 
 ### Principles
 
@@ -35,7 +35,7 @@ Trade-off: less compile-time safety than Rust and more error-handling boilerplat
 
 A hard invariant. doorstep's Kubernetes access is read-only: get, list and watch on Argo CD Applications, plus the opt-in reads recorded in [ADR 0016](0016-validation-job-gate.md) (Jobs) and [ADR 0017](0017-retry-before-rollback.md) (pods). It never applies manifests, never triggers or patches Argo CD syncs and holds no cluster write credentials. Its only write targets are:
 
-- the GitOps repository (a commit, or a pull request doorstep merges itself),
+- the GitOps repository (a commit, or a pull request doorstep merges itself; for promoted apps, creating `deploy/<app>` branches and commits on them through the Git Data API, never changing a workflow file, [ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)),
 - GitHub commit statuses and deployments,
 - its own Postgres database,
 - notification endpoints.
@@ -50,11 +50,11 @@ Trade-off: doorstep cannot repair the cluster, so recovery is bounded by Argo CD
 
 ### 3. Git is the source of truth
 
-The desired version is the image digest pinned in the GitOps repository at the Application's target revision; what runs is read from the Application's status. Images are pinned by digest, not tag. Postgres holds operational state (queue, locks, history, gate results) but the cluster is never reconciled from it.
+The desired version is the image digest pinned in the GitOps repository at the Application's target revision, or, for a promoted app, the content of the app's paths at `deploy/<app>` ([ADR 0026](0026-promoted-app-versions-and-blocks.md)); what runs is read from the Application's status. Images are pinned by digest, not tag. Postgres holds operational state (queue, locks, history, gate results) but the cluster is never reconciled from it.
 
-Rollback targets and blocks live in Postgres. Blocks are mirrored to git as `Doorstep-Block` and `Doorstep-Unblock` trailers on pin commits, an audit record that git history alone can show ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)); doorstep does not rebuild state from them.
+Rollback targets and blocks live in Postgres. Blocks are mirrored to git as `Doorstep-Block` and `Doorstep-Unblock` trailers on pin and promotion commits, an audit record that git history alone can show ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)); doorstep does not rebuild state from them, with one exception: when Postgres has no deployment of a promoted app, its blocks are rebuilt from the `deploy/<app>` log, because its deploy branch differs from `main` on purpose after a rollback and would otherwise promote the rolled-back change again ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)).
 
-Merge is the approval, so doorstep has no approval UI and no role model for what ships. GitHub branch protection and review are the access control.
+Merge is the approval, so doorstep has no approval UI and no role model for what ships. Review of the merge, with GitHub branch protection where the repository's plan offers it, is the access control. A GitOps repository without protection cannot restrict any ref to doorstep; its administrators and installed GitHub Apps are accepted as its only writers ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)).
 
 Trade-off: two stores must stay consistent, and git wins when they disagree.
 
@@ -66,7 +66,7 @@ Trade-off: more schema and more writes than inline checks.
 
 ### 5. Rollback is a forward commit
 
-A rollback is a new commit (or pull request, per the app's mode) that re-pins the previously deployed digest through the same queue, lock and gate path as a deploy. It takes over the lock from the failing deploy, which is cancelled, and goes to the head of the queue. It skips the CI and soak gates, which the previous digest already passed, but still waits for synced and healthy. doorstep records a block on the bad digest so it is not queued again until cleared. A rollback is never a history rewrite, force-push or Argo CD rollback, because those make the cluster diverge from git and fight auto-sync.
+A rollback is a new commit (or pull request, per the app's mode) that re-pins the previously deployed digest, or for a promoted app a forward commit on `deploy/<app>` that restores the target's content ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)), through the same queue, lock and gate path as a deploy. It takes over the lock from the failing deploy, which is cancelled, and goes to the head of the queue. It skips the CI and soak gates, which the previous digest already passed, but still waits for synced and healthy. doorstep records a block on the bad digest, or for a promoted app on the reverted change's files ([ADR 0026](0026-promoted-app-versions-and-blocks.md)), so it is not queued again until cleared. A rollback is never a history rewrite, force-push or Argo CD rollback, because those make the cluster diverge from git and fight auto-sync.
 
 Trade-off: a rollback takes as long as Argo CD's sync and health, like a deploy.
 
@@ -125,7 +125,7 @@ See decision 1.
 ### Accepted risks
 
 - The GitHub App credential with write access to the GitOps repository is the high-value secret; scope it per installation and owner.
-- A forward-commit rollback needs the previous digest to still be in the registry.
+- A forward-commit rollback of an image app needs the previous digest to still be in the registry.
 - doorstep's view of health is only as good as Argo CD's.
 
 Where doorstep sits and what it touches is in the [architecture document](../architecture.md).
