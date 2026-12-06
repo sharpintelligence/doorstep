@@ -8,6 +8,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
 	"github.com/sharpintelligence/doorstep/internal/intake"
+	"github.com/sharpintelligence/doorstep/internal/promote"
 	"github.com/sharpintelligence/doorstep/internal/retry"
 )
 
@@ -28,6 +29,20 @@ func (w appWiring) intake() intake.App {
 		ImageRepository: w.app.Image.Repository,
 		Migrations:      migrationPolicy(w.app.Migrations),
 		IgnorePaths:     w.app.Source.IgnorePatterns(),
+		Promoted:        w.app.Promoted(),
+	}
+}
+
+func (w appWiring) deployBranch() gitops.DeployBranch {
+	return gitops.DeployBranch{App: w.app.Name, Repository: string(w.app.Source.Repo), Main: w.app.Source.Branch}
+}
+
+func (w appWiring) promote() promote.App {
+	return promote.App{
+		Target:      w.target(),
+		Branch:      w.deployBranch(),
+		Paths:       w.app.Promote.Paths,
+		IgnorePaths: w.app.Source.IgnorePatterns(),
 	}
 }
 
@@ -68,12 +83,16 @@ func (w appWiring) gitops() gitops.Target {
 }
 
 func (w appWiring) argocd() argocd.Application {
-	return argocd.Application{
+	app := argocd.Application{
 		Namespace:   w.app.ArgoCD.Namespace,
 		Name:        w.app.ArgoCD.Application,
-		Repository:  string(w.app.GitOps.Repo),
+		Repository:  string(w.app.GitOpsRepo()),
 		SyncTimeout: w.syncTimeout(),
 	}
+	if w.app.Promoted() {
+		app.DeployBranch = w.deployBranch().Name()
+	}
+	return app
 }
 
 func (w appWiring) syncTimeout() time.Duration {
@@ -142,13 +161,23 @@ func (c catalogApps) IgnorePaths(t core.Target) []string {
 
 func (c catalogApps) AutoRollback(t core.Target) bool {
 	a, ok := c.byTarget(t)
-	return ok && a.app.AutoRollback
+	return ok && a.app.AutoRollback && !a.app.Promoted()
 }
 
 func intakeApps(catalog config.Catalog) []intake.App {
 	apps := make([]intake.App, 0, len(catalog.Apps))
 	for _, a := range catalog.Apps {
 		apps = append(apps, appWiring{app: a}.intake())
+	}
+	return apps
+}
+
+func promotedApps(catalog config.Catalog) []promote.App {
+	var apps []promote.App
+	for _, a := range catalog.Apps {
+		if a.Promoted() {
+			apps = append(apps, appWiring{app: a}.promote())
+		}
 	}
 	return apps
 }

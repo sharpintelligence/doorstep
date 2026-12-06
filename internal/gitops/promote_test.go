@@ -207,6 +207,16 @@ func TestTrackKeepsTheBranchLevel(t *testing.T) {
 	if written, err := f.writer.Track(t.Context(), ntfyBranch, main); err != nil || written {
 		t.Errorf("second Track() = %v, %v; want no commit", written, err)
 	}
+	if written, err := f.writer.Track(t.Context(), ntfyBranch, core.Commit{Repository: "acme/gitops", SHA: f.onboarded}); err != nil || written {
+		t.Errorf("Track(older main commit) = %v, %v; want no commit", written, err)
+	}
+	newer := f.repo.Commit("main", "bump again", map[string]string{"apps/ntfy/values.yaml": "tag: v3\n"})
+	if _, err := f.writer.Promote(t.Context(), f.request(9, time.Now())); err != nil {
+		t.Fatalf("Promote: %v", err)
+	}
+	if _, err := f.writer.Track(t.Context(), ntfyBranch, core.Commit{Repository: "acme/gitops", SHA: newer}); !errors.Is(err, ErrPromoted) {
+		t.Errorf("Track() over a promotion error = %v, want ErrPromoted", err)
+	}
 	if err := f.writer.CreateDeployBranch(t.Context(), ntfyBranch, f.main); err != nil {
 		t.Errorf("CreateDeployBranch(existing) = %v, want nil", err)
 	}

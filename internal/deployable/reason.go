@@ -13,6 +13,7 @@ const (
 	builtinSummary = "all docs or repository files (Markdown, docs/, licence, .gitignore)"
 	customSummary  = "all matching the app's ignore_paths"
 	unknownRunning = "No code changes since the running version."
+	shortSHA       = 12
 )
 
 func Reason(baseline core.DeploymentID, paths []string, builtin bool) string {
@@ -31,6 +32,10 @@ func Reason(baseline core.DeploymentID, paths []string, builtin bool) string {
 		summary = builtinSummary
 	}
 	return core.CleanSkipReason(first + " " + filesChanged(n) + ", " + summary + ".")
+}
+
+func ReasonSince(running core.Commit) string {
+	return core.CleanSkipReason("No changes to the app's paths since " + running.Repository + "@" + running.SHA[:min(len(running.SHA), shortSHA)] + ", which is already running.")
 }
 
 func runningSentence(baseline core.DeploymentID) string {

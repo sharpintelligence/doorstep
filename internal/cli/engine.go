@@ -18,6 +18,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/locks"
 	"github.com/sharpintelligence/doorstep/internal/metrics"
 	"github.com/sharpintelligence/doorstep/internal/notify"
+	"github.com/sharpintelligence/doorstep/internal/promote"
 	"github.com/sharpintelligence/doorstep/internal/queue"
 	"github.com/sharpintelligence/doorstep/internal/registry"
 	"github.com/sharpintelligence/doorstep/internal/rollback"
@@ -27,20 +28,22 @@ import (
 const announceTimeout = 15 * time.Second
 
 type engineInput struct {
-	config    config.Config
-	catalog   config.Catalog
-	apps      catalogApps
-	store     *store.Store
-	queue     *queue.Queue
-	githubApp *github.App
-	watcher   *argocd.Watcher
-	locks     *locks.Service
-	blocks    engine.BlockList
-	rollbacks automaticRollbacker
-	notifier  notify.Notifier
-	recorder  *metrics.Recorder
-	logger    *slog.Logger
-	lookupEnv LookupEnv
+	config     config.Config
+	catalog    config.Catalog
+	apps       catalogApps
+	store      *store.Store
+	queue      *queue.Queue
+	githubApp  *github.App
+	writer     *gitops.Writer
+	watcher    *argocd.Watcher
+	locks      *locks.Service
+	blocks     engine.BlockList
+	rollbacks  automaticRollbacker
+	promotions *promote.Service
+	notifier   notify.Notifier
+	recorder   *metrics.Recorder
+	logger     *slog.Logger
+	lookupEnv  LookupEnv
 }
 
 type engineWiring struct {
@@ -69,22 +72,21 @@ func newEngine(in engineInput) (engineWiring, error) {
 	if err != nil {
 		return engineWiring{}, err
 	}
-	links, err := notificationLinks(in.config)
-	if err != nil {
-		return engineWiring{}, err
-	}
 	resolverOpts := registry.Options{UserAgent: userAgent()}
 	if path := in.config.Registry.CredentialsFile; path != "" {
 		resolverOpts.Credentials = registry.FileCredentials{Path: path}
 	}
 	targets := make(map[core.Target]gitops.Target, len(in.apps))
 	for _, a := range in.apps {
+		in.recorder.PrimeApp(a.app.Name)
+		if a.app.Promoted() {
+			continue
+		}
 		target := a.gitops()
 		if err := target.Validate(); err != nil {
 			return engineWiring{}, fmt.Errorf("app %s: gitops target: %w", a.app.Name, err)
 		}
 		targets[a.target()] = target
-		in.recorder.PrimeApp(a.app.Name)
 	}
 	policy, err := newRetryPolicy(in)
 	if err != nil {
@@ -94,9 +96,10 @@ func newEngine(in engineInput) (engineWiring, error) {
 		Store:    engineStore{store: in.store},
 		Resolver: digestResolver{resolver: registry.New(resolverOpts), logger: in.logger},
 		Pins: pinWriter{
-			writer:  gitops.New(in.githubApp, gitops.Options{DeploymentURL: links.DeploymentURL, Logger: in.logger}),
+			writer:  in.writer,
 			targets: targets,
 		},
+		Promoter:  enginePromoter(in.writer, in.promotions),
 		Sync:      in.watcher,
 		Gates:     evaluator,
 		Blocks:    in.blocks,
@@ -105,6 +108,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 			baselines:   in.store,
 			compare:     deployable.Memoize(intake.GitHub{Clients: in.githubApp}.CompareFiles, compareMemoSize),
 			ignorePaths: in.apps.IgnorePaths,
+			promoted:    promotedChanges{promotions: in.promotions},
 		},
 		Notifier:    in.notifier,
 		Metrics:     engineMetrics{recorder: in.recorder},
@@ -136,6 +140,13 @@ func newEngine(in engineInput) (engineWiring, error) {
 		drains: drains,
 		runs:   []func(context.Context) error{func(ctx context.Context) error { return runner.Run(ctx, handle) }},
 	}, nil
+}
+
+func enginePromoter(writer *gitops.Writer, promotions *promote.Service) engine.Promoter {
+	if writer == nil || promotions == nil {
+		return nil
+	}
+	return promoter{writer: writer, promotions: promotions}
 }
 
 func queueHandler(e *engine.Engine) queue.Handler {
@@ -351,9 +362,13 @@ type changeChecker struct {
 	baselines   deployable.Baselines
 	compare     deployable.Compare
 	ignorePaths func(core.Target) []string
+	promoted    promotedChanges
 }
 
 func (c changeChecker) NothingDeployable(ctx context.Context, d core.Deployment, log *slog.Logger) (engine.Skip, bool) {
+	if d.Promoted() {
+		return c.promoted.unchanged(ctx, d, log)
+	}
 	skip, ok := deployable.Check(ctx, deployable.Request{
 		Target:      d.Target,
 		Commit:      d.Commit,

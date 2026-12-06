@@ -118,6 +118,13 @@ func (a App) Promoted() bool {
 	return a.Promote != nil
 }
 
+func (a App) GitOpsRepo() RepoName {
+	if a.Promoted() {
+		return a.Source.Repo
+	}
+	return a.GitOps.Repo
+}
+
 const (
 	DefaultRetryMaxAttempts = 3
 	DefaultRetryBackoff     = time.Minute
