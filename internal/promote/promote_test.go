@@ -216,6 +216,46 @@ func TestCandidateErrors(t *testing.T) {
 	}
 }
 
+func TestCarried(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the commit the deploy branch carries", func(t *testing.T) {
+		t.Parallel()
+		s := newService(t, &fixture{branches: &fakeBranches{heads: map[string]gitops.DeployHead{"deploy/ntfy": carrying(shaA)}}})
+		got, err := s.Carried(t.Context(), ntfy)
+		if err != nil {
+			t.Fatalf("Carried: %v", err)
+		}
+		if want := (core.Commit{Repository: homelab, SHA: shaA}); got != want {
+			t.Errorf("Carried() = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("no deploy branch yet", func(t *testing.T) {
+		t.Parallel()
+		s := newService(t, &fixture{})
+		if _, err := s.Carried(t.Context(), ntfy); !errors.Is(err, gitops.ErrNoDeployBranch) {
+			t.Errorf("Carried() error = %v, want ErrNoDeployBranch", err)
+		}
+	})
+	t.Run("a failing deploy branch read", func(t *testing.T) {
+		t.Parallel()
+		errGitHubDown := errors.New("github down")
+		s := newService(t, &fixture{branches: &fakeBranches{err: errGitHubDown}})
+		if _, err := s.Carried(t.Context(), ntfy); !errors.Is(err, errGitHubDown) {
+			t.Errorf("Carried() error = %v, want %v", err, errGitHubDown)
+		}
+	})
+	t.Run("an app that is not promoted", func(t *testing.T) {
+		t.Parallel()
+		s := newService(t, &fixture{})
+		blog := core.AppTarget("blog")
+		_, err := s.Carried(t.Context(), blog)
+		if err == nil || !strings.Contains(err.Error(), blog.String()) || errors.Is(err, gitops.ErrNoDeployBranch) {
+			t.Errorf("Carried() for an app that is not promoted error = %v, want one naming %s", err, blog)
+		}
+	})
+}
+
 func TestOnboard(t *testing.T) {
 	t.Parallel()
 
