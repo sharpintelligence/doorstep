@@ -354,6 +354,7 @@ type fakePins struct {
 	abandons []engine.PinRequest
 	pinFn    func(ctx context.Context, n int, req engine.PinRequest) (engine.PinResult, error)
 	current  func(d core.Deployment) (core.Digest, error)
+	refs     func(d core.Deployment, revision string) (string, bool, error)
 }
 
 func (p *fakePins) Pin(ctx context.Context, req engine.PinRequest) (engine.PinResult, error) {
@@ -383,6 +384,16 @@ func (p *fakePins) Current(_ context.Context, d core.Deployment) (core.Digest, e
 		return fn(d)
 	}
 	return d.Digest, nil
+}
+
+func (p *fakePins) SourceRef(_ context.Context, d core.Deployment, revision string) (string, bool, error) {
+	p.mu.Lock()
+	fn := p.refs
+	p.mu.Unlock()
+	if fn != nil {
+		return fn(d, revision)
+	}
+	return "", false, nil
 }
 
 func (p *fakePins) pinRequests() []engine.PinRequest {

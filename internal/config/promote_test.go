@@ -79,6 +79,11 @@ func TestCatalogValidatePromotedApps(t *testing.T) {
 			},
 		},
 		{
+			name:    "pin source ref",
+			catalog: promotedCatalog(func(a *App) { a.GitOps.PinSourceRef = true }),
+			wantErr: []string{"gitops.pin_source_ref: not allowed with promote"},
+		},
+		{
 			name: "pin file inside promoted paths",
 			catalog: promotedCatalog(nil, App{
 				Name:   "blog",

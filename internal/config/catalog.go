@@ -234,9 +234,10 @@ type Image struct {
 }
 
 type GitOps struct {
-	Repo   RepoName `yaml:"repo"`
-	Branch string   `yaml:"branch"`
-	Path   string   `yaml:"path"`
+	Repo         RepoName `yaml:"repo"`
+	Branch       string   `yaml:"branch"`
+	Path         string   `yaml:"path"`
+	PinSourceRef bool     `yaml:"pin_source_ref"`
 }
 
 type PinStrategy string

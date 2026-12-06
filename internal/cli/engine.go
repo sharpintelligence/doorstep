@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
@@ -76,13 +77,18 @@ func newEngine(in engineInput) (engineWiring, error) {
 	if path := in.config.Registry.CredentialsFile; path != "" {
 		resolverOpts.Credentials = registry.FileCredentials{Path: path}
 	}
+	api, err := github.ParseBaseURL(in.config.GitHub.APIURL)
+	if err != nil {
+		return engineWiring{}, err
+	}
+	githubHost := github.WebBaseURL(api).Hostname()
 	targets := make(map[core.Target]gitops.Target, len(in.apps))
 	for _, a := range in.apps {
 		in.recorder.PrimeApp(a.app.Name)
 		if a.app.Promoted() {
 			continue
 		}
-		target := a.gitops()
+		target := a.gitops(githubHost)
 		if err := target.Validate(); err != nil {
 			return engineWiring{}, fmt.Errorf("app %s: gitops target: %w", a.app.Name, err)
 		}
@@ -286,6 +292,7 @@ type gitopsWriter interface {
 	Pin(ctx context.Context, req gitops.Request) (gitops.Result, error)
 	Abandon(ctx context.Context, req gitops.Request) error
 	Current(ctx context.Context, t gitops.Target) (gitops.Pinned, error)
+	SourceRef(ctx context.Context, t gitops.Target, revision string) (string, error)
 }
 
 type pinWriter struct {
@@ -323,6 +330,26 @@ func (p pinWriter) Current(ctx context.Context, d core.Deployment) (core.Digest,
 		return "", classifyPinError(err)
 	}
 	return pinned.Digest, nil
+}
+
+func (p pinWriter) SourceRef(ctx context.Context, d core.Deployment, revision string) (string, bool, error) {
+	target, ok := p.targets[d.Target]
+	if !ok {
+		return "", false, fmt.Errorf("%w: no GitOps target is configured for %s", engine.ErrPermanent, d.Target)
+	}
+	if target.SourceRef == nil {
+		return "", false, nil
+	}
+	ref, err := p.writer.SourceRef(ctx, target, revision)
+	switch {
+	case err == nil:
+		return ref, true, nil
+	case errors.Is(err, gitops.ErrPinNotFound), errors.Is(err, gitops.ErrAmbiguousPin),
+		errors.Is(err, gitops.ErrUnsupportedYAML), github.HasStatus(err, http.StatusNotFound):
+		return "", true, nil
+	default:
+		return "", true, classifyPinError(err)
+	}
 }
 
 func (p pinWriter) request(req engine.PinRequest) (gitops.Request, error) {

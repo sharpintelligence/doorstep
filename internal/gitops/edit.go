@@ -21,6 +21,45 @@ func editorFor(t Target) editor {
 	return kustomizeEditor{image: t.Kustomize.Name}
 }
 
+type pinState struct {
+	value string
+	ref   string
+}
+
+func (t Target) sourceRefEditor() sourceRefEditor {
+	return sourceRefEditor{host: t.SourceRef.Host, repository: t.SourceRef.Repository}
+}
+
+func readPin(t Target, src []byte) (pinState, error) {
+	value, err := readValue(editorFor(t), src)
+	if err != nil || t.SourceRef == nil {
+		return pinState{value: value}, err
+	}
+	ref, err := readValue(t.sourceRefEditor(), src)
+	if err != nil {
+		return pinState{}, err
+	}
+	return pinState{value: value, ref: ref}, nil
+}
+
+func writePin(t Target, src []byte, want pinState) ([]byte, error) {
+	out, err := writeValue(editorFor(t), src, want.value)
+	if err != nil || t.SourceRef == nil {
+		return out, err
+	}
+	if out, err = writeValue(t.sourceRefEditor(), out, want.ref); err != nil {
+		return nil, err
+	}
+	got, err := readPin(t, out)
+	if err != nil {
+		return nil, fmt.Errorf("%w: edited file: %w", ErrUnsupportedYAML, err)
+	}
+	if got != want {
+		return nil, fmt.Errorf("%w: edited file holds %+v instead of %+v", ErrUnsupportedYAML, got, want)
+	}
+	return out, nil
+}
+
 func readValue(e editor, src []byte) (string, error) {
 	docs, err := parseDocuments(src)
 	if err != nil {

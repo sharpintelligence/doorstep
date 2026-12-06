@@ -36,7 +36,7 @@ flowchart LR
 | System | doorstep | How |
 | --- | --- | --- |
 | GitHub app repositories | reads pushes and CI results; writes commit statuses and GitHub deployments | one [GitHub App](install.md#2-github-app) |
-| GitHub GitOps repository | writes one value (the digest) per deploy, as a commit or a pull request | the same App |
+| GitHub GitOps repository | writes the digest per deploy (and, with `gitops.pin_source_ref`, the `?ref=` of the app's remote manifests in the same file), as a commit or a pull request | the same App |
 | Container registry | resolves `image:<full commit sha>` to a digest | anonymous or [registry credentials](configuration.md#registry-credentials) |
 | Kubernetes | reads Argo CD `Application`s; optionally Jobs and pods | its ServiceAccount, read-only |
 | Postgres | queue, locks, history, gate results, tokens, sessions, audit log | `DOORSTEP_DATABASE_URL` |

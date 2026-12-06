@@ -1481,6 +1481,34 @@ func TestCatalogValidate(t *testing.T) {
 			wantErr: nil,
 		},
 		{
+			name:    "pin_source_ref with a kustomize pin",
+			mutate:  func(c *Catalog) { c.Apps[0].GitOps.PinSourceRef = true },
+			wantErr: nil,
+		},
+		{
+			name:    "pin_source_ref with a yaml pin",
+			mutate:  func(c *Catalog) { c.Apps[1].GitOps.PinSourceRef = true },
+			wantErr: []string{"apps[1] (api): gitops.pin_source_ref: needs a kustomize pin"},
+		},
+		{
+			name: "two apps pin the source ref in one kustomization",
+			mutate: func(c *Catalog) {
+				c.Apps[0].GitOps.PinSourceRef = true
+				c.Apps[1].GitOps = c.Apps[0].GitOps
+				c.Apps[1].Pin = Pin{Kustomize: &KustomizePin{Image: "ghcr.io/example-user/sidecar"}}
+			},
+			wantErr: []string{"apps[1] (api): gitops.pin_source_ref: apps[0] (blog) already pins the source ref in this kustomization"},
+		},
+		{
+			name: "one of two apps in a kustomization pins the source ref",
+			mutate: func(c *Catalog) {
+				c.Apps[1].GitOps = c.Apps[0].GitOps
+				c.Apps[1].GitOps.PinSourceRef = true
+				c.Apps[1].Pin = Pin{Kustomize: &KustomizePin{Image: "ghcr.io/example-user/sidecar"}}
+			},
+			wantErr: nil,
+		},
+		{
 			name: "same file with different yaml paths",
 			mutate: func(c *Catalog) {
 				c.Apps[0].GitOps = c.Apps[1].GitOps

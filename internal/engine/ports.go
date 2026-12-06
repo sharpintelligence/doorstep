@@ -82,6 +82,7 @@ type PinWriter interface {
 	Pin(ctx context.Context, req PinRequest) (PinResult, error)
 	Abandon(ctx context.Context, req PinRequest) error
 	Current(ctx context.Context, d core.Deployment) (core.Digest, error)
+	SourceRef(ctx context.Context, d core.Deployment, revision string) (string, bool, error)
 }
 
 type SyncWatcher interface {
