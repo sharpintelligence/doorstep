@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -36,9 +37,18 @@ var notices = map[string]string{
 	"token_revoked":    "Token revoked.",
 }
 
+type crumb struct {
+	Text    string
+	URL     string
+	Current bool
+}
+
 type page struct {
 	Title     string
 	Nav       string
+	Crumbs    []crumb
+	Status    string
+	Freeze    *core.Lock
 	Principal auth.Principal
 	SignedIn  bool
 	CSRF      string
@@ -99,6 +109,9 @@ func (h *Handler) newPage(r *http.Request, title, nav string, content any) page 
 }
 
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, name string, p page) {
+	if p.SignedIn {
+		p.Freeze = h.globalLock(r.Context())
+	}
 	var buf bytes.Buffer
 	if err := h.pages[name].ExecuteTemplate(&buf, "layout", p); err != nil {
 		h.logger.ErrorContext(r.Context(), "rendering page failed", slog.String("page", name), slog.String("error", err.Error()))
@@ -113,6 +126,20 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, nam
 	if r.Method != http.MethodHead {
 		_, _ = buf.WriteTo(w)
 	}
+}
+
+func (h *Handler) globalLock(ctx context.Context) *core.Lock {
+	locks, err := h.locks.List(ctx)
+	if err != nil {
+		h.logger.WarnContext(ctx, "reading the global lock for the freeze strip failed", slog.String("error", err.Error()))
+		return nil
+	}
+	for _, l := range locks {
+		if l.Global {
+			return &l
+		}
+	}
+	return nil
 }
 
 type errorView struct {

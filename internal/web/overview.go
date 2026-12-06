@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
@@ -19,8 +20,38 @@ type appSummary struct {
 }
 
 type overviewView struct {
-	Apps       []appSummary
-	GlobalLock *core.Lock
+	Apps []appSummary
+}
+
+func (v overviewView) status() string {
+	if len(v.Apps) == 0 {
+		return "No apps are configured."
+	}
+	var inFlight, waiting, locked int
+	var failed []string
+	for _, a := range v.Apps {
+		inFlight += a.InFlight
+		waiting += a.QueueDepth
+		if a.Lock != nil {
+			locked++
+		}
+		if a.Latest != nil && a.Latest.State == core.StateFailed {
+			failed = append(failed, a.App.Name)
+		}
+	}
+	var parts []string
+	if inFlight == 0 && waiting == 0 {
+		parts = append(parts, "Nothing is deploying.")
+	} else {
+		parts = append(parts, fmt.Sprintf("%s in flight, %d waiting.", plural(inFlight, "deploy"), waiting))
+	}
+	if len(failed) > 0 {
+		parts = append(parts, "Latest deployment failed: "+strings.Join(failed, ", ")+".")
+	}
+	if locked > 0 {
+		parts = append(parts, plural(locked, "app")+" locked.")
+	}
+	return strings.Join(parts, " ")
 }
 
 type lockSet struct {
@@ -62,6 +93,7 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := h.newPage(r, "Apps", "apps", view)
+	p.Status = view.status()
 	p.Live = "/"
 	h.render(w, r, http.StatusOK, "overview", p)
 }
@@ -100,7 +132,7 @@ func (h *Handler) loadOverview(ctx context.Context) (overviewView, error) {
 			waiting[e.Deployment.Target]++
 		}
 	}
-	view := overviewView{GlobalLock: locks.global, Apps: make([]appSummary, 0, len(h.apps))}
+	view := overviewView{Apps: make([]appSummary, 0, len(h.apps))}
 	for _, app := range h.apps {
 		view.Apps = append(view.Apps, appSummary{
 			App:        app,

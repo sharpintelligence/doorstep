@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -23,6 +24,18 @@ type deploymentView struct {
 	Attempts     []attemptView
 	CanCancel    bool
 	CancelReason string
+}
+
+func (v deploymentView) status() string {
+	d := v.Deployment
+	switch {
+	case d.State == core.StateSucceeded || d.State == core.StateFailed:
+		return fmt.Sprintf("Deployment #%d %s.", d.ID, d.State)
+	case d.State.Terminal():
+		return fmt.Sprintf("Deployment #%d was %s.", d.ID, d.State)
+	default:
+		return fmt.Sprintf("Deployment #%d is %s.", d.ID, d.State)
+	}
 }
 
 func (h *Handler) deploymentPage(w http.ResponseWriter, r *http.Request) {
@@ -60,10 +73,15 @@ func (h *Handler) renderDeployment(w http.ResponseWriter, r *http.Request, id co
 		}
 	}
 	view.Attempts = attemptsFrom(history.Events)
-	p := h.newPage(r, "Deployment "+strconv.FormatInt(int64(d.ID), 10), "apps", nil)
+	p := h.newPage(r, "Deployment #"+strconv.FormatInt(int64(d.ID), 10), "apps", nil)
 	view.CanCancel = h.deploys != nil && p.CanOperate() && !d.State.Terminal()
 	p.Content = view
 	p.Error = message
+	p.Crumbs = []crumb{{Text: "Apps", URL: "/"}, {Text: d.Target.App}, {Text: d.Target.Environment}}
+	if view.Configured {
+		p.Crumbs[1].URL = "/apps/" + url.PathEscape(d.Target.App)
+	}
+	p.Status = view.status()
 	if !d.State.Terminal() {
 		p.Live = "/deployments/" + strconv.FormatInt(int64(d.ID), 10)
 	}

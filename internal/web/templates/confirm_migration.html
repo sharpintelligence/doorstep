@@ -1,9 +1,9 @@
 {{define "content"}}
 {{$app := .Content.App}}
-<h1>Confirm rollback of {{$app.Name}}</h1>
 <p class="warning" role="alert">Rolling back to <a href="/deployments/{{.Content.To.ID}}">deployment #{{.Content.To.ID}}</a> (commit {{template "link" (commitLink .Content.To.Commit.Repository .Content.To.Commit.SHA)}}{{with .Content.To.Digest}}, <code title="{{.}}">{{shortDigest .}}</code>{{end}}) undoes releases flagged as database migrations. The old version may not work with the migrated schema. Nothing has been changed yet.</p>
+<div class="table-scroll" role="region" aria-labelledby="migrations-caption" tabindex="0">
 <table>
-<caption>Releases with database migrations that the rollback crosses</caption>
+<caption id="migrations-caption">Releases with database migrations that the rollback crosses</caption>
 <thead><tr><th scope="col">Deployment</th><th scope="col">Commit</th><th scope="col">Why it was flagged</th></tr></thead>
 <tbody>
 {{range .Content.Migrations}}
@@ -15,6 +15,7 @@
 {{end}}
 </tbody>
 </table>
+</div>
 <form method="post" action="/apps/{{pathEscape $app.Name}}/rollback" class="card">
 {{template "csrf" .}}
 <input type="hidden" name="to_deployment_id" value="{{.Content.ToDeploymentID}}">

@@ -31,6 +31,7 @@ func (h *Handler) funcs() template.FuncMap {
 		"shortDigest":   shortDigest,
 		"relTime":       h.relTime,
 		"isoTime":       isoTime,
+		"absTime":       absTime,
 		"stateClass":    stateClass,
 		"gateClass":     gateClass,
 		"verdictClass":  verdictClass,
@@ -72,6 +73,14 @@ func isoTime(v any) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
+}
+
+func absTime(v any) string {
+	t, ok := asTime(v)
+	if !ok {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02 15:04 UTC")
 }
 
 func (h *Handler) relTime(v any) string {

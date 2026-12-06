@@ -12,12 +12,13 @@
 <body{{with .CSRF}} hx-headers="{{csrfHeaders .}}"{{end}}>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
+<div class="bar">
 <a class="brand" href="/">doorstep</a>
 {{if .SignedIn}}
-<nav aria-label="Main">
+<nav class="primary" aria-label="Main">
 <ul>
 <li><a href="/"{{if eq .Nav "apps"}} aria-current="page"{{end}}>Apps</a></li>
-<li><a href="/locks"{{if eq .Nav "locks"}} aria-current="page"{{end}}>Locks</a></li>
+<li><a href="/locks"{{if eq .Nav "locks"}} aria-current="page"{{end}}>Locks and blocks</a></li>
 <li><a href="/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>Audit</a></li>
 {{if .IsAdmin}}<li><a href="/tokens"{{if eq .Nav "tokens"}} aria-current="page"{{end}}>Tokens</a></li>{{end}}
 </ul>
@@ -27,9 +28,17 @@
 {{if .Session}}<form method="post" action="/auth/logout" class="inline">{{template "csrf" .}}<button type="submit" class="link">Sign out</button></form>{{end}}
 </div>
 {{end}}
+</div>
 </header>
+{{if .SignedIn}}<div id="freeze">{{template "freeze" .}}</div>{{end}}
 <main id="main" tabindex="-1">
-{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+<div class="page-head">
+{{with .Crumbs}}<nav class="crumbs" aria-label="Breadcrumb"><ol>{{range .}}<li>{{if .URL}}<a href="{{.URL}}">{{.Text}}</a>{{else if .Current}}<span aria-current="page">{{.Text}}</span>{{else}}{{.Text}}{{end}}</li>{{end}}</ol></nav>{{end}}
+<h1>{{.Title}}</h1>
+{{block "meta" .}}{{end}}
+{{with .Status}}<p id="status" class="status" aria-live="polite">{{.}}</p>{{end}}
+</div>
+{{with .Notice}}<p class="notice">{{.}}</p>{{end}}
 {{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}
 {{template "content" .}}
 </main>
@@ -38,11 +47,13 @@
 </html>
 {{end}}
 
+{{define "freeze"}}{{with .Freeze}}<div class="freeze" role="note"><p><strong>All deploys are frozen</strong> by {{.Owner}}{{with .Reason}}: {{.}}{{end}}. Since {{template "time" .CreatedAt}}{{with .ExpiresAt}}, expires {{template "time" .}}{{end}}. Rollbacks still run.</p>{{if ne $.Nav "locks"}}<a href="/locks#global">Details</a>{{end}}</div>{{end}}{{end}}
+
 {{define "csrf"}}<input type="hidden" name="csrf_token" value="{{.CSRF}}">{{end}}
 
-{{define "live"}}{{with .Live}} hx-get="{{.}}" hx-select="#live" hx-swap="outerHTML" hx-trigger="every 5s"{{end}}{{end}}
+{{define "live"}}{{with .Live}} hx-get="{{.}}" hx-select="#live" hx-select-oob="#status:innerHTML,#freeze:innerHTML" hx-swap="outerHTML" hx-trigger="every 5s"{{end}}{{end}}
 
-{{define "time"}}<time datetime="{{isoTime .}}">{{relTime .}}</time>{{end}}
+{{define "time"}}<time datetime="{{isoTime .}}">{{relTime .}} <span class="abs">{{absTime .}}</span></time>{{end}}
 
 {{define "state"}}<span class="{{stateClass .}}">{{.}}</span>{{end}}
 
