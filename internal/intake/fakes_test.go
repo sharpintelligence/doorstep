@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/intake"
 	"github.com/sharpintelligence/doorstep/internal/store"
@@ -365,23 +366,11 @@ func (f *fakeBranches) fail(err error) {
 	f.err = err
 }
 
-type tickingClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func newTickingClock() *tickingClock {
-	return &tickingClock{now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
-}
-
-func (c *tickingClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(time.Second)
-	return c.now
-}
-
 var errBoom = errors.New("boom")
+
+func newTickingClock() *clocktest.Clock {
+	return clocktest.NewTicking(time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC), time.Second)
+}
 
 type reevaluation struct {
 	repository string

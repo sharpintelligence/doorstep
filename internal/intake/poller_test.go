@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/intake"
 )
@@ -30,15 +31,9 @@ type pollerHarness struct {
 	branches *fakeBranches
 	claims   *fakeClaims
 	observer *fakeObserver
-	clock    *fixedClock
+	clock    *clocktest.Clock
 	poller   *intake.Poller
 }
-
-type fixedClock struct {
-	now time.Time
-}
-
-func (c *fixedClock) Now() time.Time { return c.now }
 
 func newPollerHarness(t *testing.T, apps ...intake.App) *pollerHarness {
 	t.Helper()
@@ -47,7 +42,7 @@ func newPollerHarness(t *testing.T, apps ...intake.App) *pollerHarness {
 		branches: newFakeBranches(),
 		claims:   &fakeClaims{},
 		observer: &fakeObserver{},
-		clock:    &fixedClock{now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)},
+		clock:    clocktest.New(time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)),
 	}
 	poller, err := intake.NewPoller(intake.PollerOptions{
 		Apps:     apps,
@@ -265,7 +260,7 @@ func TestPollerReevaluatesOpenCommits(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			h := newPollerHarness(t, blogApp("staging"), blogApp("prod"))
-			h.clock.now = now
+			h.clock.Set(now)
 			h.branches.set("example-user/blog", "main", tt.head)
 			h.intake.setOpen(tt.open...)
 			if err := h.poller.RunOnce(t.Context()); err != nil {
