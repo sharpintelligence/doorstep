@@ -448,6 +448,13 @@ func validateBackupGate(r reporter, gateField string, g Gate) {
 	if g.Webhook != nil {
 		validateWebhook(r, gateField+".webhook.", *g.Webhook)
 	}
+	switch {
+	case g.Keep == nil:
+	case g.CNPG == "":
+		r.addf(gateField+".keep", "only allowed with cnpg")
+	case *g.Keep < 0:
+		r.addf(gateField+".keep", "must be 0 or more")
+	}
 }
 
 const maxCronJobName = 52
@@ -499,6 +506,9 @@ func forbidBackupFields(r reporter, field string, g Gate) {
 	}
 	if g.CNPG != "" {
 		r.addf(field+".cnpg", "not allowed for type %s", g.Type)
+	}
+	if g.Keep != nil {
+		r.addf(field+".keep", "not allowed for type %s", g.Type)
 	}
 }
 

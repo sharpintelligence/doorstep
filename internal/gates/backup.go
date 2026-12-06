@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -47,6 +48,7 @@ type BackupDeps struct {
 	UserAgent  string
 	Runner     BackupRunner
 	NewRunID   func() string
+	Logger     *slog.Logger
 }
 
 func RegisterBackup(r *Registry, deps BackupDeps) error {
@@ -71,6 +73,9 @@ func RegisterBackup(r *Registry, deps BackupDeps) error {
 	}
 	if deps.NewRunID == nil {
 		deps.NewRunID = newRunID
+	}
+	if deps.Logger == nil {
+		deps.Logger = slog.New(slog.DiscardHandler)
 	}
 	if deps.UserAgent == "" {
 		deps.UserAgent = "doorstep"
@@ -118,7 +123,11 @@ func (d BackupDeps) newBackup(app config.App, gate config.Gate) (Gate, error) {
 		if d.Runner == nil {
 			return nil, fmt.Errorf("backup gate %s needs Kubernetes access to run %s %s", gate.Name, source.Kind, source)
 		}
-		return runBackupGate{backupPolicy: policy, app: app.Name, source: source, runner: d.Runner, now: d.Now, newID: d.NewRunID}, nil
+		run := runBackupGate{backupPolicy: policy, app: app.Name, source: source, runner: d.Runner, now: d.Now, newID: d.NewRunID, logger: d.Logger}
+		if source.Kind == config.BackupCNPG {
+			run.keep = gate.BackupKeep()
+		}
+		return run, nil
 	}
 	endpoint, ok := gate.WebhookEndpoint(app.Name)
 	if !ok {

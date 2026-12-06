@@ -197,6 +197,7 @@ apps:
         - type: backup
           when: migration
           cnpg: api/api-db
+          keep: 5
       after:
         - type: health
         - type: soak
@@ -302,7 +303,7 @@ Each gate has `type`, an optional `name` (default: the type, unique per app) and
 | Source | Description |
 | --- | --- |
 | `cronjob` | `<namespace>/<name>` of a CronJob to run once. |
-| `cnpg` | `<namespace>/<cluster>` of a CloudNativePG cluster to back up. |
+| `cnpg` | `<namespace>/<cluster>` of a CloudNativePG cluster to back up. `keep` (`3`): how many of doorstep's completed Backups of the cluster to keep, the new one included; older ones are deleted after a run succeeds, `0` keeps all. |
 | `webhook` | Your endpoint: `url` / `url_env` / `url_file`, and `secret_env` / `secret_file` (required). |
 
 `job.logs_url` is a link template with `{app}`, `{namespace}`, `{job}`, `{uid}`, `{deployment}`, `{argocd_namespace}`, `{argocd_application}`.

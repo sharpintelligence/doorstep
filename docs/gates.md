@@ -128,15 +128,17 @@ gates:
 - **`cnpg: <namespace>/<cluster>`** creates a CloudNativePG `Backup` of that cluster with the same name and labels. The method follows the cluster: its WAL archiver plugin (such as Barman Cloud) if it has one, otherwise `barmanObjectStore`, otherwise `volumeSnapshot`; a cluster with none fails the gate. Phase `completed` passes; `failed` fails with the Backup's error.
 - **`webhook`** asks your own endpoint to take it, [below](#backup-webhook), for anything else.
 
-The first two need `components/backup-gate` and a RoleBinding in that namespace ([install.md](install.md#argo-cd-access)). A missing CronJob or cluster, a request Kubernetes rejects (`400`, `422`, such as an admission policy denying the Job), or an existing object with the run's name but another `doorstep/run` label fails the gate at once. Other API errors, `403` and `5xx` included, are retried until the timeout. Old Jobs follow the CronJob's history limits. doorstep never deletes anything, so each `cnpg` run leaves one `Backup` object in the cluster's namespace.
+The first two need `components/backup-gate` and a RoleBinding in that namespace ([install.md](install.md#argo-cd-access)). A missing CronJob or cluster, a request Kubernetes rejects (`400`, `422`, such as an admission policy denying the Job), or an existing object with the run's name but another `doorstep/run` label fails the gate at once. Other API errors, `403` and `5xx` included, are retried until the timeout. Old Jobs follow the CronJob's history limits.
 
-To keep them from piling up, prune them with your own retention and select only doorstep's, by label, so Backups you created are untouched:
+After a `cnpg` run succeeds, doorstep deletes older `Backup` objects it created for the same cluster, keeping the newest `keep` (default `3`, the new one included; `keep: 0` turns this off):
 
-```sh
-kubectl get backups.postgresql.cnpg.io -n <namespace> -l app.kubernetes.io/managed-by=doorstep,doorstep/app=<app> --sort-by=.metadata.creationTimestamp
+```yaml
+- type: backup
+  cnpg: api/api-db
+  keep: 5
 ```
 
-Check what deleting a `Backup` does for your backup method before automating it. For `barmanObjectStore` and plugin backups, the objects in the object store are expected to be governed by the cluster's `retentionPolicy`, not by the `Backup` resource; check the CloudNativePG documentation for your operator version. For `volumeSnapshot` backups, a `Backup` may own its `VolumeSnapshot` objects, so deleting it can delete the snapshots you would restore from. Keep the newest few Backups, and never prune the one a release's rollback might need.
+It deletes a `Backup` only if it carries `app.kubernetes.io/managed-by: doorstep` and this app's `doorstep/app` label, belongs to this cluster, used a plugin or `barmanObjectStore`, and is in phase `completed`. Backups you or a `ScheduledBackup` created, running or failed ones, and the run that just finished are never touched. Deleting a `Backup` removes only the Kubernetes object: CloudNativePG does not delete the backup from the object store, so it stays in the bucket, recovery from the object store can still use it, and the cluster's or `ObjectStore`'s `retentionPolicy` still decides when it goes; set one, or the bucket grows. When the run used `volumeSnapshot`, doorstep deletes nothing, and it never deletes a `volumeSnapshot` Backup: a `Backup` can own its `VolumeSnapshot`s (`snapshotOwnerReference: backup`), so deleting it would delete them. Volume snapshots have no retention policy, so prune those Backups and snapshots yourself. A failed delete is logged as a warning and recorded in the gate's evidence; the gate still passes and the next run tries again.
 
 ### Backup webhook
 

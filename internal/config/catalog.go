@@ -319,6 +319,7 @@ const (
 	DefaultTimeoutAllowance    = 10 * time.Minute
 	DefaultExternalGateTimeout = 24 * time.Hour
 	DefaultBackupTimeout       = 30 * time.Minute
+	DefaultBackupKeep          = 3
 )
 
 type GatePhase string
@@ -355,6 +356,7 @@ type Gate struct {
 	Webhook          *GateWebhook `yaml:"webhook"`
 	CronJob          string       `yaml:"cronjob"`
 	CNPG             string       `yaml:"cnpg"`
+	Keep             *int         `yaml:"keep"`
 	Job              *JobGate     `yaml:"job"`
 }
 
@@ -385,6 +387,13 @@ func (g Gate) BackupSource() (BackupSource, bool) {
 		return BackupSource{}, false
 	}
 	return BackupSource{Kind: kind, Namespace: namespace, Name: name}, true
+}
+
+func (g Gate) BackupKeep() int {
+	if g.Keep == nil {
+		return DefaultBackupKeep
+	}
+	return *g.Keep
 }
 
 type GateWebhook struct {
@@ -611,6 +620,9 @@ func gatesWithDefaults(gates, fallback []Gate, specs map[GateType]gateSpec) []Ga
 		g.Reporters = slices.Clone(g.Reporters)
 		if known && spec.backup {
 			g.When = orDefault(g.When, GateWhenMigration)
+		}
+		if known && spec.backup && g.CNPG != "" && g.Keep == nil {
+			g.Keep = new(DefaultBackupKeep)
 		}
 		if g.Webhook != nil {
 			webhook := *g.Webhook

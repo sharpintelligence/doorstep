@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"time"
@@ -14,7 +15,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/notify"
 )
 
-func registerBackupGate(r *gates.Registry, lookupEnv LookupEnv, userAgent string, now func() time.Time, runner gates.BackupRunner) error {
+func registerBackupGate(r *gates.Registry, lookupEnv LookupEnv, userAgent string, now func() time.Time, runner gates.BackupRunner, logger *slog.Logger) error {
 	client := notify.NewHTTPClient()
 	client.Timeout = gates.BackupRequestTimeout
 	secrets := secretSource{lookupEnv: lookupEnv, readFile: config.ReadSecretFile}
@@ -25,6 +26,7 @@ func registerBackupGate(r *gates.Registry, lookupEnv LookupEnv, userAgent string
 		Now:        now,
 		UserAgent:  userAgent,
 		Runner:     runner,
+		Logger:     logger,
 	})
 }
 
@@ -63,6 +65,20 @@ func (b backupRunner) StartBackup(ctx context.Context, run gates.BackupRun) (gat
 func (b backupRunner) BackupRunStatus(ctx context.Context, run gates.BackupRun) (gates.BackupRunStatus, error) {
 	status, err := b.runner.Status(ctx, backupsRun(run))
 	return gatesBackupStatus(status), gatesBackupError(err)
+}
+
+func (b backupRunner) PruneBackups(ctx context.Context, prune gates.BackupPrune) (gates.BackupPruneResult, error) {
+	if prune.Source.Kind != config.BackupCNPG {
+		return gates.BackupPruneResult{}, fmt.Errorf("pruning %s backups is not supported", prune.Source.Kind)
+	}
+	result, err := b.runner.Prune(ctx, backups.Prune{
+		Namespace: prune.Source.Namespace,
+		Cluster:   prune.Source.Name,
+		Current:   prune.Current,
+		Selector:  prune.Selector,
+		Keep:      prune.Keep,
+	})
+	return gates.BackupPruneResult{Deleted: result.Deleted, Skipped: result.Skipped}, err
 }
 
 func backupsRun(run gates.BackupRun) backups.Run {
