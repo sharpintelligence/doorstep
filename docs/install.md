@@ -12,8 +12,10 @@ doorstep ships a kustomize base. You write an overlay that sets the namespace, p
 | `components/pod-diagnostics-cluster-wide` | the same binding in every namespace |
 | `components/staging-cnpg` | a staging `Cluster` recovered from the production backups with `barmanObjectStore`, and its NetworkPolicy; see [staging](staging.md#cloning-the-database) |
 | `components/staging-cnpg-plugin` | the same with the Barman Cloud plugin |
+| `components/staged-doorstep` | a staged copy of doorstep: `DOORSTEP_STAGED=true`, a staging database, no Secrets, cluster RBAC or service account token; see [self-hosting](self-hosting.md#staging-doorsteps-own-deploys) |
 | `examples/homelab` | namespace, config, registry credentials, pod diagnostics |
 | `examples/self-hosted` | doorstep deploying itself ([self-hosting.md](self-hosting.md)) |
+| `examples/self-hosted-staging` | the staging overlay and ApplicationSet for those self-deploys |
 
 The base creates no Namespace, Secret, Postgres, Ingress or ServiceMonitor, and must be used from an overlay that sets `namespace:`.
 

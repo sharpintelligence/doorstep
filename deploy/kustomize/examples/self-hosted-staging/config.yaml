@@ -1,0 +1,48 @@
+github:
+  app_id: "123456"
+  private_key_file: /etc/doorstep/secrets/github-app-private-key.pem
+  webhook_secret_file: /etc/doorstep/secrets/github-webhook-secret
+
+notifications:
+  - name: ops
+    type: slack
+    webhook_url_file: /etc/doorstep/secrets/slack-webhook-url
+
+apps:
+  - name: doorstep
+    source:
+      repo: sharpintelligence/doorstep
+      branch: main
+      required_checks: [check, lint-manifests, image]
+    image:
+      repository: ghcr.io/sharpintelligence/doorstep
+    gitops:
+      repo: example-user/homelab
+      path: apps/doorstep
+      pin_source_ref: true
+    argocd:
+      sync_timeout: 15m
+    staging:
+      enabled: true
+      path: apps/doorstep-staging
+    migrations:
+      paths: [internal/store/migrations/**]
+      trailer: true
+    gates:
+      before:
+        - type: checks
+        - type: backup
+          cronjob: doorstep/doorstep-db-backup
+      staging:
+        - type: health
+          name: staging-health
+        - type: job
+          name: staging-smoke
+          job:
+            name: doorstep-staging-smoke
+      after:
+        - type: health
+        - type: soak
+          duration: 10m
+    auto_rollback: true
+    notify: [ops]
