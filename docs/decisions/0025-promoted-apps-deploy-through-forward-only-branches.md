@@ -49,7 +49,7 @@ A rollback is another forward commit whose tree is the rollback target's promote
 
 ### Deployments, states and the queue
 
-A promoted app's deployments use the existing kinds and states ([ADR 0002](0002-rollback-is-a-new-deployment.md)). `resolving` reads the candidate `main` commit and its tree and applies the block check ([ADR 0026](0026-promoted-app-versions-and-blocks.md)); `pinning` writes the promotion commit; `syncing` and `verifying` are unchanged. Queueing, batching (the newest candidate wins), urgent deploys, freeze locks, before gates, after gates, retries ([ADR 0017](0017-retry-before-rollback.md)) and automatic rollback ([ADR 0020](0020-automatic-rollback.md)) apply as for image apps. A manual deploy names a commit on `main`.
+A promoted app's deployments use the existing kinds and states ([ADR 0002](0002-rollback-is-a-new-deployment.md)). `resolving` reads the candidate `main` commit and its tree and applies the block check ([ADR 0026](0026-promoted-app-versions-and-blocks.md)); `pinning` writes the promotion commit; `syncing` and `verifying` are unchanged. Staging's candidate is an image digest, so configuration validation refuses `staging` with `promote.paths` and a promoted app's deployments go `resolving → pinning` ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md), decision 1). Queueing, batching (the newest candidate wins), urgent deploys, freeze locks, before gates, after gates, retries ([ADR 0017](0017-retry-before-rollback.md)) and automatic rollback ([ADR 0020](0020-automatic-rollback.md)) apply as for image apps. A manual deploy names a commit on `main`.
 
 ### Which changes promote
 
