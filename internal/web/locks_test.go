@@ -2,7 +2,9 @@ package web
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +244,63 @@ func TestTokensPageKeepsTheCreateFormInARail(t *testing.T) {
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("tokens page does not contain %s", want)
+		}
+	}
+}
+
+func TestLocksPageAddForm(t *testing.T) {
+	t.Parallel()
+
+	f := unlockedFakes()
+	html := pageAs(t, f, "/locks", deployer)
+	for _, want := range []string{
+		`<summary id="add-heading">Lock an app or block a version</summary>`,
+		`<form method="post" action="/locks/app">`,
+		`<form method="post" action="/blocks">`,
+		`<select id="lock_app" name="app" required>`,
+		`<select id="block_app" name="app" required>`,
+		`<option value="blog">blog</option>`,
+		`<label for="block_ref">`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("locks page does not contain %s", want)
+		}
+	}
+	if strings.Contains(html, `class="add-restriction" open`) {
+		t.Errorf("the add form is open without an error")
+	}
+	if strings.Contains(pageAs(t, f, "/locks", viewer), `action="/locks/app"`) {
+		t.Errorf("viewer sees the add form")
+	}
+}
+
+func TestLocksPageReturnsToItself(t *testing.T) {
+	t.Parallel()
+
+	html := pageAs(t, blocksAcrossApps(), "/locks", deployer)
+	if got := strings.Count(html, `<input type="hidden" name="return" value="/locks">`); got != 3 {
+		t.Errorf("%d return fields, want 3 (one unlock and two unblock forms)", got)
+	}
+}
+
+func TestLocksPageKeepsTheAddFormOnError(t *testing.T) {
+	t.Parallel()
+
+	f := unlockedFakes()
+	rec := serve(t, newMux(t, f.options(io.Discard)), call{
+		method: http.MethodPost, path: "/blocks", principal: &deployer,
+		form: url.Values{"app": {"blog"}, "ref": {"latest"}, "reason": {"why"}},
+	})
+	html := rec.Body.String()
+	for _, want := range []string{
+		`<details class="add-restriction" open>`,
+		`<option value="blog" selected>blog</option>`,
+		`value="latest"`,
+		`value="why"`,
+		`role="alert"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("error page does not contain %s", want)
 		}
 	}
 }

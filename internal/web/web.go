@@ -167,6 +167,8 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /apps/{app}/unblock", role: core.RoleDeployer, handler: h.unblock},
 		{pattern: "POST /apps/{app}/lock", role: core.RoleDeployer, handler: h.lockApp},
 		{pattern: "POST /apps/{app}/unlock", role: core.RoleDeployer, handler: h.unlockApp},
+		{pattern: "POST /locks/app", role: core.RoleDeployer, handler: h.lockFromLocks},
+		{pattern: "POST /blocks", role: core.RoleDeployer, handler: h.blockFromLocks},
 		{pattern: "POST /locks/global", role: core.RoleDeployer, handler: h.lockGlobal},
 		{pattern: "POST /locks/global/release", role: core.RoleDeployer, handler: h.unlockGlobal},
 		{pattern: "POST /tokens", role: core.RoleAdmin, handler: h.createToken},

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/auth"
 	"github.com/sharpintelligence/doorstep/internal/buildinfo"
@@ -209,7 +210,11 @@ func (h *Handler) notFound(w http.ResponseWriter, r *http.Request) {
 func seeOther(w http.ResponseWriter, path, notice string) {
 	target := auth.SafeReturnPath(path)
 	if notice != "" {
-		target += "?notice=" + url.QueryEscape(notice)
+		sep := "?"
+		if strings.Contains(target, "?") {
+			sep = "&"
+		}
+		target += sep + "notice=" + url.QueryEscape(notice)
 	}
 	w.Header().Set("Location", target)
 	w.WriteHeader(http.StatusSeeOther)
