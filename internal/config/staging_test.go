@@ -207,17 +207,73 @@ func TestStagingBranchIsNotAnotherAppsGitOpsBranch(t *testing.T) {
 	}
 }
 
-func TestStagingIsRefusedForPromotedApps(t *testing.T) {
+func TestStagingForPromotedApps(t *testing.T) {
 	t.Parallel()
 
-	err := promotedCatalog(func(a *App) { a.Staging = Staging{Enabled: true, Path: "kubernetes/apps/ntfy-staging"} }).Validate()
-	assertErrorContains(t, err, []string{"apps[0] (ntfy): staging.enabled: staging runs an image digest, so it is not available for an app with promote.paths"})
-	if strings.Contains(err.Error(), "staging.path") || strings.Contains(err.Error(), "staging.branch") {
-		t.Errorf("refusing staging on a promoted app also reported unrelated staging errors: %v", err)
+	staged := func(mutate func(*Staging)) func(*App) {
+		return func(a *App) {
+			a.Staging = Staging{Enabled: true, Path: "kubernetes/staging/ntfy"}
+			if mutate != nil {
+				mutate(&a.Staging)
+			}
+		}
 	}
-	if err := promotedCatalog(nil).Validate(); err != nil {
-		t.Errorf("a promoted app without staging was refused: %v", err)
+	if err := promotedCatalog(staged(nil)).Validate(); err != nil {
+		t.Fatalf("a promoted app with staging was refused: %v", err)
 	}
+	if got := promotedCatalog(staged(nil)).Apps[0].Gates.Staging; len(got) != 1 || got[0].Name != StagingHealthGate {
+		t.Errorf("staging gates = %+v, want the staging-health default", got)
+	}
+	tests := []struct {
+		name    string
+		catalog Catalog
+		wantErr string
+	}{
+		{
+			name:    "staging branch is the main branch",
+			catalog: promotedCatalog(staged(func(s *Staging) { s.Branch = "main" })),
+			wantErr: "apps[0] (ntfy): staging.branch: must differ from source.branch (main)",
+		},
+		{
+			name:    "staging branch under deploy/",
+			catalog: promotedCatalog(staged(func(s *Staging) { s.Branch = "deploy/ntfy" })),
+			wantErr: "apps[0] (ntfy): staging.branch: \"deploy/ntfy\" is under deploy/",
+		},
+		{
+			name:    "staging path is a promoted path",
+			catalog: promotedCatalog(staged(func(s *Staging) { s.Path = "kubernetes/app-baseline/" })),
+			wantErr: "apps[0] (ntfy): staging.path: must differ from each of promote.paths",
+		},
+		{
+			name:    "staging path required",
+			catalog: promotedCatalog(staged(func(s *Staging) { s.Path = "" })),
+			wantErr: "apps[0] (ntfy): staging.path: is required when staging is enabled",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assertErrorContains(t, tt.catalog.Validate(), []string{tt.wantErr})
+		})
+	}
+}
+
+func TestStagingBranchIsNotAPromotedAppsSourceBranch(t *testing.T) {
+	t.Parallel()
+
+	image := minimalApp()
+	image.Staging = Staging{Enabled: true, Path: "apps/blog-staging", Branch: "release"}
+	promoted := promotedApp()
+	promoted.Source.Branch = "release"
+	err := File{Apps: []App{image, promoted}}.Catalog().Validate()
+	assertErrorContains(t, err, []string{"apps[0] (blog): staging.branch: release is the source.branch of apps[1] (ntfy) in example-user/homelab"})
+
+	staged := promotedApp()
+	staged.Staging = Staging{Enabled: true, Path: "kubernetes/staging/ntfy"}
+	other := minimalApp()
+	other.GitOps.Branch = DefaultStagingBranch
+	err = File{Apps: []App{staged, other}}.Catalog().Validate()
+	assertErrorContains(t, err, []string{"apps[0] (ntfy): staging.branch: doorstep-staging is the gitops.branch of apps[1] (blog) in example-user/homelab"})
 }
 
 func stagingJob() Gate {

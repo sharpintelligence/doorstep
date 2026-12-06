@@ -1,19 +1,19 @@
 # Staging
 
-An app with `staging.enabled: true` runs every deploy in a temporary namespace before production is pinned. After the merge and the before gates, doorstep resolves the candidate digest, asks Argo CD for a staging environment, runs the app's staging gates against it, tears it down, and only then pins production. A candidate that fails to start, fails a migration or fails its staging gates never reaches production. Settings are in [configuration.md](configuration.md#apps); the design is [ADR 0027](decisions/0027-ephemeral-staging-before-the-prod-pin.md).
+An app with `staging.enabled: true` runs every deploy in a temporary namespace before production is pinned. After the merge and the before gates, doorstep resolves the candidate (the image digest, or for a [promoted app](#promoted-apps) the merged `main` commit), asks Argo CD for a staging environment, runs the app's staging gates against it, tears it down, and only then pins or promotes production. A candidate that fails to start, fails a migration or fails its staging gates never reaches production. Settings are in [configuration.md](configuration.md#apps); the design is [ADR 0027](decisions/0027-ephemeral-staging-before-the-prod-pin.md).
 
 ```text
 queued → resolving → staging → pinning → syncing → verifying → succeeded
 ```
 
-Rollbacks never stage. Manual and urgent deploys stage like any deploy. Turn staging on only once every replica runs a release that knows the `staging` state: an older release cannot read a deployment that is staging. Staging applies to image apps only (configuration validation refuses it with `promote.paths`), and not to cluster-scoped components (Argo CD, CRDs, ingress controllers, operators), which cannot run twice in one cluster.
+Rollbacks never stage. Manual and urgent deploys stage like any deploy. Turn staging on only once every replica runs a release that knows the `staging` state: an older release cannot read a deployment that is staging. Staging is opt-in per app. It works for image apps and [promoted apps](#promoted-apps), but not for cluster-scoped components (Argo CD, CRDs, ingress controllers, operators), which cannot run twice in one cluster: leave it off for those.
 
 ## How it works
 
 doorstep creates nothing in the cluster for staging. For each run it commits one parameter file to a branch of the app's GitOps repository, and an ApplicationSet you own turns that file into an Argo CD Application:
 
 1. On entering `staging`, doorstep records the run's repository and branch and commits `staging/<app>/<environment>.json` to `staging.branch` (default `doorstep-staging`). It creates the branch on first use as an orphan with no files, so it never contains your production manifests. Staging commits go straight to this branch, also for apps with `deploy.mode: pull_request`. doorstep writes the file only while the run's Application does not exist; once it does, doorstep only reads it.
-2. Your ApplicationSet's git files generator sees the file and creates an Application named after the environment, which deploys `staging.path` at the recorded commit, with the candidate image, into a namespace of the same name. For an app with `gitops.pin_source_ref`, it also renders the app's manifests from `source.repo` at the deployed commit.
+2. Your ApplicationSet's git files generator sees the file and creates an Application named after the environment, which deploys `staging.path` at the recorded commit, with the candidate image, into a namespace of the same name; for a promoted app the recorded commit is the candidate itself. For an app with `gitops.pin_source_ref`, it also renders the app's manifests from `source.repo` at the deployed commit.
 3. doorstep waits until that Application exists, is synced and has no operation running, then evaluates `gates.staging` (default: `staging-health`, a [`health`](gates.md#health) gate on the staging Application).
 4. When the gates pass, doorstep moves the deployment to `pinning` and deletes the file. The ApplicationSet deletes the Application and Argo CD prunes everything in it, the namespace included. When they fail or time out, doorstep fails the deployment and deletes the file the same way.
 
@@ -41,12 +41,15 @@ The file is data for your template, nothing else. Its fields:
 | `source.repository` | `example-user/blog` | Repository of the deployed commit, `source.repo` of the app. |
 | `source.commit` | `89ab…` | Full SHA of the app commit being deployed. |
 | `source.pin_ref` | `false` | `gitops.pin_source_ref` of the app. When `true`, render the manifests from `source.repository` at `source.commit` ([below](#apps-that-pin-the-source-ref)). |
+| `source.paths` | `["kubernetes/apps/ntfy"]` | `promote.paths` of a promoted app; absent for image apps. |
+
+For a [promoted app](#promoted-apps) the file has no `image`; `source.repository` is the GitOps repository, `source.commit` is the merged `main` commit the promotion will carry, and `overlay.revision` is that same commit.
 
 `overlay.repository` and `source.repository` are `owner/name`, not clone URLs: the template supplies the host and scheme (`https://github.com/{{.overlay.repository}}.git`, or your GitHub Enterprise host). `namespace` always equals `environment`; both stay in the file so templates can use either.
 
 Fields are only ever added to the file. `source` is the newest: a file written by an earlier release has none, and a template that reads it fails on that file under `missingkey=error`. Change the template once doorstep is upgraded and no deployment is in `staging`.
 
-Commits on the staging branch have subjects like `stage(blog): ghcr.io/example-user/blog@sha256:2222…` and `unstage(blog): …`, with `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Image` and `Doorstep-Digest` trailers. They are never pins.
+Commits on the staging branch have subjects like `stage(blog): ghcr.io/example-user/blog@sha256:2222…` and `unstage(blog): …`, with `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Image` and `Doorstep-Digest` trailers. For a promoted app they read `stage(ntfy): example-user/homelab@89abcdef0123` and carry `Doorstep-App-Commit` instead of the image trailers. They are never pins.
 
 ## Setting it up
 
@@ -160,7 +163,7 @@ spec:
 
 ### The staging overlay
 
-`staging.path` is a directory you own that composes the app's manifests for staging. It must not be `gitops.path`, which carries production credentials and hostnames. A kustomize overlay:
+`staging.path` is a directory you own that composes the app's manifests for staging. It must not be `gitops.path`, or for a promoted app one of its `promote.paths`, which carry production credentials and hostnames. A kustomize overlay:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -347,11 +350,78 @@ spec:
 - When both sources render the same resource, Argo CD keeps the one from the last source, the overlay, and reports a `RepeatedResourceWarning`. Prefer patches, because kustomize appends a hash to generated ConfigMap and Secret names, so a whole replacement from the overlay does not match them.
 - `templatePatch` needs Argo CD 2.10 or later. With `source.pin_ref` false the patch renders the overlay as the only source, so turning `gitops.pin_source_ref` off needs no template change.
 
+### Promoted apps
+
+For a [promoted app](promoted-apps.md) the candidate is the merged `main` commit, not a digest. When the deployment enters `staging`, doorstep has already read that commit's content and checked blocks; the parameter file names the commit in `source.commit` and `overlay.revision` and the app's paths in `source.paths`. Your template renders the staging overlay from the GitOps repository at that commit, so the staged manifests are exactly the ones the promotion commit will carry to `deploy/<app>`. That commit is written only after the staging gates pass. Rollbacks never stage.
+
+The overlay lives in the GitOps repository and composes the app's paths with relative references:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - ../../apps/ntfy
+components:
+  - https://github.com/sharpintelligence/doorstep//deploy/kustomize/components/staging-safety?ref=<commit>
+patches:
+  - path: no-ingress.yaml
+```
+
+The file has no `image`, so the shared template above fails on it under `missingkey=error`. Give the promoted apps an ApplicationSet of their own that lists their files, and exclude the same paths from the shared one with `exclude: true` entries after its `staging/*/*.json`:
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: doorstep-staging-promoted
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/example-user/homelab.git
+        revision: doorstep-staging
+        files:
+          - path: "staging/ntfy/*.json"
+          - path: "staging/grafana/*.json"
+  template:
+    metadata:
+      name: "{{.environment}}"
+      labels:
+        doorstep-app: "{{.app}}"
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: staging
+      source:
+        repoURL: https://github.com/{{.source.repository}}.git
+        targetRevision: "{{.source.commit}}"
+        path: "{{.overlay.path}}"
+        kustomize:
+          namespace: "{{.namespace}}"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{.namespace}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - FailOnSharedResource=true
+```
+
+- `targetRevision` is a commit of `main`, never `deploy/<app>`: staging runs the change before it is promoted.
+- For a chart vendored in the repository, render the overlay with kustomize's `helmCharts` from a path relative to it, or replace `source` with a `templatePatch` whose sources are the chart path and a `ref:` source for value files, both at `{{.source.commit}}`, with the release namespace set to `{{.namespace}}`. `source.paths` lists the app's paths for such templates (`{{index .source.paths 0}}`).
+- Charts often render cluster-scoped RBAC, CRDs or webhooks. Remove them in the overlay: the AppProject refuses them, and a second copy would collide with production's. An app that cannot run without its cluster-scoped resources, such as an operator, a CRD bundle, Argo CD or an ingress controller, cannot stage; leave `staging.enabled` off for it.
+- The staging Application reads `main` directly. That does not bypass doorstep: nothing in the staging namespace serves production, and the namespace is deleted when the run ends.
+
 ### GitHub
 
 The GitHub App already has contents write on the GitOps repository, which covers creating the staging branch and its files. If a ruleset covers every branch of that repository, exempt the staging branch.
 
-`staging.branch` must belong to one doorstep installation. The sweep deletes every file on it that this installation's database does not know as a live run, so two installations sharing a GitOps repository need different staging branches. Configuration validation refuses a staging branch that is another app's `gitops.branch` in the same repository, or that is under `deploy/` or `doorstep/`.
+`staging.branch` must belong to one doorstep installation. The sweep deletes every file on it that this installation's database does not know as a live run, so two installations sharing a GitOps repository need different staging branches. Configuration validation refuses a staging branch that is another app's `gitops.branch`, or a promoted app's `source.branch`, in the same repository, or that is under `deploy/` or `doorstep/`.
 
 ## Freezes
 
