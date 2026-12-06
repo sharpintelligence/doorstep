@@ -90,6 +90,15 @@ func TestPromoteWritesAForwardCommit(t *testing.T) {
 		t.Errorf("second Promote() = %+v, want the existing commit %s unchanged", again, res.Commit.SHA)
 	}
 
+	skewed, err := f.writer.Promote(t.Context(), f.request(4, since.Add(30*time.Second)))
+	if err != nil || skewed.Changed || skewed.Commit != res.Commit {
+		t.Errorf("Promote() with doorstep's clock 30s ahead = %+v, %v; want the existing commit", skewed, err)
+	}
+	unset := f.request(4, time.Time{})
+	if _, err := f.writer.Promote(t.Context(), unset); !errors.Is(err, ErrInvalidRequest) {
+		t.Errorf("Promote() without Since error = %v, want ErrInvalidRequest", err)
+	}
+
 	restored, err := f.writer.Promote(t.Context(), f.request(4, since.Add(time.Hour)))
 	if err != nil {
 		t.Fatalf("Promote after a restore: %v", err)
@@ -207,5 +216,47 @@ func TestTrackKeepsTheBranchLevel(t *testing.T) {
 	}
 	if sha, _ := f.repo.BranchSHA("deploy/grafana"); sha != f.main {
 		t.Errorf("deploy/grafana = %s, want %s", sha, f.main)
+	}
+}
+
+func TestPromoteCarriesWorkflowsBothWays(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		branch map[string]string
+		main   map[string]string
+		want   map[string]string
+	}{
+		{
+			name:   "deletes workflows the branch never had",
+			branch: map[string]string{"apps/ntfy/values.yaml": "tag: v1\n"},
+			main:   map[string]string{".github/workflows/ci.yaml": "on: push\n", ".github/CODEOWNERS": "* @owner\n", "apps/ntfy/values.yaml": "tag: v2\n"},
+			want:   map[string]string{".github/CODEOWNERS": "* @owner\n", "apps/ntfy/values.yaml": "tag: v2\n"},
+		},
+		{
+			name:   "keeps workflows main deleted",
+			branch: map[string]string{".github/workflows/ci.yaml": "on: push\n", "apps/ntfy/values.yaml": "tag: v1\n"},
+			main:   map[string]string{"apps/ntfy/values.yaml": "tag: v2\n"},
+			want:   map[string]string{".github/workflows/ci.yaml": "on: push\n", "apps/ntfy/values.yaml": "tag: v2\n"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, Options{})
+			f.repo.Commit("deploy/ntfy", "onboard", tt.branch)
+			mainSHA := f.repo.Commit("main", "bump", tt.main)
+			res, err := f.writer.Promote(t.Context(), PromoteRequest{
+				Branch: ntfyBranch, Deployment: 1, Kind: core.KindDeploy, BuildOnForeign: true,
+				AppCommit: core.Commit{Repository: "acme/gitops", SHA: mainSHA}, Since: time.Now(),
+			})
+			if err != nil {
+				t.Fatalf("Promote: %v", err)
+			}
+			if tree, _ := f.repo.Tree(res.Commit.SHA); !maps.Equal(tree, tt.want) {
+				t.Errorf("tree = %v, want %v", tree, tt.want)
+			}
+		})
 	}
 }

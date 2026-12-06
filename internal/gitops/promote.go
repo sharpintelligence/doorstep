@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 const (
 	DeployBranchPrefix = "deploy/"
 	shortSHALength     = 12
+	clockSkew          = time.Minute
 )
 
 var (
@@ -85,6 +87,9 @@ func (r PromoteRequest) Validate() error {
 	if r.Deployment <= 0 {
 		errs = append(errs, errors.New("deployment id must be positive"))
 	}
+	if r.Since.IsZero() {
+		errs = append(errs, errors.New("the time the deployment started pinning is required"))
+	}
 	if !r.Kind.Valid() {
 		errs = append(errs, fmt.Errorf("unknown deployment kind %q", r.Kind))
 	}
@@ -97,7 +102,7 @@ func (r PromoteRequest) Validate() error {
 func (h DeployHead) writtenFor(req PromoteRequest) bool {
 	t := h.Trailers
 	return h.Doorstep && t.Deployment == req.Deployment && t.AppCommit.SHA == req.AppCommit.SHA &&
-		!h.Committed.Before(req.Since.Truncate(time.Second))
+		!h.Committed.Before(req.Since.Add(-clockSkew))
 }
 
 func (w *Writer) Head(ctx context.Context, b DeployBranch) (DeployHead, error) {
@@ -132,6 +137,10 @@ func (w *Writer) head(ctx context.Context, repo *github.Repo, b DeployBranch) (D
 		return DeployHead{}, err
 	}
 	comparison, err := repo.Compare(ctx, sha, main)
+	if github.HasStatus(err, http.StatusNotFound) {
+		h.Foreign = true
+		return h, nil
+	}
 	if err != nil {
 		return DeployHead{}, err
 	}

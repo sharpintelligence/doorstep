@@ -106,9 +106,8 @@ type App struct {
 }
 
 const (
-	MaxPromotePaths    = 20
-	DeployBranchPrefix = "deploy/"
-	WorkflowsPath      = ".github/workflows"
+	MaxPromotePaths = 20
+	WorkflowsPath   = ".github/workflows"
 )
 
 type Promote struct {
@@ -117,17 +116,6 @@ type Promote struct {
 
 func (a App) Promoted() bool {
 	return a.Promote != nil
-}
-
-func (a App) DeployBranch() string {
-	return DeployBranchPrefix + a.Name
-}
-
-func (a App) GitOpsRepo() RepoName {
-	if a.Promoted() {
-		return a.Source.Repo
-	}
-	return a.GitOps.Repo
 }
 
 const (

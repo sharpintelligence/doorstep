@@ -138,12 +138,6 @@ func TestPromotedAppDefaults(t *testing.T) {
 	if got, want := app.Promote.Paths[1], "kubernetes/app-baseline"; got != want {
 		t.Errorf("Paths[1] = %q, want %q", got, want)
 	}
-	if got, want := app.DeployBranch(), "deploy/ntfy"; got != want {
-		t.Errorf("DeployBranch() = %q, want %q", got, want)
-	}
-	if got, want := app.GitOpsRepo(), RepoName("example-user/homelab"); got != want {
-		t.Errorf("GitOpsRepo() = %q, want %q", got, want)
-	}
 	for _, p := range []string{"kubernetes/apps/ntfy", "kubernetes/apps/ntfy/values.yaml"} {
 		if !app.PathCovered(p) {
 			t.Errorf("PathCovered(%q) = false, want true", p)
