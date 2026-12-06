@@ -1,7 +1,7 @@
 # 0001: Go, and doorstep's core design
 
 - Status: Accepted
-- Date: 2026-11-30
+- Date: 2026-12-05
 
 ## Context
 
@@ -35,7 +35,7 @@ Trade-off: less compile-time safety than Rust and more error-handling boilerplat
 
 A hard invariant. doorstep's Kubernetes access is read-only: get, list and watch on Argo CD Applications, plus the opt-in reads recorded in [ADR 0016](0016-validation-job-gate.md) (Jobs) and [ADR 0017](0017-retry-before-rollback.md) (pods). It never applies manifests, never triggers or patches Argo CD syncs and holds no cluster write credentials. Its only write targets are:
 
-- the GitOps repository (a commit, or a pull request doorstep merges itself),
+- the GitOps repository (a commit, or a pull request doorstep merges itself; for apps with staging, also direct commits of per-run parameter files to a dedicated staging branch, which a user-owned ApplicationSet renders into staging environments, [ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)),
 - GitHub commit statuses and deployments,
 - its own Postgres database,
 - notification endpoints.

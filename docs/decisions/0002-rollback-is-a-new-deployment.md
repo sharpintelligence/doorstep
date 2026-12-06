@@ -1,7 +1,7 @@
 # 0002: A rollback is a new deployment
 
 - Status: Accepted
-- Date: 2026-11-23
+- Date: 2026-12-05
 
 ## Context
 
@@ -29,7 +29,7 @@ Keeps deploy and rollback in one record, but needs a second copy of the pin, syn
 
 ## Consequences
 
-- `core.State` and the `deployments` check list nine states: `queued`, `resolving`, `pinning`, `syncing`, `verifying`, `succeeded`, `failed`, `cancelled`, `superseded`. Active states are `resolving`, `pinning`, `syncing` and `verifying`.
+- `core.State` and the `deployments` check list the states `queued`, `resolving`, `pinning`, `syncing`, `verifying`, `succeeded`, `failed`, `cancelled` and `superseded`, plus `skipped` ([ADR 0024](0024-skip-commits-that-change-nothing-deployable.md)) and `staging` ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)). Active states are `resolving`, `staging`, `pinning`, `syncing` and `verifying`. Rollbacks never stage, so they keep the path above.
 - The queue claims only deployments that are `queued` or active, so an entry left by a terminal deployment is never handed out.
 - UI, API and notifications show a rollback as a `rollback` deployment linked to the one it reverts.
 - Retrying a rollback is a new rollback deployment with `parent_id` set, like any retry.

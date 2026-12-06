@@ -1,7 +1,7 @@
 # 0005: Pin commits, byte-preserving edits and trailers
 
 - Status: Accepted
-- Date: 2026-11-30
+- Date: 2026-12-05
 
 ## Context
 
@@ -24,7 +24,9 @@ The yaml v3 `Node` API finds the target scalar and its position. doorstep replac
 
 ### The trailer vocabulary is fixed
 
-The subject is `deploy(<app>): pin <image>@sha256:<12 hex>` or `rollback(<app>): ...`. The last paragraph holds trailers in fixed order: `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Kind`, `Doorstep-App-Commit` (`owner/repo@<sha>`), `Doorstep-Image`, `Doorstep-Digest`, `Doorstep-Previous-Digest`, `Doorstep-Rollback-Of`, `Doorstep-Block` (repeated), `Doorstep-Unblock` (repeated), `Doorstep-URL`. Values with control characters are rejected. `gitops.FormatMessage` and `gitops.ParseMessage` are the only writer and reader.
+The subject is `deploy(<app>): pin <image>@sha256:<12 hex>` or `rollback(<app>): ...`. The last paragraph holds trailers in fixed order: `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Kind`, `Doorstep-App-Commit` (`owner/repo@<sha>`), `Doorstep-Image`, `Doorstep-Digest`, `Doorstep-Previous-Digest`, `Doorstep-Rollback-Of`, `Doorstep-Block` (repeated), `Doorstep-Unblock` (repeated), `Doorstep-URL`. Values with control characters are rejected. `gitops.FormatMessage` and `gitops.ParseMessage` are the only writer and reader of pin messages.
+
+Commits on an app's staging branch ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)) are not pins. Their subject is `stage(<app>): <image>@sha256:<12 hex>` or `unstage(<app>): ...`, with the trailers `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Image` and `Doorstep-Digest`, and they are never read as deploy history.
 
 ### Pull requests are squash-merged by doorstep, and only when they hold nothing but its edit
 

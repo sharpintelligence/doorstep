@@ -1,7 +1,7 @@
 # 0016: The validation Job gate reads a PostSync hook
 
 - Status: Accepted
-- Date: 2026-11-30
+- Date: 2026-12-05
 
 ## Context
 
@@ -15,12 +15,12 @@ Other constraints: the syncing step finishes only once the Application is synced
 
 - **The validation Job is a user-declared Argo CD PostSync hook.** The app's GitOps manifests contain a Job with a fixed `metadata.name` and `argocd.argoproj.io/hook: PostSync` (or Helm's `post-install`/`post-upgrade`, which Argo CD maps to PostSync). Argo CD creates it after every sync once synced resources are healthy, and with the default `BeforeHookCreation` delete policy replaces the previous run. doorstep writes no manifests and creates nothing.
 - **doorstep reads the `batch/v1` Job with one `GET` per evaluation** (`/apis/batch/v1/namespaces/{ns}/jobs/{name}`) through `internal/jobs`, which imports only `internal/kube`. `internal/kube` has no write methods. `gates` owns the `JobReader` port and `gates.Job`; `cli` adapts them, and `gates.RegisterJobGate` registers the type separately from `RegisterBuiltins`.
-- **Gate type `job`**, after phase only, metrics kind `job`, default timeout `10m`, configured with `job: {namespace, name, logs_url}`.
+- **Gate type `job`**, after and staging phases ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md); in the staging phase a gate without `job.namespace` reads its Job in the run's staging namespace), metrics kind `job`, default timeout `10m`, configured with `job: {namespace, name, logs_url}`.
 - **Verdict rules.** A Job that is not a PostSync hook fails at once. A Job that is not fresh (below) never passes. `Complete=True` on a fresh Job passes; `Failed=True` fails with the condition's reason and message. Not found, being deleted, stale, suspended or still active is `pending` until the timeout. Other read errors, including `401` and `403`, are evaluation errors.
 - **Staleness is checked against the Application's latest operation.** The hook annotation is not enough: the syncing step treats a `Failed` operation as done once the Application is synced and healthy, so a sync that fails in its Sync phase after applying changes, or a selective sync (which runs no hooks), leaves the previous deploy's successful Job in place. The gate therefore reads the Application through the existing `ApplicationReader` port and judges the Job only when its `creationTimestamp` is at or after `status.operationState.startedAt`. A full sync always recreates a `BeforeHookCreation` hook after its operation starts, so a fresh Job is the latest sync's. An older Job is `pending` while the operation can still rerun it and `failed` once the operation ended `Failed` or `Error`; no operation at all is `pending`. Both timestamps come from the cluster, and an unchanged pin keeps working because Argo CD starts no new operation for it.
 - **Logs are linked by a URL template** (`job.logs_url`, with `{app}`, `{namespace}`, `{job}`, `{uid}`, `{deployment}`, `{argocd_namespace}` and `{argocd_application}` replaced by path-escaped values, query-escaped after the first `?` or `#`, and no link while a placeholder has no value), stored as evidence `logs_url`. doorstep reads no pods or logs for it.
 - **Skipped on rollbacks** (`SkipOnRollback`), with no per-gate opt-in.
-- **RBAC is opt-in.** The kustomize component `components/job-gate` adds the ClusterRole `doorstep-jobs-reader` (`get` on `jobs` in `batch`) and its ClusterRoleBinding; the base is unchanged. A per-namespace RoleBinding is documented as the narrower alternative. ADR 0001's reads gain "`get` on `batch/v1` Jobs, opt-in".
+- **RBAC is opt-in.** The kustomize component `components/job-gate` adds the ClusterRole `doorstep-jobs-reader` (`get` on `jobs` in `batch`) and its ClusterRoleBinding; the base is unchanged. A per-namespace RoleBinding is documented as the narrower alternative; for the staging phase the staging overlay renders that RoleBinding into each run's namespace (ADR 0027, decision 12). ADR 0001's reads gain "`get` on `batch/v1` Jobs, opt-in".
 
 ## Options considered
 

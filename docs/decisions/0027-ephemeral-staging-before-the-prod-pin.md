@@ -1,7 +1,7 @@
 # 0027: Ephemeral staging before the prod pin
 
-- Status: Proposed
-- Date: 2026-12-04
+- Status: Accepted
+- Date: 2026-12-05
 
 ## Context
 
