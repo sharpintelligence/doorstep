@@ -120,6 +120,24 @@ func (c *Client) Create(ctx context.Context, path string, in, out any) error {
 	return decode(stream, http.MethodPost, path, out)
 }
 
+func (c *Client) Delete(ctx context.Context, path string, options any) error {
+	body, err := json.Marshal(options)
+	if err != nil {
+		return fmt.Errorf("kube api: encode DELETE %s: %w", path, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	stream, err := c.send(ctx, http.MethodDelete, path, nil, body)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stream.Close() }()
+	if _, err := io.Copy(io.Discard, io.LimitReader(stream, MaxResponseBytes)); err != nil {
+		return fmt.Errorf("kube api: read DELETE %s: %w", path, err)
+	}
+	return nil
+}
+
 func decode(stream io.ReadCloser, method, path string, out any) error {
 	defer func() { _ = stream.Close() }()
 	body, err := io.ReadAll(io.LimitReader(stream, MaxResponseBytes+1))

@@ -74,7 +74,7 @@ func registerBackupGateFromDeps(r *gates.Registry, deps gateDeps) error {
 			return err
 		}
 	}
-	return registerBackupGate(r, deps.lookupEnv, userAgent(), time.Now, runner)
+	return registerBackupGate(r, deps.lookupEnv, userAgent(), time.Now, runner, deps.logger)
 }
 
 func registerJobGateFromDeps(r *gates.Registry, deps gateDeps) error {

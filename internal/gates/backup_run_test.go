@@ -1,9 +1,11 @@
 package gates_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
 	"sync"
@@ -20,10 +22,29 @@ type runnerCall struct {
 }
 
 type fakeRunner struct {
-	mu     sync.Mutex
-	calls  []runnerCall
-	status gates.BackupRunStatus
-	err    error
+	mu          sync.Mutex
+	calls       []runnerCall
+	status      gates.BackupRunStatus
+	err         error
+	prunes      []gates.BackupPrune
+	pruneResult gates.BackupPruneResult
+	pruneErr    error
+}
+
+func (r *fakeRunner) PruneBackups(ctx context.Context, prune gates.BackupPrune) (gates.BackupPruneResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := ctx.Deadline(); !ok {
+		return gates.BackupPruneResult{}, errors.New("prune without a deadline")
+	}
+	r.prunes = append(r.prunes, prune)
+	return r.pruneResult, r.pruneErr
+}
+
+func (r *fakeRunner) pruned() []gates.BackupPrune {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]gates.BackupPrune(nil), r.prunes...)
 }
 
 func (r *fakeRunner) StartBackup(_ context.Context, run gates.BackupRun) (gates.BackupRunStatus, error) {
@@ -55,8 +76,14 @@ func (r *fakeRunner) received() []runnerCall {
 
 func runBackupGate(t *testing.T, runner *fakeRunner, mutate ...func(*config.Gate)) gates.Gate {
 	t.Helper()
+	return loggedRunBackupGate(t, runner, nil, mutate...)
+}
+
+func loggedRunBackupGate(t *testing.T, runner *fakeRunner, logger *slog.Logger, mutate ...func(*config.Gate)) gates.Gate {
+	t.Helper()
 	f := newBackupFixture(t)
 	f.deps.Runner = runner
+	f.deps.Logger = logger
 	var mu sync.Mutex
 	ids := 0
 	f.deps.NewRunID = func() string {
@@ -259,5 +286,94 @@ func TestRunBackupGateCancelledContext(t *testing.T) {
 	cancel()
 	if _, err := g.Evaluate(ctx, gates.Request{Deployment: migrationDeployment(core.KindDeploy), Phase: core.GatePhaseBefore}); !errors.Is(err, context.Canceled) {
 		t.Errorf("Evaluate = %v, want context.Canceled", err)
+	}
+}
+
+func cnpgSource(g *config.Gate) { g.CronJob, g.CNPG = "", "db/pg" }
+
+func succeeded() gates.BackupRunStatus {
+	return gates.BackupRunStatus{State: gates.BackupSucceeded}
+}
+
+func TestRunBackupGatePrunesOlderBackupsAfterSuccess(t *testing.T) {
+	t.Parallel()
+
+	runner := &fakeRunner{status: succeeded(), pruneResult: gates.BackupPruneResult{Deleted: []string{"doorstep-3-backup-a", "doorstep-2-backup-b"}}}
+	ev := evaluateGate(t, runBackupGate(t, runner, cnpgSource, func(g *config.Gate) { g.Keep = new(2) }), migrationDeployment(core.KindDeploy), nil)
+	if ev.Status != core.GatePassed || ev.Message != "Backup db/doorstep-7-backup-r1 of cluster db/pg succeeded; deleted 2 older Backups" {
+		t.Errorf("evaluation = %s %q", ev.Status, ev.Message)
+	}
+	want := []gates.BackupPrune{{
+		Source:   config.BackupSource{Kind: config.BackupCNPG, Namespace: "db", Name: "pg"},
+		Current:  "doorstep-7-backup-r1",
+		Selector: map[string]string{"app.kubernetes.io/managed-by": "doorstep", "doorstep/app": "web"},
+		Keep:     2,
+	}}
+	if got := runner.pruned(); !reflect.DeepEqual(got, want) {
+		t.Errorf("prunes = %+v, want %+v", got, want)
+	}
+	pruned, _ := evidenceMap(t, ev)["pruned"].([]any)
+	if len(pruned) != 2 || pruned[0] != "doorstep-3-backup-a" {
+		t.Errorf("evidence = %s", ev.Evidence)
+	}
+}
+
+func TestRunBackupGateKeepsThreeByDefault(t *testing.T) {
+	t.Parallel()
+
+	runner := &fakeRunner{status: succeeded()}
+	ev := evaluateGate(t, runBackupGate(t, runner, cnpgSource), migrationDeployment(core.KindDeploy), nil)
+	if ev.Status != core.GatePassed || ev.Message != "Backup db/doorstep-7-backup-r1 of cluster db/pg succeeded" {
+		t.Errorf("evaluation = %s %q", ev.Status, ev.Message)
+	}
+	if got := runner.pruned(); len(got) != 1 || got[0].Keep != config.DefaultBackupKeep {
+		t.Errorf("prunes = %+v, want one keeping %d", got, config.DefaultBackupKeep)
+	}
+}
+
+func TestRunBackupGateDoesNotPrune(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		status gates.BackupRunStatus
+		mutate []func(*config.Gate)
+	}{
+		{name: "keep 0", status: succeeded(), mutate: []func(*config.Gate){cnpgSource, func(g *config.Gate) { g.Keep = new(0) }}},
+		{name: "cronjob", status: succeeded()},
+		{name: "still running", status: running(), mutate: []func(*config.Gate){cnpgSource}},
+		{name: "failed", status: gates.BackupRunStatus{State: gates.BackupFailed}, mutate: []func(*config.Gate){cnpgSource}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			runner := &fakeRunner{status: tt.status}
+			evaluateGate(t, runBackupGate(t, runner, tt.mutate...), migrationDeployment(core.KindDeploy), nil)
+			if got := runner.pruned(); len(got) != 0 {
+				t.Errorf("prunes = %+v, want none", got)
+			}
+		})
+	}
+}
+
+func TestRunBackupGatePruneFailureIsNotFatal(t *testing.T) {
+	t.Parallel()
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	runner := &fakeRunner{
+		status:      succeeded(),
+		pruneResult: gates.BackupPruneResult{Deleted: []string{"doorstep-2-backup-b"}},
+		pruneErr:    errors.New("delete Backup db/doorstep-1-backup-a: kube api: 403 Forbidden"),
+	}
+	ev := evaluateGate(t, loggedRunBackupGate(t, runner, logger, cnpgSource), migrationDeployment(core.KindDeploy), nil)
+	if ev.Status != core.GatePassed || ev.Message != "Backup db/doorstep-7-backup-r1 of cluster db/pg succeeded; deleted 1 older Backup" {
+		t.Errorf("evaluation = %s %q", ev.Status, ev.Message)
+	}
+	if got := evidenceMap(t, ev)["prune_error"]; got != "delete Backup db/doorstep-1-backup-a: kube api: 403 Forbidden" {
+		t.Errorf("prune_error = %v", got)
+	}
+	if out := logs.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "pruning older backups failed") || !strings.Contains(out, "403 Forbidden") {
+		t.Errorf("logs = %s", out)
 	}
 }
