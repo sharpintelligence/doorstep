@@ -28,6 +28,7 @@ func TestCheckNeverSkipsAChangeToMigrationPaths(t *testing.T) {
 		{name: "migration path that is also ignored", files: []github.ChangedFile{{Path: "db/migrations/README.md"}}, migration: []string{"db/**"}},
 		{name: "ignored file beside a migration path", files: []github.ChangedFile{{Path: "docs/a.md"}, {Path: "db/notes.md"}}, migration: []string{"db/**"}},
 		{name: "rename out of a migration path", files: []github.ChangedFile{{Path: "docs/old.md", PreviousPath: "db/old.md"}}, migration: []string{"db/**"}},
+		{name: "rename out of a migration path into a deployable path", files: []github.ChangedFile{{Path: "main.go", PreviousPath: "db/old.md"}}, migration: []string{"db/**"}},
 		{name: "no migration paths", files: []github.ChangedFile{{Path: "db/notes.md"}}, want: true},
 	}
 	for _, tt := range tests {
@@ -47,5 +48,22 @@ func TestCheckNeverSkipsAChangeToMigrationPaths(t *testing.T) {
 				t.Errorf("skipped = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestCheckWithoutIgnorePathsNeverSkips(t *testing.T) {
+	t.Parallel()
+
+	_, got := deployable.Check(t.Context(), deployable.Request{
+		Target:         core.AppTarget("web"),
+		Commit:         core.Commit{Repository: "acme/web", SHA: "head"},
+		MigrationPaths: []string{"db/**"},
+		Baselines:      fixedBaseline{},
+		Compare: func(context.Context, string, string, string) (github.FileComparison, error) {
+			return github.FileComparison{Status: github.ComparisonAhead, Files: []github.ChangedFile{{Path: "db/a.sql"}}}, nil
+		},
+	})
+	if got {
+		t.Error("skipped without ignore paths")
 	}
 }
