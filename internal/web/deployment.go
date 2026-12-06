@@ -94,6 +94,7 @@ type deploymentView struct {
 	Configured   bool
 	Steps        []phaseStep
 	Before       *gateGroup
+	Staging      *gateGroup
 	After        *gateGroup
 	Attempts     []attemptView
 	Timeline     []timelineEvent
@@ -164,6 +165,7 @@ func (h *Handler) renderDeployment(w http.ResponseWriter, r *http.Request, id co
 	view.App, view.Configured = h.byName[d.Target.App]
 	view.Configured = view.Configured && view.App.Target == d.Target
 	view.Before = newGateGroup(core.GatePhaseBefore, history.Gates, now)
+	view.Staging = newGateGroup(core.GatePhaseStaging, history.Gates, now)
 	view.After = newGateGroup(core.GatePhaseAfter, history.Gates, now)
 	view.Steps = phaseSteps(history)
 	view.Attempts = attemptsFrom(history.Events)
@@ -330,7 +332,7 @@ func stepOf(s core.State, hasBefore bool) int {
 			return stepBefore
 		}
 		return stepQueued
-	case core.StateResolving, core.StatePinning:
+	case core.StateResolving, core.StateStaging, core.StatePinning:
 		return stepPinning
 	case core.StateSyncing:
 		return stepSyncing

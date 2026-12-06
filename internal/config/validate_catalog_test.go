@@ -717,14 +717,14 @@ func TestCatalogValidate(t *testing.T) {
 			mutate: func(c *Catalog) {
 				c.Apps[0].Gates.Before = append(c.Apps[0].Gates.Before, Gate{Type: GateHealth, Name: "early", Timeout: durPtr(time.Minute)})
 			},
-			wantErr: []string{"gates.before[1].type: health gates run only in gates.after"},
+			wantErr: []string{"gates.before[1].type: health gates run only in gates.staging and gates.after"},
 		},
 		{
 			name: "soak gate before deploy",
 			mutate: func(c *Catalog) {
 				c.Apps[0].Gates.Before = []Gate{{Type: GateSoak, Name: "soak", Duration: Duration(time.Minute)}}
 			},
-			wantErr: []string{"gates.before[0].type: soak gates run only in gates.after"},
+			wantErr: []string{"gates.before[0].type: soak gates run only in gates.staging and gates.after"},
 		},
 		{
 			name:    "gate timeout zero",
@@ -1234,7 +1234,7 @@ func TestCatalogValidate(t *testing.T) {
 			mutate: func(c *Catalog) {
 				c.Apps[0].Gates.Before = append(c.Apps[0].Gates.Before, jobGate())
 			},
-			wantErr: []string{"gates.before[1].type: job gates run only in gates.after"},
+			wantErr: []string{"gates.before[1].type: job gates run only in gates.staging and gates.after"},
 		},
 		{
 			name: "job gate needs a job block",

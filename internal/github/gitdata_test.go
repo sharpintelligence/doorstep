@@ -1,11 +1,16 @@
 package github
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
 )
 
 func TestGitDataPromotesATree(t *testing.T) {
@@ -90,5 +95,93 @@ func TestGitDataPromotesATree(t *testing.T) {
 	}
 	if _, err := repo.GitCommit(ctx, "main"); !errors.Is(err, ErrInvalidCommitSHA) {
 		t.Errorf("GitCommit(main) error = %v, want ErrInvalidCommitSHA", err)
+	}
+}
+
+func TestListTree(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		status  int
+		body    any
+		want    []TreeEntry
+		wantErr error
+	}{
+		{
+			name:   "entries",
+			status: http.StatusOK,
+			body: map[string]any{"tree": []map[string]string{
+				{"path": "staging", "type": "tree", "sha": "t1"},
+				{"path": "staging/blog/blog-stage-1-abcdef.json", "type": "blob", "sha": "b1"},
+			}},
+			want: []TreeEntry{
+				{Path: "staging", Type: "tree", SHA: "t1"},
+				{Path: "staging/blog/blog-stage-1-abcdef.json", Type: "blob", SHA: "b1"},
+			},
+		},
+		{name: "empty", status: http.StatusOK, body: map[string]any{"tree": []any{}}, want: []TreeEntry{}},
+		{name: "truncated", status: http.StatusOK, body: map[string]any{"tree": []any{}, "truncated": true}, wantErr: ErrTreeTruncated},
+		{name: "missing", status: http.StatusNotFound, body: map[string]string{"message": "Not Found"}, wantErr: ErrRefNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			var query string
+			f.srv.Handle("GET /repos/acme/gitops/git/trees/{ref...}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				query = r.PathValue("ref") + "?" + r.URL.RawQuery
+				githubtest.WriteJSON(w, tt.status, tt.body)
+			}))
+			got, err := f.repo(t).ListTree(t.Context(), "doorstep-staging")
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ListTree() error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == nil && !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("ListTree() = %v, want %v", got, tt.want)
+			}
+			if query != "doorstep-staging?recursive=1" {
+				t.Errorf("request = %s", query)
+			}
+		})
+	}
+}
+
+func TestDeleteFile(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	var got map[string]string
+	f.srv.Handle("DELETE /repos/acme/gitops/contents/{path...}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			githubtest.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		got["path"] = r.PathValue("path")
+		githubtest.WriteJSON(w, http.StatusOK, map[string]any{"commit": map[string]string{"sha": "c0ffee"}})
+	}))
+	repo := f.repo(t)
+	sha, err := repo.DeleteFile(t.Context(), DeleteFileRequest{Path: "staging/a.json", Branch: "doorstep-staging", Message: "unstage", SHA: "blob1"})
+	if err != nil || sha != "c0ffee" {
+		t.Fatalf("DeleteFile() = %q, %v", sha, err)
+	}
+	want := map[string]string{"path": "staging/a.json", "branch": "doorstep-staging", "message": "unstage", "sha": "blob1"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("request = %v, want %v", got, want)
+	}
+
+	tests := []struct {
+		name string
+		req  DeleteFileRequest
+		want string
+	}{
+		{name: "bad path", req: DeleteFileRequest{Path: "../a", Branch: "b", Message: "m", SHA: "s"}, want: "invalid"},
+		{name: "no message", req: DeleteFileRequest{Path: "a", Branch: "b", SHA: "s"}, want: "message"},
+		{name: "no sha", req: DeleteFileRequest{Path: "a", Branch: "b", Message: "m"}, want: "sha"},
+	}
+	for _, tt := range tests {
+		if _, err := repo.DeleteFile(t.Context(), tt.req); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: DeleteFile() error = %v, want it to mention %q", tt.name, err, tt.want)
+		}
 	}
 }

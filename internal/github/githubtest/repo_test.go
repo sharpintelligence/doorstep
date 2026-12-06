@@ -315,3 +315,63 @@ func TestFakeRepoRequiresItsInstallation(t *testing.T) {
 		t.Fatalf("hook saw %v", seen)
 	}
 }
+
+func TestFakeRepoOrphanBranchTreeAndDeletes(t *testing.T) {
+	t.Parallel()
+
+	fake, repo := newRepo(t)
+	fake.Seed("main", "apps/a.yaml", "a: 1\n")
+	ctx := t.Context()
+
+	root, err := repo.CreateCommit(ctx, "start", github.EmptyTreeSHA, nil)
+	if err != nil {
+		t.Fatalf("CreateCommit() error = %v", err)
+	}
+	if err := repo.CreateBranch(ctx, "staging", root); err != nil {
+		t.Fatalf("CreateBranch() error = %v", err)
+	}
+	if commits := fake.Commits("staging"); len(commits) != 1 || len(commits[0].Parents) != 0 {
+		t.Fatalf("staging commits = %+v, want one root commit", commits)
+	}
+	if entries, err := repo.ListTree(ctx, "staging"); err != nil || len(entries) != 0 {
+		t.Fatalf("ListTree(empty) = %v, %v", entries, err)
+	}
+
+	if _, err := repo.PutFile(ctx, github.PutFileRequest{Path: "staging/blog/x.json", Branch: "staging", Message: "stage", Content: []byte("{}")}); err != nil {
+		t.Fatalf("PutFile() error = %v", err)
+	}
+	entries, err := repo.ListTree(ctx, "staging")
+	if err != nil {
+		t.Fatalf("ListTree() error = %v", err)
+	}
+	var paths []string
+	for _, e := range entries {
+		paths = append(paths, e.Type+":"+e.Path)
+	}
+	if want := []string{"tree:staging", "tree:staging/blog", "blob:staging/blog/x.json"}; !slices.Equal(paths, want) {
+		t.Fatalf("ListTree() = %v, want %v", paths, want)
+	}
+	if _, ok := fake.File("staging", "apps/a.yaml"); ok {
+		t.Fatal("orphan branch inherited the main tree")
+	}
+
+	file, err := repo.GetFile(ctx, "staging/blog/x.json", "staging")
+	if err != nil {
+		t.Fatalf("GetFile() error = %v", err)
+	}
+	if _, err := repo.DeleteFile(ctx, github.DeleteFileRequest{Path: file.Path, Branch: "staging", Message: "unstage", SHA: "stale"}); !github.HasStatus(err, http.StatusConflict) {
+		t.Fatalf("DeleteFile(stale) error = %v", err)
+	}
+	if _, err := repo.DeleteFile(ctx, github.DeleteFileRequest{Path: file.Path, Branch: "staging", Message: "unstage", SHA: file.SHA}); err != nil {
+		t.Fatalf("DeleteFile() error = %v", err)
+	}
+	if _, ok := fake.File("staging", file.Path); ok {
+		t.Fatal("file still present after delete")
+	}
+	if _, err := repo.DeleteFile(ctx, github.DeleteFileRequest{Path: file.Path, Branch: "staging", Message: "unstage", SHA: file.SHA}); !github.HasStatus(err, http.StatusNotFound) {
+		t.Fatalf("DeleteFile(gone) error = %v", err)
+	}
+	if _, err := repo.CreateCommit(ctx, "m", root, nil); err == nil {
+		t.Fatal("CreateCommit with a tree the fake does not store succeeded")
+	}
+}

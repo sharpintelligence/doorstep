@@ -286,3 +286,33 @@ func TestSpan(t *testing.T) {
 		}
 	}
 }
+
+func TestDeploymentPageShowsStagingGates(t *testing.T) {
+	t.Parallel()
+
+	d := deployment(22, core.StateStaging)
+	d.CreatedAt = at(-10 * time.Minute)
+	started := at(-5 * time.Minute)
+	f := newFakes()
+	f.history.histories[22] = store.DeploymentHistory{
+		Deployment: d,
+		Events: []core.Event{
+			{ID: 1, Type: core.EventTransition, To: core.StateQueued, Actor: "octocat", OccurredAt: d.CreatedAt},
+			transition(2, core.StateQueued, core.StateResolving, -9*time.Minute, "before gates passed"),
+			transition(3, core.StateResolving, core.StateStaging, -8*time.Minute, "resolved"),
+		},
+		Gates: []core.GateResult{
+			{DeploymentID: 22, Name: "staging-health", Type: "health", Phase: core.GatePhaseStaging, Status: core.GatePending, Message: "waiting for the staging Application", StartedAt: started, UpdatedAt: started},
+		},
+	}
+
+	html := pageAs(t, f, "/deployments/22", deployer)
+	for _, want := range []string{`<h2 id="staging-heading">Staging gates`, "staging-health"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(html, "No gate has run") {
+		t.Error("page says no gate ran while a staging gate is pending")
+	}
+}

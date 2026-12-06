@@ -105,6 +105,7 @@ func pathTo(to core.State) []core.State {
 	paths := map[core.State][]core.State{
 		core.StateQueued:     {},
 		core.StateResolving:  {core.StateResolving},
+		core.StateStaging:    {core.StateResolving, core.StateStaging},
 		core.StatePinning:    {core.StateResolving, core.StatePinning},
 		core.StateSyncing:    {core.StateResolving, core.StatePinning, core.StateSyncing},
 		core.StateVerifying:  {core.StateResolving, core.StatePinning, core.StateSyncing, core.StateVerifying},

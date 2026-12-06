@@ -101,16 +101,26 @@ func NewEvaluator(opts Options) (*Evaluator, error) {
 }
 
 func (e *Evaluator) Evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error) {
-	return e.evaluate(ctx, d, phase, false)
+	return e.evaluate(ctx, d, phase, false, nil)
 }
 
 func (e *Evaluator) Reevaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error) {
-	return e.evaluate(ctx, d, phase, true)
+	return e.evaluate(ctx, d, phase, true, nil)
 }
 
-func (e *Evaluator) evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase, rerun bool) (core.GateOutcome, error) {
-	if !phase.Valid() {
+func (e *Evaluator) EvaluateStaging(ctx context.Context, d core.Deployment, run core.StagingRun) (core.GateOutcome, error) {
+	if err := run.Validate(); err != nil {
+		return core.GateOutcome{}, err
+	}
+	return e.evaluate(ctx, d, core.GatePhaseStaging, false, &run)
+}
+
+func (e *Evaluator) evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase, rerun bool, staging *core.StagingRun) (core.GateOutcome, error) {
+	switch {
+	case !phase.Valid():
 		return core.GateOutcome{}, fmt.Errorf("%w %q", ErrInvalidPhase, phase)
+	case (phase == core.GatePhaseStaging) != (staging != nil):
+		return core.GateOutcome{}, fmt.Errorf("%w: staging gates are evaluated with their staging run only", ErrInvalidPhase)
 	}
 	plan, ok := e.plans[d.Target.App]
 	if !ok {
@@ -138,7 +148,7 @@ func (e *Evaluator) evaluate(ctx context.Context, d core.Deployment, phase core.
 			if err := ctx.Err(); err != nil {
 				return core.GateOutcome{}, err
 			}
-			result, ok, err := e.settle(ctx, d, b, previous, rerun, settled)
+			result, ok, err := e.settle(ctx, d, b, previous, rerun, settled, staging)
 			if err != nil {
 				return core.GateOutcome{}, err
 			}
@@ -157,7 +167,7 @@ func (e *Evaluator) evaluate(ctx context.Context, d core.Deployment, phase core.
 	return core.GateOutcome{Phase: phase, Status: core.AggregateGateStatus(results), Results: results}, nil
 }
 
-func (e *Evaluator) settle(ctx context.Context, d core.Deployment, b Binding, previous map[string]core.GateResult, rerun, settled bool) (core.GateResult, bool, error) {
+func (e *Evaluator) settle(ctx context.Context, d core.Deployment, b Binding, previous map[string]core.GateResult, rerun, settled bool, staging *core.StagingRun) (core.GateResult, bool, error) {
 	prev, found := previous[b.Name]
 	if found && prev.Status.Terminal() && !rerun {
 		return prev, true, nil
@@ -169,11 +179,11 @@ func (e *Evaluator) settle(ctx context.Context, d core.Deployment, b Binding, pr
 	if found {
 		prevPtr = &prev
 	}
-	result, err := e.evaluateGate(ctx, d, b, prevPtr)
+	result, err := e.evaluateGate(ctx, d, b, prevPtr, staging)
 	return result, err == nil, err
 }
 
-func (e *Evaluator) evaluateGate(ctx context.Context, d core.Deployment, b Binding, previous *core.GateResult) (core.GateResult, error) {
+func (e *Evaluator) evaluateGate(ctx context.Context, d core.Deployment, b Binding, previous *core.GateResult, staging *core.StagingRun) (core.GateResult, error) {
 	candidate := core.GateResult{DeploymentID: d.ID, Name: b.Name, Type: string(b.Type), Phase: b.Phase}
 	var (
 		ev           Evaluation
@@ -184,7 +194,7 @@ func (e *Evaluator) evaluateGate(ctx context.Context, d core.Deployment, b Bindi
 		candidate.Status = core.GateSkipped
 		candidate.Message = skippedForRollback
 	} else {
-		ev, callDuration, evalErr = e.call(ctx, b, Request{Deployment: d, Phase: b.Phase, Previous: previous})
+		ev, callDuration, evalErr = e.call(ctx, b, Request{Deployment: d, Phase: b.Phase, Previous: previous, Staging: staging})
 		if err := ctx.Err(); err != nil {
 			return core.GateResult{}, err
 		}
@@ -264,21 +274,28 @@ func (e *Evaluator) record(ctx context.Context, d core.Deployment, b Binding, ca
 	if err != nil {
 		return core.GateResult{}, fmt.Errorf("record gate %s of deployment %d: %w", b.Name, d.ID, err)
 	}
-	if !changed {
-		return stored, nil
+	if changed {
+		e.announce(ctx, d, b.Kind, stored, callDuration)
 	}
+	return stored, nil
+}
+
+func (e *Evaluator) Recorded(ctx context.Context, d core.Deployment, kind metrics.GateKind, r core.GateResult) {
+	e.announce(ctx, d, kind, r, 0)
+}
+
+func (e *Evaluator) announce(ctx context.Context, d core.Deployment, kind metrics.GateKind, stored core.GateResult, callDuration time.Duration) {
 	if outcome, ok := metricsResult(stored.Status); ok && stored.FinishedAt != nil {
-		e.metrics.GateEvaluated(d.Target.App, b.Kind, metricsPhase(d), outcome, stored.FinishedAt.Sub(stored.StartedAt)+callDuration)
+		e.metrics.GateEvaluated(d.Target.App, kind, metricsPhase(d), outcome, stored.FinishedAt.Sub(stored.StartedAt)+callDuration)
 	}
 	for _, o := range e.observers {
 		if err := o.GateRecorded(ctx, d, stored); err != nil {
 			e.logger.WarnContext(ctx, "gate observer failed",
 				slog.Int64("deployment_id", int64(d.ID)), slog.String("app", d.Target.App),
-				slog.String("gate", b.Name), slog.String("status", string(stored.Status)),
+				slog.String("gate", stored.Name), slog.String("status", string(stored.Status)),
 				slog.Any("error", err))
 		}
 	}
-	return stored, nil
 }
 
 type callResult struct {

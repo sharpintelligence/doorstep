@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -179,7 +180,7 @@ func TestBackupGateIsBeforePhaseWithTimeout(t *testing.T) {
 	t.Parallel()
 
 	spec, ok := gateSpecs()[GateBackup]
-	if !ok || spec.phase != PhaseBefore || !spec.allowsTimeout || !spec.allowsRollbackOptIn || !spec.webhook {
+	if !ok || !slices.Equal(spec.phases, []GatePhase{PhaseBefore}) || !spec.allowsTimeout || !spec.allowsRollbackOptIn || !spec.webhook {
 		t.Fatalf("backup gate spec = %+v, %v", spec, ok)
 	}
 	if got := spec.defaultTimeout(Gate{}); got != DefaultBackupTimeout {

@@ -70,6 +70,9 @@ func (e *Engine) resolve(ctx context.Context, d core.Deployment) (core.Deploymen
 			return e.fail(ctx, d, Failure{Class: core.FailureVersion, Reason: (&core.BlockedError{Block: block}).Error()})
 		}
 	}
+	if d.Kind == core.KindDeploy && e.stagingFor(d.Target).Enabled {
+		return e.startStaging(ctx, d, digest)
+	}
 	pinning, err := e.transition(ctx, d, core.StatePinning, "resolved "+d.Image.String()+" to "+string(digest), core.Lineage{Digest: digest})
 	if err != nil {
 		return d, Result{}, err
