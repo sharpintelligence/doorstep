@@ -1,0 +1,43 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: {kind: Deployment, name: doorstep}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: doorstep
+      spec:
+        template:
+          spec:
+            automountServiceAccountToken: false
+            containers:
+              - name: doorstep
+                env:
+                  - name: DOORSTEP_STAGED
+                    value: "true"
+                  - name: DOORSTEP_DATABASE_URL
+                    value: postgres://doorstep@doorstep-db:5432/doorstep?sslmode=disable
+                  - name: DOORSTEP_DATABASE_URL_FILE
+                    $patch: delete
+            volumes:
+              - name: config
+                configMap:
+                  name: doorstep-staging-config
+              - name: secrets
+                secret: null
+                emptyDir: {}
+  - target: {kind: ClusterRole}
+    patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata:
+        name: doorstep-applications-reader
+  - target: {kind: ClusterRoleBinding}
+    patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: doorstep-applications-reader

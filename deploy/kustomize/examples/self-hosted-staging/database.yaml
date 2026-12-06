@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: doorstep-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: doorstep-db
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: doorstep-db
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
+          env:
+            - name: POSTGRES_USER
+              value: doorstep
+            - name: POSTGRES_DB
+              value: doorstep
+            - name: POSTGRES_HOST_AUTH_METHOD
+              value: trust
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: [pg_isready, --host=127.0.0.1, --username=doorstep, --dbname=doorstep]
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: restore
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+            - name: backups
+              mountPath: /backups
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: 2Gi
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: restore
+          configMap:
+            name: doorstep-db-restore
+        - name: backups
+          nfs:
+            server: 192.0.2.30
+            path: /exports/k8s-bulk/doorstep/doorstep-db-backups
+            readOnly: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: doorstep-db
+spec:
+  selector:
+    app.kubernetes.io/name: doorstep-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

@@ -467,6 +467,9 @@ func TestImagesArePinnedByDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	overlays = slices.DeleteFunc(overlays, func(name string) bool {
+		return strings.HasPrefix(name, "examples/self-hosted-staging/")
+	})
 	files = append(files, overlays...)
 	if len(overlays) == 0 {
 		t.Fatal("no example overlays found")
@@ -635,6 +638,18 @@ func TestSelfHostedExampleManagesItsOwnImage(t *testing.T) {
 	}
 	if timeout := self.ArgoCD.Timeout(); timeout < 5*time.Minute+time.Minute {
 		t.Errorf("sync timeout %s does not cover the 300 s startup probe", timeout)
+	}
+	if !self.Staging.Enabled || self.Staging.Path == "" {
+		t.Errorf("staging = %+v, want enabled with a path", self.Staging)
+	}
+	var smoke string
+	for _, gate := range self.Gates.Staging {
+		if gate.Type == "job" && gate.Job != nil {
+			smoke = gate.Job.Name
+		}
+	}
+	if smoke != "doorstep-staging-smoke" {
+		t.Errorf("staging job gate reads %q, want doorstep-staging-smoke, the PostSync Job of examples/self-hosted-staging", smoke)
 	}
 	var gates []string
 	for _, gate := range self.Gates.After {

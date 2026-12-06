@@ -22,6 +22,9 @@ apps:
       pin_source_ref: true
     argocd:
       sync_timeout: 15m
+    staging:
+      enabled: true
+      path: apps/doorstep-staging
     migrations:
       paths: [internal/store/migrations/**]
       trailer: true
@@ -30,6 +33,13 @@ apps:
         - type: checks
         - type: backup
           cronjob: doorstep/doorstep-db-backup
+      staging:
+        - type: health
+          name: staging-health
+        - type: job
+          name: staging-smoke
+          job:
+            name: doorstep-staging-smoke
       after:
         - type: health
         - type: soak

@@ -20,6 +20,9 @@ apps:
       pin_source_ref: true
     argocd:
       sync_timeout: 15m
+    staging:
+      enabled: true
+      path: apps/doorstep-staging
     migrations:
       paths: [internal/store/migrations/**]
       trailer: true
@@ -28,6 +31,13 @@ apps:
         - type: checks
         - type: backup
           cronjob: doorstep/doorstep-db-backup
+      staging:
+        - type: health
+          name: staging-health
+        - type: job
+          name: staging-smoke
+          job:
+            name: doorstep-staging-smoke
       after:
         - type: health
         - type: soak
@@ -41,11 +51,82 @@ In your copy of the overlay, point `resources` and `components` at the repositor
 
 The Argo CD Application for the overlay needs automated sync with self-heal, so the escape hatch below works without doorstep.
 
-To stage self-deploys ([staging.md](staging.md)), give doorstep a staging overlay that does not take `deploy/kustomize/base` itself: with `pin_source_ref`, its ApplicationSet renders the base from the deployed commit, as [Apps that pin the source ref](staging.md#apps-that-pin-the-source-ref) shows, and the staging AppProject must list `https://github.com/sharpintelligence/doorstep.git` in `sourceRepos`. An overlay that composed the base through its own `?ref=` would stage the new image against the previous deploy's manifests.
+Every self-deploy is staged before the pin; [Staging doorstep's own deploys](#staging-doorsteps-own-deploys) sets it up.
+
+## Staging doorstep's own deploys
+
+With staging on, production doorstep, the version already running, runs every candidate in a temporary `doorstep-stage-<id>-<nonce>` namespace before it pins it ([staging.md](staging.md)). A candidate that does not start, fails a migration on a copy of the real database, or does not serve its UI and API is stopped there, and production never runs it. Rollbacks are not staged.
+
+`deploy/kustomize/examples/self-hosted-staging` is the setup to copy into your GitOps repository:
+
+| File | What it is |
+| --- | --- |
+| `applicationset.yaml` | The ApplicationSet that turns each parameter file into an Application with two sources |
+| `kustomization.yaml` | The staging overlay (`staging.path`, `apps/doorstep-staging` in the app entry above) |
+| `database.yaml`, `restore.sh` | A throwaway Postgres that restores the newest backup dump on start |
+| `smoke-test.yaml`, `smoke-token.yaml` | The smoke test Job and the token it uses |
+| `config.yaml` | A copy of the production `config.yaml` |
+
+### Two sources
+
+The Application renders doorstep's manifests from `deploy/kustomize/base` at the commit being deployed, the same commit the pin will write into `?ref=`, with `components/staged-doorstep` from that commit applied. The overlay, at the GitOps commit recorded for the run, adds only what staging needs. The overlay must not take the base itself: its `?ref=` still names the previous deploy until the pin, so it would stage the new image against the old manifests ([Apps that pin the source ref](staging.md#apps-that-pin-the-source-ref)).
+
+Unlike the generic recipe in staging.md, the ApplicationSet always renders both sources, with no `source.pin_ref` condition. If the condition were false, the overlay would render no doorstep at all, and `staging-health` could pass on the database alone. `kustomize.components` needs Argo CD 2.10 or later.
+
+`components/staged-doorstep` turns the base into a staged copy:
+
+- Sets `DOORSTEP_STAGED=true`, so the copy runs in staged mode: it migrates and serves the UI, API and health endpoints, refuses writes and starts no worker, intake, poller, sweep, mirror or notifier ([ADR 0027](decisions/0027-ephemeral-staging-before-the-prod-pin.md), decision 11).
+- Replaces `DOORSTEP_DATABASE_URL_FILE` with `DOORSTEP_DATABASE_URL=postgres://doorstep@doorstep-db:5432/doorstep?sslmode=disable`, the overlay's Postgres.
+- Replaces the `secrets` volume with an empty directory, so the copy has no GitHub App key, OAuth secret or database password. Staged mode reads none of the credential files the configuration names.
+- Mounts the ConfigMap `doorstep-staging-config` as the configuration.
+- Turns off the service account token and deletes the base's ClusterRole and ClusterRoleBinding, which the staging AppProject would refuse.
+
+The overlay adds the [safety profile](staging.md#safety-profile) as a component. Its NetworkPolicies cover every pod in the namespace, including doorstep's, but its patches reach only the overlay's own resources, which is why the component above changes doorstep's pod itself.
+
+### The configuration
+
+`config.yaml` in the overlay is a copy of the production file, unchanged. The staged copy validates the same configuration production will load, with apps configured, and reads none of its credential files. A test in this repository checks that the example's two copies are the same; keep yours in step when you change the production file.
+
+### The database
+
+doorstep's own database here is a plain Postgres, not CloudNativePG, so the [CloudNativePG components](staging.md#cloning-the-database) do not apply. The overlay instead runs a throwaway Postgres, `doorstep-db`, and restores the newest `doorstep-*.dump` written by the `doorstep-db-backup` CronJob, the same one the `backup` gate runs:
+
+- `restore.sh` runs from `/docker-entrypoint-initdb.d` when the Postgres container initialises its empty data directory. It runs `pg_restore --exit-on-error --single-transaction --no-owner --no-acl` into the database `doorstep`, owned by the role `doorstep`, and fails the container if no dump exists or the restore fails. Postgres listens on TCP only after the restore, so the readiness probe passes only then.
+- The Postgres Deployment is in sync wave `-1`. Argo CD applies doorstep's Deployment, from the other source in wave 0, only once the database is ready, so the candidate's migrations run against restored data.
+- Trust authentication inside the namespace: no password exists to leak, and the safety profile's NetworkPolicies admit only the namespace's own pods.
+- Data lives in an `emptyDir`, so it goes with the namespace at teardown. A restarted pod restores again.
+
+The backups are on a PersistentVolumeClaim in the `doorstep` namespace, and a claim cannot be mounted from another namespace. The example mounts the claim's directory on the NFS server read-only, inline in the pod (`nfs:` in `database.yaml`). Replace `server` and `path` with the export and directory of your backup claim; with the NFS CSI driver, that is the StorageClass's `share` followed by `<namespace>/<claim>`. The mount is made by the kubelet, so it needs the NFS client on the nodes and no NetworkPolicy, and it carries no credential. An inline `nfs` volume is refused by the `restricted` Pod Security level, so the overlay's Namespace enforces `baseline`. For backups in an object store, replace the volume with a download that uses a read-only key, as for CloudNativePG.
+
+The restore is as fresh as the newest dump. For a release with migrations, the `backup` gate runs before staging, so staging restores a dump taken minutes earlier. For other releases it restores the newest one there is, which can be older. Use the Postgres major version of the production server for the image, so `pg_restore` reads its dumps.
+
+### The smoke test
+
+`staging-smoke` is a [`job` gate](gates.md#job) on the PostSync Job `doorstep-staging-smoke`, which runs once doorstep is ready, so its migrations have applied to the restored database. It checks `/healthz` and `/readyz`, fetches the UI's front page, and calls `GET /api/v1/apps/doorstep/deployments?limit=1` with a token, which must return doorstep's own history from the restored copy. It uses the Postgres image for its `wget`, so no further image is pulled. `staging-health` passes once everything in the Application is healthy.
+
+The token must be one that production doorstep knows, because the staged copy authenticates against the restored copy of production's tokens, and sign-in is off in staged mode. Create a `viewer` token for it (`doorstep token create --name staging-smoke --role viewer`) and put it in the Secret `doorstep-staging-smoke-token`, key `token`. A token created after the newest dump is not in it: run the backup CronJob once after creating the token. `smoke-token.yaml` is a placeholder. Each run has a new namespace, so render the Secret from a source that is not bound to one namespace: an encrypted file decrypted at render time (KSOPS), an ExternalSecret against a ClusterSecretStore, or a cluster-wide sealed secret. This `viewer` token is the only credential from production in the namespace: it can only read, and nothing in the namespace has a network path out.
+
+### Argo CD and permissions
+
+- The staging AppProject ([staging.md](staging.md#appproject)) must list `https://github.com/sharpintelligence/doorstep.git` in `sourceRepos`, and allow `Secret` for the smoke test token, or `ExternalSecret` if that is your source. Give this project to no other app. The overlay needs `Deployment`, `Job`, `Service`, `ConfigMap`, `ServiceAccount`, `NetworkPolicy` and `Namespace`, all in the example project.
+- Production doorstep reads the smoke test Job in each staging namespace through `components/job-gate`, which `examples/self-hosted` includes. A RoleBinding rendered by the overlay would need `RoleBinding` in the AppProject, which the example project refuses.
+- Point the GitOps repository's webhook at the ApplicationSet controller, or each self-deploy waits up to three minutes for the generator.
+
+### Checking a staged run
+
+While a self-deploy is in `staging`, its namespace exists:
+
+```sh
+kubectl -n doorstep-stage-<id>-<nonce> logs deploy/doorstep-db | grep restore:
+kubectl -n doorstep-stage-<id>-<nonce> logs deploy/doorstep
+kubectl -n doorstep-stage-<id>-<nonce> logs job/doorstep-staging-smoke
+```
+
+The database log names the dump it restored. doorstep's log shows `staged mode` and the migrations it applied. When staging fails, the deployment fails before the pin with the gate or limit in its reason, and production keeps running the previous version ([When staging fails](staging.md#when-staging-fails)).
 
 ## What happens during a self-deploy
 
-1. The running doorstep pins the new digest and manifests and waits for Argo CD.
+1. The running doorstep stages the candidate ([below](#staging-doorsteps-own-deploys)), then pins the new digest and manifests and waits for Argo CD.
 2. The rolling update starts a new pod next to the old one. It migrates the database and only then becomes ready; the old version keeps working on the migrated schema.
 3. The old pod stops and hands over; the new one resumes the deployment from Postgres and runs `health` and the 10-minute `soak`. Its log shows `deployment resumed` with the old pod as `previous_holder`, then `soak started` with the soak's `deadline` ([log lines](operating.md#following-a-deploy-in-the-logs)). The old pod records itself as the holder only from the release that added `previous_holder`, so the first upgrade onto that release, and the first upgrade after running an older one, log `deployment resumed` without it.
 
