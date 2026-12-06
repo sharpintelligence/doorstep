@@ -16,7 +16,7 @@ func (e *Engine) mayNotDeploy(c Claim) bool {
 func (e *Engine) skipIfNothingDeployable(ctx context.Context, d core.Deployment) (core.Deployment, error) {
 	log := e.logFor(d)
 	skip, ok := e.changes.NothingDeployable(ctx, d, log)
-	if !ok || skip.Baseline.ID == d.ID || skip.Baseline.ID == 0 {
+	if !ok || skip.Baseline.ID == d.ID || (skip.Baseline.ID == 0 && !d.Promoted()) {
 		return d, nil
 	}
 	reason := skip.Reason

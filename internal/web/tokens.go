@@ -81,6 +81,7 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := h.newPage(r, "Token created", "tokens", tokenCreatedView{Raw: raw, Token: created})
+	p.Crumbs = []crumb{{Text: "API tokens", URL: "/tokens"}}
 	h.render(w, r, http.StatusCreated, "token_created", p)
 }
 

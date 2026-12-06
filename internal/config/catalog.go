@@ -61,7 +61,7 @@ func (c Catalog) SecretRefs() []SecretRef {
 		}
 	}
 	for _, a := range c.Apps {
-		for _, g := range slices.Concat(a.Gates.Before, a.Gates.After) {
+		for _, g := range a.Gates.All() {
 			endpoint, ok := g.WebhookEndpoint(a.Name)
 			if ok && endpoint.Value == "" {
 				refs = append(refs, endpoint)
@@ -95,13 +95,35 @@ type App struct {
 	Image        Image       `yaml:"image"`
 	GitOps       GitOps      `yaml:"gitops"`
 	Pin          Pin         `yaml:"pin"`
+	Promote      *Promote    `yaml:"promote"`
 	Deploy       Deploy      `yaml:"deploy"`
 	ArgoCD       ArgoCD      `yaml:"argocd"`
 	Gates        Gates       `yaml:"gates"`
+	Staging      Staging     `yaml:"staging"`
 	Notify       []string    `yaml:"notify"`
 	Migrations   *Migrations `yaml:"migrations"`
 	Retry        *Retry      `yaml:"retry"`
 	AutoRollback bool        `yaml:"auto_rollback"`
+}
+
+const (
+	MaxPromotePaths = 20
+	WorkflowsPath   = ".github/workflows"
+)
+
+type Promote struct {
+	Paths []string `yaml:"paths"`
+}
+
+func (a App) Promoted() bool {
+	return a.Promote != nil
+}
+
+func (a App) GitOpsRepo() RepoName {
+	if a.Promoted() {
+		return a.Source.Repo
+	}
+	return a.GitOps.Repo
 }
 
 const (
@@ -154,11 +176,13 @@ const (
 	MigrationTrailer        = "Doorstep-Migration"
 	MaxMigrationLabels      = 10
 	MaxMigrationLabelLength = 50
+	MaxMigrationPaths       = 50
 )
 
 type Migrations struct {
 	Labels  []string `yaml:"labels"`
 	Trailer *bool    `yaml:"trailer"`
+	Paths   []string `yaml:"paths"`
 }
 
 func (m Migrations) TrailerEnabled() bool {
@@ -294,6 +318,27 @@ func (a ArgoCD) Timeout() time.Duration {
 	return a.SyncTimeout.Std()
 }
 
+const (
+	DefaultStagingBranch  = "doorstep-staging"
+	DefaultStagingTimeout = 30 * time.Minute
+	StagingHealthGate     = "staging-health"
+	StagingLockGate       = "staging-lock"
+)
+
+type Staging struct {
+	Enabled bool      `yaml:"enabled"`
+	Branch  string    `yaml:"branch"`
+	Path    string    `yaml:"path"`
+	Timeout *Duration `yaml:"timeout"`
+}
+
+func (s Staging) TimeoutOrDefault() time.Duration {
+	if s.Timeout == nil {
+		return DefaultStagingTimeout
+	}
+	return s.Timeout.Std()
+}
+
 type GateType string
 
 const (
@@ -325,13 +370,19 @@ const (
 type GatePhase string
 
 const (
-	PhaseBefore GatePhase = "before"
-	PhaseAfter  GatePhase = "after"
+	PhaseBefore  GatePhase = "before"
+	PhaseStaging GatePhase = "staging"
+	PhaseAfter   GatePhase = "after"
 )
 
 type Gates struct {
-	Before []Gate `yaml:"before"`
-	After  []Gate `yaml:"after"`
+	Before  []Gate `yaml:"before"`
+	Staging []Gate `yaml:"staging"`
+	After   []Gate `yaml:"after"`
+}
+
+func (g Gates) All() []Gate {
+	return slices.Concat(g.Before, g.Staging, g.After)
 }
 
 type Gate struct {
@@ -439,7 +490,7 @@ type Window struct {
 }
 
 type gateSpec struct {
-	phase               GatePhase
+	phases              []GatePhase
 	allowsTimeout       bool
 	defaultTimeout      func(Gate) time.Duration
 	requiresDuration    bool
@@ -452,16 +503,19 @@ type gateSpec struct {
 }
 
 func gateSpecs() map[GateType]gateSpec {
+	before := []GatePhase{PhaseBefore}
+	after := []GatePhase{PhaseAfter}
+	afterOrStaging := []GatePhase{PhaseStaging, PhaseAfter}
 	return map[GateType]gateSpec{
-		GateChecks:     {phase: PhaseBefore, allowsTimeout: true, defaultTimeout: fixedTimeout(30 * time.Minute)},
-		GateLock:       {phase: PhaseBefore},
-		GateSchedule:   {phase: PhaseBefore, requiresWindows: true},
-		GateHealth:     {phase: PhaseAfter, allowsTimeout: true, defaultTimeout: fixedTimeout(10 * time.Minute)},
-		GateSoak:       {phase: PhaseAfter, allowsTimeout: true, defaultTimeout: soakTimeout, requiresDuration: true},
-		GatePrometheus: {phase: PhaseAfter, allowsTimeout: true, defaultTimeout: prometheusTimeout, prometheus: true},
-		GateExternal:   {allowsTimeout: true, defaultTimeout: fixedTimeout(DefaultExternalGateTimeout), allowsRollbackOptIn: true, allowsReporters: true},
-		GateBackup:     {phase: PhaseBefore, allowsTimeout: true, defaultTimeout: fixedTimeout(DefaultBackupTimeout), allowsRollbackOptIn: true, backup: true},
-		GateJob:        {phase: PhaseAfter, allowsTimeout: true, defaultTimeout: fixedTimeout(10 * time.Minute), requiresJob: true},
+		GateChecks:     {phases: before, allowsTimeout: true, defaultTimeout: fixedTimeout(30 * time.Minute)},
+		GateLock:       {phases: before},
+		GateSchedule:   {phases: before, requiresWindows: true},
+		GateHealth:     {phases: afterOrStaging, allowsTimeout: true, defaultTimeout: fixedTimeout(10 * time.Minute)},
+		GateSoak:       {phases: afterOrStaging, allowsTimeout: true, defaultTimeout: soakTimeout, requiresDuration: true},
+		GatePrometheus: {phases: after, allowsTimeout: true, defaultTimeout: prometheusTimeout, prometheus: true},
+		GateExternal:   {phases: []GatePhase{PhaseBefore, PhaseStaging, PhaseAfter}, allowsTimeout: true, defaultTimeout: fixedTimeout(DefaultExternalGateTimeout), allowsRollbackOptIn: true, allowsReporters: true},
+		GateBackup:     {phases: before, allowsTimeout: true, defaultTimeout: fixedTimeout(DefaultBackupTimeout), allowsRollbackOptIn: true, backup: true},
+		GateJob:        {phases: afterOrStaging, allowsTimeout: true, defaultTimeout: fixedTimeout(10 * time.Minute), requiresJob: true},
 	}
 }
 
@@ -529,19 +583,28 @@ func (a App) withDefaults() App {
 	if a.Source.Statuses != nil {
 		a.Source.Statuses = new(*a.Source.Statuses)
 	}
-	a.GitOps.Branch = orDefault(a.GitOps.Branch, DefaultBranch)
-	a.GitOps.Path = cleanRelative(a.GitOps.Path)
-	a.Pin = a.Pin.withDefaults(a.Image.Repository)
-	a.Deploy.Mode = orDefault(a.Deploy.Mode, DeployCommit)
+	if a.Promote != nil {
+		paths := make([]string, len(a.Promote.Paths))
+		for i, p := range a.Promote.Paths {
+			paths[i] = cleanRelative(p)
+		}
+		a.Promote = &Promote{Paths: paths}
+	} else {
+		a.GitOps.Branch = orDefault(a.GitOps.Branch, DefaultBranch)
+		a.GitOps.Path = cleanRelative(a.GitOps.Path)
+		a.Pin = a.Pin.withDefaults(a.Image.Repository)
+		a.Deploy.Mode = orDefault(a.Deploy.Mode, DeployCommit)
+	}
 	maxBatch := a.Deploy.BatchLimit()
 	a.Deploy.MaxBatch = &maxBatch
 	a.ArgoCD.Application = orDefault(a.ArgoCD.Application, a.Name)
 	a.ArgoCD.Namespace = orDefault(a.ArgoCD.Namespace, DefaultArgoCDNamespace)
 	a.ArgoCD.SyncTimeout = new(Duration(a.ArgoCD.Timeout()))
-	a.Gates = a.Gates.withDefaults()
+	a.Gates = a.Gates.withDefaults(a.Staging.Enabled)
+	a.Staging = a.Staging.withDefaults()
 	a.Notify = slices.Clone(a.Notify)
 	if a.Migrations != nil {
-		m := Migrations{Labels: slices.Clone(a.Migrations.Labels), Trailer: new(a.Migrations.TrailerEnabled())}
+		m := Migrations{Labels: slices.Clone(a.Migrations.Labels), Trailer: new(a.Migrations.TrailerEnabled()), Paths: slices.Clone(a.Migrations.Paths)}
 		a.Migrations = &m
 	}
 	if a.Retry != nil {
@@ -586,17 +649,32 @@ func (p Pin) withDefaults(repository string) Pin {
 	return out
 }
 
-func (g Gates) withDefaults() Gates {
+func (s Staging) withDefaults() Staging {
+	s.Branch = orDefault(s.Branch, DefaultStagingBranch)
+	s.Path = cleanRelative(s.Path)
+	s.Timeout = new(Duration(s.TimeoutOrDefault()))
+	return s
+}
+
+func (g Gates) withDefaults(staging bool) Gates {
 	specs := gateSpecs()
+	var stagingFallback []Gate
+	if staging {
+		stagingFallback = []Gate{{Type: GateHealth, Name: StagingHealthGate}}
+	}
 	return Gates{
-		Before: gatesWithDefaults(g.Before, []Gate{{Type: GateChecks}}, specs),
-		After:  gatesWithDefaults(g.After, []Gate{{Type: GateHealth}}, specs),
+		Before:  gatesWithDefaults(g.Before, []Gate{{Type: GateChecks}}, PhaseBefore, specs),
+		Staging: gatesWithDefaults(g.Staging, stagingFallback, PhaseStaging, specs),
+		After:   gatesWithDefaults(g.After, []Gate{{Type: GateHealth}}, PhaseAfter, specs),
 	}
 }
 
-func gatesWithDefaults(gates, fallback []Gate, specs map[GateType]gateSpec) []Gate {
+func gatesWithDefaults(gates, fallback []Gate, phase GatePhase, specs map[GateType]gateSpec) []Gate {
 	if gates == nil {
 		gates = fallback
+	}
+	if gates == nil {
+		return nil
 	}
 	out := make([]Gate, 0, len(gates))
 	for _, g := range gates {
@@ -607,7 +685,7 @@ func gatesWithDefaults(gates, fallback []Gate, specs map[GateType]gateSpec) []Ga
 		} else {
 			g = g.withCopiedPointers()
 		}
-		if known && spec.defaultTimeout != nil && g.Timeout == nil {
+		if known && spec.defaultTimeout != nil && g.Timeout == nil && phase != PhaseStaging {
 			timeout := Duration(spec.defaultTimeout(g))
 			g.Timeout = &timeout
 		} else if g.Timeout != nil {
@@ -677,6 +755,17 @@ func (p Pin) target(gitops GitOps) (string, bool) {
 		path.Join(gitops.Path, file),
 		key,
 	}, "\x00"), true
+}
+
+func (a App) pinFile() (string, bool) {
+	switch a.Pin.Strategy() {
+	case PinKustomize:
+		return path.Join(a.GitOps.Path, "kustomization.yaml"), true
+	case PinYAML:
+		return path.Join(a.GitOps.Path, a.Pin.YAML.File), true
+	default:
+		return "", false
+	}
 }
 
 func (a App) kustomizationDir() (string, bool) {

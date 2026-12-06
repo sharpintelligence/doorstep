@@ -198,8 +198,9 @@ func TestMigrateAgainstNewerDatabase(t *testing.T) {
 			if err != nil {
 				t.Fatalf("MigrationStatus: %v", err)
 			}
-			if ahead == nil || ahead.DatabaseVersion != newerVersion || ahead.BinaryVersion != int64(len(states)) {
-				t.Errorf("MigrationStatus ahead = %+v, want database %d and binary %d", ahead, newerVersion, len(states))
+			newest := states[len(states)-1].Version
+			if ahead == nil || ahead.DatabaseVersion != newerVersion || ahead.BinaryVersion != newest {
+				t.Errorf("MigrationStatus ahead = %+v, want database %d and binary %d", ahead, newerVersion, newest)
 			}
 			if ahead != nil && int64(queryInt(t, st, "SELECT min_binary_schema FROM schema_compatibility")) != ahead.MinBinarySchema {
 				t.Errorf("MigrationStatus floor = %d, want the stored floor", ahead.MinBinarySchema)

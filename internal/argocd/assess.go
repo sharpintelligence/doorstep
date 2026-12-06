@@ -28,7 +28,18 @@ const (
 	conditionInvalid    = "InvalidSpecError"
 )
 
+func assessFor(app application, target Application, pin string, contains func(revision string) bool, now time.Time) core.SyncStatus {
+	if target.DeployBranch == "" {
+		return assess(app, target.Repository, pin, contains, now)
+	}
+	return assessCandidates(app, pin, branchRevisions(app, target.DeployBranch), nil, now)
+}
+
 func assess(app application, repository, pin string, contains func(revision string) bool, now time.Time) core.SyncStatus {
+	return assessCandidates(app, pin, candidateRevisions(app, repository), contains, now)
+}
+
+func assessCandidates(app application, pin string, candidates []string, contains func(revision string) bool, now time.Time) core.SyncStatus {
 	revisions := app.revisions()
 	status := core.SyncStatus{
 		State:     syncState(app.Status.Sync.Status),
@@ -39,12 +50,14 @@ func assess(app application, repository, pin string, contains func(revision stri
 	if op := currentOperation(app); op != nil {
 		status.OperationPhase = op.Phase
 		status.OperationMessage = cut(op.Message)
+		if started, err := time.Parse(time.RFC3339, op.StartedAt); err == nil {
+			status.OperationStartedAt = started
+		}
 		status.HealthStale = !status.OperationInProgress() && healthStale(app, op)
 	}
 	if pin == "" {
 		return status
 	}
-	candidates := candidateRevisions(app, repository)
 	status.Reached = slices.ContainsFunc(candidates, func(revision string) bool {
 		if strings.EqualFold(revision, pin) {
 			return true
@@ -75,6 +88,24 @@ func candidateRevisions(app application, repository string) []string {
 	for _, revision := range revisions {
 		if core.ValidateCommitSHA(revision) == nil {
 			matched = append(matched, revision)
+		}
+	}
+	return matched
+}
+
+func branchRevisions(app application, branch string) []string {
+	specs := app.Spec.Sources
+	revisions := app.Status.Sync.Revisions
+	if !app.multiSource() {
+		if app.Spec.Source == nil {
+			return nil
+		}
+		specs, revisions = []appSource{*app.Spec.Source}, app.revisions()
+	}
+	var matched []string
+	for i, source := range specs {
+		if i < len(revisions) && source.TargetRevision == branch {
+			matched = append(matched, revisions[i])
 		}
 	}
 	return matched

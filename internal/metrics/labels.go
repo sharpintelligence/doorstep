@@ -101,7 +101,6 @@ const (
 	GateKindArgoCD   GateKind = "argocd"
 	GateKindSoak     GateKind = "soak"
 	GateKindMetrics  GateKind = "metrics"
-	GateKindManual   GateKind = "manual"
 	GateKindSchedule GateKind = "schedule"
 	GateKindExternal GateKind = "external"
 	GateKindBackup   GateKind = "backup"
@@ -110,7 +109,7 @@ const (
 
 func (k GateKind) label() string {
 	switch k {
-	case GateKindCI, GateKindLock, GateKindArgoCD, GateKindSoak, GateKindMetrics, GateKindManual, GateKindSchedule, GateKindExternal, GateKindBackup, GateKindJob:
+	case GateKindCI, GateKindLock, GateKindArgoCD, GateKindSoak, GateKindMetrics, GateKindSchedule, GateKindExternal, GateKindBackup, GateKindJob:
 		return string(k)
 	default:
 		return unknownLabel
@@ -216,7 +215,7 @@ var (
 	allReasons  = []RollbackReason{RollbackReasonGateFailed, RollbackReasonSyncFailed, RollbackReasonManual}
 	allPhases   = []Phase{PhaseDeploy, PhaseRollback}
 	allResults  = []GateResult{GateResultPassed, GateResultFailed, GateResultError}
-	allGates    = []GateKind{GateKindCI, GateKindLock, GateKindArgoCD, GateKindSoak, GateKindMetrics, GateKindManual, GateKindSchedule, GateKindBackup, GateKindJob}
+	allGates    = []GateKind{GateKindCI, GateKindLock, GateKindArgoCD, GateKindSoak, GateKindMetrics, GateKindSchedule, GateKindExternal, GateKindBackup, GateKindJob}
 
 	allNotificationTypes   = []NotificationType{NotificationSlack, NotificationWebhook, NotificationGitHub}
 	allNotificationResults = []NotificationResult{NotificationSent, NotificationFailed, NotificationDropped}

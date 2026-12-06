@@ -42,6 +42,9 @@ func (e *Engine) admit(ctx context.Context, d core.Deployment) (core.Deployment,
 }
 
 func (e *Engine) resolve(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
+	if d.Promoted() {
+		return e.resolvePromotion(ctx, d)
+	}
 	digest := d.Digest
 	if d.Kind == core.KindRollback {
 		if digest == "" {
@@ -66,6 +69,9 @@ func (e *Engine) resolve(ctx context.Context, d core.Deployment) (core.Deploymen
 		if found {
 			return e.fail(ctx, d, Failure{Class: core.FailureVersion, Reason: (&core.BlockedError{Block: block}).Error()})
 		}
+	}
+	if d.Kind == core.KindDeploy && e.stagingFor(d.Target).Enabled {
+		return e.startStaging(ctx, d, digest)
 	}
 	pinning, err := e.transition(ctx, d, core.StatePinning, "resolved "+d.Image.String()+" to "+string(digest), core.Lineage{Digest: digest})
 	if err != nil {
@@ -94,6 +100,9 @@ func (e *Engine) awaitImage(ctx context.Context, d core.Deployment, cause error)
 }
 
 func (e *Engine) pin(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
+	if d.Promoted() {
+		return e.promote(ctx, d)
+	}
 	if d.Digest == "" {
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "no digest to pin"})
 	}
@@ -119,6 +128,10 @@ func (e *Engine) pin(ctx context.Context, d core.Deployment) (core.Deployment, R
 	if err != nil {
 		return d, Result{}, err
 	}
+	e.logFor(syncing).InfoContext(ctx, "deployment pinned; waiting for Argo CD",
+		slog.String("digest", string(syncing.Digest)),
+		slog.String("pin_commit", res.Commit.SHA),
+	)
 	return syncing, Result{}, nil
 }
 
@@ -166,11 +179,7 @@ func (e *Engine) syncStep(ctx context.Context, d core.Deployment) (core.Deployme
 	status, err := e.awaitSync(ctx, d, d.PinCommitSHA, max(timeout-elapsed, e.syncGrace))
 	switch {
 	case err == nil:
-		verifying, err := e.transition(ctx, d, core.StateVerifying, "synced and healthy", core.Lineage{ArgoCDRevision: status.Revision})
-		if err != nil {
-			return d, Result{}, err
-		}
-		return verifying, Result{}, nil
+		return e.startVerifying(ctx, d, "synced and healthy", core.Lineage{ArgoCDRevision: status.Revision})
 	case ctx.Err() != nil:
 		return d, Result{}, ctx.Err()
 	case isSyncFailure(err):
@@ -178,6 +187,15 @@ func (e *Engine) syncStep(ctx context.Context, d core.Deployment) (core.Deployme
 	default:
 		return d, Result{}, fmt.Errorf("wait for sync: %w", err)
 	}
+}
+
+func (e *Engine) startVerifying(ctx context.Context, d core.Deployment, message string, lineage core.Lineage) (core.Deployment, Result, error) {
+	verifying, err := e.transition(ctx, d, core.StateVerifying, message, lineage)
+	if err != nil {
+		return d, Result{}, err
+	}
+	e.logFor(verifying).InfoContext(ctx, "deployment synced and healthy; running after gates")
+	return verifying, Result{}, nil
 }
 
 func (e *Engine) syncElapsed(ctx context.Context, d core.Deployment) (time.Duration, error) {
@@ -229,11 +247,7 @@ func (e *Engine) awaitHealthy(ctx context.Context, d core.Deployment, elapsed, t
 	case ctx.Err() != nil:
 		return d, Result{}, ctx.Err()
 	case err == nil && health.Status == core.HealthHealthy:
-		verifying, err := e.transition(ctx, d, core.StateVerifying, noPinCommitMessage, core.Lineage{})
-		if err != nil {
-			return d, Result{}, err
-		}
-		return verifying, Result{}, nil
+		return e.startVerifying(ctx, d, noPinCommitMessage, core.Lineage{})
 	case errors.Is(err, core.ErrSyncTargetNotFound), errors.Is(err, core.ErrSyncForbidden):
 		return e.failSync(ctx, d, core.SyncStatus{}, err, timeout)
 	}
@@ -326,7 +340,10 @@ func (e *Engine) verify(ctx context.Context, d core.Deployment) (core.Deployment
 	default:
 		return d, Result{}, fmt.Errorf("after gates returned unknown status %q", outcome.Status)
 	}
-	if d.Kind == core.KindRollback {
+	switch {
+	case d.Promoted():
+		return e.confirmStillPromoted(ctx, d)
+	case d.Kind == core.KindRollback:
 		return e.confirmRollbackPin(ctx, d)
 	}
 	return e.confirmStillPinned(ctx, d)

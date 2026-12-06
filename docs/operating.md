@@ -25,6 +25,22 @@ A failed PostSync hook fails a deploy only through a `job` gate, and a failed sy
 
 A retry only waits: doorstep never syncs or deletes pods. Set `syncPolicy.retry` on Applications whose failed syncs should be retried. With the defaults, a deploy that never becomes healthy fails after about 33 minutes.
 
+### Following a deploy in the logs
+
+Each step of a deployment logs one line at `info`, carrying `app` and `deployment_id`:
+
+| Message | When | Also carries |
+| --- | --- | --- |
+| `deployment claimed` | a replica picks up a queued deployment | `holder` |
+| `deployment resumed` | a replica takes over a deployment another one held, after a restart, upgrade or lost lease; with several replicas, the first time each one picks it up (later switches log at `debug`) | `holder`, `previous_holder` (when known), `state` |
+| `deployment started`, `deployment pinned; waiting for Argo CD`, `deployment synced and healthy; running after gates` | before gates passed, the pin is written, Argo CD reports the pin synced and healthy | `digest`, `pin_commit` |
+| `gate started` | a gate's first check does not settle it, or a re-check sends a settled gate back to waiting | `gate`, `phase`, `message`, `timeout` and `deadline` when the gate has a timeout |
+| `soak started` | the app is healthy and the soak clock starts, again after each degradation | `gate`, `deadline` (when the soak passes if the app stays healthy) |
+| `gate finished` | a gate passes, fails or is skipped | `gate`, `phase`, `verdict`, `message`, `duration` |
+| `deployment succeeded` | the deployment finished | `digest` |
+
+Waiting between these lines is quiet; `log.level: debug` also logs each poll.
+
 ## Rolling back
 
 ```sh
@@ -65,7 +81,7 @@ doorstep locks
 doorstep unlock blog
 ```
 
-A freeze stops queued deploys of the app (or every app) from starting. Commits are still queued and run in order once it is released. Deploys already running finish, and rollbacks are never frozen. Any deployer can release any freeze. Held locks are announced again every `locks.reminder_interval`. For recurring freezes use a [`schedule` gate](gates.md#schedule) instead.
+A freeze stops queued deploys of the app (or every app) from starting. Commits are still queued and run in order once it is released. Deploys already running finish, except that a deploy in `staging` finishes its staging run and then waits before the pin until the freeze is released ([staging.md](staging.md#freezes)); rollbacks are never frozen. Any deployer can release any freeze. Held locks are announced again every `locks.reminder_interval`. For recurring freezes use a [`schedule` gate](gates.md#schedule) instead.
 
 A freeze holds everything for a while; a block stops one version until cleared.
 
@@ -73,14 +89,14 @@ A freeze holds everything for a while; a block stops one version until cleared.
 
 Rolling back across a release that migrated the database puts old code on a new schema, so doorstep makes that a deliberate step for apps with a `migrations` block.
 
-- **Detection.** A release is flagged when any commit since the previous deploy carries a `Doorstep-Migration: true` line, or came from a merged pull request with one of `migrations.labels`. Flags of earlier deploys that never reached the cluster carry forward. More than 50 commits since the last deploy are flagged without inspection. If GitHub cannot be read, the commit waits rather than deploy unflagged (`doorstep_migration_detection_failures_total`).
+- **Detection.** A release is flagged when a file it changes since the previous deploy matches `migrations.paths`, when any commit since then carries a `Doorstep-Migration: true` line, or when one came from a merged pull request with one of `migrations.labels`. Set `paths` to where your migrations live so nobody has to remember the trailer or label. When the base commit is gone from GitHub or 300 or more files changed, the release is flagged; so is an app's first deploy with `paths`. Add `paths` while the app's queue is empty, so a queued deploy checked without them is not superseded unseen. Flags of earlier deploys that never reached the cluster carry forward. More than 50 commits since the last deploy are flagged without inspection. If GitHub cannot be read for a moment, the commit waits rather than deploy unflagged (`doorstep_migration_detection_failures_total`). The deployment's migration reason says which signal flagged it.
 - **Rolling back across a flagged release** fails with `migration_confirmation_required` until confirmed with `--confirm-migration-rollback` (or the confirmation page in the UI). Check that the older version can run on the migrated schema first.
 - **Automatic rollbacks** never cross a flagged release; a person decides.
 - **Backups.** A [`backup` gate](gates.md#backup) takes one before a flagged release is pinned.
 
 ## Web UI
 
-`/` lists every app with what it runs; `/apps/<app>` shows the queue, blocks and history and has the deploy, rollback, block and lock forms; `/deployments/<id>` shows gates, retry attempts with their diagnosis, events and lineage; `/locks`, `/audit` and `/tokens` (admins) cover the rest. Pages refresh every 5 seconds. Everything works without JavaScript.
+`/` lists every app with what it runs; `/apps/<app>` shows the queue, blocks and history and has the deploy, rollback, block and lock forms; `/deployments/<id>` shows where a deployment is (queued, before gates, pinning, syncing, after gates, done) or where it stopped, each after gate with its message and, for soak and Prometheus gates, a progress bar (time healthy of the soak, good samples of those required), passed before gates on one line, sync attempts with their diagnosis, a newest-first timeline, and the summary, lineage and cancel form beside them; `/locks` (Locks and blocks) shows the global freeze with the queued deploys it holds, app locks and blocked versions across all apps, each with its release or unblock control, and recent lock events; `/audit` filters the audit log by action and app; `/tokens` (admins) lists API tokens with when each was last used and creates new ones. While a global lock is held, a strip under the header of every page says who froze deploys, why and until when. Pages refresh every 5 seconds. Times show as relative and in UTC. Everything works without JavaScript.
 
 ## Troubleshooting
 
@@ -91,7 +107,7 @@ Rolling back across a release that migrated the database puts old code on a new 
 | `ErrPinNotFound` | No `images` entry named `pin.kustomize.image`, or nothing at `pin.yaml.path`. Add it, even as `digest: ""`. |
 | `ErrUnsupportedYAML` | The pinned value is a block scalar, anchor, null or multi-line. Make it a single-line string. |
 | `ErrBranchProtected` | Add the GitHub App to the GitOps branch's bypass list, or use `deploy.mode: pull_request`. |
-| `ErrMergeTimeout` | The pin pull request was not mergeable in 30 minutes: check required checks and reviews on the GitOps repository. |
+| `ErrMergeTimeout` | The pin pull request was not mergeable in 30 minutes: check required checks and reviews on the GitOps repository. A merge already sent when the 30 minutes run out is waited for, so a pin that landed is never reported as this error. |
 | Sync times out with `not_observed` | Argo CD has not seen the pin: configure its GitHub webhook, or check it tracks the same repository, branch and path. |
 | `untracked_revision` | The Application's source is not the Git repository in `gitops.repo` (for example a Helm chart). |
 | `out_of_sync`, class `configuration` | Automated sync is off; sync by hand or enable it. |

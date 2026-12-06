@@ -465,6 +465,7 @@ func defaultedApp() App {
 			Before: []Gate{{Type: GateChecks, Name: "checks", Timeout: durPtr(30 * time.Minute)}},
 			After:  []Gate{{Type: GateHealth, Name: "health", Timeout: durPtr(10 * time.Minute)}},
 		},
+		Staging: Staging{Branch: DefaultStagingBranch, Timeout: durPtr(DefaultStagingTimeout)},
 	}
 }
 

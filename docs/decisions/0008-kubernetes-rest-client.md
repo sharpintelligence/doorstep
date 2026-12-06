@@ -1,11 +1,11 @@
 # 0008: A small Kubernetes REST client, one get and watch per wait
 
 - Status: Accepted
-- Date: 2026-12-04
+- Date: 2026-12-06
 
 ## Context
 
-After a pin lands, doorstep waits until the Argo CD `Application` is synced to a revision containing it and healthy. ADR 0001 rules out the Argo CD API; doorstep reads `Application` resources through the Kubernetes API. The first architecture plan used the client-go dynamic client with an informer.
+After a pin lands, doorstep waits until the Argo CD `Application` is synced to a revision containing it (for an image app; [ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md) records the promoted-app rule) and healthy. ADR 0001 rules out the Argo CD API; doorstep reads `Application` resources through the Kubernetes API. The first architecture plan used the client-go dynamic client with an informer.
 
 The need is narrow: read one named Application in one namespace and be told when it changes, at most one wait per app at a time. It needs in-cluster ServiceAccount auth in production and a kubeconfig in development, with the same posture as the GitHub client: credentials only to the configured host, no redirects, bounded reads, rotated credentials picked up without a restart.
 

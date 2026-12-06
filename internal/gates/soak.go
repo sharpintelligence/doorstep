@@ -33,18 +33,21 @@ func (b Builtins) newSoak(app config.App, gate config.Gate) (Gate, error) {
 
 func (g soakGate) Evaluate(ctx context.Context, req Request) (Evaluation, error) {
 	previous := pendingState[soakEvidence](req.Previous)
-	o, err := observe(ctx, g.reader, g.ref)
+	ref := g.ref.forRequest(req)
+	o, err := observe(ctx, g.reader, ref)
 	if err != nil {
 		return Evaluation{}, err
 	}
 	now := g.now()
-	ev := soakEvidence{appEvidence: o.evidence(g.ref), Soak: g.duration.String()}
+	ev := soakEvidence{appEvidence: o.evidence(ref), Soak: g.duration.String()}
 	healthySince, soaking := parseTimestamp(previous.HealthySince)
 	if soaking && (healthySince.After(now) || o.condition == appDegraded) {
 		soaking = false
 	}
+	progress := ""
 	if !soaking && o.condition == appReady {
 		healthySince, soaking = now, true
+		progress = "soak started"
 	}
 	if soaking {
 		ev.HealthySince = timestamp(healthySince)
@@ -75,5 +78,10 @@ func (g soakGate) Evaluate(ctx context.Context, req Request) (Evaluation, error)
 	if err != nil {
 		return Evaluation{}, err
 	}
-	return Evaluation{Status: status, Message: message, Evidence: evidence}, nil
+	result := Evaluation{Status: status, Message: message, Evidence: evidence}
+	if progress != "" {
+		result.Progress = progress
+		result.Deadline = healthySince.Add(g.duration)
+	}
+	return result, nil
 }
