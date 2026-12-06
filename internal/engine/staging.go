@@ -11,7 +11,10 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
 
-const DefaultStagingSweepInterval = 5 * time.Minute
+const (
+	DefaultStagingSweepInterval = 5 * time.Minute
+	StagingSweepLookback        = 24 * time.Hour
+)
 
 type StagingSettings struct {
 	Enabled bool
@@ -19,6 +22,7 @@ type StagingSettings struct {
 }
 
 type StagingStatus struct {
+	Exists bool
 	Ready  bool
 	Detail string
 }
@@ -32,10 +36,11 @@ type StagedFile struct {
 }
 
 type Stager interface {
+	Location(d core.Deployment) (core.StagingLocation, error)
 	Stage(ctx context.Context, d core.Deployment, run core.StagingRun) error
 	Unstage(ctx context.Context, d core.Deployment, run core.StagingRun) error
 	Ready(ctx context.Context, d core.Deployment, run core.StagingRun) (StagingStatus, error)
-	Live(ctx context.Context) ([]StagedFile, error)
+	Live(ctx context.Context, recorded []core.StagingLocation) ([]StagedFile, error)
 	Remove(ctx context.Context, f StagedFile) error
 }
 
@@ -56,11 +61,23 @@ func (e *Engine) stagingFor(t core.Target) StagingSettings {
 }
 
 func (e *Engine) startStaging(ctx context.Context, d core.Deployment, digest core.Digest) (core.Deployment, Result, error) {
+	location, err := e.stager.Location(d)
+	if errors.Is(err, ErrPermanent) {
+		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "find the staging branch: " + err.Error()})
+	}
+	if err != nil {
+		return d, Result{}, err
+	}
 	run, err := core.NewStagingRun(d.Target.App, d.ID)
 	if err != nil {
 		return d, Result{}, err
 	}
-	data, err := json.Marshal(map[string]string{core.StagingNonceEventKey: run.Nonce})
+	run.Location = location
+	data, err := json.Marshal(map[string]string{
+		core.StagingNonceEventKey:      run.Nonce,
+		core.StagingRepositoryEventKey: location.Repository,
+		core.StagingBranchEventKey:     location.Branch,
+	})
 	if err != nil {
 		return d, Result{}, err
 	}
@@ -118,11 +135,14 @@ func (e *Engine) runStaging(ctx context.Context, d core.Deployment, run core.Sta
 		})
 		return next, result, false, err
 	}
-	if err := e.stager.Stage(ctx, d, run); err != nil {
-		next, result, err := e.stagingError(ctx, d, run, err, "stage "+run.Environment())
-		return next, result, false, err
-	}
 	status, err := e.stager.Ready(ctx, d, run)
+	if err == nil && !status.Exists {
+		if err := e.stager.Stage(ctx, d, run); err != nil {
+			next, result, err := e.stagingError(ctx, d, run, err, "stage "+run.Environment())
+			return next, result, false, err
+		}
+		status, err = e.stager.Ready(ctx, d, run)
+	}
 	if err != nil {
 		next, result, err := e.stagingError(ctx, d, run, err, "read the staging Application "+run.Environment())
 		return next, result, false, err
@@ -216,7 +236,11 @@ func (e *Engine) SweepStaging(ctx context.Context) error {
 	if e.stager == nil {
 		return nil
 	}
-	files, listErr := e.stager.Live(ctx)
+	recorded, err := e.store.StagingLocations(ctx, StagingSweepLookback)
+	if err != nil {
+		return fmt.Errorf("list the staging branches of recent runs: %w", err)
+	}
+	files, listErr := e.stager.Live(ctx, recorded)
 	errs := []error{listErr}
 	for _, f := range files {
 		live, err := e.stagingLive(ctx, f)

@@ -108,8 +108,16 @@ func TestStagerTargetsAndBranches(t *testing.T) {
 	if got := apps["blog"].stagingTarget(); got != want {
 		t.Errorf("stagingTarget() = %+v, want %+v", got, want)
 	}
-	if got := (stager{apps: apps}).branches(); len(got) != 1 || got[0] != want.StagingBranch {
+	if got := (stager{apps: apps}).branches(nil); len(got) != 1 || got[0] != want.StagingBranch {
 		t.Errorf("branches() = %+v", got)
+	}
+	removed := core.StagingLocation{Repository: "example-org/platform", Branch: "old-staging"}
+	got := (stager{apps: apps}).branches([]core.StagingLocation{locationOf(want.StagingBranch), removed})
+	if len(got) != 2 || got[1] != (gitops.StagingBranch{Owner: "example-org", Repo: "platform", Branch: "old-staging"}) {
+		t.Errorf("branches(recorded) = %+v, want the configured branch and the recorded one", got)
+	}
+	if loc, err := (stager{apps: apps}).Location(core.Deployment{Target: core.AppTarget("blog")}); err != nil || loc != locationOf(want.StagingBranch) {
+		t.Errorf("Location(blog) = %+v, %v", loc, err)
 	}
 }
 

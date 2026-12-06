@@ -71,6 +71,23 @@ func (s stager) app(d core.Deployment) (appWiring, error) {
 	return a, nil
 }
 
+func (s stager) Location(d core.Deployment) (core.StagingLocation, error) {
+	a, err := s.app(d)
+	if err != nil {
+		return core.StagingLocation{}, err
+	}
+	return locationOf(a.stagingTarget().StagingBranch), nil
+}
+
+func locationOf(b gitops.StagingBranch) core.StagingLocation {
+	return core.StagingLocation{Repository: b.Owner + "/" + b.Repo, Branch: b.Branch}
+}
+
+func branchOf(l core.StagingLocation) gitops.StagingBranch {
+	repo := config.RepoName(l.Repository)
+	return gitops.StagingBranch{Owner: repo.Owner(), Repo: repo.Name(), Branch: l.Branch}
+}
+
 func (s stager) Stage(ctx context.Context, d core.Deployment, run core.StagingRun) error {
 	a, err := s.app(d)
 	if err != nil {
@@ -81,11 +98,15 @@ func (s stager) Stage(ctx context.Context, d core.Deployment, run core.StagingRu
 }
 
 func (s stager) Unstage(ctx context.Context, d core.Deployment, run core.StagingRun) error {
-	a, ok := s.apps.byTarget(d.Target)
-	if !ok {
-		return fmt.Errorf("%w: %s is not configured; the sweep cannot reach its staging branch either", engine.ErrPermanent, d.Target)
+	branch := branchOf(run.Location)
+	if run.Location.IsZero() {
+		a, ok := s.apps.byTarget(d.Target)
+		if !ok {
+			return fmt.Errorf("%w: run %s records no staging branch and %s is not configured", engine.ErrPermanent, run.Environment(), d.Target)
+		}
+		branch = a.stagingTarget().StagingBranch
 	}
-	_, err := s.writer.Unstage(ctx, a.stagingTarget().StagingBranch, gitops.StagingPath(run))
+	_, err := s.writer.Unstage(ctx, branch, gitops.StagingPath(run))
 	return classifyStagingError(err)
 }
 
@@ -108,9 +129,9 @@ func (s stager) Ready(ctx context.Context, d core.Deployment, run core.StagingRu
 		if status.OperationInProgress() {
 			detail += " with an operation " + status.OperationPhase
 		}
-		return engine.StagingStatus{Detail: detail}, nil
+		return engine.StagingStatus{Exists: true, Detail: detail}, nil
 	}
-	return engine.StagingStatus{Ready: true, Detail: "Argo CD Application " + name + " is synced"}, nil
+	return engine.StagingStatus{Exists: true, Ready: true, Detail: "Argo CD Application " + name + " is synced"}, nil
 }
 
 func orUnknownState(s string) string {
@@ -120,7 +141,7 @@ func orUnknownState(s string) string {
 	return strings.ReplaceAll(s, "_", " ")
 }
 
-func (s stager) branches() []gitops.StagingBranch {
+func (s stager) branches(recorded []core.StagingLocation) []gitops.StagingBranch {
 	var out []gitops.StagingBranch
 	for _, a := range s.apps.staged() {
 		b := a.stagingTarget().StagingBranch
@@ -128,15 +149,21 @@ func (s stager) branches() []gitops.StagingBranch {
 			out = append(out, b)
 		}
 	}
+	for _, l := range recorded {
+		b := branchOf(l)
+		if b.Owner != "" && b.Repo != "" && b.Branch != "" && !slices.Contains(out, b) {
+			out = append(out, b)
+		}
+	}
 	return out
 }
 
-func (s stager) Live(ctx context.Context) ([]engine.StagedFile, error) {
+func (s stager) Live(ctx context.Context, recorded []core.StagingLocation) ([]engine.StagedFile, error) {
 	var (
 		out  []engine.StagedFile
 		errs []error
 	)
-	for _, b := range s.branches() {
+	for _, b := range s.branches(recorded) {
 		files, err := s.writer.StagingFiles(ctx, b)
 		if err != nil {
 			errs = append(errs, err)
@@ -150,8 +177,7 @@ func (s stager) Live(ctx context.Context) ([]engine.StagedFile, error) {
 }
 
 func (s stager) Remove(ctx context.Context, f engine.StagedFile) error {
-	repo := config.RepoName(f.Repository)
-	_, err := s.writer.Unstage(ctx, gitops.StagingBranch{Owner: repo.Owner(), Repo: repo.Name(), Branch: f.Branch}, f.Path)
+	_, err := s.writer.Unstage(ctx, branchOf(core.StagingLocation{Repository: f.Repository, Branch: f.Branch}), f.Path)
 	return classifyStagingError(err)
 }
 
@@ -159,7 +185,7 @@ func classifyStagingError(err error) error {
 	if err == nil {
 		return nil
 	}
-	for _, sentinel := range []error{gitops.ErrInvalidStagingRequest, gitops.ErrBranchProtected, github.ErrFileTooLarge, github.ErrNotAFile} {
+	for _, sentinel := range []error{gitops.ErrInvalidStagingRequest, gitops.ErrStagingFileMismatch, gitops.ErrBranchProtected, github.ErrFileTooLarge, github.ErrNotAFile} {
 		if errors.Is(err, sentinel) {
 			return fmt.Errorf("%w: %w", engine.ErrPermanent, err)
 		}

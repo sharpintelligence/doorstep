@@ -43,6 +43,9 @@ func TestHandleStagesBeforeThePin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StagingRun: %v", err)
 	}
+	if run.Location != stagingLocation {
+		t.Errorf("recorded location = %+v, want %+v", run.Location, stagingLocation)
+	}
 	staged, unstaged := h.stager.calls()
 	if !slices.Equal(staged, []core.StagingRun{run}) || !slices.Equal(unstaged, []core.StagingRun{run}) {
 		t.Errorf("staged %v, unstaged %v; want %v once each", staged, unstaged, run)
@@ -111,8 +114,29 @@ func TestHandleStagingWaitsForTheApplicationAndGates(t *testing.T) {
 		t.Fatalf("state = %s, want succeeded", got)
 	}
 	staged, unstaged := h.stager.calls()
-	if len(staged) != 3 || staged[0] != staged[2] || len(unstaged) != 1 {
-		t.Errorf("staged %v, unstaged %v; want the same run staged on every claim and torn down once", staged, unstaged)
+	if len(staged) != 1 || len(unstaged) != 1 {
+		t.Errorf("staged %v, unstaged %v; want the run staged once, while its Application did not exist, and torn down once", staged, unstaged)
+	}
+}
+
+func TestHandleStagingRestagesAnApplicationThatDisappeared(t *testing.T) {
+	t.Parallel()
+
+	h := stagedHarness()
+	h.stager.setReady(false)
+	d := h.store.add(deploy())
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	h.stager.mu.Lock()
+	h.stager.missing = true
+	h.stager.mu.Unlock()
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	staged, _ := h.stager.calls()
+	if len(staged) != 2 || staged[0] != staged[1] {
+		t.Fatalf("staged %v, want the same run staged again once its Application was gone", staged)
 	}
 }
 
@@ -365,6 +389,9 @@ func TestSweepStaging(t *testing.T) {
 	}
 	if !slices.Equal(removed, want) {
 		t.Fatalf("removed %v, want %v", removed, want)
+	}
+	if !slices.Equal(h.stager.listed, []core.StagingLocation{stagingLocation}) {
+		t.Errorf("listed with recorded locations %v, want %v", h.stager.listed, stagingLocation)
 	}
 }
 

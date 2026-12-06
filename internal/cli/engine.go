@@ -138,11 +138,11 @@ func newEngine(in engineInput) (engineWiring, error) {
 	if statusMirror != nil {
 		drains = append(drains, statusMirror.Close)
 	}
-	runs := []func(context.Context) error{func(ctx context.Context) error { return runner.Run(ctx, handle) }}
-	if len(in.apps.staged()) > 0 {
-		runs = append(runs, func(ctx context.Context) error {
+	runs := []func(context.Context) error{
+		func(ctx context.Context) error { return runner.Run(ctx, handle) },
+		func(ctx context.Context) error {
 			return e.RunStagingSweep(ctx, in.store, engine.DefaultStagingSweepInterval)
-		})
+		},
 	}
 	return engineWiring{engine: e, drains: drains, runs: runs}, nil
 }
@@ -198,6 +198,10 @@ func (s engineStore) TimeInState(ctx context.Context, id core.DeploymentID, stat
 
 func (s engineStore) StagingRun(ctx context.Context, id core.DeploymentID) (core.StagingRun, error) {
 	return s.store.StagingRun(ctx, id)
+}
+
+func (s engineStore) StagingLocations(ctx context.Context, finishedWithin time.Duration) ([]core.StagingLocation, error) {
+	return s.store.StagingLocations(ctx, finishedWithin)
 }
 
 func (s engineStore) RetryState(ctx context.Context, id core.DeploymentID) (engine.RetryState, error) {

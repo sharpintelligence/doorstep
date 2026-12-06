@@ -13,18 +13,27 @@ import (
 )
 
 const selectStagingNonceSQL = `
-SELECT COALESCE(e.data->>$2, ''), a.name
+SELECT COALESCE(e.data->>$2, ''), COALESCE(e.data->>$3, ''), COALESCE(e.data->>$4, ''), a.name
 FROM deployment_events e
 JOIN apps a ON a.id = e.app_id
 WHERE e.deployment_id = $1 AND e.type = 'transition' AND e.to_state = 'staging'
 ORDER BY e.id DESC
 LIMIT 1`
 
+const selectStagingLocationsSQL = `
+SELECT DISTINCT e.data->>$1, e.data->>$2
+FROM deployment_events e
+JOIN deployments d ON d.id = e.deployment_id
+WHERE e.type = 'transition' AND e.to_state = 'staging'
+  AND e.data ? $1 AND e.data ? $2
+  AND (d.finished_at IS NULL OR d.finished_at > now() - $3::interval)
+ORDER BY 1, 2`
+
 const selectDeploymentAppSQL = `SELECT app_id FROM deployments WHERE id = $1`
 
 const claimStagingSweepSQL = `
 UPDATE staging_sweep_state
-SET next_sweep_at = now() + $1::interval
+SET next_sweep_at = now() + $1::interval * 0.9
 WHERE next_sweep_at <= now()
 RETURNING next_sweep_at`
 
@@ -45,18 +54,36 @@ type StagingReleased struct {
 
 func (s *Store) StagingRun(ctx context.Context, id core.DeploymentID) (core.StagingRun, error) {
 	var nonce, app string
-	err := s.db.QueryRow(ctx, selectStagingNonceSQL, id, core.StagingNonceEventKey).Scan(&nonce, &app)
+	var location core.StagingLocation
+	err := s.db.QueryRow(ctx, selectStagingNonceSQL, id, core.StagingNonceEventKey, core.StagingRepositoryEventKey, core.StagingBranchEventKey).
+		Scan(&nonce, &location.Repository, &location.Branch, &app)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.StagingRun{}, fmt.Errorf("deployment %d never entered staging: %w", id, core.ErrNotFound)
 	}
 	if err != nil {
 		return core.StagingRun{}, fmt.Errorf("read the staging run of deployment %d: %w", id, err)
 	}
-	run := core.StagingRun{App: app, Deployment: id, Nonce: nonce}
+	run := core.StagingRun{App: app, Deployment: id, Nonce: nonce, Location: location}
 	if err := run.Validate(); err != nil {
 		return core.StagingRun{}, fmt.Errorf("staging run of deployment %d: %w", id, err)
 	}
 	return run, nil
+}
+
+func (s *Store) StagingLocations(ctx context.Context, finishedWithin time.Duration) ([]core.StagingLocation, error) {
+	rows, err := s.db.Query(ctx, selectStagingLocationsSQL, core.StagingRepositoryEventKey, core.StagingBranchEventKey, finishedWithin)
+	if err != nil {
+		return nil, fmt.Errorf("list staging locations: %w", err)
+	}
+	locations, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.StagingLocation, error) {
+		var l core.StagingLocation
+		err := row.Scan(&l.Repository, &l.Branch)
+		return l, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list staging locations: %w", err)
+	}
+	return locations, nil
 }
 
 func (s *Store) ReleaseStaging(ctx context.Context, r StagingRelease) (StagingReleased, error) {

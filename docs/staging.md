@@ -6,13 +6,13 @@ An app with `staging.enabled: true` runs every deploy in a temporary namespace b
 queued → resolving → staging → pinning → syncing → verifying → succeeded
 ```
 
-Rollbacks never stage. Manual and urgent deploys stage like any deploy. Staging applies to image apps only, and not to cluster-scoped components (Argo CD, CRDs, ingress controllers, operators), which cannot run twice in one cluster.
+Rollbacks never stage. Manual and urgent deploys stage like any deploy. Turn staging on only once every replica runs a release that knows the `staging` state: an older release cannot read a deployment that is staging. Staging applies to image apps only (configuration validation refuses it with `promote.paths`), and not to cluster-scoped components (Argo CD, CRDs, ingress controllers, operators), which cannot run twice in one cluster.
 
 ## How it works
 
 doorstep never writes to the cluster. For each run it commits one parameter file to a branch of the app's GitOps repository, and an ApplicationSet you own turns that file into an Argo CD Application:
 
-1. On entering `staging`, doorstep commits `staging/<app>/<environment>.json` to `staging.branch` (default `doorstep-staging`). It creates the branch on first use as an orphan with no files, so it never contains your production manifests. Staging commits go straight to this branch, also for apps with `deploy.mode: pull_request`.
+1. On entering `staging`, doorstep records the run's repository and branch and commits `staging/<app>/<environment>.json` to `staging.branch` (default `doorstep-staging`). It creates the branch on first use as an orphan with no files, so it never contains your production manifests. Staging commits go straight to this branch, also for apps with `deploy.mode: pull_request`. doorstep writes the file only while the run's Application does not exist; once it does, doorstep only reads it.
 2. Your ApplicationSet's git files generator sees the file and creates an Application named after the environment, which deploys `staging.path` at the recorded commit, with the candidate image, into a namespace of the same name.
 3. doorstep waits until that Application exists, is synced and has no operation running, then evaluates `gates.staging` (default: `staging-health`, a [`health`](gates.md#health) gate on the staging Application).
 4. When the gates pass, doorstep moves the deployment to `pinning` and deletes the file. The ApplicationSet deletes the Application and Argo CD prunes everything in it, the namespace included. When they fail or time out, doorstep fails the deployment and deletes the file the same way.
@@ -38,6 +38,8 @@ The file is data for your template, nothing else. Its fields:
 | `overlay.repository` | `example-user/homelab` | `gitops.repo` of the app. |
 | `overlay.path` | `apps/blog-staging` | `staging.path` of the app. |
 | `overlay.revision` | `0123…` | Commit of `gitops.branch` when the run started. |
+
+`overlay.repository` is `owner/name`, not a clone URL: the template supplies the host and scheme (`https://github.com/{{.overlay.repository}}.git`, or your GitHub Enterprise host). `namespace` always equals `environment`; both stay in the file so templates can use either.
 
 Commits on the staging branch have subjects like `stage(blog): ghcr.io/example-user/blog@sha256:2222…` and `unstage(blog): …`, with `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Image` and `Doorstep-Digest` trailers. They are never pins.
 
@@ -155,6 +157,8 @@ patches:
 
 The GitHub App already has contents write on the GitOps repository, which covers creating the staging branch and its files. If a ruleset covers every branch of that repository, exempt the staging branch.
 
+`staging.branch` must belong to one doorstep installation. The sweep deletes every file on it that this installation's database does not know as a live run, so two installations sharing a GitOps repository need different staging branches. Configuration validation refuses a staging branch that is another app's `gitops.branch` in the same repository, or that is under `deploy/` or `doorstep/`.
+
 ## Freezes
 
 A freeze does not stop a staging run, but it stops the pin after it. Once the staging gates have passed, doorstep evaluates `staging-lock`, a `lock` gate it adds to every staged app. While a freeze covers the app, it is pending: the environment is torn down, the deployment stays in `staging` holding its place in the queue, and `staging.timeout` no longer applies. When the freeze is lifted, the deployment pins without staging again. The check and the move to `pinning` happen together, so once `doorstep lock` succeeds no deployment it covers is pinned from staging. A rollback can still take over from a held deployment.
@@ -165,7 +169,7 @@ A failure in `staging` fails the deployment before anything is pinned: productio
 
 ## Cleanup
 
-Every way out of `staging` deletes the run's file: passing, failing, timing out, a freeze hold, `doorstep cancel`, and a rollback taking over. A sweep is the backstop: on startup and every five minutes, one replica lists the files on every configured staging branch and deletes each one whose deployment is not still staging with that nonce, for example after a crash, a database restore or an app removed from the configuration. While doorstep is down, environments stay up; delete a file from the staging branch by hand to tear one down without doorstep.
+Every way out of `staging` deletes the run's file, on the branch recorded when the run started: passing, failing, timing out, a freeze hold, `doorstep cancel`, and a rollback taking over. A sweep is the backstop: on startup and every five minutes, one replica lists the files on every configured staging branch and on every branch a run used in the last day, and deletes each one whose deployment is not still staging with that nonce, for example after a crash, a database restore, an app removed from the configuration or staging turned off. While doorstep is down, environments stay up; delete a file from the staging branch by hand to tear one down without doorstep. While doorstep runs, a deleted file of a live run makes its Application disappear, and doorstep commits the file again; cancel the deployment to stop the run instead.
 
 ## Troubleshooting
 

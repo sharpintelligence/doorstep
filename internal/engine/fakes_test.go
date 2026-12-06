@@ -252,10 +252,35 @@ func (s *fakeStore) StagingRun(_ context.Context, id core.DeploymentID) (core.St
 		if err := json.Unmarshal(tr.Data, &data); err != nil {
 			return core.StagingRun{}, err
 		}
-		run := core.StagingRun{App: s.deployments[id].Target.App, Deployment: id, Nonce: data[core.StagingNonceEventKey]}
+		run := core.StagingRun{
+			App:        s.deployments[id].Target.App,
+			Deployment: id,
+			Nonce:      data[core.StagingNonceEventKey],
+			Location:   core.StagingLocation{Repository: data[core.StagingRepositoryEventKey], Branch: data[core.StagingBranchEventKey]},
+		}
 		return run, run.Validate()
 	}
 	return core.StagingRun{}, fmt.Errorf("deployment %d never staged: %w", id, core.ErrNotFound)
+}
+
+func (s *fakeStore) StagingLocations(context.Context, time.Duration) ([]core.StagingLocation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []core.StagingLocation
+	for _, tr := range s.transitions {
+		if tr.To != core.StateStaging {
+			continue
+		}
+		var data map[string]string
+		if err := json.Unmarshal(tr.Data, &data); err != nil {
+			return nil, err
+		}
+		l := core.StagingLocation{Repository: data[core.StagingRepositoryEventKey], Branch: data[core.StagingBranchEventKey]}
+		if !slices.Contains(out, l) {
+			out = append(out, l)
+		}
+	}
+	return out, nil
 }
 
 func (s *fakeStore) retryState(id core.DeploymentID) engine.RetryState {
@@ -851,6 +876,7 @@ func (r *fakeRollbacks) received() []engine.AutoRollbackRequest {
 type fakeStager struct {
 	mu        sync.Mutex
 	onReady   func()
+	missing   bool
 	ready     bool
 	detail    string
 	stageErr  error
@@ -858,9 +884,16 @@ type fakeStager struct {
 	staged    []core.StagingRun
 	unstaged  []core.StagingRun
 	files     []engine.StagedFile
+	listed    []core.StagingLocation
 	liveErr   error
 	removed   []engine.StagedFile
 	removeErr error
+}
+
+var stagingLocation = core.StagingLocation{Repository: gitopsRepo, Branch: "doorstep-staging"}
+
+func (s *fakeStager) Location(core.Deployment) (core.StagingLocation, error) {
+	return stagingLocation, nil
 }
 
 func (s *fakeStager) Stage(_ context.Context, d core.Deployment, run core.StagingRun) error {
@@ -886,12 +919,14 @@ func (s *fakeStager) Ready(context.Context, core.Deployment, core.StagingRun) (e
 	if s.onReady != nil {
 		s.onReady()
 	}
-	return engine.StagingStatus{Ready: s.ready, Detail: s.detail}, s.readyErr
+	exists := len(s.staged) > 0 && !s.missing
+	return engine.StagingStatus{Exists: exists, Ready: exists && s.ready, Detail: s.detail}, s.readyErr
 }
 
-func (s *fakeStager) Live(context.Context) ([]engine.StagedFile, error) {
+func (s *fakeStager) Live(_ context.Context, recorded []core.StagingLocation) ([]engine.StagedFile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.listed = slices.Clone(recorded)
 	return slices.Clone(s.files), s.liveErr
 }
 

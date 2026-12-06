@@ -10,20 +10,32 @@ import (
 )
 
 const (
-	StagingNonceEventKey = "staging_nonce"
-	StagingNonceLength   = 6
-	stagingInfix         = "-stage-"
-	stagingIDDigits      = 12
-	maxStagingName       = 63
-	MaxStagingAppNameLen = maxStagingName - len(stagingInfix) - stagingIDDigits - 1 - StagingNonceLength
+	StagingNonceEventKey      = "staging_nonce"
+	StagingRepositoryEventKey = "staging_repository"
+	StagingBranchEventKey     = "staging_branch"
+	StagingNonceLength        = 6
+	stagingInfix              = "-stage-"
+	stagingIDDigits           = 12
+	maxStagingName            = 63
+	MaxStagingAppNameLen      = maxStagingName - len(stagingInfix) - stagingIDDigits - 1 - StagingNonceLength
 )
 
 var ErrInvalidStagingRun = errors.New("invalid staging run")
+
+type StagingLocation struct {
+	Repository string
+	Branch     string
+}
+
+func (l StagingLocation) IsZero() bool {
+	return l == StagingLocation{}
+}
 
 type StagingRun struct {
 	App        string
 	Deployment DeploymentID
 	Nonce      string
+	Location   StagingLocation
 }
 
 func NewStagingRun(app string, id DeploymentID) (StagingRun, error) {

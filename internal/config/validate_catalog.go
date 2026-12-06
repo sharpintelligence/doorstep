@@ -135,8 +135,22 @@ func (c Catalog) Validate() error {
 		}
 	}
 
+	validateStagingBranches(&errs, c.Apps)
 	errs = append(errs, c.Auth.validate()...)
 	return errors.Join(errs...)
+}
+
+func validateStagingBranches(errs *[]error, apps []App) {
+	for i, a := range apps {
+		if !a.Staging.Enabled {
+			continue
+		}
+		for j, other := range apps {
+			if i != j && strings.EqualFold(string(a.GitOps.Repo), string(other.GitOps.Repo)) && a.Staging.Branch == other.GitOps.Branch {
+				newReporter(errs, "apps", i, a.Name).addf("staging.branch", "%s is the gitops.branch of apps[%d] (%s) in %s", a.Staging.Branch, j, other.Name, a.GitOps.Repo)
+			}
+		}
+	}
 }
 
 type field struct {
@@ -492,6 +506,10 @@ func validateStaging(r reporter, a App) {
 		}
 		return
 	}
+	if a.Promoted() {
+		r.addf("staging.enabled", "staging runs an image digest, so it is not available for an app with promote.paths")
+		return
+	}
 	if len(a.Name) > core.MaxStagingAppNameLen {
 		r.addf("staging.enabled", "app name %q is longer than %d characters, which leaves no room for the staging environment name <app>-stage-<deployment>-<nonce>", a.Name, core.MaxStagingAppNameLen)
 	}
@@ -503,6 +521,8 @@ func validateStaging(r reporter, a App) {
 			r.addf("staging.branch", "must differ from gitops.branch (%s)", a.GitOps.Branch)
 		case s.Branch == "deploy" || strings.HasPrefix(s.Branch, "deploy/"):
 			r.addf("staging.branch", "%q is under deploy/, which doorstep reserves for promoted apps' deploy branches", s.Branch)
+		case s.Branch == "doorstep" || strings.HasPrefix(s.Branch, "doorstep/"):
+			r.addf("staging.branch", "%q is under doorstep/, which doorstep reserves for pin pull request branches", s.Branch)
 		}
 	}
 	switch {

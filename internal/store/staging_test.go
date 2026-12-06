@@ -17,7 +17,8 @@ func mustStage(t *testing.T, st *store.Store, app, nonce string) core.Deployment
 	d := mustCreateIn(t, st, newDeployment(app), core.StateResolving)
 	staged, err := st.TransitionDeployment(t.Context(), store.Transition{
 		ID: d.ID, From: core.StateResolving, To: core.StateStaging, Actor: "doorstep",
-		Data:    json.RawMessage(`{"` + core.StagingNonceEventKey + `":"` + nonce + `"}`),
+		Data: json.RawMessage(`{"` + core.StagingNonceEventKey + `":"` + nonce + `","` +
+			core.StagingRepositoryEventKey + `":"acme/gitops","` + core.StagingBranchEventKey + `":"staging-` + app + `"}`),
 		Lineage: core.Lineage{Digest: testDigest},
 	})
 	if err != nil {
@@ -50,7 +51,8 @@ func TestStagingRun(t *testing.T) {
 	st := storetest.Open(t)
 	d := mustStage(t, st, "web", "a1b2c3")
 	run, err := st.StagingRun(t.Context(), d.ID)
-	if err != nil || run != (core.StagingRun{App: "web", Deployment: d.ID, Nonce: "a1b2c3"}) {
+	want := core.StagingRun{App: "web", Deployment: d.ID, Nonce: "a1b2c3", Location: core.StagingLocation{Repository: "acme/gitops", Branch: "staging-web"}}
+	if err != nil || run != want {
 		t.Fatalf("StagingRun() = %+v, %v", run, err)
 	}
 	if d.Digest != testDigest || d.StartedAt == nil {
@@ -64,6 +66,30 @@ func TestStagingRun(t *testing.T) {
 	bad := mustStage(t, st, "shop", "nope")
 	if _, err := st.StagingRun(t.Context(), bad.ID); !errors.Is(err, core.ErrInvalidStagingRun) {
 		t.Errorf("StagingRun() with a bad nonce error = %v", err)
+	}
+}
+
+func TestStagingLocations(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	mustStage(t, st, "web", "a1b2c3")
+	finished := mustStage(t, st, "api", "a1b2c3")
+	if _, err := st.TransitionDeployment(t.Context(), store.Transition{ID: finished.ID, From: core.StateStaging, To: core.StateFailed, Actor: "doorstep", FailureReason: "staging gates failed"}); err != nil {
+		t.Fatalf("fail api: %v", err)
+	}
+	old := mustStage(t, st, "shop", "a1b2c3")
+	if _, err := st.TransitionDeployment(t.Context(), store.Transition{ID: old.ID, From: core.StateStaging, To: core.StateCancelled, Actor: "doorstep"}); err != nil {
+		t.Fatalf("cancel shop: %v", err)
+	}
+	if err := store.ExecSQL(t.Context(), st, "UPDATE deployments SET finished_at = now() - interval '2 days' WHERE id = $1", old.ID); err != nil {
+		t.Fatalf("age shop: %v", err)
+	}
+
+	got, err := st.StagingLocations(t.Context(), 24*time.Hour)
+	want := []core.StagingLocation{{Repository: "acme/gitops", Branch: "staging-api"}, {Repository: "acme/gitops", Branch: "staging-web"}}
+	if err != nil || len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("StagingLocations() = %v, %v; want %v", got, err, want)
 	}
 }
 

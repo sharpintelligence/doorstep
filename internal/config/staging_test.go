@@ -101,6 +101,16 @@ func TestStagingValidation(t *testing.T) {
 			wantErr: []string{`staging.branch: "deploy" is under deploy/`},
 		},
 		{
+			name:    "branch not a pin pull request branch",
+			mutate:  func(a *App) { a.Staging.Branch = "doorstep" },
+			wantErr: []string{`staging.branch: "doorstep" is under doorstep/`},
+		},
+		{
+			name:    "branch not under the pin pull request prefix",
+			mutate:  func(a *App) { a.Staging.Branch = "doorstep/staging" },
+			wantErr: []string{`staging.branch: "doorstep/staging" is under doorstep/`},
+		},
+		{
 			name:    "branch valid",
 			mutate:  func(a *App) { a.Staging.Branch = "bad..branch" },
 			wantErr: []string{"staging.branch:"},
@@ -176,6 +186,37 @@ func TestStagingValidation(t *testing.T) {
 			err := stagedApp(tt.mutate).Validate()
 			assertErrorContains(t, err, tt.wantErr)
 		})
+	}
+}
+
+func TestStagingBranchIsNotAnotherAppsGitOpsBranch(t *testing.T) {
+	t.Parallel()
+
+	staged := minimalApp()
+	staged.Staging = Staging{Enabled: true, Path: "apps/blog-staging", Branch: "release"}
+	other := minimalApp()
+	other.Name = "api"
+	other.GitOps.Path = "apps/api"
+	other.GitOps.Branch = "release"
+	err := File{Apps: []App{staged, other}}.Catalog().Validate()
+	assertErrorContains(t, err, []string{"apps[0] (blog): staging.branch: release is the gitops.branch of apps[1] (api) in example-user/homelab"})
+
+	other.GitOps.Repo = "example-user/elsewhere"
+	if err := (File{Apps: []App{staged, other}}).Catalog().Validate(); err != nil {
+		t.Errorf("a branch of the same name in another repository was refused: %v", err)
+	}
+}
+
+func TestStagingIsRefusedForPromotedApps(t *testing.T) {
+	t.Parallel()
+
+	err := promotedCatalog(func(a *App) { a.Staging = Staging{Enabled: true, Path: "kubernetes/apps/ntfy-staging"} }).Validate()
+	assertErrorContains(t, err, []string{"apps[0] (ntfy): staging.enabled: staging runs an image digest, so it is not available for an app with promote.paths"})
+	if strings.Contains(err.Error(), "staging.path") || strings.Contains(err.Error(), "staging.branch") {
+		t.Errorf("refusing staging on a promoted app also reported unrelated staging errors: %v", err)
+	}
+	if err := promotedCatalog(nil).Validate(); err != nil {
+		t.Errorf("a promoted app without staging was refused: %v", err)
 	}
 }
 
