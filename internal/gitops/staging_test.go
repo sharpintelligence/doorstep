@@ -3,6 +3,8 @@ package gitops
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +21,10 @@ func stagingTarget() StagingTarget {
 	}
 }
 
+func candidate(digest core.Digest) StagingCandidate {
+	return StagingCandidate{Digest: digest, Commit: core.Commit{Repository: "acme/blog", SHA: appSHA}}
+}
+
 func TestStageCreatesTheOrphanBranchAndTheRunFile(t *testing.T) {
 	t.Parallel()
 
@@ -26,7 +32,7 @@ func TestStageCreatesTheOrphanBranchAndTheRunFile(t *testing.T) {
 	head := f.repo.Seed("main", kustomizationPath, "images: []\n")
 	run := core.StagingRun{App: "blog", Deployment: 42, Nonce: "a1b2c3"}
 
-	staged, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestA)
+	staged, err := f.writer.Stage(t.Context(), stagingTarget(), run, candidate(digestA))
 	if err != nil {
 		t.Fatalf("Stage() error = %v", err)
 	}
@@ -62,6 +68,7 @@ func TestStageCreatesTheOrphanBranchAndTheRunFile(t *testing.T) {
 		Namespace:   "blog-stage-42-a1b2c3",
 		Image:       StagingImage{Repository: blogImage, Digest: string(digestA), Reference: blogImage + "@" + string(digestA)},
 		Overlay:     StagingOverlay{Repository: "acme/gitops", Path: "apps/blog/staging", Revision: head},
+		Source:      StagingSource{Repository: "acme/blog", Commit: appSHA},
 	}
 	if got != want {
 		t.Fatalf("staging file = %+v, want %+v", got, want)
@@ -77,20 +84,53 @@ func TestStageCreatesTheOrphanBranchAndTheRunFile(t *testing.T) {
 	}
 }
 
+func TestStageRecordsTheCandidateSource(t *testing.T) {
+	t.Parallel()
+
+	for _, pinSourceRef := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pin_source_ref %t", pinSourceRef), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, Options{})
+			f.repo.Seed("main", kustomizationPath, "images: []\n")
+			run := core.StagingRun{App: "blog", Deployment: 42, Nonce: "a1b2c3"}
+			target := stagingTarget()
+			target.PinSourceRef = pinSourceRef
+
+			if _, err := f.writer.Stage(t.Context(), target, run, candidate(digestA)); err != nil {
+				t.Fatalf("Stage() error = %v", err)
+			}
+			content, _ := f.repo.File("doorstep-staging", StagingPath(run))
+			var file map[string]any
+			if err := json.Unmarshal([]byte(content), &file); err != nil {
+				t.Fatalf("staging file %q: %v", content, err)
+			}
+			want := map[string]any{"repository": "acme/blog", "commit": appSHA, "pin_ref": pinSourceRef}
+			if got := file["source"]; !reflect.DeepEqual(got, want) {
+				t.Errorf("source = %v, want %v", got, want)
+			}
+			for _, key := range []string{"app", "deployment", "environment", "nonce", "namespace", "image", "overlay"} {
+				if _, ok := file[key]; !ok {
+					t.Errorf("staging file has no %q", key)
+				}
+			}
+		})
+	}
+}
+
 func TestStageIsIdempotentForARun(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t, Options{})
 	f.repo.Seed("main", kustomizationPath, "images: []\n")
 	run := core.StagingRun{App: "blog", Deployment: 42, Nonce: "a1b2c3"}
-	first, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestA)
+	first, err := f.writer.Stage(t.Context(), stagingTarget(), run, candidate(digestA))
 	if err != nil {
 		t.Fatalf("Stage() error = %v", err)
 	}
 	f.repo.Seed("main", "apps/blog/other.yaml", "x: 1\n")
 	before := f.repo.Commits("doorstep-staging")
 
-	again, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestA)
+	again, err := f.writer.Stage(t.Context(), stagingTarget(), run, candidate(digestA))
 	if err != nil || again.Changed || again.Commit != first.Commit {
 		t.Fatalf("second Stage() = %+v, %v; want no new commit and the commit that staged it (%s)", again, err, first.Commit.SHA)
 	}
@@ -99,7 +139,7 @@ func TestStageIsIdempotentForARun(t *testing.T) {
 	}
 
 	other := core.StagingRun{App: "api", Deployment: 43, Nonce: "ffffff"}
-	if _, err := f.writer.Stage(t.Context(), stagingTarget(), other, digestB); err != nil {
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), other, candidate(digestB)); err != nil {
 		t.Fatalf("Stage(other) error = %v", err)
 	}
 	if after := f.repo.Commits("doorstep-staging"); len(after) != len(before)+1 {
@@ -113,15 +153,35 @@ func TestStageRefusesAFileOfAnotherRun(t *testing.T) {
 	f := newFixture(t, Options{})
 	f.repo.Seed("main", kustomizationPath, "images: []\n")
 	run := core.StagingRun{App: "blog", Deployment: 42, Nonce: "a1b2c3"}
-	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestA); err != nil {
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, candidate(digestA)); err != nil {
 		t.Fatalf("Stage() error = %v", err)
 	}
-	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestB); !errors.Is(err, ErrStagingFileMismatch) {
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, candidate(digestB)); !errors.Is(err, ErrStagingFileMismatch) {
 		t.Fatalf("Stage() with another digest error = %v, want ErrStagingFileMismatch", err)
 	}
+	otherCommit := candidate(digestA)
+	otherCommit.Commit.SHA = strings.Repeat("f", 40)
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, otherCommit); !errors.Is(err, ErrStagingFileMismatch) {
+		t.Fatalf("Stage() with another commit error = %v, want ErrStagingFileMismatch", err)
+	}
 	f.repo.Commit("doorstep-staging", "hand edit", map[string]string{StagingPath(run): "not json"})
-	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestA); !errors.Is(err, ErrStagingFileMismatch) {
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, candidate(digestA)); !errors.Is(err, ErrStagingFileMismatch) {
 		t.Fatalf("Stage() over a hand-edited file error = %v, want ErrStagingFileMismatch", err)
+	}
+}
+
+func TestStageAcceptsAFileWithoutASource(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, Options{})
+	f.repo.Seed("main", kustomizationPath, "images: []\n")
+	run := core.StagingRun{App: "blog", Deployment: 42, Nonce: "a1b2c3"}
+	earlier := fmt.Sprintf(`{"app": "blog", "deployment": 42, "nonce": "a1b2c3", "image": {"digest": %q}}`, digestA)
+	sha := f.repo.Commit("doorstep-staging", "stage(blog): earlier release", map[string]string{StagingPath(run): earlier})
+
+	staged, err := f.writer.Stage(t.Context(), stagingTarget(), run, candidate(digestA))
+	if err != nil || staged.Changed || staged.Commit.SHA != sha {
+		t.Fatalf("Stage() over a file without source = %+v, %v; want the existing commit %s", staged, err, sha)
 	}
 }
 
@@ -136,7 +196,7 @@ func TestUnstageDeletesTheRunFileOnce(t *testing.T) {
 	if removed, err := f.writer.Unstage(t.Context(), branch, StagingPath(run)); err != nil || removed {
 		t.Fatalf("Unstage() before the branch exists = %v, %v", removed, err)
 	}
-	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, digestA); err != nil {
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, candidate(digestA)); err != nil {
 		t.Fatalf("Stage() error = %v", err)
 	}
 	removed, err := f.writer.Unstage(t.Context(), branch, StagingPath(run))
@@ -234,15 +294,18 @@ func TestStagingRejectsInvalidRequests(t *testing.T) {
 	for name, mutate := range targets {
 		target := stagingTarget()
 		mutate(&target)
-		if _, err := f.writer.Stage(t.Context(), target, run, digestA); !errors.Is(err, ErrInvalidStagingRequest) {
+		if _, err := f.writer.Stage(t.Context(), target, run, candidate(digestA)); !errors.Is(err, ErrInvalidStagingRequest) {
 			t.Errorf("%s: Stage() error = %v", name, err)
 		}
 	}
-	if _, err := f.writer.Stage(t.Context(), stagingTarget(), core.StagingRun{App: "blog", Deployment: 42}, digestA); !errors.Is(err, ErrInvalidStagingRequest) {
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), core.StagingRun{App: "blog", Deployment: 42}, candidate(digestA)); !errors.Is(err, ErrInvalidStagingRequest) {
 		t.Errorf("Stage() without a nonce error = %v", err)
 	}
-	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, "sha256:nope"); !errors.Is(err, ErrInvalidStagingRequest) {
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, candidate("sha256:nope")); !errors.Is(err, ErrInvalidStagingRequest) {
 		t.Errorf("Stage() with a bad digest error = %v", err)
+	}
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, StagingCandidate{Digest: digestA, Commit: core.Commit{Repository: "acme/blog", SHA: "main"}}); !errors.Is(err, ErrInvalidStagingRequest) {
+		t.Errorf("Stage() with a bad commit error = %v", err)
 	}
 	for _, p := range []string{"apps/blog/kustomization.yaml", "staging/x.json", "staging/blog/../x.json", "staging/blog/.json"} {
 		if _, err := f.writer.Unstage(t.Context(), stagingTarget().StagingBranch, p); !errors.Is(err, ErrInvalidStagingRequest) {

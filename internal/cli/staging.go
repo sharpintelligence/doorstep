@@ -30,6 +30,7 @@ func (w appWiring) stagingTarget() gitops.StagingTarget {
 		GitOpsBranch:    a.GitOps.Branch,
 		Overlay:         a.Staging.Path,
 		ImageRepository: a.Image.Repository,
+		PinSourceRef:    a.GitOps.PinSourceRef,
 	}
 }
 
@@ -52,7 +53,7 @@ func (c catalogApps) staged() []appWiring {
 }
 
 type stagingWriter interface {
-	Stage(ctx context.Context, t gitops.StagingTarget, run core.StagingRun, digest core.Digest) (gitops.Staged, error)
+	Stage(ctx context.Context, t gitops.StagingTarget, run core.StagingRun, candidate gitops.StagingCandidate) (gitops.Staged, error)
 	Unstage(ctx context.Context, b gitops.StagingBranch, path string) (bool, error)
 	StagingFiles(ctx context.Context, b gitops.StagingBranch) ([]gitops.StagedFile, error)
 }
@@ -93,7 +94,7 @@ func (s stager) Stage(ctx context.Context, d core.Deployment, run core.StagingRu
 	if err != nil {
 		return err
 	}
-	_, err = s.writer.Stage(ctx, a.stagingTarget(), run, d.Digest)
+	_, err = s.writer.Stage(ctx, a.stagingTarget(), run, gitops.StagingCandidate{Digest: d.Digest, Commit: d.Commit})
 	return classifyStagingError(err)
 }
 
