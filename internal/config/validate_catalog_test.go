@@ -1046,7 +1046,23 @@ func TestCatalogValidate(t *testing.T) {
 		{
 			name:    "migrations with nothing to match",
 			mutate:  func(c *Catalog) { c.Apps[0].Migrations = &Migrations{Trailer: new(false)} },
-			wantErr: []string{"apps[0] (blog): migrations: set at least one label or enable trailer"},
+			wantErr: []string{"apps[0] (blog): migrations: set at least one label or path, or enable trailer"},
+		},
+		{
+			name: "migrations with paths only",
+			mutate: func(c *Catalog) {
+				c.Apps[0].Migrations = &Migrations{Paths: []string{"internal/store/migrations/**"}, Trailer: new(false)}
+			},
+		},
+		{
+			name: "migrations bad paths",
+			mutate: func(c *Catalog) {
+				c.Apps[0].Migrations = &Migrations{Paths: []string{"/db/*.sql", "db/**", "db/**"}}
+			},
+			wantErr: []string{
+				"migrations.paths[0]:",
+				"migrations.paths[2]: duplicate of migrations.paths[1]",
+			},
 		},
 		{
 			name: "migrations bad labels",

@@ -46,7 +46,7 @@ doorstep upgrades itself with a rolling update, so the previous release must kee
 - **Contract** in a later one, after the expand is deployed: drops, renames, type changes, `NOT NULL`. Put these in `NNNNN_contract_description.sql`, which must raise the floor: `UPDATE schema_compatibility SET min_binary_schema = <newest migration of the release deployed before it>;`. `just check` rejects destructive statements anywhere else.
 - Check what the test cannot see: values or JSON shapes old code cannot parse, unique indexes behind `ON CONFLICT`, large backfills that lock tables.
 - Name constraints and indexes explicitly, and index every foreign key.
-- A pull request that adds a migration needs a `Doorstep-Migration: true` line in a commit message, kept in the squash message, so the self-hosted install flags the release. The `migration-trailer` CI job checks it.
+- The self-hosted install flags any release that changes `internal/store/migrations/` (`migrations.paths`), so its backup gate runs and automatic rollback is withheld. Also add a `Doorstep-Migration: true` line to a commit message, kept in the squash message, as an extra signal; the `migration-trailer` CI job asks for it.
 
 ## Decisions
 

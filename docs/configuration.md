@@ -177,6 +177,7 @@ apps:
       application: api
       sync_timeout: 20m
     migrations:
+      paths: [db/migrations/**]
       labels: [db-migration]
       trailer: true
     retry:
@@ -260,6 +261,7 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `retry.max_attempts` | `3` | 1 to 10, including the first. |
 | `retry.backoff` | `1m` | Before the second attempt, doubling. |
 | `retry.max_backoff` | `10m` | Cap. |
+| `migrations.paths` | none | Path patterns, as for `source.ignore_paths`; a release that changes a matching file is flagged as a migration. |
 | `migrations.labels` | none | PR labels that mark a database migration. |
 | `migrations.trailer` | `true` | Also a `Doorstep-Migration: true` line in a commit message. |
 | `auto_rollback` | `false` | Roll back automatically when a deploy fails after its pin ([operating.md](operating.md#automatic-rollback)). |
