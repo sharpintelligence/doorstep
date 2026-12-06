@@ -925,18 +925,6 @@ ol.timeline {
   color: var(--text-muted);
 }
 
-.app-fold summary {
-  cursor: pointer;
-  color: var(--accent);
-  font: var(--text-small);
-}
-
-.app-fold ul {
-  margin: var(--s-1) 0 0;
-  padding-left: var(--s-4);
-  font: var(--text-small);
-}
-
 .app-blocks {
   display: flex;
   flex-direction: column;

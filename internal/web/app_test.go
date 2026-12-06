@@ -158,7 +158,6 @@ func TestAppHistoryFoldsConsecutiveSkippedRuns(t *testing.T) {
 		`<a href="/deployments/24">#24</a> to <a href="/deployments/22">#22</a>`,
 		chipHTML(roleSkip, iconSkip, "2 skipped"),
 		`<a href="/deployments/16">#16</a> and <a href="/deployments/15">#15</a>`,
-		`<details class="app-fold"><summary>Show each</summary><ul><li><a href="/deployments/24">#24</a>`,
 		`<a href="/deployments/19">#19</a> deploy`,
 		`<span class="muted">Showing #25 to #17</span> <a href="/apps/blog?before=17">Older deployments</a>`,
 	} {
@@ -171,6 +170,9 @@ func TestAppHistoryFoldsConsecutiveSkippedRuns(t *testing.T) {
 	}
 	if strings.Contains(history, "1 skipped") {
 		t.Error("a single skipped run is folded")
+	}
+	if strings.Contains(history, "<details") {
+		t.Error("the refreshed region has a read-only disclosure, which would pause polling while open")
 	}
 }
 
@@ -245,6 +247,50 @@ func TestAppRollbackErrorKeepsTheTarget(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Errorf("re-rendered page lacks %q", want)
 		}
+	}
+
+	rec = serve(t, newMux(t, f.options(io.Discard)), call{
+		method: http.MethodPost, path: "/apps/blog/rollback", principal: &deployer,
+		form: url.Values{"to_deployment_id": {"5"}},
+	})
+	if want := `<option value="5" selected>#5, as chosen</option>`; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("a target from an older history page is lost after an error; want %q", want)
+	}
+}
+
+func TestAppRunningAndRollbackTargetsFollowTheReplacedDeployment(t *testing.T) {
+	t.Parallel()
+
+	f := appFakes()
+	inFlight := f.history.pages[0].Items[0]
+	f.history.current = &inFlight
+	html := pageAs(t, f, "/apps/blog", deployer)
+	now := between(t, html, `<section class="app-now"`, `</section>`)
+	if !strings.Contains(now, `<a href="/deployments/20">#20</a></p>`) || !strings.Contains(html, ">Running #20. #25 is verifying. 2 waiting.<") {
+		t.Errorf("running side does not show the last succeeded deployment while #25 is in flight:\n%s", now)
+	}
+	rail := between(t, html, `<aside class="app-rail"`, `</aside>`)
+	if !strings.Contains(rail, `<option value="20">`) || strings.Contains(rail, `value="18"`) {
+		t.Errorf("rollback targets ignore the in-flight digest the server replaces:\n%s", rail)
+	}
+}
+
+func TestAppWithOnlyAQueuedDeployOffersNoRollbackTarget(t *testing.T) {
+	t.Parallel()
+
+	f := newFakes()
+	f.queue.entries = []core.QueueEntry{{Position: 1, Deployment: deployment(1, core.StateQueued), EnqueuedAt: testNow}}
+	f.history.pages[0] = store.DeploymentPage{Items: []core.Deployment{deployment(1, core.StateQueued)}}
+	f.rollbacks.rollbackErr = func(rollback.Request) error { return core.ErrNoRollbackTarget }
+	html := pageAs(t, f, "/apps/blog", deployer)
+	for _, want := range []string{">Nothing deployed yet. 1 waiting.<", "Nothing has been deployed yet.", `<select id="rollback_to" name="to_deployment_id">` + "\n" + `<option value="">Last good version: the newest successful, unblocked one</option>` + "\n" + `</select>`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("app page lacks %q", want)
+		}
+	}
+	rec := serve(t, newMux(t, f.options(io.Discard)), call{method: http.MethodPost, path: "/apps/blog/rollback", principal: &deployer, form: url.Values{}})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "there is no earlier successful, unblocked version") {
+		t.Errorf("rollback with nothing deployed = %d", rec.Code)
 	}
 }
 

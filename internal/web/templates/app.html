@@ -99,7 +99,6 @@
 <td>{{template "chip" .FoldChip}}</td>
 <th scope="row" class="app-row-head"><a href="/deployments/{{$d.ID}}">#{{$d.ID}}</a> {{if eq (len .Skipped) 2}}and{{else}}to{{end}} <a href="/deployments/{{.Oldest.ID}}">#{{.Oldest.ID}}</a>
 <div class="app-note">{{$d.SkipReason}}</div>
-<details class="app-fold"><summary>Show each</summary><ul>{{range .Skipped}}<li><a href="/deployments/{{.ID}}">#{{.ID}}</a> {{template "link" (commitLink .Commit.Repository .Commit.SHA)}} by {{.RequestedBy}}, {{template "time" .CreatedAt}}: {{.SkipReason}}</li>{{end}}</ul></details>
 </th>
 <td>{{template "link" (commitLink $d.Commit.Repository $d.Commit.SHA)}}</td>
 <td>{{$d.RequestedBy}} · {{template "time" $d.CreatedAt}}</td>
@@ -156,7 +155,7 @@
 <label for="rollback_to">To</label>
 <select id="rollback_to" name="to_deployment_id">
 <option value="">Last good version: the newest successful, unblocked one</option>
-{{range $v.Rollback}}<option value="{{.Deployment.ID}}"{{if .Selected}} selected{{end}}>#{{.Deployment.ID}} · {{shortSHA .Deployment.Commit.SHA}} ({{relTime .Deployment.CreatedAt}})</option>
+{{range $v.Rollback}}<option value="{{.Deployment.ID}}"{{if .Selected}} selected{{end}}>#{{.Deployment.ID}}{{if .Chosen}}, as chosen{{else}} · {{shortSHA .Deployment.Commit.SHA}} ({{relTime .Deployment.CreatedAt}}){{end}}</option>
 {{end}}</select>
 <p class="hint">Re-pins that version, cancels the deploy in flight and blocks the version it replaces. The list holds the versions on this history page.</p>
 <label for="rollback_reason">Reason (optional)</label>

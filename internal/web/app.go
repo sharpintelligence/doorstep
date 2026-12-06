@@ -88,11 +88,13 @@ func (r historyRow) Oldest() core.Deployment {
 type rollbackOption struct {
 	Deployment core.Deployment
 	Selected   bool
+	Chosen     bool
 }
 
 type appView struct {
 	App         App
 	Current     *core.Deployment
+	replaced    *core.Deployment
 	InFlight    *inFlightView
 	Waiting     []waitingEntry
 	History     []historyRow
@@ -191,7 +193,7 @@ func (h *Handler) renderApp(w http.ResponseWriter, r *http.Request, app App, bef
 		return
 	}
 	view.Form = form
-	view.selectRollback(form.RollbackTo)
+	view.selectRollback(form.RollbackTo, r.Method == http.MethodPost)
 	p := h.newPage(r, app.Name, "apps", view)
 	view.CanOperate = p.CanOperate()
 	view.CanDeploy = h.deploys != nil && view.CanOperate
@@ -207,7 +209,10 @@ func (h *Handler) renderApp(w http.ResponseWriter, r *http.Request, app App, bef
 func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID) (appView, error) {
 	view := appView{App: app, Before: before, BlockedChip: newChip("blocked", look{roleLock, iconBan})}
 	var err error
-	if view.Current, err = h.current(ctx, app.Target); err != nil {
+	if view.replaced, err = h.current(ctx, app.Target); err != nil {
+		return appView{}, err
+	}
+	if view.Current, err = h.running(ctx, app.Target, view.replaced); err != nil {
 		return appView{}, err
 	}
 	entries, err := h.queue.Entries(ctx, app.Name)
@@ -235,7 +240,7 @@ func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID
 	if view.Blocks, err = h.blocks.ListBlocks(ctx, app.Target); err != nil {
 		return appView{}, fmt.Errorf("blocks of %s: %w", app.Target, err)
 	}
-	view.History, view.Rollback = historyRows(page.Items, view.Current, view.Blocks)
+	view.History, view.Rollback = historyRows(page.Items, view.Current, view.replaced, view.Blocks)
 	locks, err := h.readLocks(ctx)
 	if err != nil {
 		return appView{}, err
@@ -285,7 +290,23 @@ func phaseSteps(s core.State) []phaseStep {
 	return steps
 }
 
-func historyRows(items []core.Deployment, current *core.Deployment, blocks []core.Block) ([]historyRow, []rollbackOption) {
+func (h *Handler) running(ctx context.Context, t core.Target, current *core.Deployment) (*core.Deployment, error) {
+	if current == nil || !current.State.Active() {
+		return current, nil
+	}
+	page, err := h.history.ListDeployments(ctx, store.DeploymentFilter{
+		App: t.App, Environment: t.Environment, States: []core.State{core.StateSucceeded}, Limit: 1,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("running deployment of %s: %w", t, err)
+	}
+	if len(page.Items) == 0 {
+		return nil, nil
+	}
+	return &page.Items[0], nil
+}
+
+func historyRows(items []core.Deployment, current, replaced *core.Deployment, blocks []core.Block) ([]historyRow, []rollbackOption) {
 	var rows []historyRow
 	var options []rollbackOption
 	for _, d := range items {
@@ -298,7 +319,7 @@ func historyRows(items []core.Deployment, current *core.Deployment, blocks []cor
 			continue
 		}
 		row := historyRow{Deployment: d, Running: current != nil && current.ID == d.ID}
-		row.CanRollBack = d.State == core.StateSucceeded && d.Digest != "" && (current == nil || current.Digest != d.Digest) && !blocked(d.Digest, blocks)
+		row.CanRollBack = d.State == core.StateSucceeded && d.Digest != "" && (replaced == nil || replaced.Digest != d.Digest) && !blocked(d.Digest, blocks)
 		if row.CanRollBack {
 			options = append(options, rollbackOption{Deployment: d})
 		}
@@ -311,7 +332,7 @@ func blocked(digest core.Digest, blocks []core.Block) bool {
 	return slices.ContainsFunc(blocks, func(b core.Block) bool { return b.Digest == digest })
 }
 
-func (v *appView) selectRollback(raw string) {
+func (v *appView) selectRollback(raw string, keep bool) {
 	id, err := parseID(raw)
 	if err != nil {
 		return
@@ -320,7 +341,12 @@ func (v *appView) selectRollback(raw string) {
 		if v.Rollback[i].Deployment.ID == id {
 			v.Rollback[i].Selected = true
 			v.RollbackTo = id
+			return
 		}
+	}
+	if keep {
+		v.Rollback = append(v.Rollback, rollbackOption{Deployment: core.Deployment{ID: id}, Selected: true, Chosen: true})
+		v.RollbackTo = id
 	}
 }
 

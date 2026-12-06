@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -64,6 +65,15 @@ func (f *fakeHistory) ListDeployments(_ context.Context, filter store.Deployment
 		return store.DeploymentPage{}, f.err
 	}
 	page := f.pages[filter.Before]
+	if len(filter.States) > 0 {
+		var matching []core.Deployment
+		for _, d := range page.Items {
+			if slices.Contains(filter.States, d.State) {
+				matching = append(matching, d)
+			}
+		}
+		page = store.DeploymentPage{Items: matching}
+	}
 	if filter.Limit > 0 && len(page.Items) > filter.Limit {
 		page.Items = page.Items[:filter.Limit]
 	}
