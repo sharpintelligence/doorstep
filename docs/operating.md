@@ -66,7 +66,7 @@ Blocks reach git as `Doorstep-Block: <owner/repo>@<sha>` trailers, naming the bl
 
 ### Automatic rollback
 
-With `auto_rollback: true`, a deploy that fails after its pin (retries exhausted, a `version` failure, or a failed after gate) is rolled back to the last succeeded, unblocked digest, and the failed version is blocked. It does not happen when the target is the same version (the same digest, and with `gitops.pin_source_ref` the same commit), when no target exists, for a failed rollback (no loops), or across a [migration](#database-migrations). The `deploy.failed` notification always says what was done or why not.
+With `auto_rollback: true`, a deploy that fails after its pin (retries exhausted, a `version` failure, or a failed after gate) is rolled back to the last succeeded, unblocked digest, and the failed version is blocked. It does not happen when the target is the same version (the same digest, and with `gitops.pin_source_ref` the same commit), when no target exists, for a failed rollback (no loops), or across a release [flagged as not safely reversible](#releases-that-cannot-be-rolled-back-safely). The `deploy.failed` notification always says what was done or why not.
 
 ### Blocks
 
@@ -93,12 +93,12 @@ A freeze stops queued deploys of the app (or every app) from starting. Commits a
 
 A freeze holds everything for a while; a block stops one version until cleared.
 
-## Database migrations
+## Releases that cannot be rolled back safely
 
-Rolling back across a release that migrated the database puts old code on a new schema, so doorstep makes that a deliberate step for apps with a `migrations` block.
+Rolling back across a release that migrated the database puts old code on a new schema, and rolling back a chart upgrade that changed CRDs or migrated an operator's state leaves that change in place. For apps with a `migrations` block, doorstep flags such releases as not safely reversible and makes rolling back across them a deliberate step. The flag shows as "not safely reversible" in the UI and as `migration` and `migration_reason` in the API and webhooks.
 
-- **Detection.** A release is flagged when a file it changes since the previous deploy matches `migrations.paths`, when any commit since then carries a `Doorstep-Migration: true` line, or when one came from a merged pull request with one of `migrations.labels`. Set `paths` to where your migrations live so nobody has to remember the trailer or label. When the base commit is gone from GitHub or 300 or more files changed, the release is flagged; so is an app's first deploy with `paths`. Add `paths` while the app's queue is empty, so a queued deploy checked without them is not superseded unseen. Flags of earlier deploys that never reached the cluster carry forward. More than 50 commits since the last deploy are flagged without inspection. If GitHub cannot be read for a moment, the commit waits rather than deploy unflagged (`doorstep_migration_detection_failures_total`). The deployment's migration reason says which signal flagged it.
-- **Rolling back across a flagged release** fails with `migration_confirmation_required` until confirmed with `--confirm-migration-rollback` (or the confirmation page in the UI). Check that the older version can run on the migrated schema first.
+- **Detection.** A release is flagged when a file it changes since the previous deploy matches `migrations.paths`, when any commit since then carries a `Doorstep-Migration: true` line, or when one came from a merged pull request with one of `migrations.labels`. Set `paths` to where your migrations live so nobody has to remember the trailer or label. When the base commit is gone from GitHub or 300 or more files changed, the release is flagged; so is an app's first deploy with `paths`. Add `paths` while the app's queue is empty, so a queued deploy checked without them is not superseded unseen. Flags of earlier deploys that never reached the cluster carry forward. More than 50 commits since the last deploy are flagged without inspection. If GitHub cannot be read for a moment, the commit waits rather than deploy unflagged (`doorstep_migration_detection_failures_total`). The deployment's reason says which signal flagged it. For a [promoted app](promoted-apps.md#upgrades-that-cannot-be-rolled-back-safely), only changes under its `promote.paths` count.
+- **Rolling back across a flagged release** fails with `migration_confirmation_required` until confirmed with `--confirm-migration-rollback` (or the confirmation page in the UI). Check first that the older version can run on what the flagged release changed, such as the migrated schema or the upgraded CRDs.
 - **Automatic rollbacks** never cross a flagged release; a person decides.
 - **Backups.** A [`backup` gate](gates.md#backup) takes one before a flagged release is pinned.
 

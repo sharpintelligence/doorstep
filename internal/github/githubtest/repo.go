@@ -708,7 +708,25 @@ func (r *Repo) handleGetCommit(w http.ResponseWriter, req *http.Request) {
 		WriteError(w, http.StatusUnprocessableEntity, "No commit found for SHA: "+req.PathValue("sha"))
 		return
 	}
-	WriteJSON(w, http.StatusOK, commitJSON(c))
+	out := commitJSON(c)
+	out["files"] = r.commitFilesLocked(c)
+	WriteJSON(w, http.StatusOK, out)
+}
+
+func (r *Repo) commitFilesLocked(c *fakeCommit) []any {
+	var before map[string][]byte
+	if len(c.parents) > 0 {
+		if parent, ok := r.commits[c.parents[0]]; ok {
+			before = parent.files
+		}
+	}
+	files := []any{}
+	for _, name := range slices.Sorted(maps.Keys(unionKeys(before, c.files))) {
+		if !sameFile(before, c.files, name) {
+			files = append(files, map[string]string{"filename": name})
+		}
+	}
+	return files
 }
 
 func (r *Repo) handleCommitPulls(w http.ResponseWriter, req *http.Request) {
@@ -1100,17 +1118,26 @@ func (r *Repo) mergeBaseLocked(a, b string) *fakeCommit {
 }
 
 func (r *Repo) touchesLocked(c *fakeCommit, path string) bool {
-	content, present := c.files[path]
 	if len(c.parents) == 0 {
-		return present
+		return slices.ContainsFunc(slices.Collect(maps.Keys(c.files)), func(name string) bool { return under(name, path) })
 	}
 	for _, parent := range c.parents {
-		before, had := r.commits[parent].files[path]
-		if had == present && bytes.Equal(before, content) {
+		same := true
+		for name := range unionKeys(r.commits[parent].files, c.files) {
+			if under(name, path) && !sameFile(r.commits[parent].files, c.files, name) {
+				same = false
+				break
+			}
+		}
+		if same {
 			return false
 		}
 	}
 	return true
+}
+
+func under(name, path string) bool {
+	return name == path || strings.HasPrefix(name, path+"/")
 }
 
 func (r *Repo) changedFilesLocked(base, head string) []string {

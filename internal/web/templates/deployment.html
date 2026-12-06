@@ -137,7 +137,7 @@
 {{with $d.StartedAt}}<dt>Started</dt><dd>{{template "time" .}}</dd>{{end}}
 {{with $d.FinishedAt}}<dt>Finished</dt><dd>{{template "time" .}}</dd>{{end}}
 {{with $d.SkipReason}}<dt>Not deployed</dt><dd>{{.}}</dd>{{end}}
-{{if $d.Migration}}<dt>Database migration</dt><dd>{{template "chip" flagChip "migration"}} {{$d.MigrationReason}}</dd>{{end}}
+{{if $d.Migration}}<dt>Flagged</dt><dd>{{template "chip" flagChip "not safely reversible"}} {{$d.MigrationReason}}</dd>{{end}}
 </dl>
 </section>
 

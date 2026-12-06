@@ -17,6 +17,8 @@ type historyStep struct {
 	rollback  bool
 	migration bool
 	pinned    bool
+	samePin   string
+	promoted  bool
 	state     core.State
 }
 
@@ -46,6 +48,13 @@ func recordHistory(t *testing.T, st *store.Store, steps []historyStep) map[strin
 		}
 		if s.pinned {
 			d.PinCommitSHA = randomSHA(t)
+		}
+		if s.samePin != "" {
+			d.PinCommitSHA = rows[s.samePin].PinCommitSHA
+		}
+		if s.promoted {
+			d.Commit.Repository = "acme/homelab"
+			d.Image = core.ImageRef{}
 		}
 		state := s.state
 		if state == "" {
@@ -167,6 +176,40 @@ func TestMigrationsBetween(t *testing.T) {
 			to:      "v1",
 			current: "v4",
 			want:    []string{"v2", "v4"},
+		},
+		{
+			name: "promoted releases",
+			steps: []historyStep{
+				{name: "v1", sha: "a", promoted: true, pinned: true},
+				{name: "v2", sha: "b", promoted: true, migration: true, pinned: true},
+				{name: "v3", sha: "c", promoted: true, pinned: true},
+			},
+			to:      "v1",
+			current: "v3",
+			want:    []string{"v2"},
+		},
+		{
+			name: "earlier promoted rollback that wrote no commit",
+			steps: []historyStep{
+				{name: "v1", sha: "a", promoted: true, pinned: true},
+				{name: "v2", sha: "b", promoted: true, migration: true, pinned: true},
+				{name: "rb", sha: "a", promoted: true, rollback: true, samePin: "v1"},
+				{name: "v3", sha: "c", promoted: true, pinned: true},
+			},
+			to:      "rb",
+			current: "v3",
+			want:    []string{"v2"},
+		},
+		{
+			name: "promoted rollback rows never count",
+			steps: []historyStep{
+				{name: "v1", sha: "a", promoted: true, pinned: true},
+				{name: "v2", sha: "b", promoted: true, pinned: true},
+				{name: "rb", sha: "a", promoted: true, rollback: true, migration: true, samePin: "v1"},
+				{name: "v3", sha: "c", promoted: true, pinned: true},
+			},
+			to:      "v1",
+			current: "v3",
 		},
 		{
 			name: "rolling forward crosses nothing",
@@ -404,6 +447,39 @@ func TestUnreleasedMigrations(t *testing.T) {
 		{
 			name:  "unflagged and rollback rows are ignored",
 			steps: []historyStep{{name: "v1", sha: "a", state: core.StateSucceeded}, {name: "v2", sha: "b", state: core.StateSuperseded}, {name: "rb", sha: "a", rollback: true}},
+		},
+		{
+			name: "promoted release superseded before its promotion",
+			steps: []historyStep{
+				{name: "v1", sha: "a", promoted: true, pinned: true, state: core.StateSucceeded},
+				{name: "v2m", sha: "b", promoted: true, migration: true, state: core.StateSuperseded},
+				{name: "v3", sha: "c", promoted: true, state: core.StateQueued},
+			},
+			want: []string{"v2m"},
+		},
+		{
+			name: "promoted release failed after its promotion",
+			steps: []historyStep{
+				{name: "v1", sha: "a", promoted: true, pinned: true, state: core.StateSucceeded},
+				{name: "v2m", sha: "b", promoted: true, migration: true, pinned: true, state: core.StateFailed},
+			},
+		},
+		{
+			name: "a promoted rollback that wrote no commit releases nothing",
+			steps: []historyStep{
+				{name: "v1", sha: "a", promoted: true, pinned: true, state: core.StateSucceeded},
+				{name: "v2m", sha: "b", promoted: true, migration: true, state: core.StateCancelled},
+				{name: "rb", sha: "a", promoted: true, rollback: true, samePin: "v1", state: core.StateSucceeded},
+			},
+			want: []string{"v2m"},
+		},
+		{
+			name: "a later promotion that found its content already promoted",
+			steps: []historyStep{
+				{name: "v1", sha: "a", promoted: true, pinned: true, state: core.StateSucceeded},
+				{name: "v2m", sha: "b", promoted: true, migration: true, state: core.StateSuperseded},
+				{name: "v3", sha: "c", promoted: true, samePin: "v1", state: core.StateSyncing},
+			},
 		},
 		{
 			name:  "other apps are ignored",

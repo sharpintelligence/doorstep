@@ -55,6 +55,7 @@ func promotedApp() intake.App {
 		RequiredChecks: []string{"lint"},
 		IgnorePaths:    []string{"**/*.md"},
 		Promoted:       true,
+		PromotePaths:   []string{"apps/ntfy"},
 	}
 }
 
@@ -158,7 +159,8 @@ func TestPromotedAppValidation(t *testing.T) {
 	}{
 		{name: "no candidates", app: promotedApp(), want: "a promoted app needs candidates and deployments"},
 		{name: "image", app: func() intake.App { a := promotedApp(); a.ImageRepository = "ghcr.io/x/y"; return a }(), candidates: &fakeCandidates{}, want: "no image repository"},
-		{name: "migrations", app: func() intake.App { a := promotedApp(); a.Migrations = &intake.MigrationPolicy{Trailer: true}; return a }(), candidates: &fakeCandidates{}, want: "no migration detection"},
+		{name: "no promote paths", app: func() intake.App { a := promotedApp(); a.PromotePaths = nil; return a }(), candidates: &fakeCandidates{}, want: "needs its promote paths"},
+		{name: "promote paths on an image app", app: func() intake.App { a := blogApp("prod"); a.PromotePaths = []string{"apps/blog"}; return a }(), candidates: &fakeCandidates{}, want: "only a promoted app has promote paths"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

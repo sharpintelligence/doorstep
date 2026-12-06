@@ -211,13 +211,13 @@ func startStagedNtfy(t *testing.T, cfg string) (*engineFixture, *engineServe, st
 	f.argo.Set(ntfyApplication("main", onboarded))
 	f.renderStagingRunsOf("ntfy")
 	s := startEngineServeWith(t, f, cfg)
-	if got := awaitBranch(t, f.homelab, "deploy/ntfy"); got != onboarded {
+	if got := awaitNtfyDeployBranch(t, f.homelab); got != onboarded {
 		t.Fatalf("deploy/ntfy created at %s, want %s", got, onboarded)
 	}
 	f.argo.Set(ntfyApplication("deploy/ntfy", onboarded))
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	followDeployBranch(ctx, f, "deploy/ntfy")
+	followNtfyDeployBranch(ctx, f)
 	return f, s, onboarded
 }
 

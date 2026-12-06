@@ -35,7 +35,7 @@ func TestDeployCommand(t *testing.T) {
 			body: `{"deployment":{"id":42,"app":"blog","state":"queued","commit":{"sha":"` + deploySHA +
 				`"},"migration":true,"migration_reason":"trailer Doorstep-Migration in 3f1c0d9"},"created":true}`,
 			wantBody:   `{"commit_sha":"` + deploySHA + `","urgent":true,"reason":"hotfix"}`,
-			wantStdout: "deployment 42 queued for blog: commit 3f1c0d9e8b7a (urgent); flagged as a database migration: trailer Doorstep-Migration in 3f1c0d9\n",
+			wantStdout: "deployment 42 queued for blog: commit 3f1c0d9e8b7a (urgent); flagged as not safely reversible: trailer Doorstep-Migration in 3f1c0d9\n",
 		},
 		{
 			name:       "uppercase sha is sent lowercase",

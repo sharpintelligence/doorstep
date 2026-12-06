@@ -119,7 +119,7 @@ curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicatio
 
 ## backup
 
-Takes a database backup right before the pin and holds the deploy until it finishes. By default it runs only for releases [flagged as containing migrations](operating.md#database-migrations) (`when: migration`); `when: always` runs it for every deploy. It runs after every other before gate has passed, so the backup is fresh; for an app with [staging](staging.md) that is also before staging starts, so the staging database can recover from it. It fails when the backup fails or is still running at its `timeout` (`30m`); nothing is pinned either way.
+Takes a database backup right before the pin and holds the deploy until it finishes. By default it runs only for releases [flagged as not safely reversible](operating.md#releases-that-cannot-be-rolled-back-safely) (`when: migration`); `when: always` runs it for every deploy. It runs after every other before gate has passed, so the backup is fresh; for an app with [staging](staging.md) that is also before staging starts, so the staging database can recover from it. It fails when the backup fails or is still running at its `timeout` (`30m`); nothing is pinned either way.
 
 Name the backup the app already has, in one of three forms:
 

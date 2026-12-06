@@ -34,7 +34,7 @@ func (a App) Covers(path string) bool {
 	return false
 }
 
-func (a App) counts(path string) bool {
+func (a App) Counts(path string) bool {
 	return path != "" && a.Covers(path) && !pathglob.MatchAny(a.IgnorePaths, path)
 }
 
@@ -212,9 +212,9 @@ func (s *Service) changedFiles(ctx context.Context, app App, base, head string) 
 	var files []string
 	for _, f := range comparison.Files {
 		switch {
-		case app.counts(f.Path):
+		case app.Counts(f.Path):
 			files = append(files, f.Path)
-		case app.counts(f.PreviousPath):
+		case app.Counts(f.PreviousPath):
 			files = append(files, f.PreviousPath)
 		}
 	}

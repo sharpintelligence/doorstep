@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -91,7 +92,7 @@ func (f MigrationFlag) carrying(unreleased []core.DeploymentID) MigrationFlag {
 	if len(unreleased) > 1 {
 		noun = "deployments "
 	}
-	reason := "unreleased migration in " + noun + strings.Join(ids, ", ")
+	reason := "carries the flag of unreleased " + noun + strings.Join(ids, ", ")
 	if extra := len(unreleased) - maxReasonsListed; extra > 0 {
 		reason += " +" + strconv.Itoa(extra) + " more"
 	}
@@ -138,7 +139,11 @@ func tooManyCommits(total int) string {
 	return strconv.Itoa(total) + " commits since the last release, too many to inspect"
 }
 
-func pathReasons(patterns []string, base string, cmp github.FileComparison) []string {
+func tooManyAppCommits(total int) string {
+	return strconv.Itoa(total) + " commits changed the app since the last release, too many to inspect"
+}
+
+func pathReasons(app App, base string, cmp github.FileComparison) []string {
 	switch cmp.Status {
 	case github.ComparisonBehind, github.ComparisonIdentical:
 		return nil
@@ -147,12 +152,15 @@ func pathReasons(patterns []string, base string, cmp github.FileComparison) []st
 	if cmp.Truncated {
 		return []string{"at least " + strconv.Itoa(len(cmp.Files)) + " files changed since " + shortSHA(base) + ", too many to inspect"}
 	}
+	flagged := func(path string) bool {
+		return path != "" && app.runs(path) && pathglob.MatchAny(app.Migrations.Paths, path)
+	}
 	var reasons []string
 	for _, f := range cmp.Files {
 		switch {
-		case pathglob.MatchAny(patterns, f.Path):
+		case flagged(f.Path):
 			reasons = append(reasons, "changed "+f.Path)
-		case f.PreviousPath != "" && pathglob.MatchAny(patterns, f.PreviousPath):
+		case flagged(f.PreviousPath):
 			reasons = append(reasons, "changed "+f.PreviousPath)
 		}
 	}
@@ -185,12 +193,25 @@ type pullsRead struct {
 	err   error
 }
 
+type commitFilesRead struct {
+	changes github.CommitChanges
+	err     error
+}
+
+type pathKey struct {
+	repository string
+	ref        string
+	path       string
+}
+
 type migrationReader struct {
 	source  MigrationSource
 	changes *changeReader
 	ranges  map[rangeKey]rangeRead
 	pulls   map[commitKey]pullsRead
 	commits map[commitKey]rangeRead
+	files   map[commitKey]commitFilesRead
+	paths   map[pathKey]rangeRead
 }
 
 func newMigrationReader(source MigrationSource, changes *changeReader) *migrationReader {
@@ -200,6 +221,8 @@ func newMigrationReader(source MigrationSource, changes *changeReader) *migratio
 		ranges:  map[rangeKey]rangeRead{},
 		pulls:   map[commitKey]pullsRead{},
 		commits: map[commitKey]rangeRead{},
+		files:   map[commitKey]commitFilesRead{},
+		paths:   map[pathKey]rangeRead{},
 	}
 }
 
@@ -254,11 +277,16 @@ func changedMigrationPaths(ctx context.Context, reader *migrationReader, app App
 	case err != nil:
 		return nil, err
 	}
-	return pathReasons(app.Migrations.Paths, base, cmp), nil
+	return pathReasons(app, base, cmp), nil
 }
 
 func commitMigrations(ctx context.Context, reader *migrationReader, app App, commit core.Commit, base string) ([]string, error) {
-	read := reader.commitsSince(ctx, commit.Repository, base, commit.SHA)
+	var read rangeRead
+	if app.Promoted {
+		read = reader.appCommitsSince(ctx, app, commit.Repository, base, commit.SHA)
+	} else {
+		read = reader.commitsSince(ctx, commit.Repository, base, commit.SHA)
+	}
 	if read.err != nil {
 		return nil, read.err
 	}
@@ -275,7 +303,31 @@ func commitMigrations(ctx context.Context, reader *migrationReader, app App, com
 			pulls[c.SHA] = p.pulls
 		}
 	}
-	return commitReasons(*app.Migrations, app.Branch, read.commits, pulls), nil
+	commits := read.commits
+	if app.Promoted {
+		var err error
+		if commits, err = promotedCommits(ctx, reader, app, commit.Repository, commits, pulls); err != nil {
+			return nil, err
+		}
+	}
+	return commitReasons(*app.Migrations, app.Branch, commits, pulls), nil
+}
+
+func promotedCommits(ctx context.Context, reader *migrationReader, app App, repository string, commits []github.CommitInfo, pulls map[string][]github.CommitPullRequest) ([]github.CommitInfo, error) {
+	var kept []github.CommitInfo
+	for _, c := range commits {
+		if len(commitReasons(*app.Migrations, app.Branch, []github.CommitInfo{c}, pulls)) == 0 {
+			continue
+		}
+		touches, err := reader.touches(ctx, app, repository, c.SHA)
+		if err != nil {
+			return nil, err
+		}
+		if touches {
+			kept = append(kept, c)
+		}
+	}
+	return kept, nil
 }
 
 func (r *migrationReader) commitsSince(ctx context.Context, repository, base, head string) rangeRead {
@@ -288,6 +340,64 @@ func (r *migrationReader) commitsSince(ctx context.Context, repository, base, he
 	}
 	read := r.readRange(ctx, repository, base, head)
 	r.ranges[key] = read
+	return read
+}
+
+func (r *migrationReader) appCommitsSince(ctx context.Context, app App, repository, base, head string) rangeRead {
+	if base == "" {
+		return r.headOnly(ctx, repository, head)
+	}
+	seen := map[string]bool{}
+	var commits []github.CommitInfo
+	for _, dir := range app.PromotePaths {
+		since := r.pathCommits(ctx, repository, head, dir)
+		if since.err != nil {
+			return since
+		}
+		before := r.pathCommits(ctx, repository, base, dir)
+		switch {
+		case errors.Is(before.err, github.ErrCommitNotFound), errors.Is(before.err, github.ErrInvalidCommitSHA):
+			return r.headOnly(ctx, repository, head)
+		case before.err != nil:
+			return before
+		}
+		released := make(map[string]bool, len(before.commits))
+		for _, c := range before.commits {
+			released[c.SHA] = true
+		}
+		var fresh []github.CommitInfo
+		for _, c := range since.commits {
+			if !released[c.SHA] {
+				fresh = append(fresh, c)
+			}
+		}
+		if len(since.commits) == github.MaxPathCommits && len(fresh) == len(since.commits) {
+			return rangeRead{reason: "at least " + strconv.Itoa(len(fresh)) + " commits changed " + dir + " since the last release, too many to inspect"}
+		}
+		for _, c := range slices.Backward(fresh) {
+			if !seen[c.SHA] {
+				seen[c.SHA] = true
+				commits = append(commits, c)
+			}
+		}
+	}
+	if len(commits) > MaxMigrationRange {
+		return rangeRead{reason: tooManyAppCommits(len(commits))}
+	}
+	return rangeRead{commits: commits}
+}
+
+func (r *migrationReader) pathCommits(ctx context.Context, repository, ref, path string) rangeRead {
+	key := pathKey{strings.ToLower(repository), ref, path}
+	if read, ok := r.paths[key]; ok {
+		return read
+	}
+	commits, err := r.source.PathCommits(ctx, repository, ref, path, github.MaxPathCommits)
+	read := rangeRead{commits: commits}
+	if err != nil {
+		read = rangeRead{err: fmt.Errorf("list the commits that changed %s on %s in %s: %w", path, ref, repository, err)}
+	}
+	r.paths[key] = read
 	return read
 }
 
@@ -327,6 +437,33 @@ func (r *migrationReader) headOnly(ctx context.Context, repository, head string)
 	}
 	r.commits[key] = read
 	return read
+}
+
+func (r *migrationReader) touches(ctx context.Context, app App, repository, sha string) (bool, error) {
+	key := commitKey{strings.ToLower(repository), sha}
+	read, ok := r.files[key]
+	if !ok {
+		changes, err := r.source.CommitFiles(ctx, repository, sha)
+		read = commitFilesRead{changes: changes}
+		if err != nil {
+			read = commitFilesRead{err: err}
+		}
+		r.files[key] = read
+	}
+	switch {
+	case errors.Is(read.err, github.ErrCommitNotFound), errors.Is(read.err, github.ErrInvalidCommitSHA):
+		return true, nil
+	case read.err != nil:
+		return false, fmt.Errorf("read the files of %s in %s: %w", sha, repository, read.err)
+	case read.changes.Truncated:
+		return true, nil
+	}
+	for _, f := range read.changes.Files {
+		if app.changes(f.Path) || app.changes(f.PreviousPath) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (r *migrationReader) pullRequests(ctx context.Context, repository, sha string) pullsRead {
