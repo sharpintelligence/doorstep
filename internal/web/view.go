@@ -36,6 +36,7 @@ func (h *Handler) funcs() template.FuncMap {
 		"verdictChip":   verdictChip,
 		"flagChip":      flagChip,
 		"roleChip":      roleChip,
+		"priorityChip":  priorityChip,
 		"isRetry":       isRetryEvent,
 		"commitLink":    h.commitLink,
 		"revisionLink":  h.revisionLink,
