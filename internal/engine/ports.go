@@ -91,6 +91,10 @@ type SyncWatcher interface {
 	Health(ctx context.Context, t core.Target) (core.Health, error)
 }
 
+type SharedApplications interface {
+	FailedPins(ctx context.Context, t core.Target) ([]core.Deployment, error)
+}
+
 type GateEvaluator interface {
 	Evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error)
 	Reevaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error)

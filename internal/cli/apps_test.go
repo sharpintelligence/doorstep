@@ -322,3 +322,76 @@ apps:
 		})
 	}
 }
+
+func TestCatalogAppsSharedApplication(t *testing.T) {
+	t.Parallel()
+
+	apps := newCatalogApps(loadCatalog(t, `
+apps:
+  - name: prometheus
+    source:
+      repo: example-user/prometheus
+    image:
+      repository: ghcr.io/example-user/prometheus
+    gitops:
+      repo: example-user/homelab
+      path: apps/monitoring
+      branch: main
+    pin:
+      yaml:
+        file: values.yaml
+        path: prometheus.image.digest
+    argocd:
+      application: monitoring
+  - name: grafana
+    source:
+      repo: example-user/grafana
+    image:
+      repository: ghcr.io/example-user/grafana
+    gitops:
+      repo: example-user/homelab
+      path: apps/monitoring
+    pin:
+      yaml:
+        file: values.yaml
+        path: grafana.image.digest
+    argocd:
+      application: monitoring
+  - name: alertmanager
+    source:
+      repo: example-user/alertmanager
+    image:
+      repository: ghcr.io/example-user/alertmanager
+    gitops:
+      repo: example-user/homelab
+      path: apps/alertmanager
+    argocd:
+      application: monitoring
+      namespace: other
+  - name: monitoring
+    source:
+      repo: example-user/monitoring
+    image:
+      repository: ghcr.io/example-user/monitoring
+    gitops:
+      repo: example-user/homelab
+      path: apps/stack
+`))
+	tests := []struct {
+		app         string
+		application string
+		peers       []string
+	}{
+		{app: "prometheus", application: "argocd/monitoring", peers: []string{"grafana", "monitoring"}},
+		{app: "grafana", application: "argocd/monitoring", peers: []string{"monitoring", "prometheus"}},
+		{app: "monitoring", application: "argocd/monitoring", peers: []string{"grafana", "prometheus"}},
+		{app: "alertmanager", application: "other/monitoring"},
+		{app: "unknown"},
+	}
+	for _, tt := range tests {
+		application, peers := apps.SharedApplication(tt.app)
+		if application != tt.application || !reflect.DeepEqual(peers, tt.peers) {
+			t.Errorf("SharedApplication(%s) = %q, %v; want %q, %v", tt.app, application, peers, tt.application, tt.peers)
+		}
+	}
+}

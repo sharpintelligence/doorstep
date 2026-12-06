@@ -144,8 +144,23 @@ func (c Catalog) Validate() error {
 	}
 
 	validateStagingBranches(&errs, c.Apps)
+	validatePromotedApplications(&errs, c.Apps)
 	errs = append(errs, c.Auth.validate()...)
 	return errors.Join(errs...)
+}
+
+func validatePromotedApplications(errs *[]error, apps []App) {
+	for i, a := range apps {
+		for j, other := range apps {
+			if i == j || (!a.Promoted() && !other.Promoted()) {
+				continue
+			}
+			if a.ArgoCD.Namespace == other.ArgoCD.Namespace && a.ArgoCD.Application == other.ArgoCD.Application {
+				newReporter(errs, "apps", i, a.Name).addf("argocd.application", "%s/%s is also the Application of apps[%d] (%s); a promoted app must have an Application of its own", a.ArgoCD.Namespace, a.ArgoCD.Application, j, other.Name)
+				break
+			}
+		}
+	}
 }
 
 func validateStagingBranches(errs *[]error, apps []App) {
