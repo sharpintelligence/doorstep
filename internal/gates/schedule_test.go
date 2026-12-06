@@ -155,7 +155,7 @@ func TestScheduleGate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			f := newBuiltinFakes()
-			f.clock.now = tt.now
+			f.clock.Set(tt.now)
 			gate := tt.gate
 			for i := range gate.Windows {
 				if gate.Windows[i].Timezone == "" {
@@ -195,7 +195,7 @@ func TestScheduleGateActiveEvidence(t *testing.T) {
 	t.Parallel()
 
 	f := newBuiltinFakes()
-	f.clock.now = time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	f.clock.Set(time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC))
 	w := weekendFreeze
 	w.Timezone = "Europe/London"
 	g := builtinGate(t, f.deps(), webApp(), scheduleGate("Europe/London", false, w))
@@ -243,7 +243,7 @@ func TestScheduleGatePassIsSticky(t *testing.T) {
 	t.Parallel()
 
 	f := newBuiltinFakes()
-	f.clock.now = time.Date(2026, 11, 27, 16, 59, 0, 0, time.UTC)
+	f.clock.Set(time.Date(2026, 11, 27, 16, 59, 0, 0, time.UTC))
 	g := builtinGate(t, gates.Builtins{
 		Tracked: f.tracked, Freezes: f.freezes, Applications: f.apps, Now: f.clock.Now,
 	}, webApp(), scheduleGate("UTC", false, weekendFreeze))

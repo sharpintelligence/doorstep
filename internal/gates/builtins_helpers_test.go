@@ -8,6 +8,7 @@ import (
 	"testing"
 	_ "time/tzdata"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/gates"
@@ -85,7 +86,7 @@ func (f *fakeApplications) set(app gates.Application, err error) {
 }
 
 type builtinFakes struct {
-	clock   *fakeClock
+	clock   *clocktest.Clock
 	tracked *fakeTracked
 	live    *fakeLive
 	freezes *fakeFreezes
