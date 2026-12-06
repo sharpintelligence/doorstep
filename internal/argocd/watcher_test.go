@@ -647,6 +647,9 @@ func TestHealthCheckAndStatus(t *testing.T) {
 	if err != nil || status.Reached || status.Failure != nil || status.Revision != laterSHA {
 		t.Fatalf("Status = %+v, %v", status, err)
 	}
+	if want := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC); !status.OperationStartedAt.Equal(want) {
+		t.Fatalf("OperationStartedAt = %s, want %s", status.OperationStartedAt, want)
+	}
 
 	if _, err := f.watcher.Check(t.Context(), blogTarget, "HEAD"); !errors.Is(err, core.ErrInvalidCommitSHA) {
 		t.Fatalf("Check(HEAD) error = %v", err)
@@ -660,6 +663,27 @@ func TestHealthCheckAndStatus(t *testing.T) {
 	f.srv.FailNext(argocdtest.Get, http.StatusInternalServerError, 1)
 	if _, err := f.watcher.Health(t.Context(), blogTarget); err == nil || !strings.Contains(err.Error(), "500") {
 		t.Fatalf("Health(500) error = %v", err)
+	}
+}
+
+func TestInspectReadsAnyApplicationByName(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, nil)
+	started := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	staged := argocdtest.Synced("argocd", "blog-stage-42-a1b2c3", "https://github.com/acme/gitops.git", pinSHA)
+	staged.Operation.StartedAt = started
+	f.srv.Set(staged)
+
+	status, err := f.watcher.Inspect(t.Context(), "argocd", "blog-stage-42-a1b2c3")
+	if err != nil || status.State != core.SyncSynced || status.Health.Status != core.HealthHealthy || status.OperationInProgress() || !status.OperationStartedAt.Equal(started) {
+		t.Fatalf("Inspect() = %+v, %v", status, err)
+	}
+	if _, err := f.watcher.Inspect(t.Context(), "argocd", "blog-stage-43-ffffff"); !errors.Is(err, core.ErrSyncTargetNotFound) {
+		t.Fatalf("Inspect(missing) error = %v", err)
+	}
+	if _, err := f.watcher.Inspect(t.Context(), "", "x"); !errors.Is(err, core.ErrSyncTargetNotFound) {
+		t.Fatalf("Inspect(no namespace) error = %v", err)
 	}
 }
 

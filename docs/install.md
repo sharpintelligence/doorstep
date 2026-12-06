@@ -196,7 +196,7 @@ Merge a pull request in one of your apps. Its deploy should appear on the app's 
 
 ## Upgrading
 
-Bump the base and component `?ref=` and the image digest together. Migrations run on start and the previous release keeps working on the migrated schema, so a rolling update and reverting the digest by one release are safe. Going back further needs a database backup. To let doorstep upgrade itself instead, see [self-hosting.md](self-hosting.md).
+Bump the base and component `?ref=` and the image digest together, in one commit. Migrations run on start and the previous release keeps working on the migrated schema, so a rolling update and reverting the digest by one release are safe. Going back further needs a database backup. To let doorstep upgrade itself instead, see [self-hosting.md](self-hosting.md): with `gitops.pin_source_ref` it writes the `?ref=` and the digest for you on every deploy. An install that already self-hosts without it can switch by adding `pin_source_ref: true` to its app and checking that every doorstep `resources` and `components` URL has a `?ref=`; the next deploy pins them to its commit.
 
 The startup probe allows 300 seconds for connecting and migrating; raise its `failureThreshold` in your overlay if a migration needs longer.
 

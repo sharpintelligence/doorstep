@@ -124,7 +124,7 @@ func (r AutomaticRequest) validate() error {
 
 func (s *Service) automaticOnce(ctx context.Context, req AutomaticRequest) (AutomaticResult, error) {
 	prepared, err := s.prepareContent(ctx, req.Deployment.Target, func(r Repository) (core.Deployment, core.Deployment, bool) {
-		plan, err := planAutomatic(ctx, r, req.Deployment)
+		plan, err := s.planAutomatic(ctx, r, req.Deployment)
 		if err != nil || plan.Outcome != OutcomeQueued {
 			return core.Deployment{}, core.Deployment{}, false
 		}
@@ -141,7 +141,7 @@ func (s *Service) automaticOnce(ctx context.Context, req AutomaticRequest) (Auto
 		if err := tx.LockTarget(ctx, bad.Target); err != nil {
 			return err
 		}
-		plan, err := planAutomatic(ctx, tx, bad)
+		plan, err := s.planAutomatic(ctx, tx, bad)
 		if err != nil {
 			return err
 		}
@@ -195,7 +195,7 @@ func (s *Service) automaticOnce(ctx context.Context, req AutomaticRequest) (Auto
 	return result, err
 }
 
-func planAutomatic(ctx context.Context, tx Repository, bad core.Deployment) (Plan, error) {
+func (s *Service) planAutomatic(ctx context.Context, tx Repository, bad core.Deployment) (Plan, error) {
 	err := openRollback(ctx, tx, bad.Target)
 	if _, ok := errors.AsType[*core.RollbackInProgressError](err); ok {
 		return Plan{Outcome: OutcomeRollbackInProgress}, nil
@@ -203,14 +203,14 @@ func planAutomatic(ctx context.Context, tx Repository, bad core.Deployment) (Pla
 	if err != nil {
 		return Plan{}, err
 	}
-	to, err := lastSuccessful(ctx, tx, bad)
+	to, err := s.lastSuccessful(ctx, tx, bad)
 	if errors.Is(err, core.ErrNotFound) {
 		return Plan{Outcome: OutcomeNoTarget}, nil
 	}
 	if err != nil {
 		return Plan{}, err
 	}
-	if to.SameVersion(bad) {
+	if s.sameVersion(bad, to) {
 		return Plan{Outcome: OutcomeSameVersion, To: &to}, nil
 	}
 	crossed, err := tx.MigrationsBetween(ctx, bad.Target, to, bad)

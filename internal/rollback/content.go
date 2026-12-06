@@ -133,11 +133,20 @@ func (s *Service) Holding(ctx context.Context, t core.Target, content core.Conte
 	return core.Block{}, false, nil
 }
 
-func lastSuccessful(ctx context.Context, tx Repository, bad core.Deployment) (core.Deployment, error) {
+func (s *Service) lastSuccessful(ctx context.Context, tx Repository, bad core.Deployment) (core.Deployment, error) {
 	if bad.Promoted() {
 		return tx.LastSuccessfulPromotion(ctx, bad.Target, core.Deployment{})
 	}
-	return tx.LastSuccessfulDeployment(ctx, bad.Target, "")
+	return tx.LastSuccessfulDeployment(ctx, bad.Target, s.successFilter(bad.Target, core.Version{}))
+}
+
+// sameVersion tells whether two deployments run the same version: the content
+// version for a promoted app, the digest (and pinned commit) for an image app.
+func (s *Service) sameVersion(bad, to core.Deployment) bool {
+	if bad.Promoted() {
+		return to.SameVersion(bad)
+	}
+	return s.version(bad).Matches(to)
 }
 
 func (s *Service) contentBlock(ctx context.Context, req BlockRequest) (core.Block, error) {

@@ -79,6 +79,11 @@ func TestCatalogValidatePromotedApps(t *testing.T) {
 			},
 		},
 		{
+			name:    "pin source ref",
+			catalog: promotedCatalog(func(a *App) { a.GitOps.PinSourceRef = true }),
+			wantErr: []string{"gitops.pin_source_ref: not allowed with promote"},
+		},
+		{
 			name: "pin file inside promoted paths",
 			catalog: promotedCatalog(nil, App{
 				Name:   "blog",
@@ -96,6 +101,30 @@ func TestCatalogValidatePromotedApps(t *testing.T) {
 				Image:  Image{Repository: "ghcr.io/example-user/blog"},
 				GitOps: GitOps{Repo: "example-user/homelab", Branch: "staging", Path: "kubernetes/apps/ntfy/blog"},
 			}),
+		},
+		{
+			name: "shares an Application with an image app",
+			catalog: promotedCatalog(nil, App{
+				Name:   "blog",
+				Source: Source{Repo: "example-user/blog"},
+				Image:  Image{Repository: "ghcr.io/example-user/blog"},
+				GitOps: GitOps{Repo: "example-user/homelab", Path: "apps/blog"},
+				ArgoCD: ArgoCD{Application: "ntfy"},
+			}),
+			wantErr: []string{
+				"apps[0] (ntfy): argocd.application: argocd/ntfy is also the Application of apps[1] (blog); a promoted app must have an Application of its own",
+				"apps[1] (blog): argocd.application: argocd/ntfy is also the Application of apps[0] (ntfy)",
+			},
+		},
+		{
+			name: "promoted apps share an Application",
+			catalog: promotedCatalog(nil, App{
+				Name:    "traefik",
+				Source:  Source{Repo: "example-user/homelab"},
+				Promote: &Promote{Paths: []string{"kubernetes/apps/traefik"}},
+				ArgoCD:  ArgoCD{Application: "ntfy"},
+			}),
+			wantErr: []string{"apps[1] (traefik): argocd.application: argocd/ntfy is also the Application of apps[0] (ntfy)"},
 		},
 		{
 			name: "promoted apps share paths",

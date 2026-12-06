@@ -1,7 +1,7 @@
 # 0025: Promoted apps deploy through forward-only deploy branches
 
 - Status: Accepted
-- Date: 2026-12-05
+- Date: 2026-12-06
 
 ## Context
 

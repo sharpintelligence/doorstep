@@ -100,40 +100,63 @@ func (w *Writer) Current(ctx context.Context, t Target) (Pinned, error) {
 	if err != nil {
 		return Pinned{}, err
 	}
-	file, value, err := w.load(ctx, repo, t, t.Branch)
+	digestOnly := t
+	digestOnly.SourceRef = nil
+	file, current, err := w.load(ctx, repo, digestOnly, t.Branch)
 	if err != nil {
 		return Pinned{}, fmt.Errorf("read pin of %s: %w", t.App, err)
 	}
-	return Pinned{Digest: t.digestOf(value), Value: value, File: file.Path}, nil
+	return Pinned{Digest: t.digestOf(current.value), Value: current.value, File: file.Path}, nil
 }
 
-func (w *Writer) load(ctx context.Context, repo *github.Repo, t Target, ref string) (github.File, string, error) {
+func (w *Writer) SourceRef(ctx context.Context, t Target, revision string) (string, error) {
+	if err := t.Validate(); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+	if t.SourceRef == nil {
+		return "", fmt.Errorf("%w: %s does not pin the source ref", ErrInvalidRequest, t.App)
+	}
+	repo, err := w.repos.Repo(ctx, t.Owner, t.Repo)
+	if err != nil {
+		return "", err
+	}
+	if revision == "" {
+		revision = t.Branch
+	}
+	_, current, err := w.load(ctx, repo, t, revision)
+	if err != nil {
+		return "", fmt.Errorf("read source ref of %s at %s: %w", t.App, revision, err)
+	}
+	return current.ref, nil
+}
+
+func (w *Writer) load(ctx context.Context, repo *github.Repo, t Target, ref string) (github.File, pinState, error) {
 	var lastErr error
 	for _, path := range t.candidateFiles() {
-		file, value, err := w.loadAt(ctx, repo, t, path, ref)
+		file, current, err := w.loadAt(ctx, repo, t, path, ref)
 		if github.HasStatus(err, http.StatusNotFound) {
 			lastErr = err
 			continue
 		}
-		return file, value, err
+		return file, current, err
 	}
 	if _, err := repo.BranchSHA(ctx, ref); err != nil {
-		return github.File{}, "", err
+		return github.File{}, pinState{}, err
 	}
-	return github.File{}, "", fmt.Errorf("%w: no %s on %s in %s: %w",
+	return github.File{}, pinState{}, fmt.Errorf("%w: no %s on %s in %s: %w",
 		ErrPinNotFound, strings.Join(t.candidateFiles(), " or "), ref, repo.FullName(), lastErr)
 }
 
-func (w *Writer) loadAt(ctx context.Context, repo *github.Repo, t Target, path, ref string) (github.File, string, error) {
+func (w *Writer) loadAt(ctx context.Context, repo *github.Repo, t Target, path, ref string) (github.File, pinState, error) {
 	file, err := repo.GetFile(ctx, path, ref)
 	if err != nil {
-		return github.File{}, "", err
+		return github.File{}, pinState{}, err
 	}
-	value, err := readValue(editorFor(t), file.Content)
+	current, err := readPin(t, file.Content)
 	if err != nil {
-		return github.File{}, "", fmt.Errorf("%s on %s: %w", path, ref, err)
+		return github.File{}, pinState{}, fmt.Errorf("%s on %s: %w", path, ref, err)
 	}
-	return file, value, nil
+	return file, current, nil
 }
 
 func (w *Writer) alreadyPinned(ctx context.Context, repo *github.Repo, req Request, path string) (Result, error) {

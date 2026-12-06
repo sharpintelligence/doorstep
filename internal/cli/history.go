@@ -100,6 +100,7 @@ type deploymentDetail struct {
 	Gates           []gateInfo       `json:"gates"`
 	Rollbacks       []deploymentInfo `json:"rollbacks"`
 	Retries         []deploymentInfo `json:"retries"`
+	WaitingFor      *queueWaitInfo   `json:"waiting_for"`
 }
 
 type historyOptions struct {
@@ -364,7 +365,8 @@ func writeDeploymentDetail(out io.Writer, detail deploymentDetail) error {
 	}
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	for _, f := range lineageFields(d) {
+	fields := append([][2]string{{"waiting for", waitText(detail.WaitingFor)}}, lineageFields(d)...)
+	for _, f := range fields {
 		if f[1] != "" {
 			_, _ = fmt.Fprintf(w, "  %s:\t%s\n", f[0], f[1])
 		}

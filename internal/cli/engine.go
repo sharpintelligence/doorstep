@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
@@ -76,13 +77,18 @@ func newEngine(in engineInput) (engineWiring, error) {
 	if path := in.config.Registry.CredentialsFile; path != "" {
 		resolverOpts.Credentials = registry.FileCredentials{Path: path}
 	}
+	api, err := github.ParseBaseURL(in.config.GitHub.APIURL)
+	if err != nil {
+		return engineWiring{}, err
+	}
+	githubHost := github.WebBaseURL(api).Hostname()
 	targets := make(map[core.Target]gitops.Target, len(in.apps))
 	for _, a := range in.apps {
 		in.recorder.PrimeApp(a.app.Name)
 		if a.app.Promoted() {
 			continue
 		}
-		target := a.gitops()
+		target := a.gitops(githubHost)
 		if err := target.Validate(); err != nil {
 			return engineWiring{}, fmt.Errorf("app %s: gitops target: %w", a.app.Name, err)
 		}
@@ -101,19 +107,24 @@ func newEngine(in engineInput) (engineWiring, error) {
 		},
 		Promoter:  enginePromoter(in.writer, in.promotions),
 		Sync:      in.watcher,
+		Shared:    sharedApplications{apps: in.apps, failures: in.store},
 		Gates:     evaluator,
 		Blocks:    in.blocks,
 		Rollbacks: autoRollbacks{apps: in.apps, rollbacks: in.rollbacks},
 		Changes: changeChecker{
-			baselines:   in.store,
-			compare:     deployable.Memoize(intake.GitHub{Clients: in.githubApp}.CompareFiles, compareMemoSize),
-			ignorePaths: in.apps.IgnorePaths,
-			promoted:    promotedChanges{promotions: in.promotions},
+			baselines:      in.store,
+			compare:        deployable.Memoize(intake.GitHub{Clients: in.githubApp}.CompareFiles, compareMemoSize),
+			ignorePaths:    in.apps.IgnorePaths,
+			migrationPaths: in.apps.MigrationPaths,
+			promoted:       promotedChanges{promotions: in.promotions},
 		},
 		Notifier:    in.notifier,
 		Metrics:     engineMetrics{recorder: in.recorder},
 		Policy:      policy,
 		SyncTimeout: in.apps.SyncTimeout,
+		Staging:     in.apps.Staging,
+		Stager:      stager{writer: in.writer, applications: in.watcher, apps: in.apps},
+		StagingLock: stagingLock{store: in.store, recorder: evaluator, shared: in.apps.SharedApplication},
 		Logger:      in.logger,
 	})
 	if err != nil {
@@ -135,11 +146,13 @@ func newEngine(in engineInput) (engineWiring, error) {
 	if statusMirror != nil {
 		drains = append(drains, statusMirror.Close)
 	}
-	return engineWiring{
-		engine: e,
-		drains: drains,
-		runs:   []func(context.Context) error{func(ctx context.Context) error { return runner.Run(ctx, handle) }},
-	}, nil
+	runs := []func(context.Context) error{
+		func(ctx context.Context) error { return runner.Run(ctx, handle) },
+		func(ctx context.Context) error {
+			return e.RunStagingSweep(ctx, in.store, engine.DefaultStagingSweepInterval)
+		},
+	}
+	return engineWiring{engine: e, drains: drains, runs: runs}, nil
 }
 
 func enginePromoter(writer *gitops.Writer, promotions *promote.Service) engine.Promoter {
@@ -191,12 +204,41 @@ func (s engineStore) TimeInState(ctx context.Context, id core.DeploymentID, stat
 	return s.store.TimeInState(ctx, id, state)
 }
 
+func (s engineStore) StagingRun(ctx context.Context, id core.DeploymentID) (core.StagingRun, error) {
+	return s.store.StagingRun(ctx, id)
+}
+
+func (s engineStore) StagingLocations(ctx context.Context, finishedWithin time.Duration) ([]core.StagingLocation, error) {
+	return s.store.StagingLocations(ctx, finishedWithin)
+}
+
 func (s engineStore) RetryState(ctx context.Context, id core.DeploymentID) (engine.RetryState, error) {
 	state, err := s.store.RetryState(ctx, id)
 	if err != nil {
 		return engine.RetryState{}, err
 	}
 	return engine.RetryState{Retries: state.Retries, Delay: state.Delay, MaxAttempts: state.MaxAttempts}, nil
+}
+
+type failedPins interface {
+	FailedPins(ctx context.Context, targets []core.Target) ([]core.Deployment, error)
+}
+
+type sharedApplications struct {
+	apps     catalogApps
+	failures failedPins
+}
+
+func (s sharedApplications) FailedPins(ctx context.Context, t core.Target) ([]core.Deployment, error) {
+	_, peers := s.apps.SharedApplication(t.App)
+	if len(peers) == 0 {
+		return nil, nil
+	}
+	group := []core.Target{t}
+	for _, app := range peers {
+		group = append(group, core.Target{App: app, Environment: t.Environment})
+	}
+	return s.failures.FailedPins(ctx, group)
 }
 
 type automaticRollbacker interface {
@@ -272,6 +314,7 @@ type gitopsWriter interface {
 	Pin(ctx context.Context, req gitops.Request) (gitops.Result, error)
 	Abandon(ctx context.Context, req gitops.Request) error
 	Current(ctx context.Context, t gitops.Target) (gitops.Pinned, error)
+	SourceRef(ctx context.Context, t gitops.Target, revision string) (string, error)
 }
 
 type pinWriter struct {
@@ -309,6 +352,26 @@ func (p pinWriter) Current(ctx context.Context, d core.Deployment) (core.Digest,
 		return "", classifyPinError(err)
 	}
 	return pinned.Digest, nil
+}
+
+func (p pinWriter) SourceRef(ctx context.Context, d core.Deployment, revision string) (string, bool, error) {
+	target, ok := p.targets[d.Target]
+	if !ok {
+		return "", false, fmt.Errorf("%w: no GitOps target is configured for %s", engine.ErrPermanent, d.Target)
+	}
+	if target.SourceRef == nil {
+		return "", false, nil
+	}
+	ref, err := p.writer.SourceRef(ctx, target, revision)
+	switch {
+	case err == nil:
+		return ref, true, nil
+	case errors.Is(err, gitops.ErrPinNotFound), errors.Is(err, gitops.ErrAmbiguousPin),
+		errors.Is(err, gitops.ErrUnsupportedYAML), github.HasStatus(err, http.StatusNotFound):
+		return "", true, nil
+	default:
+		return "", true, classifyPinError(err)
+	}
 }
 
 func (p pinWriter) request(req engine.PinRequest) (gitops.Request, error) {
@@ -359,10 +422,11 @@ func classifyPinError(err error) error {
 const compareMemoSize = 256
 
 type changeChecker struct {
-	baselines   deployable.Baselines
-	compare     deployable.Compare
-	ignorePaths func(core.Target) []string
-	promoted    promotedChanges
+	baselines      deployable.Baselines
+	compare        deployable.Compare
+	ignorePaths    func(core.Target) []string
+	migrationPaths func(core.Target) []string
+	promoted       promotedChanges
 }
 
 func (c changeChecker) NothingDeployable(ctx context.Context, d core.Deployment, log *slog.Logger) (engine.Skip, bool) {
@@ -370,12 +434,13 @@ func (c changeChecker) NothingDeployable(ctx context.Context, d core.Deployment,
 		return c.promoted.unchanged(ctx, d, log)
 	}
 	skip, ok := deployable.Check(ctx, deployable.Request{
-		Target:      d.Target,
-		Commit:      d.Commit,
-		IgnorePaths: c.ignorePaths(d.Target),
-		Baselines:   c.baselines,
-		Compare:     c.compare,
-		Logger:      log,
+		Target:         d.Target,
+		Commit:         d.Commit,
+		IgnorePaths:    c.ignorePaths(d.Target),
+		MigrationPaths: c.migrationPaths(d.Target),
+		Baselines:      c.baselines,
+		Compare:        c.compare,
+		Logger:         log,
 	})
 	if !ok {
 		return engine.Skip{}, false

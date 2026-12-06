@@ -48,15 +48,23 @@ func (r *changeReader) seed(repository, base, head string, read filesRead) {
 
 func (s *Service) skipCheck(ctx context.Context, reader *changeReader, app App, commit core.Commit, log *slog.Logger) *deployable.Skip {
 	skip, ok := deployable.Check(ctx, deployable.Request{
-		Target:      app.Target,
-		Commit:      commit,
-		IgnorePaths: app.IgnorePaths,
-		Baselines:   s.baselines,
-		Compare:     reader.files,
-		Logger:      log,
+		Target:         app.Target,
+		Commit:         commit,
+		IgnorePaths:    app.IgnorePaths,
+		MigrationPaths: migrationPaths(app),
+		Baselines:      s.baselines,
+		Compare:        reader.files,
+		Logger:         log,
 	})
 	if !ok {
 		return nil
 	}
 	return &skip
+}
+
+func migrationPaths(app App) []string {
+	if app.Migrations == nil {
+		return nil
+	}
+	return app.Migrations.Paths
 }

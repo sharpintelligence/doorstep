@@ -117,7 +117,7 @@ func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID
 	if view.Current, err = h.current(ctx, app.Target); err != nil {
 		return appView{}, err
 	}
-	entries, err := h.queue.Entries(ctx, app.Name)
+	entries, err := h.queue.AppEntries(ctx, app.Name)
 	if err != nil {
 		return appView{}, fmt.Errorf("queue of %s: %w", app.Name, err)
 	}

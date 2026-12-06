@@ -65,6 +65,8 @@ type DeploymentStore interface {
 	SetLineage(ctx context.Context, id core.DeploymentID, l core.Lineage, actor string) (core.Deployment, error)
 	TimeInState(ctx context.Context, id core.DeploymentID, state core.State) (time.Duration, error)
 	RetryState(ctx context.Context, id core.DeploymentID) (RetryState, error)
+	StagingRun(ctx context.Context, id core.DeploymentID) (core.StagingRun, error)
+	StagingLocations(ctx context.Context, finishedWithin time.Duration) ([]core.StagingLocation, error)
 }
 
 type RetryState struct {
@@ -81,6 +83,7 @@ type PinWriter interface {
 	Pin(ctx context.Context, req PinRequest) (PinResult, error)
 	Abandon(ctx context.Context, req PinRequest) error
 	Current(ctx context.Context, d core.Deployment) (core.Digest, error)
+	SourceRef(ctx context.Context, d core.Deployment, revision string) (string, bool, error)
 }
 
 type SyncWatcher interface {
@@ -89,9 +92,14 @@ type SyncWatcher interface {
 	Health(ctx context.Context, t core.Target) (core.Health, error)
 }
 
+type SharedApplications interface {
+	FailedPins(ctx context.Context, t core.Target) ([]core.Deployment, error)
+}
+
 type GateEvaluator interface {
 	Evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error)
 	Reevaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error)
+	EvaluateStaging(ctx context.Context, d core.Deployment, run core.StagingRun) (core.GateOutcome, error)
 }
 
 type BlockList interface {

@@ -10,7 +10,7 @@ import (
 type Repository interface {
 	LockTarget(ctx context.Context, t core.Target) error
 	CurrentDeployment(ctx context.Context, t core.Target) (core.Deployment, error)
-	LastSuccessfulDeployment(ctx context.Context, t core.Target, excludeDigest core.Digest) (core.Deployment, error)
+	LastSuccessfulDeployment(ctx context.Context, t core.Target, f store.SuccessFilter) (core.Deployment, error)
 	LastSuccessfulPromotion(ctx context.Context, t core.Target, exclude core.Deployment) (core.Deployment, error)
 	MigrationsBetween(ctx context.Context, t core.Target, to, current core.Deployment) ([]core.Deployment, error)
 	GetDeployment(ctx context.Context, id core.DeploymentID) (core.Deployment, error)

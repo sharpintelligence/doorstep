@@ -70,7 +70,7 @@ func TestLastSuccessfulPromotion(t *testing.T) {
 	if got, err := st.LastSuccessfulPromotion(t.Context(), ntfyProd, core.Deployment{}); err != nil || got.ID != first.ID {
 		t.Errorf("LastSuccessfulPromotion() with %s blocked = %d, %v; want %d", docs.Commit.SHA, got.ID, err, first.ID)
 	}
-	if _, err := st.LastSuccessfulDeployment(t.Context(), ntfyProd, ""); !errors.Is(err, core.ErrNotFound) {
+	if _, err := st.LastSuccessfulDeployment(t.Context(), ntfyProd, store.SuccessFilter{}); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("LastSuccessfulDeployment() error = %v, want ErrNotFound for promoted deployments", err)
 	}
 }

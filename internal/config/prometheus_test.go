@@ -310,7 +310,7 @@ func TestPrometheusDefaults(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			tt.gate.Type = GatePrometheus
-			got := Gates{After: []Gate{tt.gate}}.withDefaults().After[0]
+			got := Gates{After: []Gate{tt.gate}}.withDefaults(false).After[0]
 			if got.Timeout.Std() != tt.wantTimeout {
 				t.Errorf("timeout = %s, want %s", got.Timeout, tt.wantTimeout)
 			}
@@ -319,7 +319,7 @@ func TestPrometheusDefaults(t *testing.T) {
 
 	t.Run("baseline defaults", func(t *testing.T) {
 		t.Parallel()
-		got := Gates{After: []Gate{{Type: GatePrometheus, Baseline: &Baseline{Ratio: 0.5}}}}.withDefaults().After[0].Baseline
+		got := Gates{After: []Gate{{Type: GatePrometheus, Baseline: &Baseline{Ratio: 0.5}}}}.withDefaults(false).After[0].Baseline
 		if got.Direction != BaselineIncrease || *got.Window != Duration(30*time.Minute) || got.NoData != BaselineNoDataIgnore || got.Ratio != 0.5 {
 			t.Errorf("baseline = %+v", got)
 		}
