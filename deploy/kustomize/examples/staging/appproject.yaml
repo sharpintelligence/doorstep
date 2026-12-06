@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: staging
+  namespace: argocd
+spec:
+  sourceRepos:
+    - https://github.com/example-user/homelab.git
+    - https://github.com/sharpintelligence/doorstep.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "*-stage-*"
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceBlacklist:
+    - {group: networking.k8s.io, kind: Ingress}
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute}
+    - {group: gateway.networking.k8s.io, kind: GRPCRoute}
+    - {group: gateway.networking.k8s.io, kind: TLSRoute}
+    - {group: gateway.networking.k8s.io, kind: TCPRoute}
+    - {group: traefik.io, kind: IngressRoute}
+    - {group: cert-manager.io, kind: Certificate}
+    - {group: externaldns.k8s.io, kind: DNSEndpoint}
+    - {group: postgresql.cnpg.io, kind: Backup}
+    - {group: postgresql.cnpg.io, kind: ScheduledBackup}

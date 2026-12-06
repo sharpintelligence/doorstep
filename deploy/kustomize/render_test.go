@@ -2,6 +2,7 @@ package kustomize_test
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"io"
 	"maps"
@@ -163,7 +164,12 @@ func TestRenderedExamples(t *testing.T) {
 			"DOORSTEP_REGISTRY_CREDENTIALS_FILE": "",
 			"DOORSTEP_KUBE_POD_DIAGNOSTICS":      "",
 		},
+		"examples/staging": {
+			"DOORSTEP_REGISTRY_CREDENTIALS_FILE": "",
+			"DOORSTEP_KUBE_POD_DIAGNOSTICS":      "",
+		},
 	}
+	namespaces := map[string]string{"examples/staging": "doorstep-stage-example"}
 	overlays, err := filepath.Glob("examples/*")
 	if err != nil || len(overlays) == 0 {
 		t.Fatalf("no example overlays found: %v", err)
@@ -178,7 +184,7 @@ func TestRenderedExamples(t *testing.T) {
 			wantEnv := maps.Clone(common)
 			maps.Copy(wantEnv, examples[overlay])
 			assertRenderedPod(t, documents, wantEnv)
-			assertBindingSubjectsNamespaced(t, documents, "doorstep", "doorstep-applications-reader")
+			assertBindingSubjectsNamespaced(t, documents, cmp.Or(namespaces[overlay], "doorstep"), "doorstep-applications-reader")
 			assertRollingUpdateOnReadiness(t, documents)
 		})
 	}
@@ -396,5 +402,142 @@ func TestRunAsIdentityMatchesDockerfile(t *testing.T) {
 		if got := intString(securityContext[field]); got != want {
 			t.Errorf("%s = %s, want %s from the Dockerfile", field, got, want)
 		}
+	}
+}
+
+func TestStagingSafetyComponent(t *testing.T) {
+	t.Parallel()
+
+	documents := render(t, "examples/staging")
+
+	t.Run("pods do not mount a service account token", func(t *testing.T) {
+		t.Parallel()
+		if got := renderedPodSpec(t, documents)["automountServiceAccountToken"]; got != false {
+			t.Errorf("deployment automountServiceAccountToken = %v, want false", got)
+		}
+		cronJobs := renderedOfKind(documents, "CronJob")
+		if len(cronJobs) != 1 {
+			t.Fatalf("got %d cron jobs, want 1", len(cronJobs))
+		}
+		if got := cronJobs[0].lookup(t, "spec", "jobTemplate", "spec", "template", "spec", "automountServiceAccountToken"); got != false {
+			t.Errorf("cron job automountServiceAccountToken = %v, want false", got)
+		}
+		for _, account := range renderedOfKind(documents, "ServiceAccount") {
+			if got := account.lookup(t, "automountServiceAccountToken"); got != false {
+				t.Errorf("service account automountServiceAccountToken = %v, want false", got)
+			}
+		}
+	})
+
+	t.Run("cron jobs are suspended", func(t *testing.T) {
+		t.Parallel()
+		for _, cronJob := range renderedOfKind(documents, "CronJob") {
+			if got := cronJob.lookup(t, "spec", "suspend"); got != true {
+				t.Errorf("cron job suspend = %v, want true", got)
+			}
+		}
+	})
+
+	t.Run("services are cluster IP", func(t *testing.T) {
+		t.Parallel()
+		services := renderedOfKind(documents, "Service")
+		if len(services) != 2 {
+			t.Fatalf("got %d services, want 2", len(services))
+		}
+		for _, service := range services {
+			if got := service.lookup(t, "spec", "type"); got != "ClusterIP" {
+				t.Errorf("service %v type = %v, want ClusterIP", service.lookup(t, "metadata", "name"), got)
+			}
+		}
+	})
+
+	t.Run("network policies deny everything but the namespace and DNS", func(t *testing.T) {
+		t.Parallel()
+		policies := renderedOfKind(documents, "NetworkPolicy")
+		if len(policies) != 2 {
+			t.Fatalf("got %d network policies, want 2", len(policies))
+		}
+		deny := findRendered(t, policies, "staging-default-deny")
+		if selector := deny.lookup(t, "spec", "podSelector").(map[string]any); len(selector) != 0 {
+			t.Errorf("default deny selects %v, want every pod", selector)
+		}
+		if got := namesFromStrings(deny.lookup(t, "spec", "policyTypes")); !slices.Equal(got, []string{"Ingress", "Egress"}) {
+			t.Errorf("default deny policy types = %v", got)
+		}
+		for _, key := range []string{"ingress", "egress"} {
+			if _, ok := deny["spec"].(map[string]any)[key]; ok {
+				t.Errorf("default deny allows %s", key)
+			}
+		}
+
+		app := findRendered(t, policies, "staging-app-pods")
+		if got := app.lookup(t, "spec", "podSelector", "matchExpressions", 0, "key"); got != "cnpg.io/cluster" {
+			t.Errorf("app policy excludes label %v, want cnpg.io/cluster", got)
+		}
+		if got := app.lookup(t, "spec", "podSelector", "matchExpressions", 0, "operator"); got != "DoesNotExist" {
+			t.Errorf("app policy operator = %v, want DoesNotExist", got)
+		}
+		for _, rule := range app.lookup(t, "spec", "egress").([]any) {
+			for _, peer := range rule.(map[string]any)["to"].([]any) {
+				if _, ok := peer.(map[string]any)["ipBlock"]; ok {
+					t.Errorf("app policy egress allows an ipBlock: %v", peer)
+				}
+			}
+		}
+	})
+}
+
+func findRendered(t *testing.T, documents []document, name string) document {
+	t.Helper()
+	for _, doc := range documents {
+		if doc.lookup(t, "metadata", "name") == name {
+			return doc
+		}
+	}
+	t.Fatalf("no rendered document named %s", name)
+	return nil
+}
+
+func TestStagingAppProjectIsHardened(t *testing.T) {
+	t.Parallel()
+
+	project := findDocument(t, "examples/staging/appproject.yaml", "AppProject", "staging")
+	spec := project.lookup(t, "spec").(map[string]any)
+
+	if got := project.lookup(t, "spec", "destinations", 0, "namespace"); got != "*-stage-*" {
+		t.Errorf("destination namespace = %v, want *-stage-*", got)
+	}
+	if got := len(spec["destinations"].([]any)); got != 1 {
+		t.Errorf("got %d destinations, want 1", got)
+	}
+	whitelist := spec["clusterResourceWhitelist"].([]any)
+	if len(whitelist) != 1 || whitelist[0].(map[string]any)["kind"] != "Namespace" {
+		t.Errorf("clusterResourceWhitelist = %v, want only Namespace", whitelist)
+	}
+	if len(spec["sourceRepos"].([]any)) == 0 {
+		t.Error("sourceRepos is empty")
+	}
+
+	var blacklisted []string
+	for _, item := range spec["namespaceResourceBlacklist"].([]any) {
+		entry := item.(map[string]any)
+		blacklisted = append(blacklisted, entry["group"].(string)+"/"+entry["kind"].(string))
+	}
+	want := []string{
+		"networking.k8s.io/Ingress",
+		"gateway.networking.k8s.io/HTTPRoute",
+		"gateway.networking.k8s.io/GRPCRoute",
+		"gateway.networking.k8s.io/TLSRoute",
+		"gateway.networking.k8s.io/TCPRoute",
+		"traefik.io/IngressRoute",
+		"cert-manager.io/Certificate",
+		"externaldns.k8s.io/DNSEndpoint",
+		"postgresql.cnpg.io/Backup",
+		"postgresql.cnpg.io/ScheduledBackup",
+	}
+	slices.Sort(blacklisted)
+	slices.Sort(want)
+	if !slices.Equal(blacklisted, want) {
+		t.Errorf("namespaceResourceBlacklist = %v, want %v", blacklisted, want)
 	}
 }

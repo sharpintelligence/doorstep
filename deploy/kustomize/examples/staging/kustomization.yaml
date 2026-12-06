@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: doorstep-stage-example
+resources:
+  - namespace.yaml
+  - ../../base
+  - workloads.yaml
+components:
+  - ../../components/staging-safety
+images:
+  - name: ghcr.io/sharpintelligence/doorstep
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

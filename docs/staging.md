@@ -158,9 +158,44 @@ patches:
 ```
 
 - Render exactly one `Namespace`; the `kustomize.namespace` override in the ApplicationSet renames it to the run's namespace.
-- Keep the staged copy inert: a default-deny NetworkPolicy, no production Secrets, no Ingress or routes, `ClusterIP` Services only, CronJobs suspended, and mail, webhooks and other outbound integrations off.
+- Keep the staged copy inert with the [safety profile](#safety-profile): a default-deny NetworkPolicy, no production Secrets, no Ingress or routes, `ClusterIP` Services only, CronJobs suspended, and mail, webhooks and other outbound integrations off.
 - For an app with a CloudNativePG database, declare a `Cluster` that recovers from the production backups with a read-only object store key, so the candidate's migrations run against real data. The Application, and so the staging gates, wait until the `Cluster` is ready.
 - A `job` gate in `gates.staging` without `job.namespace` reads its Job in the staging namespace. Render a RoleBinding there that gives doorstep's ServiceAccount `get` on Jobs, or install `components/job-gate` ([install.md](install.md#argo-cd-access)).
+
+### Safety profile
+
+A staged copy must never act on real systems. `deploy/kustomize/components/staging-safety` in this repository covers the part a kustomize overlay can enforce; the AppProject above covers the rest of the scope. Add the component to the staging overlay, next to the app's manifests:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - ../blog/base
+components:
+  - https://github.com/sharpintelligence/doorstep//deploy/kustomize/components/staging-safety?ref=<commit>
+```
+
+`deploy/kustomize/examples/staging` renders it end to end, and `examples/staging/appproject.yaml` is the AppProject. The component:
+
+- Renders `staging-default-deny`, which denies all ingress and egress for every pod in the namespace, and `staging-app-pods`, which lets pods without a `cnpg.io/cluster` label talk to pods in their own namespace and to DNS in `kube-system`. Nothing else leaves the namespace.
+- Sets `automountServiceAccountToken: false` on every Deployment, StatefulSet, DaemonSet, Job and CronJob pod template and on every ServiceAccount the overlay renders, so a staged pod has no API credentials.
+- Suspends every CronJob.
+- Sets every Service to `type: ClusterIP`.
+
+The patches select by kind, so they cover only what the overlay renders. Argo CD's `Rollout` and other custom workload kinds need the same patch added to your overlay. A Service that was a `NodePort` or `LoadBalancer` keeps `nodePort`, `loadBalancerIP` and similar fields, which a `ClusterIP` Service rejects: remove them in the overlay.
+
+The component does not select the pods of a CloudNativePG database. `staging-default-deny` blocks them completely, so the database overlay must add its own policy for what CloudNativePG needs in a default-deny namespace: ingress from the operator's namespace on TCP 8000, ingress from the app's pods on TCP 5432, and egress to the API server and the backup object store ([ADR 0027](decisions/0027-ephemeral-staging-before-the-prod-pin.md), decision 8).
+
+Things the component cannot enforce, to check for each app:
+
+- [ ] Mail, webhook, chat and other outbound integrations are off or point at nothing in the staging configuration. The component blocks the traffic, but an app that fails when a send fails will never go healthy.
+- [ ] Notification targets, payment, analytics and OAuth callbacks use test credentials or are disabled.
+- [ ] No Secret copied from production is in the overlay. The only credential taken from production is the read-only key of the backup object store.
+- [ ] The app does not start schedulers of its own, such as in-process cron, that act on external systems.
+- [ ] The overlay removes `Ingress`, route, `Certificate` and `DNSEndpoint` resources from the composed manifests where it can; the AppProject blacklist refuses them regardless.
+- [ ] The database is the recovered `Cluster` and no connection string points at the production instance.
+- [ ] For doorstep itself, nothing makes it write to GitHub, Argo CD or the GitOps repository, or claim work from the production database.
 
 ### Apps that pin the source ref
 
