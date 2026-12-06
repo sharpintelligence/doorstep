@@ -29,6 +29,23 @@ func (h *Handler) pending(ctx context.Context, t core.Target) *pendingView {
 	return &pendingView{Pending: p}
 }
 
+func (h *Handler) pendingFor(ctx context.Context, d core.Deployment) *pendingView {
+	if h.promotions == nil {
+		return nil
+	}
+	if d.State.Terminal() {
+		current, err := h.current(ctx, d.Target)
+		if err != nil {
+			h.logger.WarnContext(ctx, "current deployment could not be read", slog.String("app", d.Target.App), slog.String("error", err.Error()))
+			return nil
+		}
+		if current == nil || current.ID != d.ID {
+			return nil
+		}
+	}
+	return h.pending(ctx, d.Target)
+}
+
 func (h *Handler) mergedPullRequest(ctx context.Context, d core.Deployment) *promote.PullRequest {
 	if h.promotions == nil {
 		return nil

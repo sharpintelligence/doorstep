@@ -57,7 +57,7 @@
 <tbody>
 {{range .Content.Blocks}}
 <tr>
-<th scope="row">{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} commit <code>{{shortSHA .}}</code>{{end}}</th>
+<th scope="row">{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} commit <code>{{shortSHA .}}</code>{{end}}{{if .Files}}<br><span class="muted">held while these files are unchanged:</span><ul class="block-files">{{range .Files}}<li><code>{{.Path}}</code>{{if not .Blob}} (deleted){{end}}</li>{{end}}</ul>{{end}}</th>
 <td>{{.Reason}}</td>
 <td>{{.CreatedBy}}</td>
 <td>{{template "time" .CreatedAt}}</td>
@@ -85,11 +85,11 @@
 <td>{{template "state" .State}}{{with .SupersededByID}} by <a href="/deployments/{{.}}">#{{.}}</a>{{end}}</td>
 <td>{{template "link" (commitLink .Commit.Repository .Commit.SHA)}}</td>
 {{if eq .State "skipped"}}<td colspan="3" class="skip-reason">{{.SkipReason}}</td>{{else}}
-<td>{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}</td>
+<td>{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .ContentVersion}}content <code title="{{.}}">{{shortSHA .}}</code>{{end}}</td>
 <td>{{with .PinCommitSHA}}{{template "link" (commitLink $d.GitOpsRepository .)}}{{end}}</td>
 <td>{{with .ArgoCDRevision}}{{template "link" (revisionLink $d.GitOpsRepository .)}}{{end}}</td>{{end}}
 <td>{{.RequestedBy}}, {{template "time" .CreatedAt}}</td>
-{{if $.CanOperate}}<td>{{if and (eq .State "succeeded") .Digest}}<details class="row-action"><summary>Roll back to this</summary><form method="post" action="/apps/{{pathEscape $app.Name}}/rollback">{{template "csrf" $}}<input type="hidden" name="to_deployment_id" value="{{.ID}}"><p class="hint">Re-pins commit <code>{{shortSHA .Commit.SHA}}</code>, digest <code title="{{.Digest}}">{{shortDigest .Digest}}</code> from #{{.ID}}, cancels the deploy in flight and blocks the version it replaces.</p><label for="rollback_reason_{{.ID}}">Reason (optional)</label><input id="rollback_reason_{{.ID}}" name="reason" maxlength="500"><button type="submit" class="danger">Roll back to #{{.ID}}</button></form></details>{{end}}</td>{{end}}
+{{if $.CanOperate}}<td>{{if and (eq .State "succeeded") (or .Digest (and $app.Promoted .PinCommitSHA))}}<details class="row-action"><summary>Roll back to this</summary><form method="post" action="/apps/{{pathEscape $app.Name}}/rollback">{{template "csrf" $}}<input type="hidden" name="to_deployment_id" value="{{.ID}}">{{if $app.Promoted}}<p class="hint">Writes the content of commit <code>{{shortSHA .Commit.SHA}}</code> from #{{.ID}} to <code>deploy/{{$app.Name}}</code>, cancels the deploy in flight and blocks the change it replaces.</p>{{else}}<p class="hint">Re-pins commit <code>{{shortSHA .Commit.SHA}}</code>, digest <code title="{{.Digest}}">{{shortDigest .Digest}}</code> from #{{.ID}}, cancels the deploy in flight and blocks the version it replaces.</p>{{end}}<label for="rollback_reason_{{.ID}}">Reason (optional)</label><input id="rollback_reason_{{.ID}}" name="reason" maxlength="500"><button type="submit" class="danger">Roll back to #{{.ID}}</button></form></details>{{end}}</td>{{end}}
 </tr>
 {{end}}
 </tbody>
@@ -147,7 +147,7 @@
 <summary>Roll back {{$app.Name}}</summary>
 <form method="post" action="/apps/{{pathEscape $app.Name}}/rollback">
 {{template "csrf" .}}
-<p class="hint">Re-pins the last successful, unblocked version, cancels the deploy in flight and blocks the version it replaces. To pick an older version use "Roll back to this" in the history.</p>
+{{if $app.Promoted}}<p class="hint">Writes the content of the last successful deployment with other, unblocked content to <code>deploy/{{$app.Name}}</code>, cancels the deploy in flight and blocks the change it replaces until one of its files changes on <code>{{$app.Branch}}</code>. To pick an older version use "Roll back to this" in the history.</p>{{else}}<p class="hint">Re-pins the last successful, unblocked version, cancels the deploy in flight and blocks the version it replaces. To pick an older version use "Roll back to this" in the history.</p>{{end}}
 <label for="rollback_reason">Reason (optional)</label>
 <input id="rollback_reason" name="reason" maxlength="500" value="{{.Content.Form.RollbackReason}}">
 <button type="submit" class="danger">Roll back</button>
@@ -159,7 +159,8 @@
 <form method="post" action="/apps/{{pathEscape $app.Name}}/block">
 {{template "csrf" .}}
 <p class="hint">Blocking does not deploy, cancel or roll back anything. It only stops automatic deploys of that version; rollbacks are never stopped.</p>
-<label for="block_ref">Digest or full commit SHA</label>
+{{if $app.Promoted}}<p class="hint">For {{$app.Name}}, blocking a commit holds back its change: the files that differ from what runs now, until one of them changes again.</p>
+<label for="block_ref">Full commit SHA on {{$app.Branch}}</label>{{else}}<label for="block_ref">Digest or full commit SHA</label>{{end}}
 <input id="block_ref" name="ref" required maxlength="71" autocomplete="off" spellcheck="false" value="{{.Content.Form.BlockRef}}">
 <label for="block_reason">Reason</label>
 <input id="block_reason" name="reason" required maxlength="500" value="{{.Content.Form.BlockReason}}">

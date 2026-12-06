@@ -199,16 +199,6 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		probeAuth(probeCtx, &background, logger, authService)
 	}
 
-	rollbacks, err := rollback.New(rollback.Options{
-		Repository:    rollback.NewRepository(st),
-		Observer:      rollbackMetrics{recorder: m.Recorder()},
-		PinsSourceRef: apps.PinsSourceRef,
-		Logger:        logger,
-	})
-	if err != nil {
-		return err
-	}
-
 	links, err := notificationLinks(cfg)
 	if err != nil {
 		return err
@@ -230,6 +220,22 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		if err != nil {
 			return err
 		}
+	}
+	rollbackOpts := rollback.Options{
+		Repository:    rollback.NewRepository(st),
+		Observer:      rollbackMetrics{recorder: m.Recorder()},
+		PinsSourceRef: apps.PinsSourceRef,
+		Logger:        logger,
+	}
+	if promotions != nil {
+		rollbackOpts.Contents = promotions
+	}
+	rollbacks, err := rollback.New(rollbackOpts)
+	if err != nil {
+		return err
+	}
+	if promotions != nil {
+		promotions.RestoreBlocksWith(rollbacks)
 	}
 
 	var engineRuns []func(context.Context) error

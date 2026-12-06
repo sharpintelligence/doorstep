@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -16,6 +16,7 @@ import (
 const (
 	MaxPendingFiles = 100
 	LookupTTL       = 30 * time.Second
+	LookupTimeout   = 10 * time.Second
 	lookupLimit     = 1024
 )
 
@@ -40,40 +41,22 @@ type PullRequest struct {
 	URL    string
 }
 
-type lookup[T any] struct {
-	value T
-	err   error
-	until time.Time
-}
-
-func (l lookup[T]) fresh(now time.Time) bool {
-	return l.until.IsZero() || now.Before(l.until)
-}
-
 type lookups struct {
-	mu      sync.Mutex
-	pending map[core.Target]lookup[Pending]
-	pulls   map[string]lookup[*PullRequest]
+	pending *lookupCache[core.Target, Pending]
+	pulls   *lookupCache[string, *PullRequest]
 }
 
-func newLookups() *lookups {
-	return &lookups{pending: map[core.Target]lookup[Pending]{}, pulls: map[string]lookup[*PullRequest]{}}
-}
-
-func remember[K comparable, T any](mu *sync.Mutex, m map[K]lookup[T], key K, l lookup[T]) {
-	mu.Lock()
-	defer mu.Unlock()
-	if len(m) >= lookupLimit {
-		clear(m)
+func newLookups(now func() time.Time, logger *slog.Logger) *lookups {
+	stale := func(what string) func(string, error) {
+		return func(key string, err error) {
+			logger.Warn("GitHub could not be read; serving the last "+what, slog.String("key", key), slog.String("error", err.Error()))
+		}
 	}
-	m[key] = l
-}
-
-func recall[K comparable, T any](mu *sync.Mutex, m map[K]lookup[T], key K, now time.Time) (lookup[T], bool) {
-	mu.Lock()
-	defer mu.Unlock()
-	l, ok := m[key]
-	return l, ok && l.fresh(now)
+	pendingStale := stale("pending change")
+	return &lookups{
+		pending: newLookupCache[core.Target, Pending](lookupLimit, LookupTimeout, LookupTTL, now, func(t core.Target, err error) { pendingStale(t.String(), err) }),
+		pulls:   newLookupCache[string, *PullRequest](lookupLimit, LookupTimeout, LookupTTL, now, stale("pull request lookup")),
+	}
 }
 
 func (s *Service) Pending(ctx context.Context, t core.Target) (Pending, error) {
@@ -81,13 +64,10 @@ func (s *Service) Pending(ctx context.Context, t core.Target) (Pending, error) {
 	if !ok {
 		return Pending{}, fmt.Errorf("%w: %s", ErrNotPromoted, t)
 	}
-	now := s.now()
-	if hit, ok := recall(&s.cache.mu, s.cache.pending, t, now); ok {
-		return hit.value, hit.err
-	}
-	p, err := s.pending(ctx, app)
-	remember(&s.cache.mu, s.cache.pending, t, lookup[Pending]{value: p, err: err, until: now.Add(LookupTTL)})
-	return p, err
+	return s.cache.pending.get(ctx, t, func(ctx context.Context) (Pending, time.Duration, error) {
+		p, err := s.pending(ctx, app)
+		return p, LookupTTL, err
+	})
 }
 
 func (s *Service) pending(ctx context.Context, app App) (Pending, error) {
@@ -99,7 +79,10 @@ func (s *Service) pending(ctx context.Context, app App) (Pending, error) {
 	case err != nil:
 		return Pending{}, err
 	}
-	p.Head, p.Carries = head.SHA, head.Carries
+	p.Head = head.SHA
+	if !head.Foreign {
+		p.Carries = head.Carries
+	}
 	if p.MainHead, err = s.git.BranchHead(ctx, app.Branch.Repository, app.Branch.Main); err != nil {
 		return Pending{}, err
 	}
@@ -121,28 +104,24 @@ func (s *Service) MergedPullRequest(ctx context.Context, d core.Deployment) (Pul
 	if !ok || !validSHA || s.pullRequests == nil || !strings.EqualFold(d.Commit.Repository, app.Branch.Repository) {
 		return PullRequest{}, false, nil
 	}
-	key := app.repository() + "@" + d.Commit.SHA
-	now := s.now()
-	hit, ok := recall(&s.cache.mu, s.cache.pulls, key, now)
-	if !ok {
-		hit = s.mergedPullRequest(ctx, app, d.Commit.SHA, now)
-		remember(&s.cache.mu, s.cache.pulls, key, hit)
+	pr, err := s.cache.pulls.get(ctx, app.repository()+"@"+d.Commit.SHA, func(ctx context.Context) (*PullRequest, time.Duration, error) {
+		return s.mergedPullRequest(ctx, app, d.Commit.SHA)
+	})
+	if err != nil || pr == nil {
+		return PullRequest{}, false, err
 	}
-	if hit.err != nil || hit.value == nil {
-		return PullRequest{}, false, hit.err
-	}
-	return *hit.value, true, nil
+	return *pr, true, nil
 }
 
-func (s *Service) mergedPullRequest(ctx context.Context, app App, sha string, now time.Time) lookup[*PullRequest] {
+func (s *Service) mergedPullRequest(ctx context.Context, app App, sha string) (*PullRequest, time.Duration, error) {
 	pulls, err := s.pullRequests.PullRequests(ctx, app.Branch.Repository, sha)
 	if err != nil {
-		return lookup[*PullRequest]{err: err, until: now.Add(LookupTTL)}
+		return nil, 0, err
 	}
 	for _, p := range pulls {
 		if p.Merged && p.BaseRef == app.Branch.Main {
-			return lookup[*PullRequest]{value: &PullRequest{Number: p.Number, URL: p.URL}}
+			return &PullRequest{Number: p.Number, URL: p.URL}, 0, nil
 		}
 	}
-	return lookup[*PullRequest]{until: now.Add(LookupTTL)}
+	return nil, LookupTTL, nil
 }

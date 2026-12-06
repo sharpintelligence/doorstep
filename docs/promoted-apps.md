@@ -63,7 +63,7 @@ The queue works as for any app: a green merge waits for its `required_checks`, a
 ## Watch a promotion
 
 - The app page, `doorstep deployments <app>` and `doorstep queue <app>` show promotions like any app's deploys; the deployment page shows gates and sync attempts, and links the pull request merged into `main` that made the deployment's commit. Gate results are posted as commit statuses on the merged `main` commit, so the Renovate pull request shows how its promotion went.
-- The app page and the deployment page show the pending change: the files under `promote.paths` that differ between the `main` commit `deploy/<app>` carries and the head of `main`, ignored files left out. `GET /api/v1/apps/<app>/pending` returns the same ([api.md](api.md#promoted-apps)). It is read from GitHub at most every 30 seconds, lists up to 100 files, and says so when the change is larger; if GitHub cannot be read the page says so and the rest of the page still works.
+- The app page shows the pending change: the files under `promote.paths` that differ between the `main` commit `deploy/<app>` carries and the head of `main`, ignored files left out. The page of the deployment in flight or the one running shows it too. `GET /api/v1/apps/<app>/pending` returns the same ([api.md](api.md#promoted-apps)). It is read from GitHub at most every 30 seconds and lists up to 100 files, saying so when the change is larger. If GitHub cannot be read, the last answer is shown; if there is none yet the page says so and the rest of the page still works. If someone else's commit is the head of `deploy/<app>` and it is not on `main`, the pending change is not known.
 - `git log deploy/<app>` has one commit per deployment, naming the `main` commit it carries.
 - [Notifications](notifications.md), GitHub deployments and the [log lines](operating.md#following-a-deploy-in-the-logs) work as for any app.
 
@@ -97,5 +97,5 @@ Group updates that must move together, so one merge is one promotion. doorstep e
 - Staging is not available for promoted apps yet.
 - Every source of the Application must track `deploy/<app>`, and a promoted app cannot share its Application with another app ([configuration.md](configuration.md#promoted-apps)).
 - Helm repository, OCI and external git sources are not supported; vendor the chart into the repository.
-- Rollback, `auto_rollback` and the block commands for promoted apps: see [configuration.md](configuration.md#promoted-apps) for what is supported today.
+- Rollback writes a forward commit with the target's tree, `auto_rollback` applies as for image apps, and a rollback blocks the rolled-back change (files, not a commit) until a merge changes one of them. `doorstep block` works against what `deploy/<app>` carries. Details are in [operating.md](operating.md#promoted-apps) and [ADR 0026](decisions/0026-promoted-app-versions-and-blocks.md).
 - Only add the app once every replica runs a release that supports promoted apps; the branch cannot be protected, see the [security posture](architecture.md#security-posture).

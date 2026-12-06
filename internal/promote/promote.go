@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
@@ -59,6 +60,7 @@ type Git interface {
 type Options struct {
 	Apps         []App
 	Branches     Branches
+	Trees        Trees
 	Applications Applications
 	Git          Git
 	Compare      deployable.Compare
@@ -74,6 +76,7 @@ type Service struct {
 	apps         map[core.Target]App
 	order        []core.Target
 	branches     Branches
+	trees        Trees
 	applications Applications
 	git          Git
 	compare      deployable.Compare
@@ -83,6 +86,9 @@ type Service struct {
 	logger       *slog.Logger
 	handoff      Handoff
 	cache        *lookups
+	restorer     BlockRestorer
+	mu           sync.Mutex
+	restored     map[core.Target]bool
 }
 
 func New(opts Options) (*Service, error) {
@@ -99,6 +105,7 @@ func New(opts Options) (*Service, error) {
 	s := &Service{
 		apps:         make(map[core.Target]App, len(opts.Apps)),
 		branches:     opts.Branches,
+		trees:        opts.Trees,
 		applications: opts.Applications,
 		git:          opts.Git,
 		compare:      opts.Compare,
@@ -106,7 +113,7 @@ func New(opts Options) (*Service, error) {
 		interval:     opts.Interval,
 		now:          opts.Now,
 		logger:       opts.Logger,
-		cache:        newLookups(),
+		restored:     map[core.Target]bool{},
 	}
 	if s.interval <= 0 {
 		s.interval = DefaultOnboardInterval
@@ -117,6 +124,7 @@ func New(opts Options) (*Service, error) {
 	if s.now == nil {
 		s.now = time.Now
 	}
+	s.cache = newLookups(s.now, s.logger)
 	for _, app := range opts.Apps {
 		if err := errors.Join(app.Target.Validate(), app.Branch.Validate()); err != nil {
 			return nil, fmt.Errorf("promote: %s: %w", app.Target, err)
@@ -214,6 +222,11 @@ func (s *Service) changedFiles(ctx context.Context, app App, base, head string) 
 }
 
 func (s *Service) Candidate(ctx context.Context, t core.Target, sha string) (bool, error) {
+	if app, ok := s.apps[t]; ok {
+		if err := s.restore(ctx, app); err != nil {
+			return false, err
+		}
+	}
 	baseline, err := s.Baseline(ctx, t)
 	if err != nil {
 		return false, err

@@ -175,9 +175,9 @@ func (h *Handler) renderDeployment(w http.ResponseWriter, r *http.Request, id co
 	view.Attempts = attemptsFrom(history.Events)
 	view.WaitingFor = h.queue.DeploymentWait(r.Context(), d)
 	view.Timeline = timelineFrom(history.Events)
-	if view.Configured {
+	if view.Configured && view.App.Promoted {
 		view.PullRequest = h.mergedPullRequest(r.Context(), d)
-		view.Pending = h.pending(r.Context(), d.Target)
+		view.Pending = h.pendingFor(r.Context(), d)
 	}
 	p := h.newPage(r, "Deployment #"+strconv.FormatInt(int64(d.ID), 10), "apps", nil)
 	view.CanCancel = h.deploys != nil && p.CanOperate() && !d.State.Terminal()

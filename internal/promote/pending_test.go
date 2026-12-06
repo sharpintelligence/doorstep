@@ -87,10 +87,20 @@ func TestPending(t *testing.T) {
 			want:  Pending{Branch: "deploy/ntfy", Main: "main"},
 		},
 		{
-			name:  "head names no main commit",
-			heads: map[string]gitops.DeployHead{"deploy/ntfy": {SHA: shaD, Foreign: true}},
+			name:  "foreign head",
+			heads: map[string]gitops.DeployHead{"deploy/ntfy": {SHA: shaD, Carries: core.Commit{Repository: homelab, SHA: shaD}, Foreign: true}},
 			main:  shaB,
 			want:  Pending{Branch: "deploy/ntfy", Main: "main", Head: shaD, MainHead: shaB},
+		},
+		{
+			name:    "someone else's head on main",
+			heads:   map[string]gitops.DeployHead{"deploy/ntfy": {SHA: shaA, Carries: core.Commit{Repository: homelab, SHA: shaA}}},
+			main:    shaB,
+			compare: fakeCompare{files: map[[2]string][]github.ChangedFile{{shaA, shaB}: changedPaths("kubernetes/apps/ntfy/app.yaml")}},
+			want: Pending{
+				Branch: "deploy/ntfy", Main: "main", Head: shaA, Carries: core.Commit{Repository: homelab, SHA: shaA}, MainHead: shaB,
+				Files: []string{"kubernetes/apps/ntfy/app.yaml"},
+			},
 		},
 		{
 			name: "level with main",
@@ -175,8 +185,8 @@ func TestPendingErrorsAndCache(t *testing.T) {
 		t.Errorf("Pending() within the cache period = %+v, %v; want the cached result", again, err)
 	}
 	clock.advance(LookupTTL)
-	if _, err := s.Pending(t.Context(), ntfy); err == nil {
-		t.Error("Pending() with a failing deploy branch read = nil error")
+	if stale, err := s.Pending(t.Context(), ntfy); err != nil || !slices.Equal(stale.Files, got.Files) {
+		t.Errorf("Pending() with GitHub down after a good read = %+v, %v; want the last good result", stale, err)
 	}
 }
 

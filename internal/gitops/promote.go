@@ -74,6 +74,8 @@ type PromoteRequest struct {
 	Kind           core.Kind
 	AppCommit      core.Commit
 	RollbackOf     *core.DeploymentID
+	Blocks         []core.Commit
+	Unblocks       []core.Commit
 	Since          time.Time
 	BuildOnForeign bool
 }
@@ -150,6 +152,14 @@ func (w *Writer) ReadCommit(ctx context.Context, b DeployBranch, sha string) (gi
 	return w.commits.get(ctx, repo, sha)
 }
 
+func (w *Writer) ReadTree(ctx context.Context, b DeployBranch, sha string) ([]github.TreeEntry, error) {
+	repo, err := w.deployRepo(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	return w.trees.get(ctx, repo, sha)
+}
+
 func (w *Writer) CreateDeployBranch(ctx context.Context, b DeployBranch, sha string) error {
 	repo, err := w.deployRepo(ctx, b)
 	if err != nil {
@@ -191,7 +201,15 @@ func (w *Writer) Promote(ctx context.Context, req PromoteRequest) (PromoteResult
 		if err != nil {
 			return err
 		}
-		sha, err := w.writeOnto(ctx, repo, req.Branch, head, req.AppCommit.SHA, subject+"\n\n"+body)
+		tree, err := deployTree(ctx, repo, head, req.AppCommit.SHA)
+		if err != nil {
+			return err
+		}
+		if req.Kind == core.KindRollback && tree == head.Tree {
+			result = PromoteResult{Commit: core.Commit{Repository: repo.FullName(), SHA: head.SHA}, Previous: head.Carries}
+			return nil
+		}
+		sha, err := commitOnto(ctx, repo, req.Branch, head, tree, subject+"\n\n"+body)
 		if err != nil {
 			return err
 		}
@@ -262,7 +280,7 @@ func (w *Writer) Track(ctx context.Context, b DeployBranch, main core.Commit) (b
 }
 
 func (w *Writer) promotionMessage(req PromoteRequest) (string, string, error) {
-	t := Trailers{App: req.Branch.App, Deployment: req.Deployment, Kind: req.Kind, AppCommit: req.AppCommit}
+	t := Trailers{App: req.Branch.App, Deployment: req.Deployment, Kind: req.Kind, AppCommit: req.AppCommit, BlockCommits: req.Blocks, UnblockCommits: req.Unblocks}
 	if req.RollbackOf != nil {
 		t.RollbackOf = *req.RollbackOf
 	}
@@ -284,14 +302,22 @@ func (w *Writer) promotionMessage(req PromoteRequest) (string, string, error) {
 }
 
 func (w *Writer) writeOnto(ctx context.Context, repo *github.Repo, b DeployBranch, head DeployHead, mainSHA, message string) (string, error) {
+	tree, err := deployTree(ctx, repo, head, mainSHA)
+	if err != nil {
+		return "", err
+	}
+	return commitOnto(ctx, repo, b, head, tree, message)
+}
+
+func deployTree(ctx context.Context, repo *github.Repo, head DeployHead, mainSHA string) (string, error) {
 	main, err := repo.GitCommit(ctx, mainSHA)
 	if err != nil {
 		return "", err
 	}
-	tree, err := carryWorkflows(ctx, repo, main.Tree, head.Tree)
-	if err != nil {
-		return "", err
-	}
+	return carryWorkflows(ctx, repo, main.Tree, head.Tree)
+}
+
+func commitOnto(ctx context.Context, repo *github.Repo, b DeployBranch, head DeployHead, tree, message string) (string, error) {
 	sha, err := repo.CreateCommit(ctx, message, tree, []string{head.SHA})
 	if err != nil {
 		return "", err
@@ -369,7 +395,10 @@ func (w *Writer) deployRepo(ctx context.Context, b DeployBranch) (*github.Repo, 
 	return w.repos.Repo(ctx, owner, name)
 }
 
-const commitCacheSize = 256
+const (
+	commitCacheSize = 256
+	treeCacheSize   = 1024
+)
 
 type commitCache struct {
 	mu      sync.Mutex
@@ -427,6 +456,32 @@ func (c *commitCache) get(ctx context.Context, repo *github.Repo, sha string) (g
 	}
 	c.entries[key] = commit
 	return commit, nil
+}
+
+type treeCache struct {
+	mu      sync.Mutex
+	entries map[string][]github.TreeEntry
+}
+
+func (c *treeCache) get(ctx context.Context, repo *github.Repo, sha string) ([]github.TreeEntry, error) {
+	key := strings.ToLower(repo.FullName()) + "@" + sha
+	c.mu.Lock()
+	cached, ok := c.entries[key]
+	c.mu.Unlock()
+	if ok {
+		return cached, nil
+	}
+	entries, err := repo.Tree(ctx, sha)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.entries) >= treeCacheSize {
+		clear(c.entries)
+	}
+	c.entries[key] = entries
+	return entries, nil
 }
 
 func shortCommit(c core.Commit) string {

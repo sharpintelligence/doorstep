@@ -14,8 +14,19 @@ import (
 type fakeCandidates struct {
 	mu         sync.Mutex
 	candidates map[string]bool
+	contents   map[string]core.Content
+	contentErr error
 	err        error
 	calls      int
+}
+
+func (f *fakeCandidates) Content(_ context.Context, _ core.Target, sha string) (core.Content, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.contentErr != nil {
+		return nil, f.contentErr
+	}
+	return f.contents[sha], nil
 }
 
 func (f *fakeCandidates) Candidate(_ context.Context, _ core.Target, sha string) (bool, error) {
@@ -197,5 +208,43 @@ func TestPromotedAppHeadIsACandidateWhileADeployIsUnfinished(t *testing.T) {
 	h.checks.set("example-user/blog", shaC, intake.Snapshot{})
 	if results := h.push(t, push(shaC)); len(results) != 1 {
 		t.Fatalf("HandlePush during an unfinished deploy = %+v, want the head tracked", results)
+	}
+}
+
+func TestPromotedAppHoldsACandidateWithBlockedContent(t *testing.T) {
+	t.Parallel()
+
+	chart, values := "kubernetes/apps/ntfy/Chart.yaml", "kubernetes/apps/ntfy/values.yaml"
+	bad, other := strings.Repeat("9", 40), strings.Repeat("8", 40)
+	tests := []struct {
+		name       string
+		content    core.Content
+		contentErr error
+		wantHeld   bool
+	}{
+		{name: "the blocked change beside another", content: core.Content{chart: bad, values: other}, wantHeld: true},
+		{name: "the blocked file changed", content: core.Content{chart: other, values: other}},
+		{name: "content unreadable", contentErr: errors.New("github is down")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			candidates := &fakeCandidates{candidates: map[string]bool{shaB: true}, contents: map[string]core.Content{shaB: tt.content}, contentErr: tt.contentErr}
+			h := newPromotedHarness(t, candidates)
+			block := core.Block{
+				ID: 7, Target: core.AppTarget("ntfy"), Commit: core.Commit{Repository: "example-user/blog", SHA: shaA}, CreatedBy: "system:doorstep",
+				Files: []core.BlockFile{{Path: chart, Blob: bad}},
+			}
+			h.commits.blocks.content = []core.Block{block}
+			h.checks.set("example-user/blog", shaB, green("lint"))
+			results := h.push(t, push(shaB))
+			if len(results) != 1 {
+				t.Fatalf("HandlePush = %+v, want one result", results)
+			}
+			r := results[0]
+			if held := r.Blocked != nil && r.Blocked.ID == block.ID; held != tt.wantHeld || r.Enqueued == tt.wantHeld || r.Commit.Open() != tt.wantHeld {
+				t.Errorf("result = blocked %+v enqueued %v open %v, want held %v", r.Blocked, r.Enqueued, r.Commit.Open(), tt.wantHeld)
+			}
+		})
 	}
 }

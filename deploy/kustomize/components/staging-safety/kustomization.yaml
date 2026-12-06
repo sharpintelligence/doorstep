@@ -1,0 +1,34 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - network-policy.yaml
+patches:
+  - target: {kind: Deployment}
+    patch: &pod-spec |-
+      - op: add
+        path: /spec/template/spec/automountServiceAccountToken
+        value: false
+  - target: {kind: StatefulSet}
+    patch: *pod-spec
+  - target: {kind: DaemonSet}
+    patch: *pod-spec
+  - target: {kind: Job}
+    patch: *pod-spec
+  - target: {kind: CronJob}
+    patch: |-
+      - op: add
+        path: /spec/suspend
+        value: true
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/automountServiceAccountToken
+        value: false
+  - target: {kind: ServiceAccount}
+    patch: |-
+      - op: add
+        path: /automountServiceAccountToken
+        value: false
+  - target: {kind: Service}
+    patch: |-
+      - op: add
+        path: /spec/type
+        value: ClusterIP
