@@ -28,7 +28,7 @@ Create one App (account or organization **Settings → Developer settings → Gi
 
   | Permission | Access | Why |
   | --- | --- | --- |
-  | Contents | Read and write | write pins to the GitOps repo; read branches and compare commits |
+  | Contents | Read and write | write pins to the GitOps repo; for [promoted apps](promoted-apps.md), create `deploy/<app>` branches and write commits to them; read branches and compare commits |
   | Pull requests | Read and write | `pull_request` deploy mode; read labels for `migrations.labels` |
   | Checks | Read | CI results |
   | Commit statuses | Read and write | CI results; gate statuses `doorstep/<app>/<phase>/<gate>` |
