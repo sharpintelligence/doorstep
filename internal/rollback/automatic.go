@@ -191,7 +191,9 @@ func (s *Service) planAutomatic(ctx context.Context, tx Repository, bad core.Dep
 	if err != nil {
 		return Plan{}, err
 	}
-	if s.version(bad).Matches(to) {
+	// A promoted app's version is not a digest (doorstep-8f4.5 defines it), so
+	// versions cannot be told apart here; report same_version as before.
+	if bad.Promoted() || s.version(bad).Matches(to) {
 		return Plan{Outcome: OutcomeSameVersion, To: &to}, nil
 	}
 	crossed, err := tx.MigrationsBetween(ctx, bad.Target, to, bad)
