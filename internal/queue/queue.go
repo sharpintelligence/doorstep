@@ -138,11 +138,7 @@ func (q *Queue) sharedApplication(t core.Target) store.SharedApplication {
 		return store.SharedApplication{}
 	}
 	application, apps := q.shared(t.App)
-	shared := store.SharedApplication{Key: application}
-	for _, app := range apps {
-		shared.Peers = append(shared.Peers, core.Target{App: app, Environment: t.Environment})
-	}
-	return shared
+	return store.NewSharedApplication(t, application, apps)
 }
 
 func (q *Queue) logClaim(ctx context.Context, log *slog.Logger, d core.Deployment, c store.Claim, workerID string) {

@@ -141,9 +141,6 @@ func (c Catalog) Validate() error {
 	return errors.Join(errs...)
 }
 
-// validatePromotedApplications refuses a promoted app that shares its Argo CD
-// Application with another app: the Application must track deploy/<app> for
-// every source, so no other app's version can reach it.
 func validatePromotedApplications(errs *[]error, apps []App) {
 	for i, a := range apps {
 		for j, other := range apps {

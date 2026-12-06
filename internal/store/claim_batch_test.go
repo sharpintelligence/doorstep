@@ -407,6 +407,18 @@ func sharing(apps ...string) store.Shared {
 	}
 }
 
+const stageEntry = "UPDATE deployments SET state = 'staging', started_at = now() WHERE id = $1"
+
+func (e *batchEnv) holdStaging(name string) {
+	e.t.Helper()
+	if _, _, err := e.st.RecordGateResult(e.t.Context(), core.GateResult{
+		DeploymentID: e.ids[name], Name: core.StagingLockGate, Type: "lock", Phase: core.GatePhaseStaging,
+		Status: core.GatePending, Message: "frozen",
+	}); err != nil {
+		e.t.Fatalf("RecordGateResult(%s): %v", name, err)
+	}
+}
+
 func (e *batchEnv) claimWithout(app string) (store.SkipReason, bool) {
 	e.t.Helper()
 	appID := queryInt(e.t, e.st, "SELECT id FROM apps WHERE name = $1", app)
@@ -504,6 +516,35 @@ func TestClaimBatchSerialisesAppsSharingAnApplication(t *testing.T) {
 				e.claim("r1")
 				e.exec(completeEntry, "r1")
 				e.claim("r2")
+			},
+		},
+		{
+			name: "a deploy in staging holds the other apps",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.exec(stageEntry, "p1")
+				if err := e.st.ReleaseQueueEntry(e.t.Context(), e.ids["p1"], "w1", time.Hour); err != nil {
+					e.t.Fatalf("ReleaseQueueEntry: %v", err)
+				}
+				e.deploy("g1", "grafana", normal)
+				e.claim("")
+				e.finish("p1")
+				e.claim("g1")
+			},
+		},
+		{
+			name: "a deploy held in staging by a freeze does not hold the other apps",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.exec(stageEntry, "p1")
+				e.holdStaging("p1")
+				if err := e.st.ReleaseQueueEntry(e.t.Context(), e.ids["p1"], "w1", time.Hour); err != nil {
+					e.t.Fatalf("ReleaseQueueEntry: %v", err)
+				}
+				e.deploy("g1", "grafana", normal)
+				e.claim("g1")
 			},
 		},
 		{

@@ -190,7 +190,7 @@ func (e *Engine) releaseStaging(ctx context.Context, d core.Deployment, run core
 	}
 	e.unstage(ctx, d, run)
 	if !released {
-		e.logFor(d).InfoContext(ctx, "staging passed; holding before the pin while a freeze covers the app", slog.Duration("retry_in", e.beforePoll))
+		e.logFor(d).InfoContext(ctx, "staging passed; holding before the pin until its staging-lock gate passes", slog.Duration("retry_in", e.beforePoll))
 		return d, Result{RequeueAfter: e.beforePoll}, nil
 	}
 	e.logFor(pinning).InfoContext(ctx, "staging passed; pinning", slog.String("environment", run.Environment()))

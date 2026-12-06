@@ -322,7 +322,7 @@ const (
 	DefaultStagingBranch  = "doorstep-staging"
 	DefaultStagingTimeout = 30 * time.Minute
 	StagingHealthGate     = "staging-health"
-	StagingLockGate       = "staging-lock"
+	StagingLockGate       = core.StagingLockGate
 )
 
 type Staging struct {

@@ -161,7 +161,7 @@ The GitHub App already has contents write on the GitOps repository, which covers
 
 ## Freezes
 
-A freeze does not stop a staging run, but it stops the pin after it. Once the staging gates have passed, doorstep evaluates `staging-lock`, a `lock` gate it adds to every staged app. While a freeze covers the app, it is pending: the environment is torn down, the deployment stays in `staging` holding its place in the queue, and `staging.timeout` no longer applies. When the freeze is lifted, the deployment pins without staging again. The check and the move to `pinning` happen together, so once `doorstep lock` succeeds no deployment it covers is pinned from staging. A rollback can still take over from a held deployment.
+A freeze does not stop a staging run, but it stops the pin after it. Once the staging gates have passed, doorstep evaluates `staging-lock`, a `lock` gate it adds to every staged app. While a freeze covers the app, it is pending: the environment is torn down, the deployment stays in `staging` holding its place in the queue, and `staging.timeout` no longer applies. When the freeze is lifted, the deployment pins without staging again. If it shares its Argo CD Application with other apps, a held deployment does not stop their deploys, and once the freeze is lifted it pins only when none of them is in flight; until then `staging-lock` stays pending and names the deployment it waits for ([configuration.md](configuration.md#apps-that-share-an-application)). The check and the move to `pinning` happen together, so once `doorstep lock` succeeds no deployment it covers is pinned from staging. A rollback can still take over from a held deployment.
 
 ## When staging fails
 

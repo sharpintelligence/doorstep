@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -141,6 +142,42 @@ func TestReleaseStaging(t *testing.T) {
 
 	if _, err := st.ReleaseStaging(t.Context(), stagingRelease(d, lockJudge(&seen))); !errors.Is(err, core.ErrStateConflict) {
 		t.Fatalf("ReleaseStaging() after the release error = %v", err)
+	}
+}
+
+func TestReleaseStagingWaitsForAppsSharingTheApplication(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustStage(t, st, "web", "a1b2c3")
+	syncing := mustCreateIn(t, st, newDeployment("api"), core.StateSyncing)
+	held := mustStage(t, st, "shop", "d4e5f6")
+	if _, _, err := st.RecordGateResult(t.Context(), core.GateResult{
+		DeploymentID: held.ID, Name: core.StagingLockGate, Type: "lock", Phase: core.GatePhaseStaging, Status: core.GatePending, Message: "frozen",
+	}); err != nil {
+		t.Fatalf("RecordGateResult: %v", err)
+	}
+	mustExec(t, st, "UPDATE queue_entries SET lease_owner = 'w9', lease_expires_at = now() + interval '1 hour' WHERE deployment_id = $1", held.ID)
+	var seen [][]core.Lock
+	r := stagingRelease(d, lockJudge(&seen))
+	r.Shared = func(t core.Target) store.SharedApplication {
+		return store.NewSharedApplication(t, "argocd/monitoring", []string{"api", "shop"})
+	}
+
+	waiting, err := st.ReleaseStaging(t.Context(), r)
+	if err != nil {
+		t.Fatalf("ReleaseStaging() beside a peer in flight: %v", err)
+	}
+	want := fmt.Sprintf("waiting for api deployment %d, which shares Argo CD Application argocd/monitoring", syncing.ID)
+	if waiting.Released || waiting.Deployment.State != core.StateStaging || waiting.Gate.Status != core.GatePending || waiting.Gate.Message != want {
+		t.Fatalf("ReleaseStaging() beside a peer in flight = %+v, want held with %q", waiting, want)
+	}
+
+	mustAdvance(t, st, syncing, core.StateSucceeded)
+	mustExec(t, st, "DELETE FROM queue_entries WHERE deployment_id = $1", syncing.ID)
+	released, err := st.ReleaseStaging(t.Context(), r)
+	if err != nil || !released.Released || released.Deployment.State != core.StatePinning || released.Gate.Status != core.GatePassed {
+		t.Fatalf("ReleaseStaging() beside a peer held in staging = %+v, %v; want released", released, err)
 	}
 }
 

@@ -118,7 +118,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 		SyncTimeout: in.apps.SyncTimeout,
 		Staging:     in.apps.Staging,
 		Stager:      stager{writer: in.writer, applications: in.watcher, apps: in.apps},
-		StagingLock: stagingLock{store: in.store, recorder: evaluator},
+		StagingLock: stagingLock{store: in.store, recorder: evaluator, shared: in.apps.SharedApplication},
 		Logger:      in.logger,
 	})
 	if err != nil {

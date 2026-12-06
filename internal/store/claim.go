@@ -35,6 +35,14 @@ type SharedApplication struct {
 
 type Shared func(core.Target) SharedApplication
 
+func NewSharedApplication(t core.Target, key string, apps []string) SharedApplication {
+	shared := SharedApplication{Key: key}
+	for _, app := range apps {
+		shared.Peers = append(shared.Peers, core.Target{App: app, Environment: t.Environment})
+	}
+	return shared
+}
+
 type SkippedTarget struct {
 	AppID  AppID
 	Reason SkipReason
@@ -116,18 +124,28 @@ WITH peers AS (
     FROM apps a
     JOIN unnest($1::text[], $2::text[]) AS p (name, environment)
         ON a.name = p.name AND a.environment = p.environment
+),
+peer_deployments AS NOT MATERIALIZED (
+    SELECT d.id, d.state, d.kind, p.name AS app
+    FROM deployments d
+    JOIN peers p ON p.id = d.app_id
+    WHERE NOT (
+        d.state = $8
+        AND EXISTS (
+            SELECT 1 FROM gate_results g
+            WHERE g.deployment_id = d.id AND g.phase = $9 AND g.name = $10 AND g.status = $11
+        )
+    )
 )
 SELECT holder.id, holder.app
 FROM (
-    SELECT d.id, p.name AS app, 0 AS rank
-    FROM deployments d
-    JOIN peers p ON p.id = d.app_id
+    SELECT d.id, d.app, 0 AS rank
+    FROM peer_deployments d
     WHERE d.state = ANY($3::text[])
     UNION ALL
-    SELECT q.deployment_id, p.name, 1
+    SELECT q.deployment_id, d.app, 1
     FROM queue_entries q
-    JOIN peers p ON p.id = q.app_id
-    JOIN deployments d ON d.id = q.deployment_id
+    JOIN peer_deployments d ON d.id = q.deployment_id
     WHERE q.lease_expires_at > now()
        OR (
            d.state = $4
@@ -269,7 +287,8 @@ func (s *Store) sharedHolder(ctx context.Context, id core.DeploymentID, priority
 	}
 	w := core.QueueWait{Reason: core.WaitSharedApplication, ArgoCDApplication: shared.Key}
 	err := s.db.QueryRow(ctx, sharedHolderSQL, names, environments, core.ActiveStates(),
-		core.StateQueued, core.KindRollback, priority, id).Scan(&w.DeploymentID, &w.App)
+		core.StateQueued, core.KindRollback, priority, id,
+		core.StateStaging, core.GatePhaseStaging, core.StagingLockGate, core.GatePending).Scan(&w.DeploymentID, &w.App)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.QueueWait{}, false, nil
 	}
