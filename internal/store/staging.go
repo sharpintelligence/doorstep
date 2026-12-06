@@ -169,9 +169,12 @@ func (s *Store) holdForSharedApplication(ctx context.Context, d core.Deployment,
 	if shared.Key == "" || len(shared.Peers) == 0 {
 		return nil
 	}
-	priority := core.PriorityNormal
+	var priority core.Priority
 	err := s.db.QueryRow(ctx, selectQueuePrioritySQL, d.ID).Scan(&priority)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("deployment %d in staging has no queue entry: %w", d.ID, core.ErrNotFound)
+	}
+	if err != nil {
 		return fmt.Errorf("read the queue priority of deployment %d: %w", d.ID, err)
 	}
 	w, held, err := s.lockSharedHolder(ctx, d.ID, priority, shared)

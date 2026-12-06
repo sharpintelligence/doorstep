@@ -181,6 +181,180 @@ func TestReleaseStagingWaitsForAppsSharingTheApplication(t *testing.T) {
 	}
 }
 
+func sharedRelease(d core.Deployment, seen *[][]core.Lock) store.StagingRelease {
+	r := stagingRelease(d, lockJudge(seen))
+	r.Shared = func(t core.Target) store.SharedApplication {
+		peer := "api"
+		if t.App == "api" {
+			peer = "web"
+		}
+		return store.NewSharedApplication(t, "argocd/monitoring", []string{peer})
+	}
+	return r
+}
+
+func TestReleaseStagingYieldsToAPeerRollback(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustStage(t, st, "web", "a1b2c3")
+	previous := mustCreateIn(t, st, newDeployment("api"), core.StateSucceeded)
+	mustExec(t, st, "DELETE FROM queue_entries WHERE deployment_id = $1", previous.ID)
+	rb := newDeployment("api")
+	rb.Kind = core.KindRollback
+	rb.Source = core.SourceSystem
+	rb.RollbackOfID = &previous.ID
+	rollback := mustCreate(t, st, rb, int(core.PriorityRollback))
+	var seen [][]core.Lock
+
+	waiting, err := st.ReleaseStaging(t.Context(), sharedRelease(d, &seen))
+	want := fmt.Sprintf("waiting for api deployment %d, which shares Argo CD Application argocd/monitoring", rollback.ID)
+	if err != nil || waiting.Released || waiting.Gate.Message != want {
+		t.Fatalf("ReleaseStaging() beside a queued peer rollback = %+v, %v; want held with %q", waiting, err, want)
+	}
+
+	mustExec(t, st, "DELETE FROM queue_entries WHERE deployment_id = $1", rollback.ID)
+	mustExec(t, st, "UPDATE deployments SET state = 'cancelled', finished_at = now() WHERE id = $1", rollback.ID)
+	if released, err := st.ReleaseStaging(t.Context(), sharedRelease(d, &seen)); err != nil || !released.Released {
+		t.Fatalf("ReleaseStaging() after the rollback = %+v, %v; want released", released, err)
+	}
+}
+
+func TestReleaseStagingKeepsTheFreezeOverAPeerWait(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustStage(t, st, "web", "a1b2c3")
+	mustCreateIn(t, st, newDeployment("api"), core.StateSyncing)
+	mustFreeze(t, st, freeze(appTarget("web"), "alice", "launch"))
+	var seen [][]core.Lock
+
+	held, err := st.ReleaseStaging(t.Context(), sharedRelease(d, &seen))
+	if err != nil || held.Released || held.Gate.Status != core.GatePending || held.Gate.Message != "frozen by alice" {
+		t.Fatalf("ReleaseStaging() under a freeze beside a peer in flight = %+v, %v; want the freeze message", held, err)
+	}
+}
+
+func TestReleaseStagingWithoutAQueueEntry(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustStage(t, st, "web", "a1b2c3")
+	mustExec(t, st, "DELETE FROM queue_entries WHERE deployment_id = $1", d.ID)
+	var seen [][]core.Lock
+	if _, err := st.ReleaseStaging(t.Context(), sharedRelease(d, &seen)); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("ReleaseStaging() without a queue entry error = %v, want not found", err)
+	}
+	if results, _ := st.ListGateResults(t.Context(), d.ID); len(results) != 0 {
+		t.Errorf("failed release recorded %+v", results)
+	}
+}
+
+func TestReleaseStagingAndAPeerClaimTakeTheApplicationInTurn(t *testing.T) {
+	t.Parallel()
+
+	shared := func(t core.Target) store.SharedApplication {
+		peer := "api"
+		if t.App == "api" {
+			peer = "web"
+		}
+		return store.NewSharedApplication(t, "argocd/monitoring", []string{peer})
+	}
+	setup := func(t *testing.T) (*store.Store, core.Deployment, core.Deployment) {
+		t.Helper()
+		st := storetest.Open(t)
+		d := mustStage(t, st, "web", "a1b2c3")
+		mustExec(t, st, "UPDATE queue_entries SET lease_owner = 'w9', lease_expires_at = now() + interval '1 hour' WHERE deployment_id = $1", d.ID)
+		peer := mustCreate(t, st, newDeployment("api"), 0)
+		return st, d, peer
+	}
+	waitForWaiter := func(t *testing.T, st *store.Store) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			n, err := store.SharedApplicationWaiters(t.Context(), st)
+			if err != nil {
+				t.Fatalf("SharedApplicationWaiters: %v", err)
+			}
+			if n > 0 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the second transaction did not wait for the first")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	t.Run("release first", func(t *testing.T) {
+		t.Parallel()
+		st, d, _ := setup(t)
+		var seen [][]core.Lock
+		r := stagingRelease(d, lockJudge(&seen))
+		r.Shared = shared
+		type claimed struct {
+			ok  bool
+			err error
+		}
+		second := make(chan claimed, 1)
+		err := st.InTx(t.Context(), func(tx *store.Store) error {
+			released, err := tx.ReleaseStaging(t.Context(), r)
+			if err != nil || !released.Released {
+				t.Fatalf("ReleaseStaging() = %+v, %v; want released", released, err)
+			}
+			go func() {
+				_, ok, err := st.ClaimBatch(t.Context(), "w2", testLease, nil, shared)
+				second <- claimed{ok: ok, err: err}
+			}()
+			waitForWaiter(t, st)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("InTx: %v", err)
+		}
+		if got := <-second; got.err != nil || got.ok {
+			t.Errorf("peer ClaimBatch = %v, %v; want nothing while web pins", got.ok, got.err)
+		}
+	})
+
+	t.Run("claim first", func(t *testing.T) {
+		t.Parallel()
+		st, d, peer := setup(t)
+		if _, _, err := st.RecordGateResult(t.Context(), core.GateResult{
+			DeploymentID: d.ID, Name: core.StagingLockGate, Type: "lock", Phase: core.GatePhaseStaging, Status: core.GatePending, Message: "frozen by alice",
+		}); err != nil {
+			t.Fatalf("RecordGateResult: %v", err)
+		}
+		var seen [][]core.Lock
+		r := stagingRelease(d, lockJudge(&seen))
+		r.Shared = shared
+		type releasedResult struct {
+			got store.StagingReleased
+			err error
+		}
+		second := make(chan releasedResult, 1)
+		err := st.InTx(t.Context(), func(tx *store.Store) error {
+			got, ok, err := tx.ClaimBatch(t.Context(), "w2", testLease, nil, shared)
+			if err != nil || !ok || got.Deployment.ID != peer.ID {
+				t.Fatalf("ClaimBatch = %d, %v, %v; want the peer", got.Deployment.ID, ok, err)
+			}
+			go func() {
+				got, err := st.ReleaseStaging(t.Context(), r)
+				second <- releasedResult{got: got, err: err}
+			}()
+			waitForWaiter(t, st)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("InTx: %v", err)
+		}
+		want := fmt.Sprintf("waiting for api deployment %d, which shares Argo CD Application argocd/monitoring", peer.ID)
+		if got := <-second; got.err != nil || got.got.Released || got.got.Gate.Message != want {
+			t.Errorf("ReleaseStaging() = %+v, %v; want held with %q", got.got, got.err, want)
+		}
+	})
+}
+
 func TestReleaseStagingRejectsOtherTransitions(t *testing.T) {
 	t.Parallel()
 

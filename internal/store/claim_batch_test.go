@@ -548,6 +548,20 @@ func TestClaimBatchSerialisesAppsSharingAnApplication(t *testing.T) {
 			},
 		},
 		{
+			name: "a deploy held in staging by a freeze does not hold the other apps while its handler holds the lease",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.exec(stageEntry, "p1")
+				e.holdStaging("p1")
+				e.deploy("g1", "grafana", normal)
+				got, ok, err := e.st.ClaimBatch(e.t.Context(), "w2", testLease, nil, e.peers)
+				if err != nil || !ok || got.Deployment.ID != e.ids["g1"] {
+					e.t.Fatalf("ClaimBatch = %d, %v, %v; want g1 beside the leased, held p1", got.Deployment.ID, ok, err)
+				}
+			},
+		},
+		{
 			name: "deploys already in flight resume",
 			run: func(e *batchEnv) {
 				e.deploy("p1", "prometheus", normal)
