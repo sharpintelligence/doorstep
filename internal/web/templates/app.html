@@ -42,6 +42,11 @@
 </div>
 </section>
 
+{{with $v.Pending}}<section>
+<h2>Pending changes</h2>
+{{template "pending-diff" .}}
+</section>{{end}}
+
 <section aria-labelledby="queue-heading">
 <h2 id="queue-heading">Queue <span class="app-count">{{len $v.Waiting}} waiting</span></h2>
 {{if $v.Waiting}}

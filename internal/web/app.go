@@ -108,6 +108,7 @@ type appView struct {
 	CanOperate  bool
 	BlockedChip chip
 	Form        appForm
+	Pending     *pendingView
 	freeze      *core.Lock
 	lockCount   int
 }
@@ -247,6 +248,7 @@ func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID
 		return appView{}, err
 	}
 	view.Lock, view.freeze, view.lockCount = locks.apps[app.Name], locks.global, locks.count
+	view.Pending = h.pending(ctx, app.Target)
 	return view, nil
 }
 

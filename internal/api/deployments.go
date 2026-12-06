@@ -78,6 +78,7 @@ func (a *api) getDeployment(w http.ResponseWriter, r *http.Request) {
 	if a.queue != nil {
 		detail.WaitingFor = newQueueWait(a.queue.DeploymentWait(r.Context(), h.Deployment))
 	}
+	detail.PullRequest = a.mergedPullRequest(r.Context(), h.Deployment)
 	writeJSON(w, http.StatusOK, detail)
 }
 

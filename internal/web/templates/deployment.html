@@ -151,8 +151,16 @@
 {{with $d.ContentVersion}}<div><dt>Content version</dt><dd><code>{{.}}</code></dd></div>{{end}}
 {{with $d.PinCommitSHA}}<div><dt>Pin commit</dt><dd>{{template "link" (commitLink $d.GitOpsRepository .)}} in <code>{{$d.GitOpsRepository}}</code></dd></div>{{end}}
 {{with $d.ArgoCDRevision}}<div><dt>Argo CD revision</dt><dd>{{template "link" (revisionLink $d.GitOpsRepository .)}}</dd></div>{{end}}
+{{with .Content.PullRequest}}<div><dt>Pull request</dt><dd>{{if .URL}}<a href="{{.URL}}" rel="noopener noreferrer">#{{.Number}}</a>{{else}}#{{.Number}}{{end}}</dd></div>{{end}}
 </dl>
 </section>
+
+{{with .Content.Pending}}
+<section class="side-card" aria-labelledby="pending-heading">
+<h2 id="pending-heading">Pending changes</h2>
+{{template "pending-diff" .}}
+</section>
+{{end}}
 
 {{if or .Content.Rollbacks .Content.Retries}}
 <section class="side-card" aria-labelledby="related-heading">
