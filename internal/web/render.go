@@ -49,6 +49,7 @@ type page struct {
 	Crumbs    []crumb
 	Status    string
 	Freeze    *core.Lock
+	frozen    bool
 	Principal auth.Principal
 	SignedIn  bool
 	CSRF      string
@@ -109,8 +110,11 @@ func (h *Handler) newPage(r *http.Request, title, nav string, content any) page 
 }
 
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, name string, p page) {
-	if p.SignedIn {
+	if p.SignedIn && !p.frozen {
 		p.Freeze = h.globalLock(r.Context())
+	}
+	if p.Freeze != nil && p.Status != "" && p.Nav != "locks" {
+		p.Status = "Deploys are frozen. " + p.Status
 	}
 	var buf bytes.Buffer
 	if err := h.pages[name].ExecuteTemplate(&buf, "layout", p); err != nil {
@@ -126,6 +130,10 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, nam
 	if r.Method != http.MethodHead {
 		_, _ = buf.WriteTo(w)
 	}
+}
+
+func (p *page) setFreeze(l *core.Lock) {
+	p.Freeze, p.frozen = l, true
 }
 
 func (h *Handler) globalLock(ctx context.Context) *core.Lock {

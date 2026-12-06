@@ -119,10 +119,10 @@ func TestOnlyTheStatusSentenceIsALiveRegion(t *testing.T) {
 		path   string
 		status string
 	}{
-		{path: "/", status: "1 deploy in flight, 1 waiting. 1 app locked."},
-		{path: "/apps/blog", status: "Running #7. #9 is syncing. 1 waiting. blog is locked."},
-		{path: "/deployments/9", status: "Deployment #9 is syncing."},
-		{path: "/deployments/7", status: "Deployment #7 succeeded."},
+		{path: "/", status: "Deploys are frozen. 1 deploy in flight, 1 waiting. 1 app locked."},
+		{path: "/apps/blog", status: "Deploys are frozen. Running #7. #9 is syncing. 1 waiting. blog is locked."},
+		{path: "/deployments/9", status: "Deploys are frozen. Deployment #9 is syncing."},
+		{path: "/deployments/7", status: "Deploys are frozen. Deployment #7 succeeded."},
 		{path: "/locks", status: "A global freeze and 1 app lock are stopping deploys."},
 		{path: "/locks?notice=locked", status: "A global freeze and 1 app lock are stopping deploys."},
 		{path: "/audit"},
@@ -273,5 +273,29 @@ func TestTimesShowAbsoluteTimeWithoutJavaScript(t *testing.T) {
 	}
 	if n, abs := strings.Count(html, "<time "), strings.Count(html, `<span class="abs">`); n == 0 || n != abs {
 		t.Errorf("%d times, %d with an absolute time", n, abs)
+	}
+}
+
+func TestStatusSentenceWithoutAFreeze(t *testing.T) {
+	t.Parallel()
+
+	html := pageAs(t, unlockedFakes(), "/apps/blog", viewer)
+	if line := statusLine.FindString(html); !strings.Contains(line, ">Running #7. #9 is syncing. 1 waiting.<") {
+		t.Errorf("status sentence = %q", line)
+	}
+}
+
+func TestEachPageReadsLocksOnce(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{"/", "/apps/blog", "/locks", "/deployments/9", "/audit"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			f := richFakes()
+			pageAs(t, f, path, viewer)
+			if f.locks.lists != 1 {
+				t.Errorf("lock list read %d times, want once", f.locks.lists)
+			}
+		})
 	}
 }

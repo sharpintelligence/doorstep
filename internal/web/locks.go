@@ -60,6 +60,7 @@ func (h *Handler) renderLocks(w http.ResponseWriter, r *http.Request, status int
 	p := h.newPage(r, "Locks", "locks", view)
 	p.Error = message
 	p.Status = view.status()
+	p.setFreeze(view.Global)
 	p.Live = "/locks"
 	h.render(w, r, status, "locks", p)
 }

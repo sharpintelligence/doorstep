@@ -34,6 +34,7 @@ type appView struct {
 	Lock      *core.Lock
 	CanDeploy bool
 	Form      appForm
+	freeze    *core.Lock
 }
 
 func (v appView) status() string {
@@ -102,6 +103,7 @@ func (h *Handler) renderApp(w http.ResponseWriter, r *http.Request, app App, bef
 	p.Error = message
 	p.Crumbs = []crumb{{Text: "Apps", URL: "/"}, {Text: app.Name, Current: true}}
 	p.Status = view.status()
+	p.setFreeze(view.freeze)
 	p.Live = "/apps/" + url.PathEscape(app.Name)
 	if before > 0 {
 		p.Live += "?before=" + strconv.FormatInt(int64(before), 10)
@@ -138,7 +140,7 @@ func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID
 	if err != nil {
 		return appView{}, err
 	}
-	view.Lock = locks.apps[app.Name]
+	view.Lock, view.freeze = locks.apps[app.Name], locks.global
 	return view, nil
 }
 

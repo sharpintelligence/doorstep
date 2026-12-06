@@ -20,7 +20,8 @@ type appSummary struct {
 }
 
 type overviewView struct {
-	Apps []appSummary
+	Apps   []appSummary
+	freeze *core.Lock
 }
 
 func (v overviewView) status() string {
@@ -94,6 +95,7 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	p := h.newPage(r, "Apps", "apps", view)
 	p.Status = view.status()
+	p.setFreeze(view.freeze)
 	p.Live = "/"
 	h.render(w, r, http.StatusOK, "overview", p)
 }
@@ -132,7 +134,7 @@ func (h *Handler) loadOverview(ctx context.Context) (overviewView, error) {
 			waiting[e.Deployment.Target]++
 		}
 	}
-	view := overviewView{Apps: make([]appSummary, 0, len(h.apps))}
+	view := overviewView{Apps: make([]appSummary, 0, len(h.apps)), freeze: locks.global}
 	for _, app := range h.apps {
 		view.Apps = append(view.Apps, appSummary{
 			App:        app,

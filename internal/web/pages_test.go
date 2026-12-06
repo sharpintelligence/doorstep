@@ -117,7 +117,7 @@ func TestPagesRender(t *testing.T) {
 				`<strong>All deploys are frozen</strong> by user:oidc:bob: release &lt;script&gt;`,
 				`hx-get="/" hx-select="#live" hx-select-oob="#status:innerHTML,#freeze:innerHTML" hx-swap="outerHTML" hx-trigger="every 5s"`,
 				`<time datetime="2026-11-24T11:50:00Z">10 minutes ago <span class="abs">2026-11-24 11:50 UTC</span></time>`,
-				`<p id="status" class="status" aria-live="polite">1 deploy in flight, 1 waiting. 1 app locked.</p>`,
+				`<p id="status" class="status" aria-live="polite">Deploys are frozen. 1 deploy in flight, 1 waiting. 1 app locked.</p>`,
 				`<span class="badge ok">succeeded</span>`,
 			},
 			reject: []string{hostile},
