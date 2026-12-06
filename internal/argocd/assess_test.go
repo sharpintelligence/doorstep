@@ -670,6 +670,24 @@ func TestAssessWithoutAncestryUsesEquality(t *testing.T) {
 	}
 }
 
+func TestAssessStaleApplicationIsNotReady(t *testing.T) {
+	t.Parallel()
+
+	stale := with(synced(otherSHA), func(a *argocdtest.Application) {
+		a.Operation = &argocdtest.Operation{Phase: "Succeeded", Message: "successfully synced (all tasks run)", Revision: otherSHA}
+	})
+	got := assess(decode(t, stale), repository, pinSHA, func(string) bool { return false }, time.Now())
+	if got.Ready() || got.Reached {
+		t.Fatalf("stale healthy application is ready: %+v", got)
+	}
+	if got.State != core.SyncSynced || got.Health.Status != core.HealthHealthy {
+		t.Fatalf("state = %s, health = %s, want the old synced and healthy status reported as is", got.State, got.Health.Status)
+	}
+	if got.Failure == nil || got.Failure.Reason != core.SyncReasonNotObserved || got.Failure.Class != core.FailureTransient {
+		t.Fatalf("failure = %+v, want transient not_observed", got.Failure)
+	}
+}
+
 func TestNormaliseRepo(t *testing.T) {
 	t.Parallel()
 

@@ -98,6 +98,53 @@ Rolling back across a release that migrated the database puts old code on a new 
 
 `/` lists every app with what it runs; `/apps/<app>` shows the queue, blocks and history and has the deploy, rollback, block and lock forms; `/deployments/<id>` shows gates, retry attempts with their diagnosis, events and lineage; `/locks`, `/audit` and `/tokens` (admins) cover the rest. While a global lock is held, a strip under the header of every page says who froze deploys, why and until when. Pages refresh every 5 seconds. Times show as relative and in UTC. Everything works without JavaScript.
 
+## Upgrading Argo CD through doorstep
+
+An Application that manages Argo CD's own install is an ordinary promoted app ([ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md)): merging the upgrade to the followed branch approves it, doorstep writes it to `deploy/argocd`, and Argo CD applies it to itself. Nothing is special-cased and no setting marks the app as self-managing. Recommended settings:
+
+```yaml
+apps:
+  - name: argocd
+    source:
+      repo: example-user/homelab
+    promote:
+      paths: [kubernetes/bootstrap/argocd]
+    argocd:
+      application: argocd
+      sync_timeout: 15m
+    auto_rollback: true
+    gates:
+      after:
+        - type: health
+        - type: soak
+          duration: 10m
+```
+
+- **While Argo CD restarts.** doorstep reads the Application through the Kubernetes API, not through Argo CD, so it keeps working. A restarting controller does not update the Application's status, so it still shows the old revision and the deployment keeps waiting with `not_observed`. It succeeds once the Application reports the new revision synced and healthy. Allow the upgrade `argocd.sync_timeout` per attempt, times `retry.max_attempts`; 15 minutes covers a controller restart and the resync.
+- **Soak.** The soak starts when the Application is healthy again and restarts if it degrades, so a new controller that syncs and then crash-loops fails the deploy. A controller that reports `Healthy` once and then dies without updating the Application passes the soak. Only an external check sees that: add a [`prometheus` gate](gates.md#prometheus) on the controller's own metrics, for example `up{job="argocd-application-controller"} == 1` or a bound on its reconcile errors.
+- **When the upgrade is broken.** With `auto_rollback`, doorstep writes the rollback to `deploy/argocd` like any other. If Argo CD can still sync, it applies the previous version. If it cannot, the write does nothing harm: `deploy/argocd` is back at the last good content and nothing is applied.
+- **A failed rollback of this app means act now.** You get `deploy.failed` and then a failed rollback (`rollback_failed` in [metrics](metrics.md)). Nothing in the cluster will fix itself, and no other promoted app deploys until Argo CD works again. Alert on it:
+
+```promql
+sum by (app) (increase(doorstep_deployment_duration_seconds_count{app="argocd",outcome="rollback_failed"}[1h])) > 0
+```
+
+### Repairing a broken Argo CD
+
+1. Look at what is wrong: `kubectl -n argocd get pods` and the logs of the failing pod.
+2. Check out the head of `deploy/argocd` in the GitOps repository. After a rollback it holds the last good content.
+3. Render `kubernetes/bootstrap/argocd` the way you did at bootstrap and apply it directly:
+
+   ```sh
+   <render command> | kubectl apply --server-side -f -
+   ```
+
+4. Let Argo CD converge: it syncs the Application to the same content, and the Application reports synced and healthy again.
+
+The failed version stays blocked, so doorstep does not retry it. It is promoted again when a later merge changes `kubernetes/bootstrap/argocd`; the [block](#blocks) holds until main changes those files. If you decide the upgrade is fine after all, unblock it.
+
+Staging cannot cover this: Argo CD's install is cluster-scoped, so a staging copy of the app never exercises it. Read the upgrade notes and take the soak and external gate seriously instead.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
@@ -120,3 +167,4 @@ Rolling back across a release that migrated the database puts old code on a new 
 | Webhook deliveries get `404` | No webhook secret is configured; set one or deactivate the webhook. |
 | Webhook deliveries fail with `401` | The webhook secret differs from the App's, or doorstep was not restarted after rotating it. The poller still picks up commits. |
 | `github api: 401` mentioning `Expiration time` | The host clock is off by more than a minute; run NTP. |
+| An Argo CD upgrade fails and its rollback fails too | Argo CD cannot apply the rollback. Follow [Repairing a broken Argo CD](#repairing-a-broken-argo-cd). |
