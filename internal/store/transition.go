@@ -27,13 +27,13 @@ type Transition struct {
 
 const transitionDeploymentSQL = `
 UPDATE deployments
-SET state = $7,
-    started_at = CASE WHEN $8::boolean THEN COALESCE(started_at, now()) ELSE started_at END,
-    finished_at = CASE WHEN $9::boolean THEN now() ELSE finished_at END,
-    failure_reason = COALESCE(NULLIF($10::text, ''), failure_reason),
-    superseded_by_id = COALESCE($11::bigint, superseded_by_id),
+SET state = $8,
+    started_at = CASE WHEN $9::boolean THEN COALESCE(started_at, now()) ELSE started_at END,
+    finished_at = CASE WHEN $10::boolean THEN now() ELSE finished_at END,
+    failure_reason = COALESCE(NULLIF($11::text, ''), failure_reason),
+    superseded_by_id = COALESCE($12::bigint, superseded_by_id),
     ` + lineagePatchSQL + `
-WHERE id = $1 AND state = $12
+WHERE id = $1 AND state = $13
 RETURNING app_id`
 
 const deleteQueueEntrySQL = `DELETE FROM queue_entries WHERE deployment_id = $1`
@@ -66,7 +66,7 @@ func (s *Store) TransitionDeployment(ctx context.Context, t Transition) (core.De
 		var appID AppID
 		err := tx.db.QueryRow(ctx, transitionDeploymentSQL,
 			t.ID,
-			t.Lineage.Digest, t.Lineage.PreviousDigest, t.Lineage.GitOpsRepository, t.Lineage.PinCommitSHA, t.Lineage.ArgoCDRevision,
+			t.Lineage.Digest, t.Lineage.PreviousDigest, t.Lineage.GitOpsRepository, t.Lineage.PinCommitSHA, t.Lineage.ArgoCDRevision, t.Lineage.ContentVersion,
 			t.To, t.To.Active(), t.To.Terminal(), t.FailureReason, t.SupersededByID, t.From,
 		).Scan(&appID)
 		if errors.Is(err, pgx.ErrNoRows) {

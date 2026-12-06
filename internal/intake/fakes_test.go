@@ -198,8 +198,21 @@ func (q *fakeQueue) fail(err error) {
 type fakeBlocks struct {
 	mu      sync.Mutex
 	blocked map[string]core.Block
+	content []core.Block
 	err     error
 	calls   int
+}
+
+func (f *fakeBlocks) ActiveContentBlocks(_ context.Context, t core.Target) ([]core.Block, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.Block
+	for _, b := range f.content {
+		if b.Target == t {
+			out = append(out, b)
+		}
+	}
+	return out, f.err
 }
 
 func (f *fakeBlocks) Blocked(_ context.Context, t core.Target, commit core.Commit) (core.Block, bool, error) {

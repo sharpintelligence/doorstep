@@ -48,7 +48,8 @@ type deploymentInfo struct {
 		Digest         string `json:"digest"`
 		PreviousDigest string `json:"previous_digest"`
 	} `json:"image"`
-	GitOps struct {
+	ContentVersion string `json:"content_version"`
+	GitOps         struct {
 		Repository string `json:"repository"`
 		CommitSHA  string `json:"commit_sha"`
 	} `json:"gitops"`
@@ -338,6 +339,7 @@ func lineageFields(d deploymentInfo) [][2]string {
 		{"image", joinNonEmpty(":", printable(d.Image.Repository), printable(d.Image.Tag))},
 		{"digest", printable(d.Image.Digest)},
 		{"previous digest", printable(d.Image.PreviousDigest)},
+		{"content version", printable(d.ContentVersion)},
 		{"gitops", atText(printable(d.GitOps.Repository), printable(d.GitOps.CommitSHA))},
 		{"argocd revision", printable(d.ArgoCD.Revision)},
 		{"rollback of", idText(d.RollbackOfID)},

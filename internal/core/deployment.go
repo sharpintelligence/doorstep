@@ -56,6 +56,7 @@ type Deployment struct {
 	PinCommitSHA     string
 	GitOpsRepository string
 	ArgoCDRevision   string
+	ContentVersion   string
 	ParentID         *DeploymentID
 	RollbackOfID     *DeploymentID
 	SupersededByID   *DeploymentID
@@ -92,6 +93,9 @@ func (d Deployment) Validate() error {
 	if d.PinCommitSHA != "" {
 		errs = append(errs, prefixError("pin commit", ValidateCommitSHA(d.PinCommitSHA)))
 	}
+	if d.ContentVersion != "" {
+		errs = append(errs, ValidateContentVersion(d.ContentVersion))
+	}
 	errs = append(errs, validateMigration(d.Migration, d.MigrationReason))
 	switch d.Kind {
 	case KindRollback:
@@ -115,4 +119,16 @@ func prefixError(prefix string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("%s: %w", prefix, err)
+}
+
+func (d Deployment) SameVersion(o Deployment) bool {
+	switch {
+	case d.Promoted() != o.Promoted():
+		return false
+	case !d.Promoted():
+		return d.Digest == o.Digest
+	case d.ContentVersion != "" && o.ContentVersion != "":
+		return d.ContentVersion == o.ContentVersion
+	}
+	return d.Commit.SHA == o.Commit.SHA
 }

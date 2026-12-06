@@ -84,7 +84,7 @@ func rollbackMessage(plan RollbackPlan) string {
 	case RollbackQueued:
 		message := "rolling back automatically"
 		if plan.To != nil {
-			message += fmt.Sprintf(" to %s (deployment %d)", shortDigest(plan.To.Digest), plan.To.ID)
+			message += fmt.Sprintf(" to %s (deployment %d)", versionName(*plan.To), plan.To.ID)
 		}
 		if plan.Rollback != nil {
 			message += fmt.Sprintf(" as deployment %d", plan.Rollback.ID)
@@ -95,7 +95,7 @@ func rollbackMessage(plan RollbackPlan) string {
 	case RollbackNoTarget:
 		return "automatic rollback not possible: no earlier successful deployment"
 	case RollbackSameVersion:
-		return "automatic rollback skipped: this digest is the last one that succeeded"
+		return "automatic rollback skipped: this version is the last one that succeeded"
 	case RollbackInProgress:
 		return "automatic rollback skipped: a rollback is already in progress"
 	}
@@ -123,6 +123,13 @@ func withheldReason(reason string) string {
 
 func blockReason(id core.DeploymentID, reason string) string {
 	return truncate(fmt.Sprintf("automatic rollback of deployment %d: %s", id, reason), core.MaxBlockReasonLength)
+}
+
+func versionName(d core.Deployment) string {
+	if d.Promoted() {
+		return d.Commit.Repository + "@" + d.Commit.SHA[:min(len(d.Commit.SHA), shortDigestLength)]
+	}
+	return shortDigest(d.Digest)
 }
 
 func shortDigest(d core.Digest) string {

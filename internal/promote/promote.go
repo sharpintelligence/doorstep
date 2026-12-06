@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
@@ -59,6 +60,7 @@ type Git interface {
 type Options struct {
 	Apps         []App
 	Branches     Branches
+	Trees        Trees
 	Applications Applications
 	Git          Git
 	Compare      deployable.Compare
@@ -72,12 +74,16 @@ type Service struct {
 	apps         map[core.Target]App
 	order        []core.Target
 	branches     Branches
+	trees        Trees
 	applications Applications
 	git          Git
 	compare      deployable.Compare
 	interval     time.Duration
 	logger       *slog.Logger
 	handoff      Handoff
+	restorer     BlockRestorer
+	mu           sync.Mutex
+	restored     map[core.Target]bool
 }
 
 func New(opts Options) (*Service, error) {
@@ -94,11 +100,13 @@ func New(opts Options) (*Service, error) {
 	s := &Service{
 		apps:         make(map[core.Target]App, len(opts.Apps)),
 		branches:     opts.Branches,
+		trees:        opts.Trees,
 		applications: opts.Applications,
 		git:          opts.Git,
 		compare:      opts.Compare,
 		interval:     opts.Interval,
 		logger:       opts.Logger,
+		restored:     map[core.Target]bool{},
 	}
 	if s.interval <= 0 {
 		s.interval = DefaultOnboardInterval
@@ -195,6 +203,11 @@ func (s *Service) Change(ctx context.Context, t core.Target, base, head string) 
 }
 
 func (s *Service) Candidate(ctx context.Context, t core.Target, sha string) (bool, error) {
+	if app, ok := s.apps[t]; ok {
+		if err := s.restore(ctx, app); err != nil {
+			return false, err
+		}
+	}
 	baseline, err := s.Baseline(ctx, t)
 	if err != nil {
 		return false, err

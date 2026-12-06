@@ -96,5 +96,5 @@ Group updates that must move together, so one merge is one promotion. doorstep e
 - Staging is not available for promoted apps yet.
 - Every source of the Application must track `deploy/<app>`, and a promoted app cannot share its Application with another app ([configuration.md](configuration.md#promoted-apps)).
 - Helm repository, OCI and external git sources are not supported; vendor the chart into the repository.
-- Rollback, `auto_rollback` and the block commands for promoted apps: see [configuration.md](configuration.md#promoted-apps) for what is supported today.
+- Rollback writes a forward commit with the target's tree, `auto_rollback` applies as for image apps, and a rollback blocks the rolled-back change (files, not a commit) until a merge changes one of them. `doorstep block` works against what `deploy/<app>` carries. Details are in [operating.md](operating.md#promoted-apps) and [ADR 0026](decisions/0026-promoted-app-versions-and-blocks.md).
 - Only add the app once every replica runs a release that supports promoted apps; the branch cannot be protected, see the [security posture](architecture.md#security-posture).

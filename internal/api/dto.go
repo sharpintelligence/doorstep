@@ -33,6 +33,7 @@ type deployment struct {
 	Trigger         trigger            `json:"trigger"`
 	Commit          commit             `json:"commit"`
 	Image           image              `json:"image"`
+	ContentVersion  string             `json:"content_version,omitempty"`
 	GitOps          gitops             `json:"gitops"`
 	ArgoCD          argocd             `json:"argocd"`
 	ParentID        *core.DeploymentID `json:"parent_id,omitempty"`
@@ -158,6 +159,7 @@ func newDeployment(d core.Deployment) deployment {
 		Trigger:         trigger{Source: d.Source, RequestedBy: d.RequestedBy},
 		Commit:          commit{Repository: d.Commit.Repository, SHA: d.Commit.SHA},
 		Image:           image{Repository: d.Image.Repository, Tag: d.Image.Tag, Digest: d.Digest, PreviousDigest: d.PreviousDigest},
+		ContentVersion:  d.ContentVersion,
 		GitOps:          gitops{Repository: d.GitOpsRepository, CommitSHA: d.PinCommitSHA},
 		ArgoCD:          argocd{Revision: d.ArgoCDRevision},
 		ParentID:        d.ParentID,

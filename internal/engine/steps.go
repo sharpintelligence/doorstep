@@ -179,6 +179,7 @@ func (e *Engine) writePin(ctx context.Context, d core.Deployment, repin bool) (P
 	if err != nil {
 		return PinResult{}, fmt.Errorf("read pending block trailers: %w", err)
 	}
+	trailers = core.BlockTrailers{Blocks: trailers.Blocks, Unblocks: trailers.Unblocks}
 	res, err := e.pins.Pin(ctx, PinRequest{Deployment: d, Digest: d.Digest, Blocks: trailers.Blocks, Unblocks: trailers.Unblocks, Repin: repin})
 	if err != nil {
 		return PinResult{}, err

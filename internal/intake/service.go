@@ -396,6 +396,32 @@ func (s *Service) read(ctx context.Context, commit core.Commit, q *snapshotQuery
 	return readSnapshot{snapshot: snapshot, readAt: readAt}
 }
 
+func (s *Service) content(ctx context.Context, app App, commit core.Commit, log *slog.Logger) core.Content {
+	content, err := s.candidates.Content(ctx, app.Target, commit.SHA)
+	if err != nil {
+		log.WarnContext(ctx, "reading the promoted content failed; content blocks are checked before promoting instead", "error", err)
+		return nil
+	}
+	return content
+}
+
+func blockOf(ctx context.Context, b Blocks, c core.TrackedCommit, content core.Content) (core.Block, bool, error) {
+	block, found, err := b.Blocked(ctx, c.Target, c.Commit)
+	if err != nil || found || content == nil {
+		return block, found, err
+	}
+	blocks, err := b.ActiveContentBlocks(ctx, c.Target)
+	if err != nil {
+		return core.Block{}, false, err
+	}
+	for _, held := range blocks {
+		if held.Holds(content) {
+			return held, true, nil
+		}
+	}
+	return core.Block{}, false, nil
+}
+
 func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSnapshot, migrations *migrationReader, changes *changeReader) (Result, error) {
 	app := s.targets[c.Target]
 	state, checks := Evaluate(app.RequiredChecks, read.snapshot)
@@ -418,13 +444,17 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		}
 		detected = true
 	}
+	var content core.Content
+	if state == core.ChecksSuccess && app.Promoted {
+		content = s.content(ctx, app, c.Commit, log)
+	}
 	var (
 		blocked *core.Block
 		skipped bool
 	)
 	settled, enqueued, err := s.commits.Settle(ctx, c.ID, eval, func(ctx context.Context, q Queue, b Blocks) (core.DeploymentID, error) {
 		blocked, skipped = nil, false
-		block, found, err := b.Blocked(ctx, c.Target, c.Commit)
+		block, found, err := blockOf(ctx, b, c, content)
 		if err != nil {
 			return 0, fmt.Errorf("check blocks: %w", err)
 		}
@@ -454,7 +484,8 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		log.InfoContext(ctx, "evaluated commit checks", "enqueued", true, "deployment_id", int64(*settled.DeploymentID))
 	case blocked != nil:
 		log.InfoContext(ctx, "commit is blocked; not enqueued",
-			"block_id", int64(blocked.ID), "reason", blocked.Reason, "created_by", blocked.CreatedBy)
+			"block_id", int64(blocked.ID), "blocked_commit", blocked.Commit.SHA, "files", core.BlockFilePaths(blocked.Files),
+			"reason", blocked.Reason, "created_by", blocked.CreatedBy)
 	case skipped && settled.SkippedAt != nil:
 		log.InfoContext(ctx, "commit changes nothing deployable; not enqueued", "baseline", skip.Baseline.Commit.SHA, "files", skip.Files(),
 			"deployment_id", deploymentIDOf(settled))

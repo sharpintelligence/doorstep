@@ -14,7 +14,7 @@ import (
 const blockColumns = `
     b.id, a.name, a.environment, COALESCE(b.digest, ''), b.source_repository, COALESCE(b.commit_sha, ''),
     b.reason, b.created_by, b.deployment_id, b.rollback_id, b.created_at,
-    COALESCE(b.block_commit_sha, ''), b.cleared_at, COALESCE(b.cleared_by, ''), COALESCE(b.unblock_commit_sha, '')`
+    COALESCE(b.block_commit_sha, ''), b.cleared_at, COALESCE(b.cleared_by, ''), COALESCE(b.unblock_commit_sha, ''), b.files`
 
 const blockTables = `
 FROM blocks b
@@ -31,8 +31,8 @@ LIMIT 1
 FOR NO KEY UPDATE OF b`
 
 const insertBlockSQL = `
-INSERT INTO blocks (app_id, digest, commit_sha, source_repository, reason, created_by, deployment_id, rollback_id)
-VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, $5, $6, $7, $8)
+INSERT INTO blocks (app_id, digest, commit_sha, source_repository, reason, created_by, deployment_id, rollback_id, files, block_commit_sha)
+VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, $5, $6, $7, $8, $9, NULLIF($10, ''))
 RETURNING id`
 
 const completeBlockSQL = `
@@ -41,7 +41,8 @@ SET digest = COALESCE(digest, NULLIF($2, '')),
     commit_sha = COALESCE(commit_sha, NULLIF($3, '')),
     source_repository = CASE WHEN commit_sha IS NULL AND $3 <> '' THEN $4 ELSE source_repository END,
     deployment_id = COALESCE(deployment_id, $5),
-    rollback_id = COALESCE(rollback_id, $6)
+    rollback_id = COALESCE(rollback_id, $6),
+    files = COALESCE(files, $7)
 WHERE id = $1`
 
 const selectBlockSQL = `SELECT` + blockColumns + blockTables + `
@@ -68,6 +69,82 @@ WHERE a.name = $1
   AND a.environment = $2
   AND ($3::boolean OR b.cleared_at IS NULL)
 ORDER BY b.id DESC`
+
+const blocksRestoredSQL = `
+SELECT EXISTS (SELECT 1 FROM promoted_block_restores r JOIN apps a ON a.id = r.app_id WHERE a.name = $1 AND a.environment = $2)`
+
+const markBlocksRestoredSQL = `
+INSERT INTO promoted_block_restores (app_id) VALUES ($1) ON CONFLICT (app_id) DO NOTHING`
+
+const commitBlockedEverSQL = `
+SELECT EXISTS (SELECT 1 FROM blocks b JOIN apps a ON a.id = b.app_id WHERE a.name = $1 AND a.environment = $2 AND b.commit_sha = $3)`
+
+const listActiveContentBlocksSQL = `SELECT` + blockColumns + blockTables + `
+WHERE a.name = $1
+  AND a.environment = $2
+  AND b.cleared_at IS NULL
+  AND b.files IS NOT NULL
+ORDER BY b.id DESC`
+
+const pendingBlockCommitsSQL = `
+SELECT b.source_repository, b.commit_sha
+FROM blocks b
+JOIN apps a ON a.id = b.app_id
+WHERE a.name = $1
+  AND a.environment = $2
+  AND b.cleared_at IS NULL
+  AND b.files IS NOT NULL
+  AND b.block_commit_sha IS NULL
+ORDER BY b.id`
+
+const pendingUnblockCommitsSQL = `
+SELECT min(b.source_repository), b.commit_sha
+FROM blocks b
+JOIN apps a ON a.id = b.app_id
+WHERE a.name = $1
+  AND a.environment = $2
+  AND b.cleared_at IS NOT NULL
+  AND b.files IS NOT NULL
+  AND b.block_commit_sha IS NOT NULL
+  AND b.unblock_commit_sha IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM blocks x
+      WHERE x.app_id = b.app_id AND x.commit_sha = b.commit_sha AND x.files IS NOT NULL AND x.cleared_at IS NULL
+  )
+GROUP BY b.commit_sha
+ORDER BY min(b.id)`
+
+const markBlockCommitsMirroredSQL = `
+UPDATE blocks
+SET block_commit_sha = $3
+WHERE app_id = $1
+  AND commit_sha = ANY($2::text[])
+  AND files IS NOT NULL
+  AND block_commit_sha IS NULL`
+
+const markUnblockCommitsMirroredSQL = `
+UPDATE blocks
+SET unblock_commit_sha = $3
+WHERE app_id = $1
+  AND commit_sha = ANY($2::text[])
+  AND files IS NOT NULL
+  AND cleared_at IS NOT NULL
+  AND block_commit_sha IS NOT NULL
+  AND unblock_commit_sha IS NULL`
+
+const markMootUnblockCommitsSQL = `
+UPDATE blocks b
+SET unblock_commit_sha = $3
+WHERE b.app_id = $1
+  AND b.commit_sha = ANY($2::text[])
+  AND b.files IS NOT NULL
+  AND b.cleared_at IS NOT NULL
+  AND b.block_commit_sha IS NOT NULL
+  AND b.unblock_commit_sha IS NULL
+  AND EXISTS (
+      SELECT 1 FROM blocks x
+      WHERE x.app_id = b.app_id AND x.commit_sha = b.commit_sha AND x.files IS NOT NULL AND x.cleared_at IS NULL
+  )`
 
 const listActiveBlocksSQL = `SELECT` + blockColumns + `, count(*) OVER ()` + blockTables + `
 WHERE b.cleared_at IS NULL
@@ -135,7 +212,7 @@ func blockFields(b *core.Block) []any {
 	return []any{
 		&b.ID, &b.Target.App, &b.Target.Environment, &b.Digest, &b.Commit.Repository, &b.Commit.SHA,
 		&b.Reason, &b.CreatedBy, &b.DeploymentID, &b.RollbackID, &b.CreatedAt,
-		&b.BlockCommitSHA, &b.ClearedAt, &b.ClearedBy, &b.UnblockCommitSHA,
+		&b.BlockCommitSHA, &b.ClearedAt, &b.ClearedBy, &b.UnblockCommitSHA, &b.Files,
 	}
 }
 
@@ -194,13 +271,13 @@ func (s *Store) CreateBlock(ctx context.Context, b core.Block) (core.Block, bool
 		}
 		id := existing.ID
 		if found {
-			_, err = tx.db.Exec(ctx, completeBlockSQL, id, b.Digest, b.Commit.SHA, b.Commit.Repository, b.DeploymentID, b.RollbackID)
+			_, err = tx.db.Exec(ctx, completeBlockSQL, id, b.Digest, b.Commit.SHA, b.Commit.Repository, b.DeploymentID, b.RollbackID, blockFilesJSON(b.Files))
 			if err != nil {
 				return fmt.Errorf("extend block %d: %w", id, err)
 			}
 		} else {
 			err = tx.db.QueryRow(ctx, insertBlockSQL, appID, b.Digest, b.Commit.SHA, b.Commit.Repository,
-				b.Reason, b.CreatedBy, b.DeploymentID, b.RollbackID).Scan(&id)
+				b.Reason, b.CreatedBy, b.DeploymentID, b.RollbackID, blockFilesJSON(b.Files), b.BlockCommitSHA).Scan(&id)
 			if err != nil {
 				return fmt.Errorf("insert block: %w", err)
 			}
@@ -359,7 +436,75 @@ func (s *Store) PendingBlockTrailers(ctx context.Context, t core.Target) (core.B
 	if err != nil {
 		return core.BlockTrailers{}, fmt.Errorf("pending unblocks of %s: %w", t, err)
 	}
+	trailers.BlockedCommits, err = s.queryCommits(ctx, pendingBlockCommitsSQL, t)
+	if err != nil {
+		return core.BlockTrailers{}, fmt.Errorf("pending blocks of %s: %w", t, err)
+	}
+	trailers.UnblockedCommits, err = s.queryCommits(ctx, pendingUnblockCommitsSQL, t)
+	if err != nil {
+		return core.BlockTrailers{}, fmt.Errorf("pending unblocks of %s: %w", t, err)
+	}
 	return trailers, nil
+}
+
+func (s *Store) queryCommits(ctx context.Context, sql string, t core.Target) ([]core.Commit, error) {
+	rows, err := s.db.Query(ctx, sql, t.App, t.Environment)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.Commit, error) {
+		var c core.Commit
+		err := row.Scan(&c.Repository, &c.SHA)
+		return c, err
+	})
+}
+
+func (s *Store) ActiveContentBlocks(ctx context.Context, t core.Target) ([]core.Block, error) {
+	if err := t.Validate(); err != nil {
+		return nil, fmt.Errorf("list content blocks: %w", err)
+	}
+	blocks, err := s.queryBlocks(ctx, listActiveContentBlocksSQL, t.App, t.Environment)
+	if err != nil {
+		return nil, fmt.Errorf("list content blocks of %s: %w", t, err)
+	}
+	return blocks, nil
+}
+
+func (s *Store) BlocksRestored(ctx context.Context, t core.Target) (bool, error) {
+	return s.exists(ctx, "blocks restored", blocksRestoredSQL, t)
+}
+
+func (s *Store) CommitEverBlocked(ctx context.Context, t core.Target, sha string) (bool, error) {
+	return s.exists(ctx, "blocks of commit "+sha, commitBlockedEverSQL, t, sha)
+}
+
+func (s *Store) MarkBlocksRestored(ctx context.Context, t core.Target) error {
+	appID, err := s.EnsureApp(ctx, t)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(ctx, markBlocksRestoredSQL, appID); err != nil {
+		return fmt.Errorf("mark blocks of %s restored: %w", t, err)
+	}
+	return nil
+}
+
+func (s *Store) exists(ctx context.Context, what, sql string, t core.Target, args ...any) (bool, error) {
+	if err := t.Validate(); err != nil {
+		return false, fmt.Errorf("%s: %w", what, err)
+	}
+	var found bool
+	if err := s.db.QueryRow(ctx, sql, append([]any{t.App, t.Environment}, args...)...).Scan(&found); err != nil {
+		return false, fmt.Errorf("%s of %s: %w", what, t, err)
+	}
+	return found, nil
+}
+
+func blockFilesJSON(files []core.BlockFile) any {
+	if len(files) == 0 {
+		return nil
+	}
+	return files
 }
 
 func (s *Store) queryDigests(ctx context.Context, sql string, t core.Target) ([]core.Digest, error) {
@@ -374,6 +519,9 @@ func (s *Store) MarkBlocksMirrored(ctx context.Context, t core.Target, trailers 
 	errs := []error{t.Validate(), core.ValidateCommitSHA(commit.SHA)}
 	for _, d := range append(append([]core.Digest(nil), trailers.Blocks...), trailers.Unblocks...) {
 		errs = append(errs, d.Validate())
+	}
+	for _, c := range append(append([]core.Commit(nil), trailers.BlockedCommits...), trailers.UnblockedCommits...) {
+		errs = append(errs, core.ValidateCommitSHA(c.SHA))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("mark blocks mirrored: %w", err)
@@ -390,6 +538,7 @@ func (s *Store) MarkBlocksMirrored(ctx context.Context, t core.Target, trailers 
 			return err
 		}
 		blocks, unblocks := digestStrings(trailers.Blocks), digestStrings(trailers.Unblocks)
+		blockedCommits, unblockedCommits := commitSHAs(trailers.BlockedCommits), commitSHAs(trailers.UnblockedCommits)
 		for _, step := range []struct {
 			sql     string
 			digests []string
@@ -397,6 +546,9 @@ func (s *Store) MarkBlocksMirrored(ctx context.Context, t core.Target, trailers 
 			{markBlocksMirroredSQL, blocks},
 			{markMootUnblocksSQL, blocks},
 			{markUnblocksMirroredSQL, unblocks},
+			{markBlockCommitsMirroredSQL, blockedCommits},
+			{markMootUnblockCommitsSQL, blockedCommits},
+			{markUnblockCommitsMirroredSQL, unblockedCommits},
 		} {
 			if len(step.digests) == 0 {
 				continue
@@ -411,6 +563,14 @@ func (s *Store) MarkBlocksMirrored(ctx context.Context, t core.Target, trailers 
 		return fmt.Errorf("mark blocks of %s mirrored in %s: %w", t, commit.SHA, err)
 	}
 	return nil
+}
+
+func commitSHAs(commits []core.Commit) []string {
+	out := make([]string, 0, len(commits))
+	for _, c := range commits {
+		out = append(out, c.SHA)
+	}
+	return out
 }
 
 func digestStrings(digests []core.Digest) []string {

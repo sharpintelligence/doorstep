@@ -36,6 +36,7 @@ func newPromotions(in promoteInput) (*promote.Service, error) {
 	return promote.New(promote.Options{
 		Apps:         apps,
 		Branches:     in.writer,
+		Trees:        in.writer,
 		Applications: in.watcher,
 		Git:          promoteGit{GitHub: intake.GitHub{Clients: in.githubApp}, githubAncestry: githubAncestry{repos: in.githubApp, logger: in.logger}},
 		Compare:      deployable.Memoize(intake.GitHub{Clients: in.githubApp}.CompareFiles, compareMemoSize),
@@ -78,18 +79,19 @@ func (p promoter) app(t core.Target) (promote.App, error) {
 	return app, nil
 }
 
-func (p promoter) CheckCandidate(ctx context.Context, d core.Deployment) error {
+func (p promoter) Content(ctx context.Context, d core.Deployment) (core.Content, error) {
 	app, err := p.app(d.Target)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !strings.EqualFold(d.Commit.Repository, app.Branch.Repository) {
-		return fmt.Errorf("%w: commit %s is not in %s", engine.ErrPermanent, d.Commit.SHA, app.Branch.Repository)
+		return nil, fmt.Errorf("%w: commit %s is not in %s", engine.ErrPermanent, d.Commit.SHA, app.Branch.Repository)
 	}
-	if _, err := p.writer.ReadCommit(ctx, app.Branch, d.Commit.SHA); err != nil {
-		return classifyPromoteError(err)
+	content, err := p.promotions.Content(ctx, d.Target, d.Commit.SHA)
+	if err != nil {
+		return nil, classifyPromoteError(err)
 	}
-	return nil
+	return content, nil
 }
 
 func (p promoter) Promote(ctx context.Context, req engine.PromoteRequest) (engine.PinResult, error) {
@@ -107,6 +109,8 @@ func (p promoter) Promote(ctx context.Context, req engine.PromoteRequest) (engin
 		Kind:           d.Kind,
 		AppCommit:      d.Commit,
 		RollbackOf:     d.RollbackOfID,
+		Blocks:         req.Trailers.BlockedCommits,
+		Unblocks:       req.Trailers.UnblockedCommits,
 		Since:          req.Since,
 		BuildOnForeign: d.Source == core.SourceAPI || d.Source == core.SourceCLI,
 	})
@@ -132,7 +136,7 @@ func classifyPromoteError(err error) error {
 	switch {
 	case errors.Is(err, gitops.ErrForeignHead):
 		return fmt.Errorf("%w: %w", engine.ErrNeedsAttention, err)
-	case errors.Is(err, promote.ErrUnpromotable), errors.Is(err, gitops.ErrNoDeployBranch), errors.Is(err, gitops.ErrInvalidRequest),
+	case errors.Is(err, promote.ErrUnpromotable), errors.Is(err, promote.ErrTooManyFiles), errors.Is(err, gitops.ErrNoDeployBranch), errors.Is(err, gitops.ErrInvalidRequest),
 		errors.Is(err, github.ErrCommitNotFound), errors.Is(err, core.ErrSyncTargetNotFound), errors.Is(err, core.ErrSyncForbidden):
 		return fmt.Errorf("%w: %w", engine.ErrPermanent, err)
 	}
