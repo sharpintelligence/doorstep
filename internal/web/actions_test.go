@@ -344,7 +344,7 @@ func TestBlockAction(t *testing.T) {
 		},
 		{
 			name: "malformed ref opens the disclosure", path: "/apps/blog/block", form: url.Values{"ref": {"latest"}, "reason": {"why"}},
-			wantStatus: http.StatusBadRequest, wantBody: `<details class="card" open>` + "\n<summary>Block a version of blog",
+			wantStatus: http.StatusBadRequest, wantBody: `<details class="app-action" open>` + "\n<summary>Block a version</summary>",
 			check: notForwarded,
 		},
 		{

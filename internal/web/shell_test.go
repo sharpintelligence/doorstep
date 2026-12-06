@@ -248,7 +248,7 @@ func TestTablesScrollInsideLabelledRegions(t *testing.T) {
 			ids[m[1]] = true
 		}
 	}
-	if tables < 12 {
+	if tables < 11 {
 		t.Fatalf("found only %d tables; the test is not looking at the pages", tables)
 	}
 }

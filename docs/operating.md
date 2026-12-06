@@ -96,7 +96,7 @@ Rolling back across a release that migrated the database puts old code on a new 
 
 ## Web UI
 
-`/` lists every app with what it runs; `/apps/<app>` shows the queue, blocks and history and has the deploy, rollback, block and lock forms; `/deployments/<id>` shows gates, retry attempts with their diagnosis, events and lineage; `/locks`, `/audit` and `/tokens` (admins) cover the rest. While a global lock is held, a strip under the header of every page says who froze deploys, why and until when. Pages refresh every 5 seconds. Times show as relative and in UTC. Everything works without JavaScript.
+`/` lists every app with what it runs; `/apps/<app>` shows what runs, the deployment in flight and which step it is on, the queue, blocked versions and history (runs of consecutive skipped deployments fold into one row), with the deploy, rollback, lock and block forms in a side panel that drops below the history on phones. The rollback form rolls back to the last good version unless you pick another from the history page shown; "Roll back to this" on a history row preselects that one; `/deployments/<id>` shows gates, retry attempts with their diagnosis, events and lineage; `/locks`, `/audit` and `/tokens` (admins) cover the rest. While a global lock is held, a strip under the header of every page says who froze deploys, why and until when. Pages refresh every 5 seconds, except the app page's side panel, so a form you are filling in is never reset. Times show as relative and in UTC. Everything works without JavaScript.
 
 ## Troubleshooting
 

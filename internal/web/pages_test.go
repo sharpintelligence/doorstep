@@ -131,11 +131,11 @@ func TestPagesRender(t *testing.T) {
 			principal: deployer,
 			want: []string{
 				`href="https://github.example/acme/homelab/commit/` + shaPin + `"`,
-				`<code>HEAD</code>`,
 				`<a href="/apps/blog?before=7">Older deployments</a>`,
 				`rollback of <a href="/deployments/6">#6</a>`,
-				chipHTML(roleWait, iconAlert, "migration") + `<br><span class="muted">label db-migration on #4</span>`,
-				chipHTML(roleRun, iconArc, "in flight"),
+				`<div class="app-note">` + chipHTML(roleWait, iconAlert, "migration") + ` label db-migration on #4</div>`,
+				`<div class="app-note">Running now</div>`,
+				chipHTML(roleRun, iconArc, "syncing") + ` <a href="/deployments/9">#9</a>`,
 				chipHTML(roleLock, iconLock, "locked"),
 				chipHTML(roleWait, iconAlert, "urgent"),
 				`action="/apps/blog/deployments"`,
@@ -143,7 +143,7 @@ func TestPagesRender(t *testing.T) {
 				`action="/apps/blog/unblock"`,
 				`name="ref" value="` + string(digestB) + `"`,
 				`action="/apps/blog/unlock"`,
-				`name="to_deployment_id" value="8"`,
+				`<select id="rollback_to" name="to_deployment_id">`,
 				"blog is locked by user:oidc:carol: db work",
 				`hx-get="/apps/blog"`,
 			},
@@ -509,8 +509,8 @@ func TestDestructiveActionsNeedASecondStep(t *testing.T) {
 			t.Errorf("no %s form found; the test is not looking at the pages", action)
 		}
 	}
-	if rollbackForms < 3 {
-		t.Errorf("found %d rollback forms, want the app form and one per successful deployment", rollbackForms)
+	if rollbackForms != 2 {
+		t.Errorf("found %d rollback forms, want one on each app page", rollbackForms)
 	}
 }
 
@@ -526,12 +526,12 @@ func TestStateDependentActionsAreRefreshed(t *testing.T) {
 	}{
 		{
 			name: "locked app", fakes: richFakes, path: "/apps/blog",
-			inLive:  []string{`action="/apps/blog/unlock"`, `action="/apps/blog/unblock"`, `name="to_deployment_id" value="8"`},
-			outside: []string{`action="/apps/blog/deployments"`, `id="rollback_reason"`, `action="/apps/blog/block"`},
+			inLive:  []string{`action="/apps/blog/unblock"`},
+			outside: []string{`action="/apps/blog/deployments"`, `id="rollback_to"`, `id="rollback_reason"`, `action="/apps/blog/block"`, `action="/apps/blog/unlock"`},
 		},
 		{
 			name: "unlocked app", fakes: unlockedFakes, path: "/apps/blog",
-			inLive: []string{`action="/apps/blog/lock"`},
+			outside: []string{`action="/apps/blog/lock"`},
 		},
 		{
 			name: "running deployment", fakes: richFakes, path: "/deployments/9",
