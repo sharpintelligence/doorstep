@@ -69,6 +69,11 @@ WHERE a.name = $1
   AND ($3::boolean OR b.cleared_at IS NULL)
 ORDER BY b.id DESC`
 
+const listActiveBlocksSQL = `SELECT` + blockColumns + `, count(*) OVER ()` + blockTables + `
+WHERE b.cleared_at IS NULL
+ORDER BY b.id DESC
+LIMIT $1`
+
 const pendingBlockDigestsSQL = `
 SELECT b.digest
 FROM blocks b
@@ -313,6 +318,31 @@ func (s *Store) ListBlocks(ctx context.Context, t core.Target, includeCleared bo
 		return nil, fmt.Errorf("list blocks of %s: %w", t, err)
 	}
 	return blocks, nil
+}
+
+type ActiveBlocks struct {
+	Items []core.Block
+	Total int
+}
+
+func (s *Store) ListActiveBlocks(ctx context.Context, limit int) (ActiveBlocks, error) {
+	if limit <= 0 {
+		return ActiveBlocks{}, fmt.Errorf("list active blocks: limit must be positive, got %d", limit)
+	}
+	rows, err := s.db.Query(ctx, listActiveBlocksSQL, limit)
+	if err != nil {
+		return ActiveBlocks{}, fmt.Errorf("list active blocks: %w", err)
+	}
+	var page ActiveBlocks
+	page.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.Block, error) {
+		var b core.Block
+		err := row.Scan(append(blockFields(&b), &page.Total)...)
+		return b, err
+	})
+	if err != nil {
+		return ActiveBlocks{}, fmt.Errorf("list active blocks: %w", err)
+	}
+	return page, nil
 }
 
 func (s *Store) PendingBlockTrailers(ctx context.Context, t core.Target) (core.BlockTrailers, error) {

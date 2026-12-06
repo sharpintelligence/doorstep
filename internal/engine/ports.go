@@ -47,12 +47,25 @@ type PinResult struct {
 	Changed  bool
 }
 
+type PromoteRequest struct {
+	Deployment core.Deployment
+	Since      time.Time
+}
+
+type Promoter interface {
+	CheckCandidate(ctx context.Context, d core.Deployment) error
+	Promote(ctx context.Context, req PromoteRequest) (PinResult, error)
+	Head(ctx context.Context, d core.Deployment) (string, error)
+}
+
 type DeploymentStore interface {
 	Get(ctx context.Context, id core.DeploymentID) (core.Deployment, error)
 	Transition(ctx context.Context, t Transition) (core.Deployment, error)
 	SetLineage(ctx context.Context, id core.DeploymentID, l core.Lineage, actor string) (core.Deployment, error)
 	TimeInState(ctx context.Context, id core.DeploymentID, state core.State) (time.Duration, error)
 	RetryState(ctx context.Context, id core.DeploymentID) (RetryState, error)
+	StagingRun(ctx context.Context, id core.DeploymentID) (core.StagingRun, error)
+	StagingLocations(ctx context.Context, finishedWithin time.Duration) ([]core.StagingLocation, error)
 }
 
 type RetryState struct {
@@ -84,6 +97,7 @@ type SharedApplications interface {
 type GateEvaluator interface {
 	Evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error)
 	Reevaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error)
+	EvaluateStaging(ctx context.Context, d core.Deployment, run core.StagingRun) (core.GateOutcome, error)
 }
 
 type BlockList interface {

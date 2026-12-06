@@ -30,7 +30,7 @@ func TestSoakGate(t *testing.T) {
 		{
 			name: "passes after the soak",
 			steps: []appStep{
-				{app: healthyApp, wantStatus: core.GatePending, wantMessage: "soaking until 2026-11-23T12:10:00Z", wantFields: map[string]any{
+				{app: healthyApp, wantStatus: core.GatePending, wantMessage: "soaking until 2026-11-23T12:10:00Z", wantProgress: "soak started", wantFields: map[string]any{
 					"healthy_since": t0, "until": "2026-11-23T12:10:00Z", "soak": "10m0s", "sync": "Synced", "health": "Healthy", "revision": "abc123",
 				}},
 				{advance: 5 * time.Minute, app: healthyApp, wantStatus: core.GatePending, wantMessage: "soaking until 2026-11-23T12:10:00Z", wantFields: map[string]any{"healthy_since": t0}},
@@ -42,14 +42,14 @@ func TestSoakGate(t *testing.T) {
 			name: "clock starts at the first healthy observation",
 			steps: []appStep{
 				{app: progressingApp, wantStatus: core.GatePending, wantMessage: "health Progressing", wantFields: map[string]any{"healthy_since": nil, "until": nil}},
-				{advance: time.Minute, app: healthyApp, wantStatus: core.GatePending, wantMessage: "soaking until 2026-11-23T12:11:00Z", wantFields: map[string]any{"healthy_since": t1}},
+				{advance: time.Minute, app: healthyApp, wantStatus: core.GatePending, wantMessage: "soaking until 2026-11-23T12:11:00Z", wantProgress: "soak started", wantFields: map[string]any{"healthy_since": t1}},
 				{advance: 10 * time.Minute, app: healthyApp, wantStatus: core.GatePassed},
 			},
 		},
 		{
 			name: "progressing does not reset the clock",
 			steps: []appStep{
-				{app: healthyApp, wantStatus: core.GatePending},
+				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},
 				{advance: 4 * time.Minute, app: progressingApp, wantStatus: core.GatePending, wantMessage: "health Progressing", wantFields: map[string]any{"healthy_since": t0, "until": "2026-11-23T12:10:00Z"}},
 				{advance: 6 * time.Minute, app: healthyApp, wantStatus: core.GatePassed},
 			},
@@ -57,7 +57,7 @@ func TestSoakGate(t *testing.T) {
 		{
 			name: "not healthy at the end keeps waiting",
 			steps: []appStep{
-				{app: healthyApp, wantStatus: core.GatePending},
+				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},
 				{advance: 11 * time.Minute, app: outOfSyncApp, wantStatus: core.GatePending, wantMessage: "sync OutOfSync"},
 				{advance: time.Minute, app: syncingApp, wantStatus: core.GatePending, wantMessage: "operation running"},
 				{advance: time.Minute, app: healthyApp, wantStatus: core.GatePassed},
@@ -66,7 +66,7 @@ func TestSoakGate(t *testing.T) {
 		{
 			name: "degraded past the grace fails",
 			steps: []appStep{
-				{app: healthyApp, wantStatus: core.GatePending},
+				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},
 				{advance: 3 * time.Minute, app: degradedApp, wantStatus: core.GatePending, wantMessage: "is degraded: CrashLoopBackOff", wantFields: map[string]any{"degraded_since": "2026-11-23T12:03:00Z", "healthy_since": nil, "until": nil}},
 				{advance: time.Minute, app: degradedApp, wantStatus: core.GateFailed, wantMessage: "Argo CD Application argocd/web-prod stayed degraded for 1m0s while soaking: CrashLoopBackOff"},
 			},
@@ -74,7 +74,7 @@ func TestSoakGate(t *testing.T) {
 		{
 			name: "flapping between degraded and progressing fails after the grace",
 			steps: []appStep{
-				{app: healthyApp, wantStatus: core.GatePending},
+				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},
 				{advance: 3 * time.Minute, app: degradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": "2026-11-23T12:03:00Z"}},
 				{advance: 30 * time.Second, app: progressingApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": "2026-11-23T12:03:00Z", "healthy_since": nil}},
 				{advance: 30 * time.Second, app: degradedApp, wantStatus: core.GateFailed, wantMessage: "stayed degraded for 1m0s while soaking"},
@@ -83,9 +83,9 @@ func TestSoakGate(t *testing.T) {
 		{
 			name: "brief degradation restarts the clock",
 			steps: []appStep{
-				{app: healthyApp, wantStatus: core.GatePending},
+				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},
 				{advance: 8 * time.Minute, app: degradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"healthy_since": nil, "until": nil}},
-				{advance: 30 * time.Second, app: healthyApp, wantStatus: core.GatePending, wantMessage: "soaking until 2026-11-23T12:18:30Z", wantFields: map[string]any{"healthy_since": "2026-11-23T12:08:30Z", "until": "2026-11-23T12:18:30Z", "degraded_since": nil}},
+				{advance: 30 * time.Second, app: healthyApp, wantStatus: core.GatePending, wantMessage: "soaking until 2026-11-23T12:18:30Z", wantProgress: "soak started", wantFields: map[string]any{"healthy_since": "2026-11-23T12:08:30Z", "until": "2026-11-23T12:18:30Z", "degraded_since": nil}},
 				{advance: 2 * time.Minute, app: healthyApp, wantStatus: core.GatePending},
 				{advance: 8 * time.Minute, app: healthyApp, wantStatus: core.GatePassed},
 			},
@@ -93,9 +93,9 @@ func TestSoakGate(t *testing.T) {
 		{
 			name: "healthy clears the grace",
 			steps: []appStep{
-				{app: healthyApp, wantStatus: core.GatePending},
+				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},
 				{advance: time.Minute, app: degradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": t1}},
-				{advance: 30 * time.Second, app: healthyApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil}},
+				{advance: 30 * time.Second, app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started", wantFields: map[string]any{"degraded_since": nil}},
 				{advance: 30 * time.Second, app: progressingApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil}},
 				{advance: 30 * time.Second, app: degradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": "2026-11-23T12:02:30Z"}},
 			},
@@ -103,7 +103,7 @@ func TestSoakGate(t *testing.T) {
 		{
 			name: "missing application waits and keeps the clock",
 			steps: []appStep{
-				{app: healthyApp, wantStatus: core.GatePending},
+				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},
 				{advance: 2 * time.Minute, err: gates.ErrApplicationNotFound, wantStatus: core.GatePending, wantMessage: "not found", wantFields: map[string]any{"healthy_since": t0}},
 				{advance: 8 * time.Minute, app: healthyApp, wantStatus: core.GatePassed},
 			},

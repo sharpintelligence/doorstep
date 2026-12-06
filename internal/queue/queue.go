@@ -4,13 +4,19 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+
+	"maps"
+	"sync"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/store"
 )
 
-const DefaultLease = 60 * time.Second
+const (
+	DefaultLease = 60 * time.Second
+	heldMemory   = 24 * time.Hour
+)
 
 type Options struct {
 	Store    *store.Store
@@ -26,6 +32,14 @@ type Queue struct {
 	maxBatch func(app string) int
 	shared   func(app string) (application string, peers []string)
 	logger   *slog.Logger
+
+	mu   sync.Mutex
+	held map[heldKey]time.Time
+}
+
+type heldKey struct {
+	worker     string
+	deployment core.DeploymentID
 }
 
 type EnqueueOptions struct {
@@ -42,6 +56,7 @@ type Claimed struct {
 	Attempt        int
 	LeaseExpiresAt time.Time
 	Priority       core.Priority
+	PreviousHolder string
 	Superseded     []core.DeploymentID
 }
 
@@ -52,6 +67,7 @@ func New(opts Options) *Queue {
 		maxBatch: opts.MaxBatch,
 		shared:   opts.Shared,
 		logger:   opts.Logger,
+		held:     map[heldKey]time.Time{},
 	}
 	if q.lease <= 0 {
 		q.lease = DefaultLease
@@ -99,18 +115,21 @@ func (q *Queue) Claim(ctx context.Context, workerID string) (Claimed, bool, erro
 	if err != nil || !ok {
 		return Claimed{}, false, err
 	}
+	log := q.logger.With(
+		slog.Int64("deployment_id", int64(got.Deployment.ID)),
+		slog.String("app", got.Deployment.Target.App),
+		slog.String("target", got.Deployment.Target.String()),
+	)
 	if len(got.Superseded) > 0 {
-		q.logger.InfoContext(ctx, "deployments superseded",
-			slog.Int64("deployment_id", int64(got.Deployment.ID)),
-			slog.String("target", got.Deployment.Target.String()),
-			slog.Any("superseded", got.Superseded),
-		)
+		log.InfoContext(ctx, "deployments superseded", slog.Any("superseded", got.Superseded))
 	}
+	q.logClaim(ctx, log, got.Deployment, got.Claim, workerID)
 	return Claimed{
 		Deployment:     got.Deployment,
 		Attempt:        got.Claim.Attempt,
 		LeaseExpiresAt: got.Claim.LeaseExpiresAt,
 		Priority:       got.Claim.Priority,
+		PreviousHolder: got.Claim.PreviousHolder,
 		Superseded:     got.Superseded,
 	}, true, nil
 }
@@ -125,6 +144,41 @@ func (q *Queue) sharedApplication(t core.Target) store.SharedApplication {
 		shared.Peers = append(shared.Peers, core.Target{App: app, Environment: t.Environment})
 	}
 	return shared
+}
+
+func (q *Queue) logClaim(ctx context.Context, log *slog.Logger, d core.Deployment, c store.Claim, workerID string) {
+	if c.PreviousHolder == workerID {
+		return
+	}
+	attrs := []any{
+		slog.String("state", string(d.State)),
+		slog.String("holder", workerID),
+		slog.Int("attempt", c.Attempt),
+	}
+	if c.PreviousHolder != "" {
+		attrs = append(attrs, slog.String("previous_holder", c.PreviousHolder))
+	}
+	switch {
+	case !q.firstHold(workerID, d.ID):
+		log.DebugContext(ctx, "deployment resumed", attrs...)
+	case c.PreviousHolder == "" && d.State == core.StateQueued:
+		log.InfoContext(ctx, "deployment claimed", attrs...)
+	default:
+		log.InfoContext(ctx, "deployment resumed", attrs...)
+	}
+}
+
+func (q *Queue) firstHold(workerID string, id core.DeploymentID) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	now := time.Now()
+	maps.DeleteFunc(q.held, func(_ heldKey, at time.Time) bool {
+		return now.Sub(at) > heldMemory
+	})
+	key := heldKey{worker: workerID, deployment: id}
+	_, seen := q.held[key]
+	q.held[key] = now
+	return !seen
 }
 
 func (q *Queue) Heartbeat(ctx context.Context, id core.DeploymentID, workerID string) (time.Time, error) {

@@ -80,13 +80,19 @@ FROM unnest($1::bigint[]) WITH ORDINALITY AS s (id, n)
 ORDER BY n`
 
 const leaseWinnerSQL = `
-UPDATE queue_entries
+WITH previous AS (
+    SELECT deployment_id, coalesce(lease_owner, last_lease_owner, '') AS holder
+    FROM queue_entries
+    WHERE deployment_id = $1
+)
+UPDATE queue_entries q
 SET lease_owner = $2,
     lease_expires_at = now() + $3::interval,
-    attempts = attempts + 1,
-    available_at = LEAST(available_at, now())
-WHERE deployment_id = $1
-RETURNING attempts, lease_expires_at`
+    attempts = q.attempts + 1,
+    available_at = LEAST(q.available_at, now())
+FROM previous
+WHERE q.deployment_id = previous.deployment_id
+RETURNING q.attempts, q.lease_expires_at, previous.holder`
 
 func (s *Store) ClaimBatch(ctx context.Context, workerID string, lease time.Duration, limit BatchLimit, shared Shared) (ClaimedBatch, bool, error) {
 	if err := validateClaimArgs(workerID, lease); err != nil {
@@ -142,7 +148,7 @@ func (s *Store) batch(ctx context.Context, r *claimResult, workerID string, leas
 		return nil
 	}
 
-	if err := s.db.QueryRow(ctx, leaseWinnerSQL, winner, workerID, lease).Scan(&r.claim.Attempt, &r.claim.LeaseExpiresAt); err != nil {
+	if err := s.db.QueryRow(ctx, leaseWinnerSQL, winner, workerID, lease).Scan(&r.claim.Attempt, &r.claim.LeaseExpiresAt, &r.claim.PreviousHolder); err != nil {
 		return fmt.Errorf("lease deployment %d: %w", winner, err)
 	}
 	r.deployment, err = s.GetDeployment(ctx, winner)

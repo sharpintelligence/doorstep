@@ -36,7 +36,7 @@ func TestAppHistoryShowsSkippedDeployments(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`<a href="/deployments/7">#7</a>`,
-		`<span class="badge skipped">skipped</span>`,
+		chipHTML(roleSkip, iconSkip, "skipped"),
 		`<td colspan="3" class="skip-reason">` + skipReason + `</td>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -71,7 +71,7 @@ func TestDeploymentPageShowsASkippedDeployment(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`<span class="badge skipped">skipped</span>`,
+		chipHTML(roleSkip, iconSkip, "skipped"),
 		`<dt>Not deployed</dt><dd>` + skipReason + `</dd>`,
 		"No gate ran: the deployment was skipped.",
 	} {

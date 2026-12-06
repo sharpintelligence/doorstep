@@ -174,7 +174,9 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 	}
 	if crossing, ok := errors.AsType[*core.MigrationRollbackError](err); ok {
 		view := confirmMigrationView{App: app, To: crossing.To, Migrations: crossing.Migrations, ToDeploymentID: toRaw, Reason: form.RollbackReason}
-		h.render(w, r, http.StatusConflict, "confirm_migration", h.newPage(r, "Confirm rollback", "apps", view))
+		p := h.newPage(r, "Confirm rollback of "+app.Name, "apps", view)
+		p.Crumbs = []crumb{{Text: "Apps", URL: "/"}, {Text: app.Name, URL: "/apps/" + url.PathEscape(app.Name)}}
+		h.render(w, r, http.StatusConflict, "confirm_migration", p)
 		return
 	}
 	status, message := rollbackError(err)

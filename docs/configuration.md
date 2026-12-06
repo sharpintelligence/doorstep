@@ -155,6 +155,17 @@ apps:
     pin:
       kustomize:
         image: ghcr.io/example-user/blog
+    staging:
+      enabled: true
+      path: apps/blog-staging
+    gates:
+      staging:
+        - type: health
+          name: staging-health
+        - type: job
+          name: staging-smoke
+          job:
+            name: blog-smoke-test
     notify: [ops]
 
   - name: api
@@ -178,6 +189,7 @@ apps:
       application: api
       sync_timeout: 20m
     migrations:
+      paths: [db/migrations/**]
       labels: [db-migration]
       trailer: true
     retry:
@@ -251,16 +263,23 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `pin.yaml.file` | | YAML file under `gitops.path`. |
 | `pin.yaml.path` | | Dot path to the value; numbers index lists (`spec.template.spec.containers.0.image`). |
 | `pin.yaml.format` | `digest` | `digest` writes `sha256:...`; `reference` writes `repository@sha256:...`. |
+| `promote.paths` | | Makes this a promoted app ([below](#promoted-apps)): directories or files in `source.repo` whose content is the app's version. |
 | `deploy.mode` | `commit` | `commit` pushes to `gitops.branch`; `pull_request` opens a pull request and squash-merges it once its checks pass. |
 | `deploy.max_batch` | `10` | Queued deploys collapsed into the newest, 1 to 100. |
 | `argocd.application` | app name | Application to wait for. Apps that share one deploy one at a time. |
 | `argocd.namespace` | `argocd` | Its namespace. |
 | `argocd.sync_timeout` | `10m` | Wait for synced and healthy, per attempt. With a `job` gate, must cover the Job too. |
 | `gates.before`, `gates.after` | `[checks]`, `[health]` | See [gates.md](gates.md); `[]` runs none. |
+| `gates.staging` | `[{name: staging-health, type: health}]` with staging enabled | Gates run against the staging environment ([gates.md](gates.md#staging-gates)). Needs `staging.enabled`. |
+| `staging.enabled` | `false` | Run each deploy in a temporary namespace before the pin ([staging.md](staging.md)). Rollbacks never stage. The app name must be at most 37 characters. Not available with `promote.paths`. |
+| `staging.path` | required with staging | Staging overlay in `gitops.repo`; must differ from `gitops.path`. |
+| `staging.branch` | `doorstep-staging` | Branch of `gitops.repo` that holds the staging parameter files, used by this doorstep installation only. Must not be the `gitops.branch` of any app in that repository, nor under `deploy/` or `doorstep/`. |
+| `staging.timeout` | `30m` | Limit for the Application to appear, sync and pass its staging gates. |
 | `retry.enabled` | `true` | Retry a deploy that does not become healthy on the same pin. |
 | `retry.max_attempts` | `3` | 1 to 10, including the first. |
 | `retry.backoff` | `1m` | Before the second attempt, doubling. |
 | `retry.max_backoff` | `10m` | Cap. |
+| `migrations.paths` | none | Path patterns, as for `source.ignore_paths`; a release that changes a matching file is flagged as a migration. |
 | `migrations.labels` | none | PR labels that mark a database migration. |
 | `migrations.trailer` | `true` | Also a `Doorstep-Migration: true` line in a commit message. |
 | `auto_rollback` | `false` | Roll back automatically when a deploy fails after its pin ([operating.md](operating.md#automatic-rollback)). |
@@ -270,11 +289,25 @@ A pin target must already exist: an `images` entry with that name, or a string a
 
 #### Apps that share an Application
 
-Argo CD reports sync and health for a whole Application, so apps with the same `argocd.namespace` and `argocd.application` deploy one at a time: while one of them has a deploy in flight, the others' deploys wait in `queued`. The app page's queue, the deployment page, `doorstep queue <app>` and the [API](api.md#queue-entries) name the deployment they wait for. A queued rollback of one that is ready to start goes before new deploys of the others. A deploy or rollback held in `queued` by a `before` gate, such as a closed deploy window or a pending external approval, does not hold the others, so another app may deploy while a rollback waits for its gate. Each app still has its own queue, batching, gates and `auto_rollback`.
+Argo CD reports sync and health for a whole Application, so apps with the same `argocd.namespace` and `argocd.application` deploy one at a time: while one of them has a deploy in flight, the others' deploys wait in `queued`. A deploy in `staging` counts as in flight, so it holds the others while it runs in its staging namespace, also while it waits before the pin for a freeze. A promoted app cannot share its Application with another app. The app page's queue, the deployment page, `doorstep queue <app>` and the [API](api.md#queue-entries) name the deployment they wait for. A queued rollback of one that is ready to start goes before new deploys of the others. A deploy or rollback held in `queued` by a `before` gate, such as a closed deploy window or a pending external approval, does not hold the others, so another app may deploy while a rollback waits for its gate. Each app still has its own queue, batching, gates and `auto_rollback`.
 
 Waiting means a failure or automatic rollback is never blamed on another app's deploy that was running at the same time.
 
 A deploy that fails, or is cancelled after it pinned, leaves its version pinned and can leave the Application unhealthy after it finishes. Until that app is rolled back or fixed, while the Application is degraded, missing or suspended, deploys of the other apps fail as soon as their `before` gates pass, before anything is pinned and without an automatic rollback, with a reason such as `Argo CD Application already degraded (last failure: app prometheus, deployment 42)`. Deploys and rollbacks of the app that failed still go ahead, and a progressing or unknown Application does not stop a deploy. Roll back or fix the app named in the reason, then deploy the others again. With `auto_rollback: true` on every app that shares the Application, a bad version is usually undone before the next deploy starts.
+
+#### Promoted apps
+
+An app with `promote.paths` deploys software described entirely in the GitOps repository, such as a Helm chart bumped by Renovate, instead of an image doorstep pins. `source.repo` and `source.branch` name the GitOps repository and the branch whose merges approve changes; `image`, `gitops`, `pin`, `deploy.mode` and `migrations` are not allowed. A green merge to `source.branch` that changes a file under `promote.paths` (other than ignored files) since what the app runs is queued like any deploy, and doorstep promotes it by writing a commit to the branch `deploy/<app>` with that merge's tree, keeping `.github/workflows` as it was on the branch. The app's Argo CD Application must track `deploy/<app>` for every source; until it does, doorstep keeps the branch level with what the Application runs and queues nothing. A promotion waits for Argo CD to sync exactly that commit, then runs the after gates. If someone else writes to `deploy/<app>`, automatic promotions of the app stop and fail until an operator requests a deploy, which builds on top of that write. Paths must not include `.github/workflows`, and an image app's pin file must not lie inside a promoted app's paths. Promoted apps cannot be rolled back through doorstep yet, and `auto_rollback` has no effect on them ([ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md)). Add a promoted app, or turn an image app into one, only once a release that supports promoted apps has finished rolling out: a pod of an earlier release still running during the rollout would claim the app's deployments and fail them.
+
+```yaml
+apps:
+  - name: ntfy
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [kubernetes/apps/ntfy, kubernetes/app-baseline]
+```
 
 #### Required checks
 
@@ -282,7 +315,7 @@ Names match check runs and commit status contexts exactly. Check runs pass on `s
 
 #### Commits that change nothing deployable
 
-A green commit is not deployed when every file it changes since the app's last succeeded deployment matches an ignore pattern. It still gets a numbered deployment, in state `skipped`, with the reason, for example `No code changes since #41, which is already running. 1 file changed: README.md.` Nothing is pinned or synced and no gate runs. Anything uncertain deploys: no earlier deployment, diverged history, an empty diff, 300 or more files, or a GitHub error. Skipped changes ship with the next deploy.
+A green commit is not deployed when every file it changes since the app's last succeeded deployment matches an ignore pattern. It still gets a numbered deployment, in state `skipped`, with the reason, for example `No code changes since #41, which is already running. 1 file changed: README.md.` Nothing is pinned or synced and no gate runs. A commit that changes a file matching `migrations.paths` is never skipped, even if that file also matches an ignore pattern. Anything uncertain deploys: no earlier deployment, diverged history, an empty diff, 300 or more files, or a GitHub error. Skipped changes ship with the next deploy.
 
 A docs-only merge that lands while a code deploy is queued or running is queued behind it, then checked again when its turn comes. If the code deploy succeeded, it ends as `skipped` without pinning; if the code deploy failed, it runs and ships that code. Manual, urgent and rollback deploys always run.
 
@@ -290,7 +323,7 @@ Built-in patterns: `**/*.md`, `**/*.markdown`, `docs/**`, `LICENSE`, `LICENSE.*`
 
 ### Gate settings
 
-Each gate has `type`, an optional `name` (default: the type, unique per app) and the settings below. What each gate does is in [gates.md](gates.md).
+Each gate has `type`, an optional `name` (default: the type, unique per app across all phases; `staging-lock` is reserved) and the settings below. What each gate does is in [gates.md](gates.md). In `gates.staging`, a gate without `timeout` runs until `staging.timeout` runs out instead of using the default below.
 
 | Gate | Settings |
 | --- | --- |
@@ -300,7 +333,7 @@ Each gate has `type`, an optional `name` (default: the type, unique per app) and
 | `health` | `timeout` (`10m`) |
 | `soak` | `duration` (required), `timeout` (`duration` + `10m`) |
 | `prometheus` | `server`, `query`, `condition`, `interval` (`1m`), `initial_delay` (`0s`), `success_threshold` (`5`), `failure_threshold` (`3`), `no_data` (`pending` or `fail`), `baseline`, `timeout` |
-| `job` | `job.namespace`, `job.name` (required), `job.logs_url`, `timeout` (`10m`) |
+| `job` | `job.namespace` (required except in `gates.staging`, where it defaults to the staging namespace), `job.name` (required), `job.logs_url`, `timeout` (`10m`) |
 | `external` | `reporters`, `timeout` (`24h`), `apply_to_rollbacks` (`false`) |
 | `backup` | `webhook.url` / `webhook.url_env` / `webhook.url_file`, `webhook.secret_env` / `webhook.secret_file` (required), `when` (`migration` or `always`), `timeout` (`30m`), `apply_to_rollbacks` (`false`) |
 

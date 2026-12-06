@@ -33,6 +33,7 @@ func (e *Engine) Cancelled(ctx context.Context, ids ...core.DeploymentID) {
 		e.notify(ctx, core.NotificationDeployCancelled, d, "")
 		if d.StartedAt != nil {
 			e.abandon(ctx, d)
+			e.unstageStopped(ctx, d)
 		}
 	}
 }

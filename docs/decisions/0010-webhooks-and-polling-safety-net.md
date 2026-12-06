@@ -1,7 +1,7 @@
 # 0010: Webhooks plus a polling safety net
 
 - Status: Accepted
-- Date: 2026-11-24
+- Date: 2026-12-05
 
 ## Context
 
@@ -13,7 +13,7 @@ Intake already makes tracking and enqueueing exactly-once and order-independent:
 
 - **Webhooks when configured, polling always.** `POST /webhooks/github` is mounted only when a webhook secret is configured and verifies `X-Hub-Signature-256` over the raw body before anything else. A poller runs on every replica unless `intake.poll_interval` is `0`. Both call the same `intake.Service`.
 - **Claim, complete and release for push deliveries.** After the signature check, a `push` delivery inserts its `X-GitHub-Delivery` ID into `webhook_deliveries` and marks it completed after the work. A completed ID is a duplicate, answered `200` without work. A claimed but incomplete ID is answered `409`, unless the claim is older than the handler timeout plus ten seconds (the claimer crashed), in which case it is claimed again. If handling fails, the row is deleted and the response is `500`, so a manual redelivery is processed. Rows are kept seven days. `check_run`, `check_suite` and `status` deliveries are not recorded: re-evaluation is idempotent and costs no GitHub call for untracked commits. Deliveries are handled synchronously, detached from request cancellation, bounded to 25 seconds.
-- **Head-only polling with no baseline.** Each cycle reads the head of every distinct followed repository and branch and hands it to intake as a `poll` push unless intake already tracks it (every app on the branch has a non-superseded row for it and no app has another open commit), then re-evaluates open commits not evaluated in the last half interval. It does not list commits. The first cycle after an app is added or after downtime deploys the current head once green.
+- **Head-only polling with no baseline.** Each cycle reads the head of every distinct followed repository and branch and hands it to intake as a `poll` push unless intake already tracks it (every app on the branch has a non-superseded row for it and no app has another open commit), then re-evaluates open commits not evaluated in the last half interval. A promoted app for which the head is not a candidate, a version different from what `deploy/<app>` carries, counts as already tracking it ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)). It does not list commits. The first cycle after an app is added or after downtime deploys the current head once green.
 - **A lease elects the polling replica.** A single-row `intake_poll_state` table holds when the next cycle may start. Each replica ticks every `min(interval, 15s)` and runs `UPDATE ... SET next_poll_at = now() + lease WHERE next_poll_at <= now() RETURNING`; only the replica that gets a row polls. The cycle is bounded by `max(interval, 1m)` and the lease covers that plus five seconds. When the cycle ends the holder sets `next_poll_at = now() + interval`, so cycles never overlap and the interval runs from the end of a cycle.
 
 ## Options considered
@@ -40,7 +40,7 @@ Intake already makes tracking and enqueueing exactly-once and order-independent:
 ## Consequences
 
 - Installs GitHub cannot reach deploy within about one poll interval of CI finishing; reachable installs deploy within seconds and the poller mostly finds nothing.
-- Adding an app, or restarting after downtime, deploys the branch head once green even if nobody pushed. This is documented, not configurable.
+- Adding an app, or restarting after downtime, deploys the branch head once green even if nobody pushed; a promoted app queues nothing until its Application tracks `deploy/<app>`, and then deploys the head only when it is a candidate. This is documented, not configurable.
 - Installation cache eviction from `installation` events is local to the receiving replica; others recover through the one-hour cache and `404`/`403` handling.
-- Checking heads against intake's durable state costs two indexed queries per branch per cycle and no GitHub call; any replica can run any cycle and a restart costs nothing extra.
+- Checking heads against intake's durable state costs two indexed queries per branch per cycle and no GitHub call, plus, for each promoted app whose head intake does not track, one read of `deploy/<app>` per cycle and one memoised compare per new pair of `main` head and promoted `main` commit, and one more read of `deploy/<app>` per interval on every replica's onboarding pass; any replica can run any cycle and a restart costs nothing extra.
 - Webhook secrets are read at startup; rotating one needs a restart, as with the App private key.

@@ -14,3 +14,6 @@ coverage.out
 # Never commit git hooks: anything merged here would run on every clone. Install them
 # into the untracked .git/hooks instead (see CONTRIBUTING.md).
 .beads/hooks/
+
+# OS files
+.DS_Store

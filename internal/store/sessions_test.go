@@ -27,7 +27,6 @@ func TestSessionLifecycle(t *testing.T) {
 	t.Parallel()
 
 	st := storetest.Open(t)
-	before := time.Now()
 	created, err := st.CreateSession(t.Context(), newSession("s1"))
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
@@ -35,8 +34,8 @@ func TestSessionLifecycle(t *testing.T) {
 	if created.Username != "octocat" || created.Role != core.RoleViewer || created.Provider != "oidc" || created.Email != "octocat@example.com" {
 		t.Errorf("created = %+v", created)
 	}
-	if d := created.ExpiresAt.Sub(before); d < 59*time.Minute || d > 61*time.Minute {
-		t.Errorf("ExpiresAt is %v from now, want about an hour", d)
+	if d := created.ExpiresAt.Sub(created.CreatedAt); d != time.Hour {
+		t.Errorf("ExpiresAt is %v after CreatedAt, want an hour", d)
 	}
 
 	found, err := st.FindSessionByHash(t.Context(), hashOf("s1"))
