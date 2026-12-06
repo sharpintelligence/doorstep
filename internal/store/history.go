@@ -88,6 +88,21 @@ WHERE a.name = $1
 ORDER BY d.finished_at DESC, d.id DESC
 LIMIT 1`
 
+const failedPinsSQL = `
+WITH latest AS (
+    SELECT DISTINCT ON (e.app_id) e.deployment_id
+    FROM deployment_events e
+    JOIN apps a ON a.id = e.app_id
+    JOIN unnest($1::text[], $2::text[]) AS p (name, environment)
+        ON a.name = p.name AND a.environment = p.environment
+    WHERE e.type = 'transition' AND e.to_state = 'syncing'
+    ORDER BY e.app_id, e.id DESC
+)
+SELECT` + deploymentColumns + deploymentTables + `
+WHERE d.id IN (SELECT deployment_id FROM latest)
+  AND d.state IN ('failed', 'cancelled')
+ORDER BY d.finished_at DESC NULLS LAST, d.id DESC`
+
 const currentDeploymentSQL = `SELECT` + deploymentColumns + deploymentTables + `
 WHERE a.name = $1
   AND a.environment = $2
@@ -277,6 +292,20 @@ func (s *Store) LastSuccessfulDeployment(ctx context.Context, t core.Target, exc
 		return core.Deployment{}, fmt.Errorf("last successful deployment of %s: %w", t, err)
 	}
 	return d, nil
+}
+
+func (s *Store) FailedPins(ctx context.Context, targets []core.Target) ([]core.Deployment, error) {
+	names := make([]string, 0, len(targets))
+	environments := make([]string, 0, len(targets))
+	for _, t := range targets {
+		names = append(names, t.App)
+		environments = append(environments, t.Environment)
+	}
+	items, err := s.queryDeployments(ctx, failedPinsSQL, names, environments)
+	if err != nil {
+		return nil, fmt.Errorf("failed pins: %w", err)
+	}
+	return items, nil
 }
 
 func (s *Store) CurrentDeployment(ctx context.Context, t core.Target) (core.Deployment, error) {

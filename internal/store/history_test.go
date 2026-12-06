@@ -479,3 +479,74 @@ func TestLastSuccessfulDeployment(t *testing.T) {
 		}
 	})
 }
+
+func TestFailedPins(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	endPinned := func(d core.Deployment, to core.State) core.Deployment {
+		t.Helper()
+		d = mustAdvance(t, st, d, core.StateSyncing)
+		tr := store.Transition{ID: d.ID, From: core.StateSyncing, To: to}
+		if to == core.StateFailed {
+			tr.FailureReason = "degraded"
+		}
+		got, err := st.TransitionDeployment(t.Context(), tr)
+		if err != nil {
+			t.Fatalf("end %d as %s: %v", d.ID, to, err)
+		}
+		return got
+	}
+	failPinned := func(d core.Deployment) core.Deployment {
+		t.Helper()
+		return endPinned(mustCreate(t, st, d, 0), core.StateFailed)
+	}
+	rollBack := func(failed core.Deployment) {
+		t.Helper()
+		rb := newDeployment(failed.Target.App)
+		rb.Kind = core.KindRollback
+		rb.RollbackOfID = &failed.ID
+		mustAdvance(t, st, mustCreate(t, st, rb, 100), core.StateSucceeded)
+	}
+
+	mustCreateIn(t, st, newDeployment("prometheus"), core.StateSucceeded)
+	prometheus := failPinned(newDeployment("prometheus"))
+	mustCreateIn(t, st, newDeployment("prometheus"), core.StateFailed)
+	rollBack(failPinned(newDeployment("grafana")))
+	mustCreateIn(t, st, newDeployment("alertmanager"), core.StateSucceeded)
+	mustCreateIn(t, st, newDeployment("alertmanager"), core.StateFailed)
+	failPinned(newDeployment("web"))
+	staging := newDeployment("loki")
+	staging.Target.Environment = "staging"
+	failPinned(staging)
+	loki := failPinned(newDeployment("loki"))
+	older := mustCreate(t, st, newDeployment("thanos"), 0)
+	endPinned(mustCreate(t, st, newDeployment("thanos"), 100), core.StateFailed)
+	mustAdvance(t, st, older, core.StateSucceeded)
+	older = mustCreate(t, st, newDeployment("tempo"), 0)
+	mustAdvance(t, st, mustCreate(t, st, newDeployment("tempo"), 100), core.StateSucceeded)
+	tempo := endPinned(older, core.StateFailed)
+	mustCreateIn(t, st, newDeployment("mimir"), core.StateSucceeded)
+	mustCreateIn(t, st, newDeployment("mimir"), core.StateCancelled)
+	cancelled := endPinned(mustCreate(t, st, newDeployment("pyroscope"), 0), core.StateCancelled)
+
+	var group []core.Target
+	for _, app := range []string{"prometheus", "grafana", "alertmanager", "loki", "thanos", "tempo", "mimir", "pyroscope", "absent"} {
+		group = append(group, core.Target{App: app, Environment: "prod"})
+	}
+	got, err := st.FailedPins(t.Context(), group)
+	if err != nil {
+		t.Fatalf("FailedPins: %v", err)
+	}
+	if want := []core.DeploymentID{cancelled.ID, tempo.ID, loki.ID, prometheus.ID}; !slices.Equal(ids(got), want) {
+		t.Fatalf("FailedPins = %v, want %v", ids(got), want)
+	}
+	if got[2].Target.App != "loki" || got[2].FailureReason != "degraded" {
+		t.Errorf("FailedPins[2] = %s %q, want loki %q", got[2].Target, got[2].FailureReason, "degraded")
+	}
+
+	none, err := st.FailedPins(t.Context(), nil)
+	if err != nil || len(none) != 0 {
+		t.Errorf("FailedPins(nil) = %v, %v; want none", ids(none), err)
+	}
+}

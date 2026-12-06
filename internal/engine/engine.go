@@ -27,6 +27,7 @@ type Options struct {
 	Resolver    DigestResolver
 	Pins        PinWriter
 	Sync        SyncWatcher
+	Shared      SharedApplications
 	Gates       GateEvaluator
 	Blocks      BlockList
 	Rollbacks   AutoRollbacker
@@ -53,6 +54,7 @@ type Engine struct {
 	resolver    DigestResolver
 	pins        PinWriter
 	sync        SyncWatcher
+	shared      SharedApplications
 	gates       GateEvaluator
 	blocks      BlockList
 	rollbacks   AutoRollbacker
@@ -103,6 +105,7 @@ func New(opts Options) (*Engine, error) {
 		resolver:       opts.Resolver,
 		pins:           opts.Pins,
 		sync:           opts.Sync,
+		shared:         opts.Shared,
 		gates:          opts.Gates,
 		blocks:         opts.Blocks,
 		rollbacks:      opts.Rollbacks,
