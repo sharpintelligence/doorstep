@@ -136,7 +136,7 @@ func TestMigrationRollbackAgainstAPI(t *testing.T) {
 	id := strconv.FormatInt(int64(migrated.ID), 10)
 
 	code, _, stderr := runCLI(t, []string{"rollback", "blog"}, env)
-	if code != 1 || !strings.Contains(stderr, "crosses database migrations in deployment "+id+" (label db-migration on #12 (ccccccc))") ||
+	if code != 1 || !strings.Contains(stderr, "crosses releases flagged as not safely reversible: deployment "+id+" (label db-migration on #12 (ccccccc))") ||
 		!strings.Contains(stderr, "--confirm-migration-rollback") {
 		t.Fatalf("unconfirmed rollback: exit %d, stderr %q", code, stderr)
 	}
@@ -145,7 +145,7 @@ func TestMigrationRollbackAgainstAPI(t *testing.T) {
 	}
 
 	code, stdout, stderr := runCLI(t, []string{"rollback", "blog", "--confirm-migration-rollback"}, env)
-	if code != 0 || !strings.Contains(stdout, "confirmed rollback across migrations in deployment "+id+"\n") {
+	if code != 0 || !strings.Contains(stdout, "confirmed rollback across deployment "+id+", flagged as not safely reversible\n") {
 		t.Fatalf("confirmed rollback: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 	entries, err := st.QueueEntries(t.Context(), "blog")

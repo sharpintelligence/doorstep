@@ -22,7 +22,7 @@ func (w appWiring) target() core.Target {
 }
 
 func (w appWiring) intake() intake.App {
-	return intake.App{
+	app := intake.App{
 		Target:          w.target(),
 		Repository:      string(w.app.Source.Repo),
 		Branch:          w.app.Source.Branch,
@@ -32,6 +32,10 @@ func (w appWiring) intake() intake.App {
 		IgnorePaths:     w.app.Source.IgnorePatterns(),
 		Promoted:        w.app.Promoted(),
 	}
+	if w.app.Promoted() {
+		app.PromotePaths = w.app.Promote.Paths
+	}
+	return app
 }
 
 func (w appWiring) deployBranch() gitops.DeployBranch {

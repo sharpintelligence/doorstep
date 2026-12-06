@@ -39,6 +39,11 @@ type FileComparison struct {
 	Truncated bool
 }
 
+type CommitChanges struct {
+	Files     []ChangedFile
+	Truncated bool
+}
+
 type CommitPullRequest struct {
 	Number  int
 	URL     string
@@ -168,6 +173,32 @@ func (c *Client) Commit(ctx context.Context, owner, repo, sha string) (CommitInf
 		return CommitInfo{}, fmt.Errorf("get commit %s in %s/%s: response names commit %q", sha, owner, repo, out.SHA)
 	}
 	return out.info(), nil
+}
+
+func (c *Client) CommitFiles(ctx context.Context, owner, repo, sha string) (CommitChanges, error) {
+	path, err := commitPath(owner, repo, sha)
+	if err != nil {
+		return CommitChanges{}, err
+	}
+	var out struct {
+		SHA   string         `json:"sha"`
+		Files []fileResponse `json:"files"`
+	}
+	path += "?" + url.Values{"per_page": {strconv.Itoa(MaxCompareFiles)}}.Encode()
+	if err := c.Do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		if hasStatus(err, http.StatusNotFound) || hasStatus(err, http.StatusUnprocessableEntity) {
+			return CommitChanges{}, fmt.Errorf("files of commit %s in %s/%s: %w: %w", sha, owner, repo, ErrCommitNotFound, err)
+		}
+		return CommitChanges{}, fmt.Errorf("files of commit %s in %s/%s: %w", sha, owner, repo, err)
+	}
+	if out.SHA != sha {
+		return CommitChanges{}, fmt.Errorf("files of commit %s in %s/%s: response names commit %q", sha, owner, repo, out.SHA)
+	}
+	files, truncated, err := changedFiles(out.Files)
+	if err != nil {
+		return CommitChanges{}, fmt.Errorf("files of commit %s in %s/%s: %w", sha, owner, repo, err)
+	}
+	return CommitChanges{Files: files, Truncated: truncated}, nil
 }
 
 func (c *Client) CommitPullRequests(ctx context.Context, owner, repo, sha string) ([]CommitPullRequest, error) {

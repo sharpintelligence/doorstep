@@ -81,7 +81,7 @@ func (s *engineServe) awaitContentBlocks(app string, n int) []core.Block {
 func (s *engineServe) promoteThroughGate(sha, status string) core.Deployment {
 	s.t.Helper()
 	s.pushHomelab(sha)
-	id := *s.awaitTracked("example-user/homelab", sha).DeploymentID
+	id := *s.awaitTracked(sha).DeploymentID
 	if d := s.awaitState(id, core.StateVerifying, core.StateFailed); d.State != core.StateVerifying {
 		s.t.Fatalf("deployment %d of %s is %s: %s\n%s", id, sha, d.State, d.FailureReason, s.stderr.String())
 	}
@@ -99,11 +99,11 @@ func TestEngineRollsBackAPromotedAppAndBlocksTheChange(t *testing.T) {
 	})
 	f.argo.Set(ntfyApplication("main", onboarded))
 	s := startEngineServeWith(t, f, promotedAutoRollbackConfig)
-	awaitBranch(t, f.homelab, "deploy/ntfy")
+	awaitNtfyDeployBranch(t, f.homelab)
 	f.argo.Set(ntfyApplication("deploy/ntfy", onboarded))
 	followCtx, stopFollowing := context.WithCancel(t.Context())
 	defer stopFollowing()
-	followDeployBranch(followCtx, f, "deploy/ntfy")
+	followNtfyDeployBranch(followCtx, f)
 
 	good := f.homelab.Commit("main", "bump ntfy to 1.1.0", map[string]string{"kubernetes/apps/ntfy/Chart.yaml": "version: 1.1.0\n"})
 	first := s.promoteThroughGate(good, "passed")

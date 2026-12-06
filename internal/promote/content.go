@@ -105,7 +105,7 @@ func (s *Service) collect(ctx context.Context, app App, entry github.TreeEntry, 
 			}
 		}
 	case github.TreeTypeBlob:
-		if !app.counts(p) {
+		if !app.Counts(p) {
 			return nil
 		}
 		if len(content) >= maxContentFiles {

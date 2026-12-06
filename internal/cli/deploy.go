@@ -42,7 +42,7 @@ func newDeployCommand(lookupEnv LookupEnv) *cobra.Command {
 		Use:   "deploy <app> <commit-sha> [--urgent] [--reason <text>]",
 		Short: "Queue a deploy of a commit on an app's branch",
 		Long: "Queue a deploy of a commit. The commit must be the full 40 character SHA of a commit reachable from the branch the app follows, " +
-			"so only merged code can be deployed. doorstep checks blocks and flags database migrations as it does for merges, " +
+			"so only merged code can be deployed. doorstep checks blocks and flags releases that are not safely reversible as it does for merges, " +
 			"and runs the before gates (required checks included) when the deploy starts. --urgent queues it ahead of normal deploys. " +
 			"If a deploy of the commit is already queued or running, doorstep reports that deployment instead of queueing another one.",
 		Example: "  doorstep deploy blog 3f1c0d9e8b7a6f5e4d3c2b1a09f8e7d6c5b4a392\n" +
@@ -97,7 +97,7 @@ func writeDeploy(out io.Writer, app string, urgent bool, r deployInfo) error {
 		line = fmt.Sprintf("deployment %d of commit %s is already %s for %s", d.ID, sha, d.State, app)
 	}
 	if d.Migration {
-		line += "; flagged as a database migration"
+		line += "; flagged as not safely reversible"
 		if d.MigrationReason != "" {
 			line += ": " + d.MigrationReason
 		}

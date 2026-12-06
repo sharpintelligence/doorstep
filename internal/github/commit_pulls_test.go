@@ -310,3 +310,93 @@ func TestClientCompareFilesResponses(t *testing.T) {
 		})
 	}
 }
+
+func TestClientCommitFiles(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	fake := f.srv.AddRepo("acme", "homelab", 9)
+	fake.Seed("main", "argocd/Chart.yaml", "1")
+	sha := fake.Commit("main", "bump", map[string]string{"argocd/Chart.lock": "2", "ntfy/values.yaml": "3"})
+	client := f.repoClient(t, "acme", "homelab")
+
+	got, err := client.CommitFiles(t.Context(), "acme", "homelab", sha)
+	want := []ChangedFile{{Path: "argocd/Chart.lock"}, {Path: "ntfy/values.yaml"}}
+	if err != nil || got.Truncated || !slices.Equal(got.Files, want) {
+		t.Fatalf("CommitFiles = %+v, %v; want %v", got, err, want)
+	}
+	if _, err := client.CommitFiles(t.Context(), "acme", "homelab", strings.Repeat("e", 40)); !errors.Is(err, ErrCommitNotFound) {
+		t.Errorf("CommitFiles of an unknown SHA error = %v, want ErrCommitNotFound", err)
+	}
+	if _, err := client.CommitFiles(t.Context(), "acme", "homelab", "HEAD"); !errors.Is(err, ErrInvalidCommitSHA) {
+		t.Errorf("CommitFiles of a ref error = %v, want ErrInvalidCommitSHA", err)
+	}
+}
+
+func TestClientPathCommits(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	fake := f.srv.AddRepo("acme", "homelab", 9)
+	seed := fake.Seed("main", "apps/ntfy/Chart.yaml", "1")
+	fake.Commit("main", "bump traefik", map[string]string{"apps/traefik/Chart.yaml": "2"})
+	bump := fake.Commit("main", "bump ntfy\n\nDoorstep-Migration: true", map[string]string{"apps/ntfy/Chart.lock": "3"})
+	client := f.repoClient(t, "acme", "homelab")
+
+	got, err := client.PathCommits(t.Context(), "acme", "homelab", bump, "apps/ntfy", MaxPathCommits)
+	want := []CommitInfo{{SHA: bump, Message: "bump ntfy\n\nDoorstep-Migration: true"}, {SHA: seed, Message: "seed apps/ntfy/Chart.yaml"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("PathCommits = %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := client.PathCommits(t.Context(), "acme", "homelab", strings.Repeat("e", 40), "apps/ntfy", 1); !errors.Is(err, ErrCommitNotFound) {
+		t.Errorf("PathCommits from an unknown commit error = %v, want ErrCommitNotFound", err)
+	}
+	if _, err := client.PathCommits(t.Context(), "acme", "homelab", bump, "apps/ntfy", MaxPathCommits+1); err == nil {
+		t.Error("PathCommits accepted a limit above the page size")
+	}
+}
+
+func TestClientCommitFilesResponses(t *testing.T) {
+	t.Parallel()
+
+	sha := strings.Repeat("a", 40)
+	many := make([]any, MaxCompareFiles)
+	for i := range many {
+		many[i] = map[string]any{"filename": "f" + strconv.Itoa(i)}
+	}
+	tests := []struct {
+		name          string
+		body          map[string]any
+		wantFiles     int
+		wantTruncated bool
+		wantErr       string
+	}{
+		{name: "a full page is truncated", body: map[string]any{"sha": sha, "files": many}, wantFiles: MaxCompareFiles, wantTruncated: true},
+		{name: "another commit", body: map[string]any{"sha": strings.Repeat("b", 40)}, wantErr: "response names commit"},
+		{name: "nameless file", body: map[string]any{"sha": sha, "files": []any{map[string]any{"status": "added"}}}, wantErr: "has no name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.srv.Install("acme", "homelab", 9)
+			f.srv.Handle("GET /repos/acme/homelab/commits/{sha}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("per_page") != strconv.Itoa(MaxCompareFiles) {
+					githubtest.WriteError(w, http.StatusBadRequest, "per_page")
+					return
+				}
+				githubtest.WriteJSON(w, http.StatusOK, tt.body)
+			}))
+			got, err := f.repoClient(t, "acme", "homelab").CommitFiles(t.Context(), "acme", "homelab", sha)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("CommitFiles error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || len(got.Files) != tt.wantFiles || got.Truncated != tt.wantTruncated {
+				t.Errorf("CommitFiles = %d files truncated %v, %v; want %d truncated %v", len(got.Files), got.Truncated, err, tt.wantFiles, tt.wantTruncated)
+			}
+		})
+	}
+}

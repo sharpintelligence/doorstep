@@ -20,7 +20,7 @@ apps:
       paths: [kubernetes/apps/ntfy, kubernetes/app-baseline]
 ```
 
-A chart such as kube-prometheus-stack. Its Application cannot read the chart from a Helm repository, so vendor the chart into the repository and point the Application at that path (every source on `deploy/kube-prometheus-stack`):
+A chart such as kube-prometheus-stack. Its Application cannot read the chart from a Helm repository, so keep a chart in the repository and point the Application at that path (every source on `deploy/kube-prometheus-stack`). It can be the vendored chart, or a wrapper chart whose `Chart.yaml` and `Chart.lock` name the upstream chart as a dependency, which Argo CD fetches when it renders:
 
 ```yaml
 apps:
@@ -58,7 +58,26 @@ An Application source doorstep cannot promote (a chart from a Helm repository, a
 
 A push is queued for the app when a file under `promote.paths` differs from what `deploy/<app>` runs, ignoring files that match the [ignore patterns](configuration.md#commits-that-change-nothing-deployable) (the built-ins and `source.ignore_paths`). Pushes that touch nothing the app runs create no deployment. A queued promotion whose change turns out to be empty by the time it runs, for example a revert merged while it waited, ends `skipped`. Manual and urgent deploys are never skipped.
 
-The queue works as for any app: a green merge waits for its `required_checks`, a newer merge supersedes an older one still waiting and carries its changes, and freezes, gates, retries and `argocd.sync_timeout` apply. Blocked versions are not promoted automatically. The promotion carries the whole repository tree from the merge, so content the app reads from an unlisted path is promoted with it, but a change to that path alone does not start a promotion until the path is listed. The Application manifest is on the branch too, but Argo CD applies it from `main`.
+The queue works as for any app: a green merge waits for its `required_checks`, a newer merge supersedes an older one still waiting and carries its changes, and freezes, gates, retries, staging and `argocd.sync_timeout` apply. Blocked versions are not promoted automatically. The promotion carries the whole repository tree from the merge, so content the app reads from an unlisted path is promoted with it, but a change to that path alone does not start a promotion until the path is listed. The Application manifest is on the branch too, but Argo CD applies it from `main`.
+
+## Staging
+
+With `staging.enabled`, a promotion stages first: `resolving → staging → pinning`. doorstep commits a parameter file naming the merged `main` commit and the app's `promote.paths` to the branch `doorstep-staging-promoted` of the GitOps repository, and your ApplicationSet renders the staging overlay at that commit into a temporary namespace. Only when the staging gates pass does doorstep write the promotion commit to `deploy/<app>`; a failure in staging leaves `deploy/<app>` where it was. Rollbacks never stage.
+
+```yaml
+apps:
+  - name: ntfy
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [kubernetes/apps/ntfy, kubernetes/app-baseline]
+    staging:
+      enabled: true
+      path: kubernetes/staging/ntfy
+```
+
+The staging overlay composes the app's paths with relative references, such as `../../apps/ntfy`, and adds the [safety profile](staging.md#safety-profile). Promoted files carry no image, so they need an ApplicationSet of their own; the template is in [staging.md](staging.md#promoted-apps). Staging cannot cover cluster-scoped components: a second CRD, operator or controller in the same cluster would fight the first, and the staging AppProject refuses cluster-scoped resources other than `Namespace`. Keep staging off for those apps.
 
 ## Watch a promotion
 
@@ -101,10 +120,48 @@ The owner's merge of a Renovate pull request is the approval, so keep automerge 
 
 Group updates that must move together, so one merge is one promotion. doorstep edits no files, so it works with whatever format Renovate writes.
 
+## Upgrades that cannot be rolled back safely
+
+Some upgrades change things a rollback does not undo: new or changed CRDs, or state that an operator or Argo CD migrates on start. Flag them with a `migrations` block, as for an app with a database: a flagged promotion runs a `when: migration` [backup gate](gates.md#backup), rolling back across it needs `--confirm-migration-rollback`, and it is never rolled back automatically ([operating.md](operating.md#releases-that-cannot-be-rolled-back-safely)).
+
+The repository is shared, so only the app's own changes count. `migrations.paths` match changed files under the app's `promote.paths`, written from the repository root. A `Doorstep-Migration: true` trailer or a label in `migrations.labels` counts only when its commit changes a file under `promote.paths` other than ignored files, and only commits that changed the app since its last deploy are read, however busy the rest of the repository is. A commit that changes several apps flags each of them.
+
+A pattern such as `**/crds/**` only matches CRDs committed to the repository. With a wrapper chart, only `Chart.yaml` and `Chart.lock` change and the upstream chart is fetched when Argo CD renders, so no committed file shows a CRD change. Use one of:
+
+- a label on the pull request, added by the reviewer or by Renovate for major updates;
+- the trailer in the squash message;
+- `paths: [<app path>/Chart.lock]` for a CRD-heavy app, which flags every chart update of it.
+
+```yaml
+apps:
+  - name: cert-manager
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [kubernetes/apps/cert-manager]
+    migrations:
+      labels: [not-reversible]
+      paths: [kubernetes/apps/cert-manager/Chart.lock]
+```
+
+```json
+{
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["major"],
+      "addLabels": ["not-reversible"]
+    }
+  ]
+}
+```
+
+Labels need the App's *Pull requests: read* permission on the repository.
+
 ## Limits
 
-- Staging is not available for promoted apps yet.
+- Staging is opt-in. A promoted app with `staging.enabled` runs the merged `main` commit in a temporary namespace before the promotion commit is written ([staging.md](staging.md#promoted-apps)). Leave it off for cluster-scoped components such as CRDs, operators, Argo CD and Traefik, which cannot run a second copy in the same cluster.
 - Every source of the Application must track `deploy/<app>`, and a promoted app cannot share its Application with another app ([configuration.md](configuration.md#promoted-apps)).
-- Helm repository, OCI and external git sources are not supported; vendor the chart into the repository.
-- Rollback writes a forward commit with the target's tree, `auto_rollback` applies as for image apps, and a rollback blocks the rolled-back change (files, not a commit) until a merge changes one of them. `doorstep block` works against what `deploy/<app>` carries. Details are in [operating.md](operating.md#promoted-apps) and [ADR 0026](decisions/0026-promoted-app-versions-and-blocks.md).
+- Application sources that read a Helm repository, an OCI registry or another git repository are not supported; keep the chart in the repository, vendored or as a wrapper chart whose dependencies Argo CD fetches.
+- Rollback writes a forward commit with the target's tree, `auto_rollback` applies as for image apps except across a [flagged upgrade](#upgrades-that-cannot-be-rolled-back-safely), and a rollback blocks the rolled-back change (files, not a commit) until a merge changes one of them. `doorstep block` works against what `deploy/<app>` carries. Details are in [operating.md](operating.md#promoted-apps) and [ADR 0026](decisions/0026-promoted-app-versions-and-blocks.md).
 - Only add the app once every replica runs a release that supports promoted apps; the branch cannot be protected, see the [security posture](architecture.md#security-posture).

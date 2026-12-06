@@ -92,8 +92,8 @@ func newRollbackCommand(lookupEnv LookupEnv) *cobra.Command {
 		Long: "Roll an app back to its previous good version. doorstep queues a rollback deployment ahead of every other deploy, " +
 			"which re-pins the digest of the last successful deployment through the normal deploy path (for a promoted app, writes its content to deploy/<app>), cancels the deploy in flight, " +
 			"and blocks the version it replaces so it is not deployed again automatically. Use --to to pick an earlier successful deployment. " +
-			"Remove the block with doorstep unblock. A rollback that would undo a release flagged as containing database migrations " +
-			"is refused until you confirm it with --confirm-migration-rollback, since the old version may not work with the migrated schema.",
+			"Remove the block with doorstep unblock. A rollback that would undo a release flagged as not safely reversible (see migrations in the configuration) " +
+			"is refused until you confirm it with --confirm-migration-rollback, since the earlier version may not work with what that release changed.",
 		Example: "  doorstep rollback blog\n" +
 			"  doorstep rollback blog --to 41 --reason \"checkout errors\"\n" +
 			"  doorstep rollback blog --to 41 --confirm-migration-rollback",
@@ -135,7 +135,7 @@ func newRollbackCommand(lookupEnv LookupEnv) *cobra.Command {
 	addServerFlag(flags, &server)
 	flags.Int64Var(&to, flagTo, 0, "roll back to this successful deployment instead of the previous one")
 	flags.StringVar(&reason, flagReason, "", "why the version is rolled back; recorded on the block")
-	flags.BoolVar(&confirmMigration, flagConfirmMigrationRollback, false, "confirm a rollback across releases flagged as containing database migrations")
+	flags.BoolVar(&confirmMigration, flagConfirmMigrationRollback, false, "confirm a rollback across releases flagged as not safely reversible")
 	flags.StringVarP(&output, flagOutput, "o", outputTable, "output format: table or json")
 	return cmd
 }
@@ -165,7 +165,7 @@ func writeRollback(out io.Writer, app string, r rollbackInfo) error {
 		if len(ids) > 1 {
 			word = "deployments "
 		}
-		line += "; confirmed rollback across migrations in " + word + strings.Join(ids, ", ")
+		line += "; confirmed rollback across " + word + strings.Join(ids, ", ") + ", flagged as not safely reversible"
 	}
 	_, err := fmt.Fprintln(out, line)
 	return err

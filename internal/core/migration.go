@@ -11,7 +11,7 @@ import (
 
 const MaxMigrationReasonLength = 200
 
-var ErrMigrationConfirmationRequired = errors.New("rollback crosses a database migration and needs confirmation")
+var ErrMigrationConfirmationRequired = errors.New("rollback crosses a release flagged as not safely reversible and needs confirmation")
 
 func CleanMigrationReason(reason string) string {
 	cleaned := strings.Join(strings.FieldsFunc(strings.ToValidUTF8(reason, ""), isSpaceOrControl), " ")
@@ -58,8 +58,8 @@ func (e *MigrationRollbackError) Error() string {
 		}
 	}
 	return "rolling back to deployment " + strconv.FormatInt(int64(e.To.ID), 10) +
-		" crosses database migrations in " + strings.Join(crossed, ", ") +
-		"; the old version may not work with the migrated schema. Confirm with confirm_migration_rollback=true (API) or --confirm-migration-rollback (CLI)"
+		" crosses releases flagged as not safely reversible: " + strings.Join(crossed, ", ") +
+		"; the earlier version may not work with what they changed. Confirm with confirm_migration_rollback=true (API) or --confirm-migration-rollback (CLI)"
 }
 
 func (e *MigrationRollbackError) Is(target error) bool {
