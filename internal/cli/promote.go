@@ -2,13 +2,17 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/deployable"
+	"github.com/sharpintelligence/doorstep/internal/engine"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
 	"github.com/sharpintelligence/doorstep/internal/intake"
@@ -59,4 +63,97 @@ func handHeadsTo(svc headIntake) promote.Handoff {
 		_, err = svc.HandlePush(ctx, intake.Push{Repository: repository, Branch: branch, SHA: sha, Source: core.SourcePoll, PushedBy: intake.PollerActor})
 		return err
 	}
+}
+
+type promoter struct {
+	writer     *gitops.Writer
+	promotions *promote.Service
+}
+
+func (p promoter) app(t core.Target) (promote.App, error) {
+	app, ok := p.promotions.App(t)
+	if !ok {
+		return promote.App{}, fmt.Errorf("%w: %s is not configured as a promoted app", engine.ErrPermanent, t)
+	}
+	return app, nil
+}
+
+func (p promoter) CheckCandidate(ctx context.Context, d core.Deployment) error {
+	app, err := p.app(d.Target)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(d.Commit.Repository, app.Branch.Repository) {
+		return fmt.Errorf("%w: commit %s is not in %s", engine.ErrPermanent, d.Commit.SHA, app.Branch.Repository)
+	}
+	if _, err := p.writer.ReadCommit(ctx, app.Branch, d.Commit.SHA); err != nil {
+		return classifyPromoteError(err)
+	}
+	return nil
+}
+
+func (p promoter) Promote(ctx context.Context, req engine.PromoteRequest) (engine.PinResult, error) {
+	d := req.Deployment
+	app, err := p.app(d.Target)
+	if err != nil {
+		return engine.PinResult{}, err
+	}
+	if err := p.promotions.CheckApplication(ctx, d.Target); err != nil {
+		return engine.PinResult{}, classifyPromoteError(err)
+	}
+	res, err := p.writer.Promote(ctx, gitops.PromoteRequest{
+		Branch:         app.Branch,
+		Deployment:     d.ID,
+		Kind:           d.Kind,
+		AppCommit:      d.Commit,
+		RollbackOf:     d.RollbackOfID,
+		Since:          req.Since,
+		BuildOnForeign: d.Source == core.SourceAPI || d.Source == core.SourceCLI,
+	})
+	if err != nil {
+		return engine.PinResult{}, classifyPromoteError(err)
+	}
+	return engine.PinResult{Commit: res.Commit, Changed: res.Changed}, nil
+}
+
+func (p promoter) Head(ctx context.Context, d core.Deployment) (string, error) {
+	app, err := p.app(d.Target)
+	if err != nil {
+		return "", err
+	}
+	head, err := p.writer.Head(ctx, app.Branch)
+	if err != nil {
+		return "", classifyPromoteError(err)
+	}
+	return head.SHA, nil
+}
+
+func classifyPromoteError(err error) error {
+	switch {
+	case errors.Is(err, gitops.ErrForeignHead):
+		return fmt.Errorf("%w: %w", engine.ErrNeedsAttention, err)
+	case errors.Is(err, promote.ErrUnpromotable), errors.Is(err, gitops.ErrNoDeployBranch), errors.Is(err, gitops.ErrInvalidRequest),
+		errors.Is(err, github.ErrCommitNotFound), errors.Is(err, core.ErrSyncTargetNotFound), errors.Is(err, core.ErrSyncForbidden):
+		return fmt.Errorf("%w: %w", engine.ErrPermanent, err)
+	}
+	return err
+}
+
+type promotedChanges struct {
+	promotions *promote.Service
+}
+
+func (c promotedChanges) unchanged(ctx context.Context, d core.Deployment, log *slog.Logger) (engine.Skip, bool) {
+	if c.promotions == nil {
+		return engine.Skip{}, false
+	}
+	baseline, err := c.promotions.Baseline(ctx, d.Target)
+	if err != nil {
+		log.WarnContext(ctx, "read what the promoted app runs; deploying", slog.String("error", err.Error()))
+		return engine.Skip{}, false
+	}
+	if baseline.Head.SHA == "" || !c.promotions.Change(ctx, d.Target, baseline.Carries().SHA, d.Commit.SHA).Empty() {
+		return engine.Skip{}, false
+	}
+	return engine.Skip{Baseline: core.Deployment{Commit: baseline.Carries()}, Reason: deployable.ReasonSince(baseline.Carries())}, true
 }

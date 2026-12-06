@@ -47,6 +47,17 @@ type PinResult struct {
 	Changed  bool
 }
 
+type PromoteRequest struct {
+	Deployment core.Deployment
+	Since      time.Time
+}
+
+type Promoter interface {
+	CheckCandidate(ctx context.Context, d core.Deployment) error
+	Promote(ctx context.Context, req PromoteRequest) (PinResult, error)
+	Head(ctx context.Context, d core.Deployment) (string, error)
+}
+
 type DeploymentStore interface {
 	Get(ctx context.Context, id core.DeploymentID) (core.Deployment, error)
 	Transition(ctx context.Context, t Transition) (core.Deployment, error)

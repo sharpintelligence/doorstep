@@ -26,6 +26,7 @@ type Options struct {
 	Store       DeploymentStore
 	Resolver    DigestResolver
 	Pins        PinWriter
+	Promoter    Promoter
 	Sync        SyncWatcher
 	Gates       GateEvaluator
 	Blocks      BlockList
@@ -52,6 +53,7 @@ type Engine struct {
 	store       DeploymentStore
 	resolver    DigestResolver
 	pins        PinWriter
+	promoter    Promoter
 	sync        SyncWatcher
 	gates       GateEvaluator
 	blocks      BlockList
@@ -102,6 +104,7 @@ func New(opts Options) (*Engine, error) {
 		store:          opts.Store,
 		resolver:       opts.Resolver,
 		pins:           opts.Pins,
+		promoter:       opts.Promoter,
 		sync:           opts.Sync,
 		gates:          opts.Gates,
 		blocks:         opts.Blocks,

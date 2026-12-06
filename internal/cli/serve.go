@@ -212,21 +212,22 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	var commitAnnouncer announcer
 	if watcher != nil {
 		wiring, err := newEngine(engineInput{
-			config:    cfg,
-			catalog:   in.catalog,
-			apps:      apps,
-			store:     st,
-			queue:     q,
-			githubApp: githubApp,
-			writer:    writer,
-			watcher:   watcher,
-			locks:     locksService,
-			blocks:    rollbacks,
-			rollbacks: rollbacks,
-			notifier:  dispatcher,
-			recorder:  m.Recorder(),
-			logger:    logger,
-			lookupEnv: in.lookupEnv,
+			config:     cfg,
+			catalog:    in.catalog,
+			apps:       apps,
+			store:      st,
+			queue:      q,
+			githubApp:  githubApp,
+			writer:     writer,
+			watcher:    watcher,
+			locks:      locksService,
+			blocks:     rollbacks,
+			rollbacks:  rollbacks,
+			promotions: promotions,
+			notifier:   dispatcher,
+			recorder:   m.Recorder(),
+			logger:     logger,
+			lookupEnv:  in.lookupEnv,
 		})
 		if err != nil {
 			return fmt.Errorf("engine: %w", err)

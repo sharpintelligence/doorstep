@@ -42,6 +42,9 @@ func (e *Engine) admit(ctx context.Context, d core.Deployment) (core.Deployment,
 }
 
 func (e *Engine) resolve(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
+	if d.Promoted() {
+		return e.resolvePromotion(ctx, d)
+	}
 	digest := d.Digest
 	if d.Kind == core.KindRollback {
 		if digest == "" {
@@ -94,6 +97,9 @@ func (e *Engine) awaitImage(ctx context.Context, d core.Deployment, cause error)
 }
 
 func (e *Engine) pin(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
+	if d.Promoted() {
+		return e.promote(ctx, d)
+	}
 	if d.Digest == "" {
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "no digest to pin"})
 	}
@@ -331,7 +337,10 @@ func (e *Engine) verify(ctx context.Context, d core.Deployment) (core.Deployment
 	default:
 		return d, Result{}, fmt.Errorf("after gates returned unknown status %q", outcome.Status)
 	}
-	if d.Kind == core.KindRollback {
+	switch {
+	case d.Promoted():
+		return e.confirmStillPromoted(ctx, d)
+	case d.Kind == core.KindRollback:
 		return e.confirmRollbackPin(ctx, d)
 	}
 	return e.confirmStillPinned(ctx, d)

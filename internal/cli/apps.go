@@ -83,12 +83,16 @@ func (w appWiring) gitops() gitops.Target {
 }
 
 func (w appWiring) argocd() argocd.Application {
-	return argocd.Application{
+	app := argocd.Application{
 		Namespace:   w.app.ArgoCD.Namespace,
 		Name:        w.app.ArgoCD.Application,
 		Repository:  string(w.app.GitOpsRepo()),
 		SyncTimeout: w.syncTimeout(),
 	}
+	if w.app.Promoted() {
+		app.DeployBranch = w.app.DeployBranch()
+	}
+	return app
 }
 
 func (w appWiring) syncTimeout() time.Duration {
