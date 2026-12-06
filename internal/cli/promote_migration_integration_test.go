@@ -25,11 +25,11 @@ func TestEngineFlagsPromotedUpgradesThatAreNotSafelyReversible(t *testing.T) {
 	})
 	f.argo.Set(ntfyApplication("main", onboarded))
 	s := startEngineServeWith(t, f, promotedMigrationConfig)
-	awaitBranch(t, f.homelab, "deploy/ntfy")
+	awaitNtfyDeployBranch(t, f.homelab)
 	f.argo.Set(ntfyApplication("deploy/ntfy", onboarded))
 	followCtx, stopFollowing := context.WithCancel(t.Context())
 	defer stopFollowing()
-	followDeployBranch(followCtx, f, "deploy/ntfy")
+	followNtfyDeployBranch(followCtx, f)
 
 	first := s.promoteThroughGate(f.homelab.Commit("main", "bump ntfy to 1.1.0", map[string]string{"kubernetes/apps/ntfy/Chart.yaml": "version: 1.1.0\n"}), "passed")
 	if first.State != core.StateSucceeded || !first.Migration || first.MigrationReason != "no earlier deploy from example-user/homelab to compare changed files with" {

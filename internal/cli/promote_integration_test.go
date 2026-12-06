@@ -63,8 +63,11 @@ func (s *engineServe) awaitTracked(sha string) core.TrackedCommit {
 	}
 }
 
-func awaitBranch(t *testing.T, repo *githubtest.Repo, branch string) string {
+const ntfyDeployBranch = "deploy/ntfy"
+
+func awaitNtfyDeployBranch(t *testing.T, repo *githubtest.Repo) string {
 	t.Helper()
+	branch := ntfyDeployBranch
 	deadline := time.Now().Add(engineWaitLimit)
 	for {
 		if sha, ok := repo.BranchSHA(branch); ok {
@@ -77,7 +80,8 @@ func awaitBranch(t *testing.T, repo *githubtest.Repo, branch string) string {
 	}
 }
 
-func followDeployBranch(ctx context.Context, f *engineFixture, branch string) {
+func followNtfyDeployBranch(ctx context.Context, f *engineFixture) {
+	branch := ntfyDeployBranch
 	last, _ := f.homelab.BranchSHA(branch)
 	go func() {
 		ticker := time.NewTicker(10 * time.Millisecond)
@@ -107,13 +111,13 @@ func TestEnginePromotesMergesThroughTheDeployBranch(t *testing.T) {
 	f.argo.Set(ntfyApplication("main", onboarded))
 	s := startEngineServeWith(t, f, promotedConfig)
 
-	if got := awaitBranch(t, f.homelab, "deploy/ntfy"); got != onboarded {
+	if got := awaitNtfyDeployBranch(t, f.homelab); got != onboarded {
 		t.Fatalf("deploy/ntfy created at %s, want the synced main commit %s", got, onboarded)
 	}
 	f.argo.Set(ntfyApplication("deploy/ntfy", onboarded))
 	followCtx, stopFollowing := context.WithCancel(t.Context())
 	defer stopFollowing()
-	followDeployBranch(followCtx, f, "deploy/ntfy")
+	followNtfyDeployBranch(followCtx, f)
 
 	unrelated := f.homelab.Commit("main", "bump grafana", map[string]string{"kubernetes/apps/grafana/values.yaml": "tag: 13\n"})
 	s.pushHomelab(unrelated)
