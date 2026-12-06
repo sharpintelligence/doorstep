@@ -641,11 +641,23 @@ func TestLocksPageActions(t *testing.T) {
 		},
 		{
 			name: "unlock ignores an off-site return", path: "/apps/blog/unlock", form: url.Values{"return": {"https://evil.example/locks"}},
-			wantStatus: http.StatusSeeOther, wantLocation: "/?notice=unlocked",
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog?notice=unlocked",
+		},
+		{
+			name: "unlock ignores a backslash return", path: "/apps/blog/unlock", form: url.Values{"return": {`/\evil`}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog?notice=unlocked",
+		},
+		{
+			name: "unlock ignores an encoded protocol-relative return", path: "/apps/blog/unlock", form: url.Values{"return": {"/%2F%2Fevil"}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog?notice=unlocked",
+		},
+		{
+			name: "unlock ignores another local path", path: "/apps/blog/unlock", form: url.Values{"return": {"/audit"}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog?notice=unlocked",
 		},
 		{
 			name: "unlock ignores a protocol-relative return", path: "/apps/blog/unlock", form: url.Values{"return": {"//evil.example"}},
-			wantStatus: http.StatusSeeOther, wantLocation: "/?notice=unlocked",
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog?notice=unlocked",
 		},
 		{
 			name: "unlock failure from the locks page shows the locks page", path: "/apps/blog/unlock", form: url.Values{"return": {"/locks"}},

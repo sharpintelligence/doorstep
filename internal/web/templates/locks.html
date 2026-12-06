@@ -127,7 +127,7 @@
 {{range .Content.Choices}}<option value="{{.Name}}"{{if eq .Name $.Content.Form.BlockApp}} selected{{end}}>{{.Name}}{{if .Promoted}} (promoted){{end}}</option>{{end}}
 </select>
 <label for="block_ref">Digest, or full commit SHA for a promoted app</label>
-<input id="block_ref" name="ref" required maxlength="71" autocomplete="off" spellcheck="false" value="{{.Content.Form.BlockRef}}">
+<input id="block_ref" name="ref" required autocomplete="off" spellcheck="false" value="{{.Content.Form.BlockRef}}">
 <label for="block_reason">Reason</label>
 <input id="block_reason" name="reason" required maxlength="500" value="{{.Content.Form.BlockReason}}">
 <button type="submit" class="danger">Block version</button>

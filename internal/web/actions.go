@@ -45,11 +45,10 @@ func appPath(app App) string {
 }
 
 func returnPath(r *http.Request, fallback string) string {
-	raw := r.PostFormValue("return")
-	if raw == "" {
-		return fallback
+	if r.PostFormValue("return") == locksPath {
+		return locksPath
 	}
-	return auth.SafeReturnPath(raw)
+	return fallback
 }
 
 func (h *Handler) renderFailure(w http.ResponseWriter, r *http.Request, app App, status int, message string) {
