@@ -8,14 +8,16 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 )
 
 const (
-	maxRestarts      = 3
-	supersededMarker = "Closed by doorstep: the pin conflicted with the base branch, so doorstep opened it again from the current base."
+	maxRestarts       = 3
+	mergeWriteTimeout = 30 * time.Second
+	supersededMarker  = "Closed by doorstep: the pin conflicted with the base branch, so doorstep opened it again from the current base."
 )
 
 var errRestart = errors.New("pull request must be opened again")
@@ -259,7 +261,8 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 			slog.String("app", t.App), slog.Int("pull_request", pr.Number))
 		return Result{}, false, r.syncHead(ctx, expected, subject+"\n\n"+body)
 	}
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mergeWriteTimeout)
+	defer cancel()
 	sha, err := r.repo.MergePullRequest(ctx, pr.Number, github.MergeRequest{
 		SHA:     pr.HeadSHA,
 		Title:   subject,
