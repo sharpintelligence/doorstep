@@ -120,6 +120,14 @@ func (c Catalog) Validate() error {
 				pinOwners[target] = i
 			}
 		}
+		if file, ok := a.pinFile(); ok {
+			for j, other := range c.Apps {
+				if other.Promoted() && strings.EqualFold(string(other.Source.Repo), string(a.GitOps.Repo)) &&
+					other.Source.Branch == a.GitOps.Branch && other.PathCovered(file) {
+					r.addf("pin", "writes %s, inside the promote.paths of apps[%d] (%s)", file, j, other.Name)
+				}
+			}
+		}
 		if dir, ok := a.kustomizationDir(); ok && a.Pin.Strategy() == PinYAML {
 			if owner, found := kustomizePins[dir]; found {
 				r.addf("pin.yaml.file", "writes the kustomization that apps[%d] (%s) pins with kustomize; use pin.kustomize instead", owner, c.Apps[owner].Name)
@@ -239,18 +247,22 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 	}
 	validatePatterns(r, "source.ignore_paths", a.Source.IgnorePaths, MaxIgnorePaths)
 
-	r.check("image.repository", validateImageRepository(a.Image.Repository))
+	if a.Promoted() {
+		validatePromote(r, a)
+	} else {
+		r.check("image.repository", validateImageRepository(a.Image.Repository))
 
-	r.check("gitops.repo", validateRepo(a.GitOps.Repo))
-	r.check("gitops.branch", validateBranch(a.GitOps.Branch))
-	r.check("gitops.path", validateRelativePath(a.GitOps.Path))
+		r.check("gitops.repo", validateRepo(a.GitOps.Repo))
+		r.check("gitops.branch", validateBranch(a.GitOps.Branch))
+		r.check("gitops.path", validateRelativePath(a.GitOps.Path))
 
-	validatePin(r, a.Pin)
+		validatePin(r, a.Pin)
 
-	switch a.Deploy.Mode {
-	case DeployCommit, DeployPullRequest:
-	default:
-		r.addf("deploy.mode", "unknown mode %q (want commit or pull_request)", a.Deploy.Mode)
+		switch a.Deploy.Mode {
+		case DeployCommit, DeployPullRequest:
+		default:
+			r.addf("deploy.mode", "unknown mode %q (want commit or pull_request)", a.Deploy.Mode)
+		}
 	}
 	if n := a.Deploy.BatchLimit(); n < 1 || n > MaxMaxBatch {
 		r.addf("deploy.max_batch", "%d is out of range (want 1 to %d)", n, MaxMaxBatch)
@@ -281,6 +293,74 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 		}
 		seen[name] = true
 	}
+}
+
+func validatePromote(r reporter, a App) {
+	for _, f := range []field{
+		{"image.repository", a.Image.Repository},
+		{"gitops.repo", string(a.GitOps.Repo)},
+		{"gitops.branch", a.GitOps.Branch},
+		{"gitops.path", a.GitOps.Path},
+		{"deploy.mode", string(a.Deploy.Mode)},
+	} {
+		if f.value != "" {
+			r.addf(f.name, "not allowed with promote; a promoted app deploys from source.repo")
+		}
+	}
+	if a.Pin.Kustomize != nil || a.Pin.YAML != nil {
+		r.addf("pin", "not allowed with promote; doorstep promotes the paths instead of pinning a digest")
+	}
+	if a.Migrations != nil {
+		r.addf("migrations", "not allowed with promote")
+	}
+	paths := a.Promote.Paths
+	switch {
+	case len(paths) == 0:
+		r.addf("promote.paths", "is required")
+	case len(paths) > MaxPromotePaths:
+		r.addf("promote.paths", "has %d paths, more than the limit of %d", len(paths), MaxPromotePaths)
+	}
+	seen := make(map[string]int, len(paths))
+	for i, p := range paths {
+		field := fmt.Sprintf("promote.paths[%d]", i)
+		if err := validatePromotePath(p); err != nil {
+			r.check(field, err)
+			continue
+		}
+		if first, dup := seen[p]; dup {
+			r.addf(field, "duplicate of promote.paths[%d]", first)
+			continue
+		}
+		seen[p] = i
+	}
+}
+
+func validatePromotePath(p string) error {
+	switch {
+	case p == "":
+		return errors.New("must name a directory or file below the repository root")
+	case strings.ContainsFunc(p, unicode.IsControl):
+		return errors.New("must not contain control characters")
+	case pathCovers(p, WorkflowsPath) || pathCovers(WorkflowsPath, p):
+		return fmt.Errorf("%q must not include %s, which doorstep never changes", p, WorkflowsPath)
+	}
+	return validateRelativePath(p)
+}
+
+func pathCovers(dir, p string) bool {
+	return p == dir || strings.HasPrefix(p, dir+"/")
+}
+
+func (a App) PathCovered(p string) bool {
+	if a.Promote == nil {
+		return false
+	}
+	for _, dir := range a.Promote.Paths {
+		if dir != "" && pathCovers(dir, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func validatePin(r reporter, p Pin) {

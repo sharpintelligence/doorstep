@@ -70,7 +70,10 @@ type Deployment struct {
 }
 
 func (d Deployment) Validate() error {
-	errs := []error{d.Target.Validate(), d.Commit.Validate(), d.Image.Validate()}
+	errs := []error{d.Target.Validate(), d.Commit.Validate()}
+	if !d.Promoted() {
+		errs = append(errs, d.Image.Validate())
+	}
 	if !d.Kind.Valid() {
 		errs = append(errs, fmt.Errorf("unknown deployment kind %q", d.Kind))
 	}
@@ -101,6 +104,10 @@ func (d Deployment) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (d Deployment) Promoted() bool {
+	return d.Image == ImageRef{}
 }
 
 func prefixError(prefix string, err error) error {

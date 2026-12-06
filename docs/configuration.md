@@ -251,6 +251,7 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `pin.yaml.file` | | YAML file under `gitops.path`. |
 | `pin.yaml.path` | | Dot path to the value; numbers index lists (`spec.template.spec.containers.0.image`). |
 | `pin.yaml.format` | `digest` | `digest` writes `sha256:...`; `reference` writes `repository@sha256:...`. |
+| `promote.paths` | | Makes this a promoted app ([below](#promoted-apps)): directories or files in `source.repo` whose content is the app's version. |
 | `deploy.mode` | `commit` | `commit` pushes to `gitops.branch`; `pull_request` opens a pull request and squash-merges it once its checks pass. |
 | `deploy.max_batch` | `10` | Queued deploys collapsed into the newest, 1 to 100. |
 | `argocd.application` | app name | Application to wait for. |
@@ -268,6 +269,20 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `notify` | none | Names from `notifications[]`. |
 
 A pin target must already exist: an `images` entry with that name, or a string at the YAML path (`digest: ""` is enough). Only that value changes; the rest of the file is kept byte for byte. Two apps must not write the same pin. Pin commits carry `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Digest` and `Doorstep-Previous-Digest` trailers. On a protected GitOps branch, add the App to the bypass list or use `pull_request` mode; required reviews there would stall it.
+
+#### Promoted apps
+
+An app with `promote.paths` deploys software described entirely in the GitOps repository, such as a Helm chart bumped by Renovate, instead of an image doorstep pins. `source.repo` and `source.branch` name the GitOps repository and the branch whose merges approve changes; `image`, `gitops`, `pin`, `deploy.mode` and `migrations` are not allowed. A green merge to `source.branch` that changes a file under `promote.paths` (other than ignored files) since what the app runs is queued like any deploy, and doorstep promotes it by writing a commit to the branch `deploy/<app>` with that merge's tree, keeping `.github/workflows` as it was on the branch. The app's Argo CD Application must track `deploy/<app>` for every source; until it does, doorstep keeps the branch level with what the Application runs and queues nothing. Paths must not include `.github/workflows`, and an image app's pin file must not lie inside a promoted app's paths ([ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md)). Add a promoted app, or turn an image app into one, only once a release that supports promoted apps has finished rolling out: a pod of an earlier release still running during the rollout would claim the app's deployments and fail them.
+
+```yaml
+apps:
+  - name: ntfy
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [kubernetes/apps/ntfy, kubernetes/app-baseline]
+```
 
 #### Required checks
 

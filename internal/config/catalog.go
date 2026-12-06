@@ -95,6 +95,7 @@ type App struct {
 	Image        Image       `yaml:"image"`
 	GitOps       GitOps      `yaml:"gitops"`
 	Pin          Pin         `yaml:"pin"`
+	Promote      *Promote    `yaml:"promote"`
 	Deploy       Deploy      `yaml:"deploy"`
 	ArgoCD       ArgoCD      `yaml:"argocd"`
 	Gates        Gates       `yaml:"gates"`
@@ -102,6 +103,19 @@ type App struct {
 	Migrations   *Migrations `yaml:"migrations"`
 	Retry        *Retry      `yaml:"retry"`
 	AutoRollback bool        `yaml:"auto_rollback"`
+}
+
+const (
+	MaxPromotePaths = 20
+	WorkflowsPath   = ".github/workflows"
+)
+
+type Promote struct {
+	Paths []string `yaml:"paths"`
+}
+
+func (a App) Promoted() bool {
+	return a.Promote != nil
 }
 
 const (
@@ -491,10 +505,18 @@ func (a App) withDefaults() App {
 	if a.Source.Statuses != nil {
 		a.Source.Statuses = new(*a.Source.Statuses)
 	}
-	a.GitOps.Branch = orDefault(a.GitOps.Branch, DefaultBranch)
-	a.GitOps.Path = cleanRelative(a.GitOps.Path)
-	a.Pin = a.Pin.withDefaults(a.Image.Repository)
-	a.Deploy.Mode = orDefault(a.Deploy.Mode, DeployCommit)
+	if a.Promote != nil {
+		paths := make([]string, len(a.Promote.Paths))
+		for i, p := range a.Promote.Paths {
+			paths[i] = cleanRelative(p)
+		}
+		a.Promote = &Promote{Paths: paths}
+	} else {
+		a.GitOps.Branch = orDefault(a.GitOps.Branch, DefaultBranch)
+		a.GitOps.Path = cleanRelative(a.GitOps.Path)
+		a.Pin = a.Pin.withDefaults(a.Image.Repository)
+		a.Deploy.Mode = orDefault(a.Deploy.Mode, DeployCommit)
+	}
 	maxBatch := a.Deploy.BatchLimit()
 	a.Deploy.MaxBatch = &maxBatch
 	a.ArgoCD.Application = orDefault(a.ArgoCD.Application, a.Name)
@@ -636,6 +658,17 @@ func (p Pin) target(gitops GitOps) (string, bool) {
 		path.Join(gitops.Path, file),
 		key,
 	}, "\x00"), true
+}
+
+func (a App) pinFile() (string, bool) {
+	switch a.Pin.Strategy() {
+	case PinKustomize:
+		return path.Join(a.GitOps.Path, "kustomization.yaml"), true
+	case PinYAML:
+		return path.Join(a.GitOps.Path, a.Pin.YAML.File), true
+	default:
+		return "", false
+	}
 }
 
 func (a App) kustomizationDir() (string, bool) {
