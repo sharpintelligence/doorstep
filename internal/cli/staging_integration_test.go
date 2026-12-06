@@ -161,8 +161,17 @@ func TestEngineFailsAStagingRunBeforeThePin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StagingRun: %v", err)
 	}
-	if _, ok := f.homelab.File("doorstep-staging", gitops.StagingPath(run)); ok {
-		t.Errorf("staging file %s is still on the staging branch", gitops.StagingPath(run))
+	// The engine records the failed state before it unstages, so the removal
+	// can land after awaitState returns; wait for it instead of racing it.
+	unstageDeadline := time.Now().Add(engineWaitLimit)
+	for {
+		if _, ok := f.homelab.File("doorstep-staging", gitops.StagingPath(run)); !ok {
+			break
+		}
+		if time.Now().After(unstageDeadline) {
+			t.Fatalf("staging file %s is still on the staging branch\n%s", gitops.StagingPath(run), s.stderr.String())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	blocks, err := s.store.ListBlocks(t.Context(), core.AppTarget("blog"), true)
 	if err != nil || len(blocks) != 0 {
