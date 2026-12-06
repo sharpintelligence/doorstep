@@ -52,6 +52,34 @@ func TestFreezeExpiryWakesParkedDeployments(t *testing.T) {
 	}
 }
 
+func TestFreezeExpiryWakesOnlyTheExpiredApp(t *testing.T) {
+	t.Parallel()
+
+	st, _ := openMigrated(t)
+	web := parked(t, st, "web")
+	api := parked(t, st, "api")
+	mustFreeze(t, st, core.LockRequest{Target: appTarget("web"), Owner: "alice", Reason: "a", ExpiresIn: durationPtr(time.Hour)})
+	mustExec(t, st, expireFreezes)
+	if _, err := st.DeleteExpiredFreezes(t.Context()); err != nil {
+		t.Fatalf("DeleteExpiredFreezes: %v", err)
+	}
+	if waiting(t, st, web) {
+		t.Error("web still waits after its freeze expired")
+	}
+	if !waiting(t, st, api) {
+		t.Error("api was woken by the expiry of web's freeze")
+	}
+
+	mustFreeze(t, st, core.LockRequest{Owner: "alice", Reason: "all", ExpiresIn: durationPtr(time.Hour)})
+	mustExec(t, st, expireFreezes)
+	if _, err := st.DeleteExpiredFreezes(t.Context()); err != nil {
+		t.Fatalf("DeleteExpiredFreezes: %v", err)
+	}
+	if waiting(t, st, api) {
+		t.Error("api still waits after the global freeze expired")
+	}
+}
+
 func TestUnfreezeWakesOnlyTheFrozenApp(t *testing.T) {
 	t.Parallel()
 

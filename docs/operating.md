@@ -81,7 +81,7 @@ doorstep locks
 doorstep unlock blog
 ```
 
-A freeze stops queued deploys of the app (or every app) from starting. Commits are still queued and run in order once it is released. Deploys already running finish, except that a deploy in `staging` finishes its staging run and then waits before the pin until the freeze is released ([staging.md](staging.md#freezes)); rollbacks are never frozen. The app page, `doorstep queue <app>` and the queued deployment's page name the freeze that holds the next deploy. Any deployer can release any freeze, and releasing it (or its expiry) starts the deploys it held at once rather than at their next check. Held locks are announced again every `locks.reminder_interval`. For recurring freezes use a [`schedule` gate](gates.md#schedule) instead.
+A freeze stops queued deploys of the app (or every app) from starting. Commits are still queued and run in order once it is released. Deploys already running finish, except that a deploy in `staging` finishes its staging run and then waits before the pin until the freeze is released ([staging.md](staging.md#freezes)); rollbacks are never frozen. The app page, `doorstep queue <app>` and the queued deployment's page name the freeze that holds the next deploy. Any deployer can release any freeze, and releasing it (or its expiry) usually starts the deploys it held within seconds rather than at their next check; one that was being checked at that moment waits for its next check. Held locks are announced again every `locks.reminder_interval`. For recurring freezes use a [`schedule` gate](gates.md#schedule) instead.
 
 A freeze holds everything for a while; a block stops one version until cleared.
 

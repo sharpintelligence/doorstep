@@ -287,15 +287,33 @@ func (s *Store) DeleteExpiredFreezes(ctx context.Context) ([]core.Lock, error) {
 	err := s.InTx(ctx, func(tx *Store) error {
 		var err error
 		locks, err = tx.queryLocks(ctx, deleteExpiredFreezesSQL)
-		if err != nil || len(locks) == 0 {
+		if err != nil {
 			return err
 		}
-		return tx.wakeQueue(ctx, nil, nil)
+		return tx.wakeExpired(ctx, locks)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("delete expired freezes: %w", err)
 	}
 	return locks, nil
+}
+
+func (s *Store) wakeExpired(ctx context.Context, locks []core.Lock) error {
+	for _, l := range locks {
+		if l.Global {
+			return s.wakeQueue(ctx, nil, nil)
+		}
+	}
+	for _, l := range locks {
+		appID, err := s.findApp(ctx, &l.Target)
+		if err != nil {
+			return err
+		}
+		if err := s.wakeQueue(ctx, appID, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) ClaimLockReminders(ctx context.Context, every time.Duration) ([]core.Lock, error) {

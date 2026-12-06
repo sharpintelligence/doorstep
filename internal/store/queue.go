@@ -68,10 +68,16 @@ WHERE deployment_id = $1
 const wakeQueueSQL = `
 UPDATE queue_entries
 SET available_at = now()
-WHERE lease_owner IS NULL
-  AND available_at > now()
-  AND ($1::bigint IS NULL OR app_id = $1)
-  AND ($2::bigint IS NULL OR deployment_id = $2)`
+WHERE deployment_id IN (
+    SELECT deployment_id
+    FROM queue_entries
+    WHERE lease_owner IS NULL
+      AND available_at > now()
+      AND ($1::bigint IS NULL OR app_id = $1)
+      AND ($2::bigint IS NULL OR deployment_id = $2)
+    ORDER BY deployment_id
+    FOR UPDATE
+)`
 
 const completeSQL = `DELETE FROM queue_entries WHERE deployment_id = $1 AND lease_owner = $2`
 
