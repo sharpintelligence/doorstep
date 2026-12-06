@@ -10,6 +10,7 @@
 <script src="{{asset "app.js"}}" defer></script>
 </head>
 <body{{with .CSRF}} hx-headers="{{csrfHeaders .}}"{{end}}>
+{{template "icons"}}
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
 <div class="bar">
@@ -24,7 +25,7 @@
 </ul>
 </nav>
 <div class="who">
-<span>{{.ActorName}}</span> <span class="badge muted">{{.Principal.Role}}</span>
+<span>{{.ActorName}}</span> {{template "chip" roleChip .Principal.Role}}
 {{if .Session}}<form method="post" action="/auth/logout" class="inline">{{template "csrf" .}}<button type="submit" class="link">Sign out</button></form>{{end}}
 </div>
 {{end}}
@@ -47,15 +48,13 @@
 </html>
 {{end}}
 
-{{define "freeze"}}{{with .Freeze}}<div class="freeze" role="note"><p><strong>All deploys are frozen</strong> by {{.Owner}}{{with .Reason}}: {{.}}{{end}}. Since {{template "time" .CreatedAt}}{{with .ExpiresAt}}, expires {{template "time" .}}{{end}}. Rollbacks still run.</p>{{if ne $.Nav "locks"}}<a href="/locks#global">Details</a>{{end}}</div>{{end}}{{end}}
+{{define "freeze"}}{{with .Freeze}}<div class="freeze" role="note"><p>{{template "chip" flagChip "frozen"}} <strong>All deploys are frozen</strong> by {{.Owner}}{{with .Reason}}: {{.}}{{end}}. Since {{template "time" .CreatedAt}}{{with .ExpiresAt}}, expires {{template "time" .}}{{end}}. Rollbacks still run.</p>{{if ne $.Nav "locks"}}<a href="/locks#global">Details</a>{{end}}</div>{{end}}{{end}}
 
 {{define "csrf"}}<input type="hidden" name="csrf_token" value="{{.CSRF}}">{{end}}
 
 {{define "live"}}{{with .Live}} hx-get="{{.}}" hx-select="#live" hx-select-oob="#status:innerHTML,#freeze:innerHTML" hx-swap="outerHTML" hx-trigger="every 5s"{{end}}{{end}}
 
 {{define "time"}}<time datetime="{{isoTime .}}">{{relTime .}} <span class="abs">{{absTime .}}</span></time>{{end}}
-
-{{define "state"}}<span class="{{stateClass .}}">{{.}}</span>{{end}}
 
 {{define "link"}}{{if .URL}}<a href="{{.URL}}" rel="noopener noreferrer"><code>{{.Text}}</code></a>{{else}}<code>{{.Text}}</code>{{end}}{{end}}
 

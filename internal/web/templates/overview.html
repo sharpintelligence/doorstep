@@ -14,7 +14,7 @@
 <td>{{with .Current}}{{template "link" (commitLink .Commit.Repository .Commit.SHA)}}{{with .Digest}} <code title="{{.}}">{{shortDigest .}}</code>{{end}} {{template "state" .State}}{{else}}<span class="muted">nothing deployed</span>{{end}}</td>
 <td>{{with .Latest}}<a href="/deployments/{{.ID}}">#{{.ID}}</a> {{.Kind}} {{template "state" .State}} {{template "time" .CreatedAt}}{{else}}<span class="muted">none</span>{{end}}</td>
 <td>{{.QueueDepth}} waiting{{if .InFlight}}, {{.InFlight}} in flight{{end}}</td>
-<td>{{with .Lock}}<span class="badge bad">locked</span> {{template "lock" .}}{{else}}<span class="muted">unlocked</span>{{end}}</td>
+<td>{{with .Lock}}{{template "chip" flagChip "locked"}} {{template "lock" .}}{{else}}<span class="muted">unlocked</span>{{end}}</td>
 </tr>
 {{end}}
 </tbody>

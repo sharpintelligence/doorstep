@@ -80,7 +80,7 @@ func (p page) ActorName() string {
 }
 
 func (h *Handler) parseTemplates() (map[string]*template.Template, error) {
-	base, err := template.New("layout.html").Funcs(h.funcs()).ParseFS(templateFS, "templates/layout.html")
+	base, err := template.New("layout.html").Funcs(h.funcs()).ParseFS(templateFS, "templates/layout.html", "templates/chips.html")
 	if err != nil {
 		return nil, fmt.Errorf("web: parse layout: %w", err)
 	}

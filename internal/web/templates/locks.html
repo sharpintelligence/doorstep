@@ -2,7 +2,7 @@
 <div id="live"{{template "live" .}}>
 <h2 id="global">Global lock</h2>
 {{with .Content.Global}}
-<p class="banner" role="note"><span class="badge bad">frozen</span> All apps are locked by {{template "lock" .}}.</p>
+<p class="banner" role="note">{{template "chip" flagChip "frozen"}} All apps are locked by {{template "lock" .}}.</p>
 {{if $.CanOperate}}
 <details class="card">
 <summary>Release the global lock</summary>
