@@ -49,3 +49,7 @@ type Baselines interface {
 	DeployBaseline(ctx context.Context, t core.Target) (core.Deployment, bool, error)
 	UnreleasedMigrations(ctx context.Context, t core.Target) ([]core.DeploymentID, error)
 }
+
+type Candidates interface {
+	Candidate(ctx context.Context, t core.Target, sha string) (bool, error)
+}

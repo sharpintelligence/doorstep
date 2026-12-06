@@ -11,20 +11,22 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/intake"
 	"github.com/sharpintelligence/doorstep/internal/metrics"
+	"github.com/sharpintelligence/doorstep/internal/promote"
 	"github.com/sharpintelligence/doorstep/internal/queue"
 	"github.com/sharpintelligence/doorstep/internal/store"
 )
 
 type intakeInput struct {
-	config    config.Config
-	catalog   config.Catalog
-	githubApp *github.App
-	store     *store.Store
-	maxBatch  func(app string) int
-	readFile  func(string) ([]byte, error)
-	recorder  *metrics.Recorder
-	announcer announcer
-	logger    *slog.Logger
+	config     config.Config
+	catalog    config.Catalog
+	githubApp  *github.App
+	store      *store.Store
+	maxBatch   func(app string) int
+	readFile   func(string) ([]byte, error)
+	recorder   *metrics.Recorder
+	announcer  announcer
+	promotions *promote.Service
+	logger     *slog.Logger
 }
 
 type intakeWiring struct {
@@ -52,6 +54,10 @@ func newIntake(ctx context.Context, in intakeInput) (intakeWiring, error) {
 		commits = announcingCommits{Commits: commits, announcer: in.announcer}
 	}
 	observer := intakeObserver{recorder: in.recorder}
+	var candidates intake.Candidates
+	if in.promotions != nil {
+		candidates = in.promotions
+	}
 	service, err := intake.New(intake.Options{
 		Apps:       apps,
 		Commits:    commits,
@@ -60,6 +66,7 @@ func newIntake(ctx context.Context, in intakeInput) (intakeWiring, error) {
 		Migrations: intake.GitHub{Clients: in.githubApp},
 		Changes:    intake.GitHub{Clients: in.githubApp},
 		Baselines:  in.store,
+		Candidates: candidates,
 		Observer:   observer,
 		Logger:     in.logger,
 	})

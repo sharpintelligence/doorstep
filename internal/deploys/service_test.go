@@ -399,3 +399,31 @@ func TestCancelRejectsInvalidRequests(t *testing.T) {
 		})
 	}
 }
+
+func TestDeployPromotedApp(t *testing.T) {
+	t.Parallel()
+
+	ntfy := core.AppTarget("ntfy")
+	repo := newFakeRepo()
+	svc, err := deploys.New(deploys.Options{
+		Repository: repo,
+		Apps:       []deploys.App{{Target: ntfy, Repository: "acme/homelab", Branch: "main", Promoted: true}},
+		Commits:    &fakeCommits{onBranch: map[string]bool{sha1: true}},
+		Migrations: fakeMigrations{},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	res, err := svc.Deploy(t.Context(), deploys.Request{Target: ntfy, CommitSHA: sha1, Actor: alice, Role: core.RoleDeployer})
+	if err != nil {
+		t.Fatalf("Deploy: %v", err)
+	}
+	if !res.Deployment.Promoted() || res.Deployment.Commit != (core.Commit{Repository: "acme/homelab", SHA: sha1}) {
+		t.Errorf("deployment = %+v, want a promoted deploy of acme/homelab@%s", res.Deployment, sha1)
+	}
+
+	bad := deploys.App{Target: ntfy, Repository: "acme/homelab", Branch: "main", ImageRepository: "ghcr.io/acme/ntfy", Promoted: true}
+	if _, err := deploys.New(deploys.Options{Repository: repo, Apps: []deploys.App{bad}, Commits: &fakeCommits{}, Migrations: fakeMigrations{}}); err == nil {
+		t.Error("New accepted a promoted app with an image repository")
+	}
+}

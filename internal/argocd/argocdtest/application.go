@@ -6,20 +6,44 @@ import (
 )
 
 type Application struct {
-	Namespace     string
-	Name          string
-	RepoURL       string
-	Sources       []string
-	Automated     bool
-	Sync          string
-	Revision      string
-	Revisions     []string
-	Health        string
-	HealthMessage string
-	Operation     *Operation
-	Conditions    []Condition
-	Resources     []Resource
-	ReconciledAt  time.Time
+	Namespace      string
+	Name           string
+	RepoURL        string
+	TargetRevision string
+	Sources        []string
+	SourceSpecs    []Source
+	Automated      bool
+	Sync           string
+	Revision       string
+	Revisions      []string
+	Health         string
+	HealthMessage  string
+	Operation      *Operation
+	Conditions     []Condition
+	Resources      []Resource
+	ReconciledAt   time.Time
+}
+
+type Source struct {
+	RepoURL        string
+	Path           string
+	TargetRevision string
+	Chart          string
+	Ref            string
+	ValueFiles     []string
+}
+
+func (s Source) object() map[string]any {
+	out := map[string]any{"repoURL": s.RepoURL, "targetRevision": s.TargetRevision}
+	for key, value := range map[string]string{"path": s.Path, "chart": s.Chart, "ref": s.Ref} {
+		if value != "" {
+			out[key] = value
+		}
+	}
+	if len(s.ValueFiles) > 0 {
+		out["helm"] = map[string]any{"valueFiles": s.ValueFiles}
+	}
+	return out
 }
 
 type Operation struct {
@@ -73,6 +97,7 @@ func Synced(namespace, name, repoURL, revision string) Application {
 func (a Application) Clone() Application {
 	out := a
 	out.Sources = append([]string(nil), a.Sources...)
+	out.SourceSpecs = append([]Source(nil), a.SourceSpecs...)
 	out.Revisions = append([]string(nil), a.Revisions...)
 	out.Conditions = append([]Condition(nil), a.Conditions...)
 	out.Resources = append([]Resource(nil), a.Resources...)
@@ -87,21 +112,33 @@ func (a Application) Clone() Application {
 
 func (a Application) Object(resourceVersion int) map[string]any {
 	spec := map[string]any{"project": "default", "destination": map[string]any{"server": "https://kubernetes.default.svc", "namespace": a.Name}}
-	if len(a.Sources) > 0 {
-		sources := make([]any, 0, len(a.Sources))
-		for _, repoURL := range a.Sources {
-			sources = append(sources, map[string]any{"repoURL": repoURL, "targetRevision": "main"})
+	revision := a.TargetRevision
+	if revision == "" {
+		revision = "main"
+	}
+	switch {
+	case len(a.SourceSpecs) > 0:
+		sources := make([]any, 0, len(a.SourceSpecs))
+		for _, source := range a.SourceSpecs {
+			sources = append(sources, source.object())
 		}
 		spec["sources"] = sources
-	} else {
-		spec["source"] = map[string]any{"repoURL": a.RepoURL, "path": "apps/" + a.Name, "targetRevision": "main"}
+	case len(a.Sources) > 0:
+		sources := make([]any, 0, len(a.Sources))
+		for _, repoURL := range a.Sources {
+			sources = append(sources, map[string]any{"repoURL": repoURL, "targetRevision": revision})
+		}
+		spec["sources"] = sources
+	default:
+		spec["source"] = map[string]any{"repoURL": a.RepoURL, "path": "apps/" + a.Name, "targetRevision": revision}
 	}
 	if a.Automated {
 		spec["syncPolicy"] = map[string]any{"automated": map[string]any{"prune": true, "selfHeal": true}}
 	}
 
+	multi := len(a.Sources) > 0 || len(a.SourceSpecs) > 0
 	sync := map[string]any{"status": a.Sync}
-	if len(a.Sources) > 0 {
+	if multi {
 		sync["revisions"] = a.Revisions
 	} else {
 		sync["revision"] = a.Revision
@@ -123,7 +160,7 @@ func (a Application) Object(resourceVersion int) map[string]any {
 		}
 		result := map[string]any{"resources": results}
 		requested := map[string]any{"revision": a.Operation.Revision}
-		if len(a.Sources) > 0 {
+		if multi {
 			result["revisions"] = a.Operation.Revisions
 			requested = map[string]any{"revisions": a.Operation.Revisions}
 		} else {

@@ -23,6 +23,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/gates"
 	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/gitops"
 	"github.com/sharpintelligence/doorstep/internal/locks"
 	"github.com/sharpintelligence/doorstep/internal/logging"
 	"github.com/sharpintelligence/doorstep/internal/metrics"
@@ -186,6 +187,26 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		return err
 	}
 
+	links, err := notificationLinks(cfg)
+	if err != nil {
+		return err
+	}
+	var writer *gitops.Writer
+	if githubApp != nil {
+		writer = gitops.New(githubApp, gitops.Options{DeploymentURL: links.DeploymentURL, Logger: logger})
+	}
+	promotions, err := newPromotions(promoteInput{
+		catalog:   in.catalog,
+		githubApp: githubApp,
+		watcher:   watcher,
+		writer:    writer,
+		interval:  cfg.Intake.PollInterval,
+		logger:    logger,
+	})
+	if err != nil {
+		return err
+	}
+
 	var engineRuns []func(context.Context) error
 	var rollbackAPI api.RollbackService = rollbacks
 	var commitAnnouncer announcer
@@ -197,6 +218,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 			store:     st,
 			queue:     q,
 			githubApp: githubApp,
+			writer:    writer,
 			watcher:   watcher,
 			locks:     locksService,
 			blocks:    rollbacks,
@@ -219,15 +241,16 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	}
 
 	intakeWiring, err := newIntake(ctx, intakeInput{
-		config:    cfg,
-		catalog:   in.catalog,
-		githubApp: githubApp,
-		store:     st,
-		maxBatch:  apps.MaxBatch,
-		readFile:  config.ReadSecretFile,
-		recorder:  m.Recorder(),
-		announcer: commitAnnouncer,
-		logger:    logger,
+		config:     cfg,
+		catalog:    in.catalog,
+		githubApp:  githubApp,
+		store:      st,
+		maxBatch:   apps.MaxBatch,
+		readFile:   config.ReadSecretFile,
+		recorder:   m.Recorder(),
+		announcer:  commitAnnouncer,
+		promotions: promotions,
+		logger:     logger,
 	})
 	if err != nil {
 		return fmt.Errorf("intake: %w", err)
@@ -322,6 +345,9 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		func(ctx context.Context) error { return reminder.Run(ctx, locks.SweepInterval) },
 	}
 	runs = append(runs, intakeWiring.runs...)
+	if promotions != nil {
+		runs = append(runs, promotions.Run)
+	}
 	runs = append(runs, engineRuns...)
 	if cfg.Server.MetricsListenAddr == "" {
 		maps.Copy(mainRoutes, metricsRoutes)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -121,7 +122,7 @@ func (w *Writer) head(ctx context.Context, repo *github.Repo, b DeployBranch) (D
 	if err != nil {
 		return DeployHead{}, err
 	}
-	commit, err := repo.GitCommit(ctx, sha)
+	commit, err := w.commits.get(ctx, repo, sha)
 	if err != nil {
 		return DeployHead{}, err
 	}
@@ -132,19 +133,11 @@ func (w *Writer) head(ctx context.Context, repo *github.Repo, b DeployBranch) (D
 		return h, nil
 	}
 	h.Carries = core.Commit{Repository: b.Repository, SHA: sha}
-	main, err := repo.BranchSHA(ctx, b.Main)
+	onMain, err := w.commits.onMain(ctx, repo, b.Main, sha)
 	if err != nil {
 		return DeployHead{}, err
 	}
-	comparison, err := repo.Compare(ctx, sha, main)
-	if github.HasStatus(err, http.StatusNotFound) {
-		h.Foreign = true
-		return h, nil
-	}
-	if err != nil {
-		return DeployHead{}, err
-	}
-	h.Foreign = !comparison.HeadContainsBase()
+	h.Foreign = !onMain
 	return h, nil
 }
 
@@ -355,6 +348,66 @@ func (w *Writer) deployRepo(ctx context.Context, b DeployBranch) (*github.Repo, 
 	}
 	owner, name := b.owner()
 	return w.repos.Repo(ctx, owner, name)
+}
+
+const commitCacheSize = 256
+
+type commitCache struct {
+	mu      sync.Mutex
+	entries map[string]github.GitCommit
+	merged  map[string]bool
+}
+
+func (c *commitCache) onMain(ctx context.Context, repo *github.Repo, branch, sha string) (bool, error) {
+	key := strings.ToLower(repo.FullName()) + "@" + sha + ":" + branch
+	c.mu.Lock()
+	merged := c.merged[key]
+	c.mu.Unlock()
+	if merged {
+		return true, nil
+	}
+	main, err := repo.BranchSHA(ctx, branch)
+	if err != nil {
+		return false, err
+	}
+	comparison, err := repo.Compare(ctx, sha, main)
+	if github.HasStatus(err, http.StatusNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !comparison.HeadContainsBase() {
+		return false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.merged) >= commitCacheSize {
+		clear(c.merged)
+	}
+	c.merged[key] = true
+	return true, nil
+}
+
+func (c *commitCache) get(ctx context.Context, repo *github.Repo, sha string) (github.GitCommit, error) {
+	key := strings.ToLower(repo.FullName()) + "@" + sha
+	c.mu.Lock()
+	cached, ok := c.entries[key]
+	c.mu.Unlock()
+	if ok {
+		return cached, nil
+	}
+	commit, err := repo.GitCommit(ctx, sha)
+	if err != nil {
+		return github.GitCommit{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.entries) >= commitCacheSize {
+		clear(c.entries)
+	}
+	c.entries[key] = commit
+	return commit, nil
 }
 
 func shortCommit(c core.Commit) string {

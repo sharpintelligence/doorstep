@@ -22,6 +22,7 @@ type Options struct {
 	Migrations MigrationSource
 	Changes    ChangeSource
 	Baselines  Baselines
+	Candidates Candidates
 	Observer   Observer
 	Logger     *slog.Logger
 	Now        func() time.Time
@@ -52,6 +53,7 @@ type Service struct {
 	migrations MigrationSource
 	changes    ChangeSource
 	baselines  Baselines
+	candidates Candidates
 	observer   Observer
 	logger     *slog.Logger
 	now        func() time.Time
@@ -77,6 +79,7 @@ func New(opts Options) (*Service, error) {
 		migrations: opts.Migrations,
 		changes:    opts.Changes,
 		baselines:  opts.Baselines,
+		candidates: opts.Candidates,
 		observer:   opts.Observer,
 		logger:     opts.Logger,
 		now:        opts.Now,
@@ -101,6 +104,10 @@ func New(opts Options) (*Service, error) {
 			continue
 		}
 		app.RequiredChecks = append([]string(nil), app.RequiredChecks...)
+		if app.Promoted && opts.Candidates == nil {
+			errs = append(errs, fmt.Errorf("apps[%d] (%s): a promoted app needs candidates", i, app.Target))
+			continue
+		}
 		if app.Migrations != nil {
 			if opts.Migrations == nil || opts.Baselines == nil {
 				errs = append(errs, fmt.Errorf("apps[%d] (%s): migration detection needs a migration source and baselines", i, app.Target))
@@ -112,7 +119,7 @@ func New(opts Options) (*Service, error) {
 			}
 			app.Migrations = app.Migrations.clone()
 		}
-		if len(app.IgnorePaths) > 0 {
+		if len(app.IgnorePaths) > 0 && !app.Promoted {
 			if opts.Changes == nil || opts.Baselines == nil {
 				errs = append(errs, fmt.Errorf("apps[%d] (%s): ignore paths need a change source and baselines", i, app.Target))
 				continue
@@ -147,6 +154,18 @@ func (s *Service) HandlePush(ctx context.Context, p Push) ([]Result, error) {
 	for _, app := range s.apps {
 		if !app.matches(p.Repository, p.Branch) {
 			continue
+		}
+		if app.Promoted {
+			candidate, err := s.candidates.Candidate(ctx, app.Target, p.SHA)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: decide whether %s is a candidate: %w", app.Target, p.SHA, err))
+				continue
+			}
+			if !candidate {
+				s.logger.DebugContext(ctx, "ignoring push that changes nothing the promoted app runs",
+					"app", app.Target.String(), "repository", app.Repository, "sha", p.SHA)
+				continue
+			}
 		}
 		c, outcome, err := s.commits.Track(ctx, core.TrackedCommit{
 			Target:      app.Target,
@@ -221,7 +240,17 @@ func (s *Service) TracksHead(ctx context.Context, repository, branch, sha string
 		}
 	}
 	for _, f := range followed {
-		if !current[f.Target] {
+		if current[f.Target] {
+			continue
+		}
+		if !s.targets[f.Target].Promoted {
+			return false, nil
+		}
+		candidate, err := s.candidates.Candidate(ctx, f.Target, sha)
+		if err != nil {
+			return false, fmt.Errorf("check tracked head %s of %s branch %s for %s: %w", sha, repository, branch, f.Target, err)
+		}
+		if candidate {
 			return false, nil
 		}
 	}
@@ -351,7 +380,7 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		detected bool
 		skip     *deployable.Skip
 	)
-	if state == core.ChecksSuccess {
+	if state == core.ChecksSuccess && !app.Promoted {
 		skip = s.skipCheck(ctx, changes, app, c.Commit, log)
 	}
 	if state == core.ChecksSuccess && skip == nil && app.Migrations != nil {

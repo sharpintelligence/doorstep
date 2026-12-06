@@ -33,6 +33,7 @@ type engineInput struct {
 	store     *store.Store
 	queue     *queue.Queue
 	githubApp *github.App
+	writer    *gitops.Writer
 	watcher   *argocd.Watcher
 	locks     *locks.Service
 	blocks    engine.BlockList
@@ -69,22 +70,21 @@ func newEngine(in engineInput) (engineWiring, error) {
 	if err != nil {
 		return engineWiring{}, err
 	}
-	links, err := notificationLinks(in.config)
-	if err != nil {
-		return engineWiring{}, err
-	}
 	resolverOpts := registry.Options{UserAgent: userAgent()}
 	if path := in.config.Registry.CredentialsFile; path != "" {
 		resolverOpts.Credentials = registry.FileCredentials{Path: path}
 	}
 	targets := make(map[core.Target]gitops.Target, len(in.apps))
 	for _, a := range in.apps {
+		in.recorder.PrimeApp(a.app.Name)
+		if a.app.Promoted() {
+			continue
+		}
 		target := a.gitops()
 		if err := target.Validate(); err != nil {
 			return engineWiring{}, fmt.Errorf("app %s: gitops target: %w", a.app.Name, err)
 		}
 		targets[a.target()] = target
-		in.recorder.PrimeApp(a.app.Name)
 	}
 	policy, err := newRetryPolicy(in)
 	if err != nil {
@@ -94,7 +94,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 		Store:    engineStore{store: in.store},
 		Resolver: digestResolver{resolver: registry.New(resolverOpts), logger: in.logger},
 		Pins: pinWriter{
-			writer:  gitops.New(in.githubApp, gitops.Options{DeploymentURL: links.DeploymentURL, Logger: in.logger}),
+			writer:  in.writer,
 			targets: targets,
 		},
 		Sync:      in.watcher,

@@ -21,7 +21,16 @@ type appSpec struct {
 }
 
 type appSource struct {
-	RepoURL string `json:"repoURL"`
+	RepoURL        string      `json:"repoURL"`
+	Path           string      `json:"path"`
+	TargetRevision string      `json:"targetRevision"`
+	Chart          string      `json:"chart"`
+	Ref            string      `json:"ref"`
+	Helm           *helmSource `json:"helm"`
+}
+
+type helmSource struct {
+	ValueFiles []string `json:"valueFiles"`
 }
 
 type syncPolicy struct {
