@@ -20,8 +20,9 @@ type appSummary struct {
 }
 
 type overviewView struct {
-	Apps   []appSummary
-	freeze *core.Lock
+	Apps      []appSummary
+	freeze    *core.Lock
+	lockCount int
 }
 
 func (v overviewView) status() string {
@@ -57,6 +58,7 @@ func (v overviewView) status() string {
 
 type lockSet struct {
 	global *core.Lock
+	count  int
 	apps   map[string]*core.Lock
 }
 
@@ -65,7 +67,7 @@ func (h *Handler) readLocks(ctx context.Context) (lockSet, error) {
 	if err != nil {
 		return lockSet{}, fmt.Errorf("list locks: %w", err)
 	}
-	set := lockSet{apps: map[string]*core.Lock{}}
+	set := lockSet{apps: map[string]*core.Lock{}, count: len(locks)}
 	for _, l := range locks {
 		if l.Global {
 			set.global = &l
@@ -95,7 +97,7 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	p := h.newPage(r, "Apps", "apps", view)
 	p.Status = view.status()
-	p.setFreeze(view.freeze)
+	p.setLocks(view.freeze, view.lockCount)
 	p.Live = "/"
 	h.render(w, r, http.StatusOK, "overview", p)
 }
@@ -134,7 +136,7 @@ func (h *Handler) loadOverview(ctx context.Context) (overviewView, error) {
 			waiting[e.Deployment.Target]++
 		}
 	}
-	view := overviewView{Apps: make([]appSummary, 0, len(h.apps)), freeze: locks.global}
+	view := overviewView{Apps: make([]appSummary, 0, len(h.apps)), freeze: locks.global, lockCount: locks.count}
 	for _, app := range h.apps {
 		view.Apps = append(view.Apps, appSummary{
 			App:        app,
