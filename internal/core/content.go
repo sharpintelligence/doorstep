@@ -72,11 +72,15 @@ func unionPaths(a, b Content) map[string]struct{} {
 }
 
 func (b Block) Holds(c Content) bool {
+	return b.HoldsWith(func(path string) string { return c[path] })
+}
+
+func (b Block) HoldsWith(blob func(path string) string) bool {
 	if len(b.Files) == 0 {
 		return false
 	}
 	for _, f := range b.Files {
-		if c[f.Path] != f.Blob {
+		if blob(f.Path) != f.Blob {
 			return false
 		}
 	}

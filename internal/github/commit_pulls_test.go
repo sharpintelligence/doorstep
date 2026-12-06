@@ -208,8 +208,8 @@ func TestClientOpenPullRequests(t *testing.T) {
 		t.Fatalf("OpenPullRequests: %v", err)
 	}
 	if len(got) != 2 || got[0].Number != 2 || got[0].HeadSHA != second || got[1].Number != 1 || got[1].HeadSHA != first ||
-		got[1].BaseRef != "main" || got[1].BaseSHA != base || got[1].State != PullStateOpen {
-		t.Fatalf("OpenPullRequests = %+v, want #2 at %s and #1 at %s onto %s", got, second, first, base)
+		got[1].BaseRef != "main" || got[1].State != PullStateOpen {
+		t.Fatalf("OpenPullRequests = %+v, want #2 at %s and #1 at %s", got, second, first)
 	}
 	if got, err := client.OpenPullRequests(t.Context(), "acme", "homelab", "main", 1); err != nil || len(got) != 1 || got[0].Number != 2 {
 		t.Errorf("OpenPullRequests limited to 1 = %+v, %v", got, err)

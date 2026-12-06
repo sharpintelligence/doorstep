@@ -138,6 +138,22 @@ func (r *Repo) Commit(branch, message string, files map[string]string) string {
 	return c.sha
 }
 
+func (r *Repo) Remove(branch, message string, paths ...string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	head, ok := r.branches[branch]
+	if !ok {
+		head = r.branches[r.defaultBranch]
+	}
+	tree := maps.Clone(r.commits[head].files)
+	for _, path := range paths {
+		delete(tree, path)
+	}
+	c := r.newCommitLocked(message, []string{head}, tree)
+	r.branches[branch] = c.sha
+	return c.sha
+}
+
 func (r *Repo) CreateBranch(name, from string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()

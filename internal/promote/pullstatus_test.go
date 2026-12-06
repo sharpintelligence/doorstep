@@ -56,17 +56,29 @@ type pullCompare struct {
 	mu      sync.Mutex
 	fail    map[string]bool
 	calls   map[string]int
+	rewrite map[string]func(github.FileComparison) github.FileComparison
 }
 
 func (c *pullCompare) files(ctx context.Context, repository, base, head string) (github.FileComparison, error) {
 	c.mu.Lock()
 	c.calls[head]++
 	failing := c.fail[head]
+	rewrite := c.rewrite[head]
 	c.mu.Unlock()
 	if failing {
 		return github.FileComparison{}, errors.New("no common ancestor")
 	}
-	return c.compare(ctx, repository, base, head)
+	comparison, err := c.compare(ctx, repository, base, head)
+	if err == nil && rewrite != nil {
+		comparison = rewrite(comparison)
+	}
+	return comparison, err
+}
+
+func (c *pullCompare) rewriting(head string, fn func(github.FileComparison) github.FileComparison) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.rewrite[head] = fn
 }
 
 func (c *pullCompare) failing(head string) {
@@ -104,7 +116,7 @@ func newPullFixture(t *testing.T, apps ...App) *pullFixture {
 		srv:     srv,
 		repo:    repo,
 		blocks:  &fakeContentBlocks{},
-		compare: &pullCompare{compare: gh.CompareFiles, fail: map[string]bool{}, calls: map[string]int{}},
+		compare: &pullCompare{compare: gh.CompareFiles, fail: map[string]bool{}, calls: map[string]int{}, rewrite: map[string]func(github.FileComparison) github.FileComparison{}},
 	}
 	start := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	f.now.Store(&start)
@@ -257,6 +269,68 @@ func TestMarkPullRequestsJudgesWhatMainHoldsAfterTheMerge(t *testing.T) {
 	for name, head := range map[string]string{"branched before the blocked merge": early, "branched after it": late} {
 		if got := f.statuses(head); len(got) != 2 || got[1] != freeStatus {
 			t.Errorf("statuses of the pull request %s once main fixed app.yaml = %+v, want success last", name, got)
+		}
+	}
+}
+
+func TestMarkPullRequestsOverlaysEachKindOfChange(t *testing.T) {
+	t.Parallel()
+
+	f := newPullFixture(t, statusApp())
+	good := f.repo.Commit("main", "ntfy v1", map[string]string{
+		"kubernetes/apps/ntfy/app.yaml":    "tag: v1\n",
+		"kubernetes/apps/ntfy/values.yaml": "replicas: 1\n",
+		"kubernetes/apps/ntfy/extra.yaml":  "extra: true\n",
+	})
+	f.repo.Commit("main", "ntfy v2", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v2\n"})
+	bad := f.repo.Remove("main", "drop extra", "kubernetes/apps/ntfy/extra.yaml")
+	block := f.block(t, good, bad)
+	if len(block.Files) != 2 || block.Files[1].Path != "kubernetes/apps/ntfy/extra.yaml" || block.Files[1].Blob != "" {
+		t.Fatalf("block files = %+v, want app.yaml and the deleted extra.yaml", block.Files)
+	}
+
+	pull := func(branch, head string) string {
+		f.repo.AddPull(githubtest.PullRequest{Title: branch, Head: branch, Base: "main"})
+		return head
+	}
+	values := f.open("values", map[string]string{"kubernetes/apps/ntfy/values.yaml": "replicas: 2\n"})
+	added := f.open("added", map[string]string{"kubernetes/apps/ntfy/extra.yaml": "extra: false\n"})
+	deleted := pull("deleted", f.repo.Remove("deleted", "drop app.yaml", "kubernetes/apps/ntfy/app.yaml"))
+	f.repo.Commit("renamed", "copy app.yaml", map[string]string{"kubernetes/apps/ntfy/app-v2.yaml": "tag: v2\n"})
+	renamed := pull("renamed", f.repo.Remove("renamed", "rename app.yaml", "kubernetes/apps/ntfy/app.yaml"))
+	f.compare.rewriting(renamed, func(c github.FileComparison) github.FileComparison {
+		c.Files = []github.ChangedFile{{Path: "kubernetes/apps/ntfy/app-v2.yaml", PreviousPath: "kubernetes/apps/ntfy/app.yaml"}}
+		return c
+	})
+	ignored := f.open("ignored", map[string]string{"kubernetes/apps/ntfy/README.md": "# ntfy\n"})
+	outside := f.open("outside", map[string]string{"kubernetes/apps/grafana/values.yaml": "tag: 13\n"})
+	truncated := f.open("truncated", map[string]string{"kubernetes/apps/grafana/values.yaml": "tag: 14\n"})
+	f.compare.rewriting(truncated, func(c github.FileComparison) github.FileComparison {
+		c.Truncated = true
+		return c
+	})
+	f.mark(t)
+
+	tests := []struct {
+		name string
+		head string
+		want string
+	}{
+		{name: "a changed file beside the blocked ones", head: values, want: "failure"},
+		{name: "a file the blocked merge deleted, added back", head: added, want: "success"},
+		{name: "a blocked file deleted", head: deleted, want: "success"},
+		{name: "a blocked file renamed", head: renamed, want: "success"},
+		{name: "an ignored file only", head: ignored},
+		{name: "a file outside promote.paths only", head: outside},
+		{name: "a truncated compare, judged by the head's content", head: truncated, want: "failure"},
+	}
+	for _, tt := range tests {
+		got := f.statuses(tt.head)
+		switch {
+		case tt.want == "" && len(got) != 0:
+			t.Errorf("%s: statuses = %+v, want none", tt.name, got)
+		case tt.want != "" && (len(got) != 1 || got[0].State != tt.want):
+			t.Errorf("%s: statuses = %+v, want one %s", tt.name, got, tt.want)
 		}
 	}
 }

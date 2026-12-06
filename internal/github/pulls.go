@@ -31,7 +31,6 @@ type PullRequest struct {
 	HeadSHA        string
 	HeadRepo       string
 	BaseRef        string
-	BaseSHA        string
 	Title          string
 	Body           string
 	HTMLURL        string
@@ -78,7 +77,6 @@ type pullResponse struct {
 	} `json:"head"`
 	Base struct {
 		Ref string `json:"ref"`
-		SHA string `json:"sha"`
 	} `json:"base"`
 }
 
@@ -91,7 +89,6 @@ func (p pullResponse) toPullRequest() PullRequest {
 		HeadRef:        p.Head.Ref,
 		HeadSHA:        p.Head.SHA,
 		BaseRef:        p.Base.Ref,
-		BaseSHA:        p.Base.SHA,
 		Title:          p.Title,
 		HTMLURL:        p.HTMLURL,
 		ChangedFiles:   p.ChangedFiles,

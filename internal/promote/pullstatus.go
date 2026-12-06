@@ -41,19 +41,13 @@ type pullRead struct {
 	retry   time.Time
 }
 
-func (r pullRead) merged(main core.Content) core.Content {
-	if r.full {
-		return r.changes
-	}
-	out := maps.Clone(main)
-	for path, blob := range r.changes {
-		if blob == "" {
-			delete(out, path)
-		} else {
-			out[path] = blob
+func (r pullRead) merged(main core.Content) func(path string) string {
+	return func(path string) string {
+		if blob, changed := r.changes[path]; changed || r.full {
+			return blob
 		}
+		return main[path]
 	}
-	return out
 }
 
 type appMarks struct {
@@ -134,7 +128,7 @@ func (s *Service) markApp(ctx context.Context, app App, m *appMarks, pulls []git
 	var errs []error
 	budget := MaxNewHeadsPerRound
 	for _, pr := range pulls {
-		if core.ValidateCommitSHA(pr.HeadSHA) != nil || core.ValidateCommitSHA(pr.BaseSHA) != nil {
+		if core.ValidateCommitSHA(pr.HeadSHA) != nil {
 			continue
 		}
 		read, ok := m.reads[pr.HeadSHA]
@@ -143,7 +137,7 @@ func (s *Service) markApp(ctx context.Context, app App, m *appMarks, pulls []git
 				continue
 			}
 			budget--
-			read = s.readPull(ctx, app, pr)
+			read = s.readPull(ctx, app, m.mainHead, pr.HeadSHA)
 			m.reads[pr.HeadSHA] = read
 			if read.err != nil {
 				errs = append(errs, fmt.Errorf("pull request #%d: %w", pr.Number, read.err))
@@ -184,21 +178,21 @@ func (s *Service) readMain(ctx context.Context, app App, m *appMarks) error {
 	return nil
 }
 
-func (s *Service) readPull(ctx context.Context, app App, pr github.PullRequest) pullRead {
-	read, err := s.pullChanges(ctx, app, pr)
+func (s *Service) readPull(ctx context.Context, app App, main, head string) pullRead {
+	read, err := s.pullChanges(ctx, app, main, head)
 	if err != nil {
 		return pullRead{err: err, retry: s.now().Add(FailedReadBackoff)}
 	}
 	return read
 }
 
-func (s *Service) pullChanges(ctx context.Context, app App, pr github.PullRequest) (pullRead, error) {
-	comparison, err := s.pullCompare(ctx, app.Branch.Repository, pr.BaseSHA, pr.HeadSHA)
+func (s *Service) pullChanges(ctx context.Context, app App, main, head string) (pullRead, error) {
+	comparison, err := s.pullCompare(ctx, app.Branch.Repository, main, head)
 	if err != nil {
 		return pullRead{}, err
 	}
 	if comparison.Truncated {
-		content, err := s.Content(ctx, app.Target, pr.HeadSHA)
+		content, err := s.Content(ctx, app.Target, head)
 		return pullRead{touches: true, full: true, changes: content}, err
 	}
 	changes := core.Content{}
@@ -213,7 +207,7 @@ func (s *Service) pullChanges(ctx context.Context, app App, pr github.PullReques
 	if len(changes) == 0 {
 		return pullRead{}, nil
 	}
-	commit, err := s.trees.ReadCommit(ctx, app.Branch, pr.HeadSHA)
+	commit, err := s.trees.ReadCommit(ctx, app.Branch, head)
 	if err != nil {
 		return pullRead{}, err
 	}
@@ -229,7 +223,7 @@ func (s *Service) pullChanges(ctx context.Context, app App, pr github.PullReques
 	return pullRead{touches: true, changes: changes}, nil
 }
 
-func (s *Service) blockedStatus(app App, blocks []core.Block, content core.Content) github.CommitStatusRequest {
+func (s *Service) blockedStatus(app App, blocks []core.Block, blob func(path string) string) github.CommitStatusRequest {
 	req := github.CommitStatusRequest{
 		State:       github.CommitStatusSuccess,
 		Context:     BlockedStatusContext(app.Target.App),
@@ -239,7 +233,7 @@ func (s *Service) blockedStatus(app App, blocks []core.Block, content core.Conte
 		req.TargetURL = s.appURL(app.Target.App)
 	}
 	for _, b := range blocks {
-		if b.Holds(content) {
+		if b.HoldsWith(blob) {
 			req.State = github.CommitStatusFailure
 			req.Description = fmt.Sprintf("Block %d holds the change of %s; %s will not promote this until a blocked file changes or the block is cleared",
 				b.ID, shortSHA(b.Commit.SHA), app.Target.App)
