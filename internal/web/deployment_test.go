@@ -49,8 +49,9 @@ func verifyingHistory() store.DeploymentHistory {
 			{
 				DeploymentID: 20, Name: "soak", Type: "soak", Phase: core.GatePhaseAfter, Status: core.GatePending,
 				Message:   "soaking until " + healthy.Add(10*time.Minute).Format(time.RFC3339),
-				Evidence:  json.RawMessage(`{"healthy_since":"` + healthy.Format(time.RFC3339) + `","soak":"10m0s","until":"` + healthy.Add(10*time.Minute).Format(time.RFC3339) + `"}`),
+				Evidence:  json.RawMessage(`{"sync":"Synced","health":"Healthy","healthy_since":"` + healthy.Format(time.RFC3339) + `","soak":"10m0s","until":"` + healthy.Add(10*time.Minute).Format(time.RFC3339) + `"}`),
 				StartedAt: at(-9*time.Minute - 28*time.Second),
+				UpdatedAt: at(-3 * time.Second),
 			},
 			{
 				DeploymentID: 20, Name: "p95 latency", Type: "prometheus", Phase: core.GatePhaseAfter, Status: core.GatePending,
@@ -120,7 +121,7 @@ func TestDeploymentPageShowsAfterGateProgress(t *testing.T) {
 		`<span>fails after 3 bad</span>`,
 		`<a href="https://grafana.example/d/latency" rel="noopener noreferrer">logs_url</a>`,
 		`<h2 id="before-heading">Before gates <span class="gate-summary">all 2 passed</span></h2>`,
-		`<details class="gate-rows">` + "\n" + `<summary>Show 2 before gates</summary>`,
+		`<ul class="gate-passed"><li>` + chipHTML(roleOK, iconCheck, "passed") + ` <strong>checks</strong> <span class="gate-type">checks</span></li>`,
 		`<aside class="deploy-side" aria-label="Deployment details">`,
 		`<div><dt>Replaced digest</dt><dd><code>` + string(digestA) + `</code></dd></div>`,
 		`action="/deployments/20/cancel"`,
@@ -140,8 +141,8 @@ func TestDeploymentPageShowsAfterGateProgress(t *testing.T) {
 	if !found {
 		t.Fatal("page has no live region")
 	}
-	if strings.Contains(live, "<details open") || strings.Contains(live, `<details class="gate-rows" open`) {
-		t.Error("an open disclosure in #live would stop the refresh")
+	if strings.Contains(live, " open>") || strings.Contains(live, `<details class="gate-rows"`) {
+		t.Error("the before gates fold or an open disclosure in #live would stop the refresh")
 	}
 }
 
@@ -181,6 +182,8 @@ func TestPhaseStepsWithoutGatesOrEvents(t *testing.T) {
 	waiting := core.GateResult{Name: "checks", Phase: core.GatePhaseBefore, Status: core.GatePending, StartedAt: at(-time.Minute)}
 	cancelled := deployment(32, core.StateCancelled)
 	cancelled.FinishedAt = &finished
+	failed := deployment(33, core.StateFailed)
+	failed.FinishedAt = &finished
 	for _, tt := range []struct {
 		name    string
 		history store.DeploymentHistory
@@ -209,6 +212,15 @@ func TestPhaseStepsWithoutGatesOrEvents(t *testing.T) {
 			want:  []stepState{stepDone, stepDone, stepStopped, stepTodo, stepTodo, stepTodo},
 			notes: []string{"", "no gates", "", "", "", ""},
 		},
+		{
+			name: "failed with the terminal event truncated",
+			history: store.DeploymentHistory{Deployment: failed, EventsTruncated: true, Events: []core.Event{
+				transition(1, core.StatePinning, core.StateSyncing, -time.Hour, ""),
+				transition(2, core.StateSyncing, core.StateSyncing, -time.Hour, ""),
+			}},
+			want:  []stepState{stepDone, stepUnknown, stepUnknown, stepDone, stepUnknown, stepStopped},
+			notes: []string{"", "not known", "not known", "", "not known", ""},
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -225,8 +237,12 @@ func TestPhaseStepsWithoutGatesOrEvents(t *testing.T) {
 func TestGateCardProgress(t *testing.T) {
 	t.Parallel()
 
+	soakAt := func(status core.GateStatus, health string, since, evaluated time.Time, until string) core.GateResult {
+		evidence := `{"sync":"Synced","health":"` + health + `","healthy_since":"` + since.Format(time.RFC3339) + `","soak":"5m0s","until":"` + until + `"}`
+		return core.GateResult{Type: "soak", Status: status, Evidence: json.RawMessage(evidence), UpdatedAt: evaluated}
+	}
 	soak := func(status core.GateStatus, since time.Time) core.GateResult {
-		return core.GateResult{Type: "soak", Status: status, Evidence: json.RawMessage(`{"healthy_since":"` + since.Format(time.RFC3339) + `","soak":"5m0s"}`)}
+		return soakAt(status, "Healthy", since, testNow, "")
 	}
 	for _, tt := range []struct {
 		name   string
@@ -235,6 +251,9 @@ func TestGateCardProgress(t *testing.T) {
 	}{
 		{"soak over its time is capped", soak(core.GatePending, at(-time.Hour)), &gateProgress{Value: 300, Max: 300, Text: "5m of 5m healthy", End: "passes about 11:05:00"}},
 		{"soak with a future start shows none elapsed", soak(core.GatePending, at(time.Minute)), &gateProgress{Value: 0, Max: 300, Text: "0s of 5m healthy", End: "passes about 12:06:00"}},
+		{"soak stops one poll after a stale evaluation", soakAt(core.GatePending, "Healthy", at(-4*time.Minute), at(-3*time.Minute), ""), &gateProgress{Value: 70, Max: 300, Text: "1m 10s of 5m healthy", End: "passes about 12:01:00"}},
+		{"soak does not advance after an unhealthy evaluation", soakAt(core.GatePending, "Progressing", at(-4*time.Minute), at(-time.Minute), ""), &gateProgress{Value: 180, Max: 300, Text: "3m of 5m healthy"}},
+		{"soak stops at the recorded end", soakAt(core.GatePending, "Healthy", at(-4*time.Minute), testNow, at(-3*time.Minute).Format(time.RFC3339)), &gateProgress{Value: 60, Max: 300, Text: "1m of 5m healthy", End: "passes about 11:57:00"}},
 		{"passed soak has no bar", soak(core.GatePassed, at(-time.Hour)), nil},
 		{"soak not yet healthy has no bar", core.GateResult{Type: "soak", Status: core.GatePending, Evidence: json.RawMessage(`{"soak":"5m0s"}`)}, nil},
 		{"prometheus counting failures", core.GateResult{Type: "prometheus", Status: core.GatePending, Evidence: json.RawMessage(`{"success_threshold":3,"failure_threshold":2,"consecutive_failures":1}`)}, &gateProgress{Value: 0, Max: 3, Text: "0 of 3 good samples in a row", End: "1 of 2 bad samples before it fails"}},

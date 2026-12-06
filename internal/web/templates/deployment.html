@@ -50,10 +50,7 @@
 <section class="gate-group" aria-labelledby="before-heading">
 <h2 id="before-heading">Before gates <span class="gate-summary">{{.Summary}}</span></h2>
 {{if .Collapsed}}
-<details class="gate-rows">
-<summary>Show {{len .Cards}} before {{if eq (len .Cards) 1}}gate{{else}}gates{{end}}</summary>
-{{template "gate-rows" .Cards}}
-</details>
+<ul class="gate-passed">{{range .Cards}}<li>{{template "chip" gateChip .Status}} <strong>{{.Name}}</strong> <span class="gate-type">{{.Type}}</span></li>{{end}}</ul>
 {{else}}
 <div class="gate-rows">{{template "gate-rows" .Cards}}</div>
 {{end}}

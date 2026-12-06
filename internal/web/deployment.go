@@ -15,7 +15,12 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/store"
 )
 
-const clockLayout = "15:04:05"
+const (
+	clockLayout             = "15:04:05"
+	gateEvaluationAllowance = 10 * time.Second
+	healthHealthy           = "Healthy"
+	syncSynced              = "Synced"
+)
 
 type stepState string
 
@@ -24,6 +29,7 @@ const (
 	stepCurrent stepState = "current"
 	stepStopped stepState = "stopped"
 	stepTodo    stepState = "todo"
+	stepUnknown stepState = "unknown"
 )
 
 const (
@@ -244,6 +250,8 @@ func newGateCard(r core.GateResult, now time.Time) gateCard {
 	switch r.Type {
 	case "soak":
 		var ev struct {
+			Sync         string `json:"sync"`
+			Health       string `json:"health"`
 			HealthySince string `json:"healthy_since"`
 			Soak         string `json:"soak"`
 			Until        string `json:"until"`
@@ -258,12 +266,23 @@ func newGateCard(r core.GateResult, now time.Time) gateCard {
 		if r.Status != core.GatePending || err != nil {
 			return c
 		}
-		elapsed := min(max(now.Sub(since), 0), total)
+		end := since.Add(total)
+		if until, err := time.Parse(time.RFC3339, ev.Until); err == nil && until.Before(end) {
+			end = until
+		}
+		healthy := ev.Health == healthHealthy && ev.Sync == syncSynced
+		reached := r.UpdatedAt
+		if healthy {
+			reached = earliest(now, r.UpdatedAt.Add(gateEvaluationAllowance))
+		}
+		elapsed := min(max(earliest(reached, end).Sub(since), 0), total)
 		c.Progress = &gateProgress{
 			Value: int64(elapsed / time.Second),
 			Max:   int64(total / time.Second),
 			Text:  span(elapsed) + " of " + span(total) + " healthy",
-			End:   "passes about " + since.Add(total).UTC().Format(clockLayout),
+		}
+		if healthy {
+			c.Progress.End = "passes about " + end.UTC().Format(clockLayout)
 		}
 	case "prometheus":
 		var ev struct {
@@ -295,6 +314,13 @@ func newGateCard(r core.GateResult, now time.Time) gateCard {
 		}
 	}
 	return c
+}
+
+func earliest(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }
 
 func stepOf(s core.State, hasBefore bool) int {
@@ -354,21 +380,23 @@ func phaseSteps(h store.DeploymentHistory) []phaseStep {
 		if d.State == core.StateSkipped {
 			current = stepQueued
 		}
-		if current < 0 {
-			current = stepQueued
-			for i := stepAfter; i > stepQueued; i-- {
-				if starts[i] != nil {
-					current = i
-					break
-				}
-			}
-		}
+	}
+	unknownStop := stopped && current < 0
+	if unknownStop {
+		starts[stepFinished] = d.FinishedAt
 	}
 
 	steps := make([]phaseStep, len(stepLabels))
 	for i, label := range stepLabels {
 		s := phaseStep{Label: label, State: stepTodo, Spoken: "not reached"}
 		switch {
+		case unknownStop && i == stepFinished:
+			l := stateLook(d.State)
+			s.State, s.Role, s.Icon, s.Spoken = stepStopped, l.role, l.icon, string(d.State)+"; the step it stopped in is not shown"
+		case unknownStop && starts[i] != nil:
+			s.State, s.Role, s.Icon, s.Spoken = stepDone, roleOK, iconCheck, "done"
+		case unknownStop:
+			s.State, s.Spoken, s.Note = stepUnknown, "not known", "not known"
 		case i < current || (i == current && d.State == core.StateSucceeded):
 			s.State, s.Role, s.Icon, s.Spoken = stepDone, roleOK, iconCheck, "done"
 		case i == current && stopped:
@@ -377,7 +405,7 @@ func phaseSteps(h store.DeploymentHistory) []phaseStep {
 		case i == current:
 			s.State, s.Role, s.Icon, s.Spoken = stepCurrent, roleRun, iconArc, "current step"
 		}
-		if s.State != stepTodo {
+		if s.State != stepTodo && s.State != stepUnknown {
 			s.At = clockPtr(starts[i])
 		}
 		switch {
@@ -385,7 +413,7 @@ func phaseSteps(h store.DeploymentHistory) []phaseStep {
 			if next := nextStart(starts, i); next != nil && s.At != nil {
 				s.Took = span(next.Sub(*starts[i]))
 			}
-		case s.State == stepStopped && s.At != nil && d.FinishedAt != nil:
+		case s.State == stepStopped && i < stepFinished && s.At != nil && d.FinishedAt != nil:
 			s.Took = span(d.FinishedAt.Sub(*starts[i]))
 		}
 		gateless := (i == stepBefore && !hasGates[core.GatePhaseBefore]) || (i == stepAfter && !hasGates[core.GatePhaseAfter])
