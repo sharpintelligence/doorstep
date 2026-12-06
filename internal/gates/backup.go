@@ -31,7 +31,7 @@ const (
 	backupEventName          = "backup"
 	maxBackupResponseBytes   = 4 << 10
 	maxBackupReferenceLength = 200
-	notFlaggedAsMigration    = "release is not flagged as not safely reversible"
+	notFlaggedAsMigration    = "runs only for releases flagged as not safely reversible"
 )
 
 const (

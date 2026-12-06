@@ -139,7 +139,7 @@ func TestChipLooks(t *testing.T) {
 		{verdictChip("<script>"), chip{Role: roleNeutral, Icon: iconAlert, Word: "<script>"}},
 		{flagChip("frozen"), chip{Role: roleLock, Icon: iconLock, Word: "frozen"}},
 		{flagChip("locked"), chip{Role: roleLock, Icon: iconLock, Word: "locked"}},
-		{flagChip("not reversible"), chip{Role: roleWait, Icon: iconAlert, Word: "not reversible"}},
+		{flagChip("not safely reversible"), chip{Role: roleWait, Icon: iconAlert, Word: "not safely reversible"}},
 		{flagChip("in flight"), chip{Role: roleRun, Icon: iconArc, Word: "in flight"}},
 		{flagChip("retry"), chip{Role: roleRun, Icon: iconRetry, Word: "retry"}},
 		{flagChip("rollback eligible"), chip{Role: roleFail, Icon: iconAlert, Word: "rollback eligible"}},

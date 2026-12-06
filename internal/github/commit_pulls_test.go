@@ -302,6 +302,29 @@ func TestClientCommitFiles(t *testing.T) {
 	}
 }
 
+func TestClientPathCommits(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	fake := f.srv.AddRepo("acme", "homelab", 9)
+	seed := fake.Seed("main", "apps/ntfy/Chart.yaml", "1")
+	fake.Commit("main", "bump traefik", map[string]string{"apps/traefik/Chart.yaml": "2"})
+	bump := fake.Commit("main", "bump ntfy\n\nDoorstep-Migration: true", map[string]string{"apps/ntfy/Chart.lock": "3"})
+	client := f.repoClient(t, "acme", "homelab")
+
+	got, err := client.PathCommits(t.Context(), "acme", "homelab", bump, "apps/ntfy", MaxPathCommits)
+	want := []CommitInfo{{SHA: bump, Message: "bump ntfy\n\nDoorstep-Migration: true"}, {SHA: seed, Message: "seed apps/ntfy/Chart.yaml"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("PathCommits = %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := client.PathCommits(t.Context(), "acme", "homelab", strings.Repeat("e", 40), "apps/ntfy", 1); !errors.Is(err, ErrCommitNotFound) {
+		t.Errorf("PathCommits from an unknown commit error = %v, want ErrCommitNotFound", err)
+	}
+	if _, err := client.PathCommits(t.Context(), "acme", "homelab", bump, "apps/ntfy", MaxPathCommits+1); err == nil {
+		t.Error("PathCommits accepted a limit above the page size")
+	}
+}
+
 func TestClientCommitFilesResponses(t *testing.T) {
 	t.Parallel()
 

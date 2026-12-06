@@ -7,6 +7,7 @@ import (
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/pathglob"
+	"github.com/sharpintelligence/doorstep/internal/promote"
 )
 
 type App struct {
@@ -55,16 +56,16 @@ func (a App) Validate() error {
 	return errors.Join(errs...)
 }
 
+func (a App) content() promote.App {
+	return promote.App{Paths: a.PromotePaths, IgnorePaths: a.IgnorePaths}
+}
+
 func (a App) runs(path string) bool {
-	if !a.Promoted {
-		return true
-	}
-	for _, dir := range a.PromotePaths {
-		if path == dir || strings.HasPrefix(path, dir+"/") {
-			return true
-		}
-	}
-	return false
+	return !a.Promoted || a.content().Covers(path)
+}
+
+func (a App) changes(path string) bool {
+	return !a.Promoted || a.content().Counts(path)
 }
 
 func (a App) matches(repository, branch string) bool {

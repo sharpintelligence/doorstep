@@ -134,7 +134,7 @@ func TestPagesRender(t *testing.T) {
 				`href="https://github.example/acme/homelab/commit/` + shaPin + `"`,
 				`<a href="/apps/blog?before=7">Older deployments</a>`,
 				`rollback of <a href="/deployments/6">#6</a>`,
-				`<div class="app-note">` + chipHTML(roleWait, iconAlert, "not reversible") + ` label db-migration on #4</div>`,
+				`<div class="app-note">` + chipHTML(roleWait, iconAlert, "not safely reversible") + ` label db-migration on #4</div>`,
 				`<div class="app-note">Running now</div>`,
 				chipHTML(roleRun, iconArc, "syncing") + ` <a href="/deployments/9">#9</a>`,
 				chipHTML(roleLock, iconLock, "locked"),

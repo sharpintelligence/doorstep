@@ -20,7 +20,7 @@ apps:
       paths: [kubernetes/apps/ntfy, kubernetes/app-baseline]
 ```
 
-A chart such as kube-prometheus-stack. Its Application cannot read the chart from a Helm repository, so vendor the chart into the repository and point the Application at that path (every source on `deploy/kube-prometheus-stack`):
+A chart such as kube-prometheus-stack. Its Application cannot read the chart from a Helm repository, so keep a chart in the repository and point the Application at that path (every source on `deploy/kube-prometheus-stack`). It can be the vendored chart, or a wrapper chart whose `Chart.yaml` and `Chart.lock` name the upstream chart as a dependency, which Argo CD fetches when it renders:
 
 ```yaml
 apps:
@@ -96,9 +96,9 @@ Group updates that must move together, so one merge is one promotion. doorstep e
 
 Some upgrades change things a rollback does not undo: new or changed CRDs, or state that an operator or Argo CD migrates on start. Flag them with a `migrations` block, as for an app with a database: a flagged promotion runs a `when: migration` [backup gate](gates.md#backup), rolling back across it needs `--confirm-migration-rollback`, and it is never rolled back automatically ([operating.md](operating.md#releases-that-cannot-be-rolled-back-safely)).
 
-The repository is shared, so only the app's own changes count. `migrations.paths` match changed files under the app's `promote.paths`, written from the repository root. A `Doorstep-Migration: true` trailer or a label in `migrations.labels` counts only when its commit changes a file under `promote.paths`; a commit that changes several apps flags each of them.
+The repository is shared, so only the app's own changes count. `migrations.paths` match changed files under the app's `promote.paths`, written from the repository root. A `Doorstep-Migration: true` trailer or a label in `migrations.labels` counts only when its commit changes a file under `promote.paths` other than ignored files, and only commits that changed the app since its last deploy are read, however busy the rest of the repository is. A commit that changes several apps flags each of them.
 
-A pattern such as `**/crds/**` only matches CRDs committed to the repository. When only `Chart.yaml` and `Chart.lock` are committed and the chart is fetched at sync time, no committed file shows a CRD change, so use one of:
+A pattern such as `**/crds/**` only matches CRDs committed to the repository. With a wrapper chart, only `Chart.yaml` and `Chart.lock` change and the upstream chart is fetched when Argo CD renders, so no committed file shows a CRD change. Use one of:
 
 - a label on the pull request, added by the reviewer or by Renovate for major updates;
 - the trailer in the squash message;
@@ -134,6 +134,6 @@ Labels need the App's *Pull requests: read* permission on the repository.
 
 - Staging is not available for promoted apps yet.
 - Every source of the Application must track `deploy/<app>`, and a promoted app cannot share its Application with another app ([configuration.md](configuration.md#promoted-apps)).
-- Helm repository, OCI and external git sources are not supported; vendor the chart into the repository.
+- Application sources that read a Helm repository, an OCI registry or another git repository are not supported; keep the chart in the repository, vendored or as a wrapper chart whose dependencies Argo CD fetches.
 - Rollback writes a forward commit with the target's tree, `auto_rollback` applies as for image apps except across a [flagged upgrade](#upgrades-that-cannot-be-rolled-back-safely), and a rollback blocks the rolled-back change (files, not a commit) until a merge changes one of them. `doorstep block` works against what `deploy/<app>` carries. Details are in [operating.md](operating.md#promoted-apps) and [ADR 0026](decisions/0026-promoted-app-versions-and-blocks.md).
 - Only add the app once every replica runs a release that supports promoted apps; the branch cannot be protected, see the [security posture](architecture.md#security-posture).

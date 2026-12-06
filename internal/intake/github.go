@@ -87,6 +87,14 @@ func (g GitHub) CommitFiles(ctx context.Context, repository, sha string) (github
 	return client.CommitFiles(ctx, owner, name, sha)
 }
 
+func (g GitHub) PathCommits(ctx context.Context, repository, ref, path string, limit int) ([]github.CommitInfo, error) {
+	client, owner, name, err := g.client(ctx, repository)
+	if err != nil {
+		return nil, fmt.Errorf("list the commits that changed %s on %s in %s: %w", path, ref, repository, err)
+	}
+	return client.PathCommits(ctx, owner, name, ref, path, limit)
+}
+
 func (g GitHub) PullRequests(ctx context.Context, repository, sha string) ([]github.CommitPullRequest, error) {
 	client, owner, name, err := g.client(ctx, repository)
 	if err != nil {

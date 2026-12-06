@@ -4,12 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/intake"
 )
+
+var shaOld = strings.Repeat("9", 40)
 
 func newPromotedMigrationHarness(t *testing.T, policy intake.MigrationPolicy) *migrationHarness {
 	t.Helper()
@@ -42,7 +45,18 @@ func TestPromotedMigrationFlagsOnlyTheAppsOwnChanges(t *testing.T) {
 	ntfy := core.AppTarget("ntfy")
 	since := func(h *migrationHarness, commits ...github.CommitInfo) {
 		h.baselines.commits[ntfy] = core.Commit{Repository: "example-user/blog", SHA: shaBase}
-		h.source.ranges[shaBase+"..."+shaA] = github.CommitRange{Status: github.ComparisonAhead, Total: len(commits), Commits: commits}
+		released := []github.CommitInfo{{SHA: shaOld}}
+		h.source.paths[shaBase+" apps/ntfy"] = released
+		listed := slices.Clone(commits)
+		slices.Reverse(listed)
+		h.source.paths[shaA+" apps/ntfy"] = append(listed, released...)
+	}
+	appCommits := func(n int) []github.CommitInfo {
+		commits := make([]github.CommitInfo, n)
+		for i := range commits {
+			commits[i] = github.CommitInfo{SHA: fmt.Sprintf("%040x", i+1)}
+		}
+		return commits
 	}
 	touching := func(paths ...string) github.CommitChanges {
 		return github.CommitChanges{Files: changed(paths...)}
@@ -65,13 +79,50 @@ func TestPromotedMigrationFlagsOnlyTheAppsOwnChanges(t *testing.T) {
 			wantFiles:  []string{shaMid},
 		},
 		{
-			name:   "trailer on a commit that changes only another app",
+			name:   "trailer on a commit that changes only ignored files of the app",
 			policy: intake.MigrationPolicy{Trailer: true},
 			setup: func(h *migrationHarness) {
-				since(h, github.CommitInfo{SHA: shaMid, Message: "bump traefik\n\nDoorstep-Migration: true"}, github.CommitInfo{SHA: shaA})
-				h.source.files[shaMid] = touching("apps/traefik/Chart.lock", "apps/ntfy-extra/values.yaml")
+				since(h, github.CommitInfo{SHA: shaMid, Message: "document\n\nDoorstep-Migration: true"}, github.CommitInfo{SHA: shaA})
+				h.source.files[shaMid] = touching("apps/ntfy/README.md", "apps/traefik/Chart.lock")
 			},
 			wantFiles: []string{shaMid},
+		},
+		{
+			name:   "many commits elsewhere in the repository are not inspected",
+			policy: intake.MigrationPolicy{Trailer: true},
+			setup: func(h *migrationHarness) {
+				since(h, github.CommitInfo{SHA: shaA})
+				h.source.ranges[shaBase+"..."+shaA] = github.CommitRange{Status: github.ComparisonAhead, Total: 200, Commits: []github.CommitInfo{{SHA: shaA}}}
+			},
+		},
+		{
+			name:   "more app commits than the limit",
+			policy: intake.MigrationPolicy{Trailer: true},
+			setup: func(h *migrationHarness) {
+				since(h, appCommits(intake.MaxMigrationRange+1)...)
+			},
+			wantReason: "51 commits changed the app since the last release, too many to inspect",
+		},
+		{
+			name:   "a full page without the last release",
+			policy: intake.MigrationPolicy{Trailer: true},
+			setup: func(h *migrationHarness) {
+				since(h)
+				h.source.paths[shaA+" apps/ntfy"] = appCommits(github.MaxPathCommits)
+			},
+			wantReason: "at least 100 commits changed apps/ntfy since the last release, too many to inspect",
+		},
+		{
+			name:   "last release unknown to GitHub inspects the head commit",
+			policy: intake.MigrationPolicy{Trailer: true},
+			setup: func(h *migrationHarness) {
+				since(h)
+				h.source.pathsErr[shaBase] = fmt.Errorf("list: %w", github.ErrCommitNotFound)
+				h.source.commits[shaA] = github.CommitInfo{SHA: shaA, Message: "Doorstep-Migration: true"}
+				h.source.files[shaA] = touching("apps/ntfy/values.yaml")
+			},
+			wantReason: "trailer Doorstep-Migration in aaaaaaa",
+			wantFiles:  []string{shaA},
 		},
 		{
 			name:   "label on a pull request that changes the app",
@@ -202,7 +253,37 @@ func TestPromotedMigrationFlagsOnlyTheAppsOwnChanges(t *testing.T) {
 			if got := h.source.filesReads(); !slices.Equal(got, tt.wantFiles) {
 				t.Errorf("commit file reads = %v, want %v", got, tt.wantFiles)
 			}
+			if ranges, _, _ := h.source.counts(); ranges != 0 {
+				t.Errorf("read %d repository-wide commit ranges, want none for a promoted app", ranges)
+			}
 		})
+	}
+}
+
+func TestPromotedMigrationWaitsWhenAppCommitsCannotBeListed(t *testing.T) {
+	t.Parallel()
+
+	h := newPromotedMigrationHarness(t, intake.MigrationPolicy{Trailer: true})
+	h.baselines.commits[core.AppTarget("ntfy")] = core.Commit{Repository: "example-user/blog", SHA: shaBase}
+	h.source.pathsErr[shaA] = errBoom
+	h.branches.set("example-user/blog", "main", shaA)
+
+	results, err := h.svc.HandlePush(t.Context(), push(shaA))
+	if !errors.Is(err, errBoom) || len(results) != 1 || results[0].Enqueued {
+		t.Fatalf("HandlePush = %+v, %v; want nothing enqueued and %v", results, err, errBoom)
+	}
+
+	delete(h.source.pathsErr, shaA)
+	h.source.paths[shaA+" apps/ntfy"] = []github.CommitInfo{{SHA: shaA, Message: "Doorstep-Migration: true"}}
+	h.source.files[shaA] = github.CommitChanges{Files: changed("apps/ntfy/Chart.lock")}
+	if results := h.poll(t); len(results) != 1 || !results[0].Enqueued {
+		t.Fatalf("poll after GitHub recovered = %+v, want enqueued", results)
+	}
+	if d := h.commits.queue.all()[0]; !d.Migration || d.MigrationReason != "trailer Doorstep-Migration in aaaaaaa" {
+		t.Errorf("deployment migration = %v %q", d.Migration, d.MigrationReason)
+	}
+	if n := h.source.pathReads(); n != 3 {
+		t.Errorf("path commit lists read = %d, want the failed head list, then head and base", n)
 	}
 }
 

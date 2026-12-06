@@ -142,7 +142,7 @@ func flagLook(flag string) look {
 	switch flag {
 	case "frozen", "locked":
 		return look{roleLock, iconLock}
-	case "not reversible":
+	case "not safely reversible":
 		return look{roleWait, iconAlert}
 	case "in flight":
 		return look{roleRun, iconArc}
