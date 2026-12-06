@@ -30,8 +30,8 @@ type githubAncestry struct {
 }
 
 func (a githubAncestry) Contains(ctx context.Context, repository, ancestor, descendant string) (bool, error) {
-	owner, name, ok := strings.Cut(repository, "/")
-	if !ok || owner == "" || name == "" {
+	owner, name, ok := github.SplitRepository(repository)
+	if !ok {
 		return false, fmt.Errorf("ancestry: repository %q must be owner/name", repository)
 	}
 	repo, err := a.repos.Repo(ctx, owner, name)

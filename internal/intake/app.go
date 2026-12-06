@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/pathglob"
 	"github.com/sharpintelligence/doorstep/internal/promote"
 )
@@ -90,8 +91,8 @@ func (a App) deployment(c core.TrackedCommit, flag MigrationFlag) core.Deploymen
 }
 
 func splitRepository(repository string) (owner, name string, err error) {
-	owner, name, ok := strings.Cut(repository, "/")
-	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+	owner, name, ok := github.SplitRepository(repository)
+	if !ok {
 		return "", "", fmt.Errorf("repository %q must be owner/name", repository)
 	}
 	return owner, name, nil
