@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -18,6 +19,8 @@ const (
 	maxRestarts       = 3
 	mergeWriteTimeout = 30 * time.Second
 	recheckTimeout    = 30 * time.Second
+	recheckAttempts   = 3
+	recheckDelay      = 2 * time.Second
 	supersededMarker  = "Closed by doorstep: the pin conflicted with the base branch, so doorstep opened it again from the current base."
 )
 
@@ -285,7 +288,7 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 		return Result{}, false, nil
 	}
 	if outcomeUnknown(err) {
-		sha, err = r.mergedAs(ctx, pr.Number, err)
+		sha, err = r.mergedAs(ctx, pr.Number, pr.HeadSHA, err)
 	}
 	if err != nil {
 		return Result{}, false, err
@@ -299,21 +302,32 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 	}, true, nil
 }
 
-func (r *pullRun) mergedAs(ctx context.Context, number int, mergeErr error) (string, error) {
+func (r *pullRun) mergedAs(ctx context.Context, number int, headSHA string, mergeErr error) (string, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recheckTimeout)
 	defer cancel()
-	pr, err := r.repo.GetPullRequest(ctx, number)
-	if err != nil || !pr.Merged || pr.MergeCommitSHA == "" {
-		return "", mergeErr
+	for attempt := 1; ; attempt++ {
+		pr, err := r.repo.GetPullRequest(ctx, number)
+		switch {
+		case err == nil && pr.Merged && pr.MergeCommitSHA != "" && pr.HeadSHA == headSHA:
+			r.w.logger.InfoContext(ctx, "pin pull request merged despite the merge request failing",
+				slog.Int("pull_request", number), slog.Any("error", mergeErr))
+			return pr.MergeCommitSHA, nil
+		case err == nil && pr.State != github.PullStateOpen, attempt == recheckAttempts:
+			return "", mergeErr
+		}
+		if r.w.opts.Wait(ctx, recheckDelay) != nil {
+			return "", mergeErr
+		}
 	}
-	r.w.logger.InfoContext(ctx, "pin pull request merged despite the merge request failing",
-		slog.Int("pull_request", number), slog.Any("error", mergeErr))
-	return pr.MergeCommitSHA, nil
 }
 
 func outcomeUnknown(err error) bool {
 	var apiErr *github.APIError
-	return err != nil && !errors.As(err, &apiErr)
+	if errors.As(err, &apiErr) {
+		return apiErr.StatusCode >= http.StatusInternalServerError
+	}
+	var urlErr *url.Error
+	return errors.As(err, &urlErr)
 }
 
 func (r *pullRun) supersede(ctx context.Context, pr github.PullRequest) {
