@@ -225,13 +225,15 @@ func assertRollingUpdateOnReadiness(t *testing.T, documents []document) {
 	}
 }
 
+const overlayPrefix = "render-"
+
 func writeOverlay(t *testing.T, overlay map[string]any) string {
 	t.Helper()
 	data, err := yaml.Marshal(overlay)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := os.MkdirTemp(".", "render-")
+	dir, err := os.MkdirTemp(".", overlayPrefix)
 	if err != nil {
 		t.Fatal(err)
 	}
