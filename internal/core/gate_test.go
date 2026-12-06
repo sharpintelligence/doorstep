@@ -10,6 +10,7 @@ func TestGatePhaseValid(t *testing.T) {
 		want  bool
 	}{
 		{GatePhaseBefore, true},
+		{GatePhaseStaging, true},
 		{GatePhaseAfter, true},
 		{"", false},
 		{"during", false},

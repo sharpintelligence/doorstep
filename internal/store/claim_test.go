@@ -35,7 +35,7 @@ func (e *claimEnv) exec(sql string, entry int) {
 
 func (e *claimEnv) expectClaim(worker string, want, wantAttempt int) {
 	e.t.Helper()
-	before := time.Now()
+	before := dbNow(e.t, e.st)
 	d, c, ok, err := e.st.Claim(e.t.Context(), worker, testLease)
 	if err != nil {
 		e.t.Fatalf("Claim: %v", err)
@@ -55,7 +55,7 @@ func (e *claimEnv) expectClaim(worker string, want, wantAttempt int) {
 	if c.Attempt != wantAttempt {
 		e.t.Errorf("Attempt = %d, want %d", c.Attempt, wantAttempt)
 	}
-	if c.LeaseExpiresAt.Before(before.Add(testLease-5*time.Second)) || c.LeaseExpiresAt.After(time.Now().Add(testLease+5*time.Second)) {
+	if c.LeaseExpiresAt.Before(before.Add(testLease)) || c.LeaseExpiresAt.After(dbNow(e.t, e.st).Add(testLease)) {
 		e.t.Errorf("LeaseExpiresAt = %v, want about %v from now", c.LeaseExpiresAt, testLease)
 	}
 	owner := ""
@@ -834,5 +834,88 @@ func TestClaimConcurrentWithLateHighPriorityEntries(t *testing.T) {
 	) contended`)
 	if live != 0 {
 		t.Errorf("%d apps hold more than one live lease", live)
+	}
+}
+
+func TestClaimReportsThePreviousHolder(t *testing.T) {
+	t.Parallel()
+
+	claim := func(t *testing.T, st *store.Store, worker string, want core.DeploymentID) string {
+		t.Helper()
+		d, c, ok, err := st.Claim(t.Context(), worker, testLease)
+		if err != nil || !ok || d.ID != want {
+			t.Fatalf("Claim(%s) = %d, %v, %v; want deployment %d", worker, d.ID, ok, err, want)
+		}
+		return c.PreviousHolder
+	}
+	release := func(t *testing.T, st *store.Store, id core.DeploymentID, worker string) {
+		t.Helper()
+		if err := st.ReleaseQueueEntry(t.Context(), id, worker, 0); err != nil {
+			t.Fatalf("ReleaseQueueEntry: %v", err)
+		}
+	}
+	tests := []struct {
+		name string
+		run  func(t *testing.T, st *store.Store, id core.DeploymentID) string
+		want string
+	}{
+		{
+			name: "never claimed",
+			run: func(t *testing.T, st *store.Store, id core.DeploymentID) string {
+				t.Helper()
+				return claim(t, st, "w1", id)
+			},
+			want: "",
+		},
+		{
+			name: "released by another worker",
+			run: func(t *testing.T, st *store.Store, id core.DeploymentID) string {
+				t.Helper()
+				claim(t, st, "w1", id)
+				release(t, st, id, "w1")
+				return claim(t, st, "w2", id)
+			},
+			want: "w1",
+		},
+		{
+			name: "lease expired after an earlier release",
+			run: func(t *testing.T, st *store.Store, id core.DeploymentID) string {
+				t.Helper()
+				claim(t, st, "w1", id)
+				release(t, st, id, "w1")
+				claim(t, st, "w2", id)
+				mustExec(t, st, expireLease, id)
+				return claim(t, st, "w3", id)
+			},
+			want: "w2",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			st := storetest.Open(t)
+			d := mustCreate(t, st, newDeployment("web"), 0)
+			if got := tt.run(t, st, d.ID); got != tt.want {
+				t.Errorf("PreviousHolder = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestClaimBatchReportsThePreviousHolderOfTheWinner(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	mustCreate(t, st, newDeployment("web"), 0)
+	newer := newDeployment("web")
+	newer.Commit.SHA = "1123456789abcdef0123456789abcdef01234567"
+	winner := mustCreate(t, st, newer, 0)
+	mustExec(t, st, "UPDATE queue_entries SET last_lease_owner = 'w0' WHERE deployment_id = $1", winner.ID)
+	got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 2 })
+	if err != nil || !ok || got.Deployment.ID != winner.ID {
+		t.Fatalf("ClaimBatch = %d, %v, %v; want deployment %d", got.Deployment.ID, ok, err, winner.ID)
+	}
+	if got.Claim.PreviousHolder != "w0" {
+		t.Errorf("PreviousHolder = %q, want w0", got.Claim.PreviousHolder)
 	}
 }

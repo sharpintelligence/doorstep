@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,7 @@ apps:
     gitops: {repo: example-user/homelab, path: apps/blog}
     migrations:
       labels: [db-migration]
+      paths: [db/migrations/**]
     gates:
       before:
         - type: checks
@@ -139,7 +141,7 @@ apps:
 		t.Fatalf("Validate() = %v", err)
 	}
 	app := c.Apps[0]
-	if !reflect.DeepEqual(app.Migrations, &Migrations{Labels: []string{"db-migration"}, Trailer: new(true)}) {
+	if !reflect.DeepEqual(app.Migrations, &Migrations{Labels: []string{"db-migration"}, Trailer: new(true), Paths: []string{"db/migrations/**"}}) {
 		t.Errorf("Migrations = %+v", app.Migrations)
 	}
 	want := Gate{
@@ -178,7 +180,7 @@ func TestBackupGateIsBeforePhaseWithTimeout(t *testing.T) {
 	t.Parallel()
 
 	spec, ok := gateSpecs()[GateBackup]
-	if !ok || spec.phase != PhaseBefore || !spec.allowsTimeout || !spec.allowsRollbackOptIn || !spec.webhook {
+	if !ok || !slices.Equal(spec.phases, []GatePhase{PhaseBefore}) || !spec.allowsTimeout || !spec.allowsRollbackOptIn || !spec.webhook {
 		t.Fatalf("backup gate spec = %+v, %v", spec, ok)
 	}
 	if got := spec.defaultTimeout(Gate{}); got != DefaultBackupTimeout {

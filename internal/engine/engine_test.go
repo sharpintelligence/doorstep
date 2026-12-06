@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/engine"
+	"github.com/sharpintelligence/doorstep/internal/logging/logtest"
 )
 
 func TestNewRequiresPorts(t *testing.T) {
@@ -83,6 +86,47 @@ func TestHandleDeploySucceeds(t *testing.T) {
 	}
 	if len(h.pins.abandoned()) != 0 {
 		t.Errorf("abandoned = %+v, want none", h.pins.abandoned())
+	}
+}
+
+func TestHandleLogsEachStage(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness()
+	logger, logs := logtest.New()
+	h.options.Logger = logger
+	d := h.store.add(deploy())
+
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+
+	id := strconv.FormatInt(int64(d.ID), 10)
+	tests := []struct {
+		message string
+		want    map[string]string
+	}{
+		{"deployment started", map[string]string{"state": "resolving"}},
+		{"deployment pinned; waiting for Argo CD", map[string]string{"state": "syncing", "digest": string(digestNew), "pin_commit": pinSHA}},
+		{"deployment synced and healthy; running after gates", map[string]string{"state": "verifying"}},
+		{"deployment succeeded", map[string]string{"state": "succeeded"}},
+	}
+	got := logs.Records()
+	if len(got) != len(tests) {
+		t.Fatalf("logged %+v, want %d records", got, len(tests))
+	}
+	for i, tt := range tests {
+		r := got[i]
+		if r.Message != tt.message || r.Level != slog.LevelInfo {
+			t.Errorf("record %d = %s %q, want INFO %q", i, r.Level, r.Message, tt.message)
+		}
+		tt.want["deployment_id"] = id
+		tt.want["app"] = "blog"
+		for k, v := range tt.want {
+			if r.Attrs[k] != v {
+				t.Errorf("record %d (%s) %s = %q, want %q", i, tt.message, k, r.Attrs[k], v)
+			}
+		}
 	}
 }
 

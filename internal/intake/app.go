@@ -17,6 +17,7 @@ type App struct {
 	ImageRepository string
 	Migrations      *MigrationPolicy
 	IgnorePaths     []string
+	Promoted        bool
 }
 
 func (a App) Validate() error {
@@ -27,7 +28,12 @@ func (a App) Validate() error {
 	if strings.TrimSpace(a.Branch) == "" {
 		errs = append(errs, errors.New("branch must not be empty"))
 	}
-	if strings.TrimSpace(a.ImageRepository) == "" {
+	switch {
+	case a.Promoted && a.ImageRepository != "":
+		errs = append(errs, errors.New("a promoted app has no image repository"))
+	case a.Promoted && a.Migrations != nil:
+		errs = append(errs, errors.New("a promoted app has no migration detection"))
+	case !a.Promoted && strings.TrimSpace(a.ImageRepository) == "":
 		errs = append(errs, errors.New("image repository must not be empty"))
 	}
 	for i, name := range a.RequiredChecks {
@@ -51,7 +57,7 @@ func (a App) matches(repository, branch string) bool {
 }
 
 func (a App) deployment(c core.TrackedCommit, flag MigrationFlag) core.Deployment {
-	return core.Deployment{
+	d := core.Deployment{
 		Target:          a.Target,
 		Kind:            core.KindDeploy,
 		Source:          c.Source,
@@ -61,6 +67,10 @@ func (a App) deployment(c core.TrackedCommit, flag MigrationFlag) core.Deploymen
 		Migration:       flag.Flagged,
 		MigrationReason: flag.Reason,
 	}
+	if a.Promoted {
+		d.Image = core.ImageRef{}
+	}
+	return d
 }
 
 func splitRepository(repository string) (owner, name string, err error) {

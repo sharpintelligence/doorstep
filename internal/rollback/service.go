@@ -152,6 +152,9 @@ func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error)
 		if err != nil {
 			return err
 		}
+		if bad.Promoted() {
+			return fmt.Errorf("%w: rolling back promoted app %s is not supported yet; revert the change on %s instead", core.ErrNoRollbackTarget, req.Target, bad.Commit.Repository)
+		}
 		to, err := s.selectTarget(ctx, tx, req, bad)
 		if err != nil {
 			return err

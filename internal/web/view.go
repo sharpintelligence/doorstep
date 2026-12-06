@@ -31,9 +31,13 @@ func (h *Handler) funcs() template.FuncMap {
 		"shortDigest":   shortDigest,
 		"relTime":       h.relTime,
 		"isoTime":       isoTime,
-		"stateClass":    stateClass,
-		"gateClass":     gateClass,
-		"verdictClass":  verdictClass,
+		"absTime":       absTime,
+		"stateChip":     stateChip,
+		"gateChip":      gateChip,
+		"verdictChip":   verdictChip,
+		"flagChip":      flagChip,
+		"roleChip":      roleChip,
+		"priorityChip":  priorityChip,
 		"isRetry":       isRetryEvent,
 		"commitLink":    h.commitLink,
 		"revisionLink":  h.revisionLink,
@@ -74,6 +78,14 @@ func isoTime(v any) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
+func absTime(v any) string {
+	t, ok := asTime(v)
+	if !ok {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02 15:04 UTC")
+}
+
 func (h *Handler) relTime(v any) string {
 	t, ok := asTime(v)
 	if !ok {
@@ -107,36 +119,6 @@ func plural(n int, unit string) string {
 		s += "s"
 	}
 	return s
-}
-
-func stateClass(s core.State) string {
-	switch {
-	case s == core.StateSucceeded:
-		return "badge ok"
-	case s == core.StateFailed:
-		return "badge bad"
-	case s == core.StateSkipped:
-		return "badge skipped"
-	case s.Terminal():
-		return "badge muted"
-	default:
-		return "badge active"
-	}
-}
-
-func gateClass(s core.GateStatus) string {
-	switch s {
-	case core.GatePassed:
-		return "badge ok"
-	case core.GateFailed:
-		return "badge bad"
-	case core.GateSkipped:
-		return "badge muted"
-	case core.GatePending:
-		return "badge active"
-	default:
-		return "badge muted"
-	}
 }
 
 func (h *Handler) commitLink(repository, sha string) link {

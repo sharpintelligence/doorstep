@@ -4,7 +4,7 @@ doorstep can deploy its own upgrades like any other app: every merge into `main`
 
 ## Setup
 
-CI pushes `ghcr.io/sharpintelligence/doorstep:<commit sha>` for every commit on `main`, and its `image` check passes only after the push. `deploy/kustomize/examples/self-hosted` is a complete overlay; its app entry is:
+CI pushes `ghcr.io/sharpintelligence/doorstep:<commit sha>` for every commit on `main`, and its `image` check passes only after the push. A weekly job deletes image versions tagged only with a commit SHA once they are older than 90 days, always keeping the 20 newest; versions with a release tag or any other tag are never deleted, so a pin on a recent commit or a release still rolls back. A GitOps pin on a SHA image older than 90 days and outside the newest 20 cannot be rolled back to; pin a release tag for long-lived rollbacks. Untagged manifest children are left alone. `deploy/kustomize/examples/self-hosted` is a complete overlay; its app entry is:
 
 ```yaml kubernetes
 apps:
@@ -21,6 +21,7 @@ apps:
     argocd:
       sync_timeout: 15m
     migrations:
+      paths: [internal/store/migrations/**]
       trailer: true
     gates:
       after:
@@ -38,7 +39,7 @@ The Argo CD Application for the overlay needs automated sync with self-heal, so 
 
 1. The running doorstep pins the new digest and manifests and waits for Argo CD.
 2. The rolling update starts a new pod next to the old one. It migrates the database and only then becomes ready; the old version keeps working on the migrated schema.
-3. The old pod stops and hands over; the new one resumes the deployment from Postgres and runs `health` and the 10-minute `soak`.
+3. The old pod stops and hands over; the new one resumes the deployment from Postgres and runs `health` and the 10-minute `soak`. Its log shows `deployment resumed` with the old pod as `previous_holder`, then `soak started` with the soak's `deadline` ([log lines](operating.md#following-a-deploy-in-the-logs)). The old pod records itself as the holder only from the release that added `previous_holder`, so the first upgrade onto that release, and the first upgrade after running an older one, log `deployment resumed` without it.
 
 Only the new version can finish the soak, so `succeeded` proves the new engine works. A new version that never becomes ready leaves the old pod serving, and the old engine fails and rolls back the deploy. Automatic rollback is withheld for releases with migrations; take a database backup before merging one.
 

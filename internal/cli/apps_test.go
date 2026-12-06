@@ -294,6 +294,12 @@ apps:
     gitops:
       repo: example-user/homelab
       path: apps/shop
+  - name: ntfy
+    source:
+      repo: example-user/homelab
+    promote:
+      paths: [kubernetes/apps/ntfy]
+    auto_rollback: true
 `)
 	apps := newCatalogApps(catalog)
 	tests := []struct {
@@ -303,6 +309,7 @@ apps:
 	}{
 		{name: "opted in", target: core.AppTarget("blog"), want: true},
 		{name: "default is off", target: core.AppTarget("shop")},
+		{name: "promoted apps cannot roll back yet", target: core.AppTarget("ntfy")},
 		{name: "unknown app", target: core.AppTarget("wiki")},
 		{name: "other environment", target: core.Target{App: "blog", Environment: "staging"}},
 	}

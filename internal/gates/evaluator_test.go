@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -152,6 +153,60 @@ func TestEvaluateStickyTerminalResults(t *testing.T) {
 	}
 }
 
+func TestEvaluateLogsGateProgress(t *testing.T) {
+	t.Parallel()
+
+	start := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
+	soakEnd := start.Add(12 * time.Minute)
+	soak := &scriptedGate{verdicts: []gates.Evaluation{
+		{Status: core.GatePending, Message: "health Progressing"},
+		{Status: core.GatePending, Message: "soaking", Progress: "soak started", Deadline: soakEnd},
+		{Status: core.GatePending, Message: "soaking"},
+		{Status: core.GatePassed, Message: "healthy for the soak"},
+	}}
+	soakBinding := bind("soak", core.GatePhaseAfter, soak)
+	soakBinding.Timeout = 30 * time.Minute
+	h := newHarness(t, gates.Plan{After: []gates.Binding{
+		soakBinding,
+		bind("smoke", core.GatePhaseAfter, verdicts(core.GateFailed)),
+	}})
+	d := deployment(core.KindDeploy)
+
+	for range 5 {
+		mustEvaluate(t, h, d, core.GatePhaseAfter)
+		h.clock.Advance(2 * time.Minute)
+	}
+
+	base := map[string]string{"deployment_id": "7", "app": "web", "phase": "after"}
+	tests := []struct {
+		message string
+		want    map[string]string
+	}{
+		{"gate started", map[string]string{"gate": "soak", "message": "health Progressing", "timeout": "30m0s", "deadline": slog.TimeValue(start.Add(30 * time.Minute)).String()}},
+		{"gate finished", map[string]string{"gate": "smoke", "verdict": "failed", "message": "failed"}},
+		{"soak started", map[string]string{"gate": "soak", "deadline": slog.TimeValue(soakEnd).String()}},
+		{"gate finished", map[string]string{"gate": "soak", "verdict": "passed", "message": "healthy for the soak", "duration": "6m0s"}},
+	}
+	got := h.logs.Records()
+	if len(got) != len(tests) {
+		t.Fatalf("logged %+v, want %d records", got, len(tests))
+	}
+	for i, tt := range tests {
+		r := got[i]
+		if r.Message != tt.message || r.Level != slog.LevelInfo {
+			t.Errorf("record %d = %s %q, want INFO %q", i, r.Level, r.Message, tt.message)
+		}
+		for k, v := range base {
+			tt.want[k] = v
+		}
+		for k, v := range tt.want {
+			if r.Attrs[k] != v {
+				t.Errorf("record %d (%s) %s = %q, want %q", i, tt.message, k, r.Attrs[k], v)
+			}
+		}
+	}
+}
+
 func TestReevaluateRerunsEveryGate(t *testing.T) {
 	t.Parallel()
 
@@ -183,6 +238,14 @@ func TestReevaluateRerunsEveryGate(t *testing.T) {
 	reset := out.Results[0]
 	if !reset.StartedAt.After(firstPassed.StartedAt) || reset.FinishedAt != nil {
 		t.Errorf("terminal to pending kept StartedAt %v (was %v) or FinishedAt %v", reset.StartedAt, firstPassed.StartedAt, reset.FinishedAt)
+	}
+	started := h.logs.Find("gate started")
+	if len(started) != 1 || started[0].Attrs["gate"] != "passed" || started[0].Attrs["message"] != "pending" {
+		t.Errorf("gate started records = %+v, want one for the gate sent back to pending", started)
+	}
+	finished := h.logs.Find("gate finished")
+	if len(finished) != 3 || finished[2].Attrs["gate"] != "failed" || finished[2].Attrs["verdict"] != "passed" {
+		t.Errorf("gate finished records = %+v, want both first verdicts and the changed one", finished)
 	}
 }
 
@@ -320,8 +383,8 @@ func TestEvaluateGateErrorStaysPending(t *testing.T) {
 	if len(obs) != 1 || obs[0] != want {
 		t.Errorf("metrics = %+v, want [%+v]", obs, want)
 	}
-	if !strings.Contains(h.logs.String(), "gate evaluation error") {
-		t.Errorf("evaluation error not logged: %s", h.logs.String())
+	if logged := h.logs.Find("gate evaluation error"); len(logged) != 1 || logged[0].Attrs["error"] != "prometheus unavailable" {
+		t.Errorf("evaluation error logged as %+v, want once", logged)
 	}
 
 	h.clock.Advance(5 * time.Minute)
@@ -469,8 +532,8 @@ func TestEvaluateSkipsGateWithAbandonedCall(t *testing.T) {
 	if out.Results[0].Message != "evaluation error: no verdict within 250ms" {
 		t.Fatalf("first message = %q", out.Results[0].Message)
 	}
-	if !strings.Contains(h.logs.String(), "gate call abandoned while still running") {
-		t.Errorf("abandoned call not logged: %s", h.logs.String())
+	if len(h.logs.Find("gate call abandoned while still running")) == 0 {
+		t.Errorf("abandoned call not logged: %+v", h.logs.Records())
 	}
 
 	out = mustEvaluate(t, h, d, core.GatePhaseAfter)
@@ -642,9 +705,9 @@ func TestEvaluateNotifiesObserversOnStatusChange(t *testing.T) {
 			t.Errorf("observer saw %v, want %v", got, want)
 		}
 	}
-	logs := h.logs.String()
-	if strings.Count(logs, "gate observer failed") != 2 || !strings.Contains(logs, "github unavailable") || !strings.Contains(logs, "gate=health") {
-		t.Errorf("observer failures not logged as expected: %s", logs)
+	logged := h.logs.Find("gate observer failed")
+	if len(logged) != 2 || logged[0].Attrs["error"] != "github unavailable" || logged[0].Attrs["gate"] != "health" {
+		t.Errorf("observer failures logged as %+v, want two for gate health", logged)
 	}
 }
 

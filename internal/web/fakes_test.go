@@ -132,6 +132,8 @@ type fakeLocks struct {
 	unlocks   []string
 	lockErr   error
 	unlockErr error
+	listErr   error
+	lists     int
 }
 
 func (f *fakeLocks) Lock(_ context.Context, req locks.Request) (core.Lock, error) {
@@ -150,7 +152,10 @@ func (f *fakeLocks) Unlock(_ context.Context, target *core.Target, actor core.Ac
 }
 
 func (f *fakeLocks) List(context.Context) ([]core.Lock, error) {
-	return f.locks, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lists++
+	return f.locks, f.listErr
 }
 
 func (f *fakeLocks) ListLockEvents(_ context.Context, limit int) ([]core.LockEvent, error) {
@@ -167,6 +172,9 @@ type fakeRollbacks struct {
 	blockReqs   []rollback.BlockRequest
 	blockExists bool
 	blockErr    error
+	otherBlocks []core.Block
+	blockLists  int
+	listErr     error
 }
 
 func (f *fakeRollbacks) Rollback(_ context.Context, req rollback.Request) (rollback.Result, error) {
@@ -183,6 +191,14 @@ func (f *fakeRollbacks) Rollback(_ context.Context, req rollback.Request) (rollb
 
 func (f *fakeRollbacks) ListBlocks(context.Context, core.Target) ([]core.Block, error) {
 	return f.blocks, nil
+}
+
+func (f *fakeRollbacks) ListActiveBlocks(_ context.Context, limit int) (store.ActiveBlocks, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.blockLists++
+	all := append(append([]core.Block(nil), f.blocks...), f.otherBlocks...)
+	return store.ActiveBlocks{Items: all[:min(limit, len(all))], Total: len(all)}, f.listErr
 }
 
 func (f *fakeRollbacks) Block(_ context.Context, req rollback.BlockRequest) (core.Block, bool, error) {
@@ -315,6 +331,7 @@ func (f *fakes) options(logs io.Writer) Options {
 		Queue:        f.queue,
 		Locks:        f.locks,
 		LockEvents:   f.locks,
+		BlockList:    f.rollbacks,
 		Rollbacks:    f.rollbacks,
 		Blocks:       f.rollbacks,
 		Deploys:      f.deploys,

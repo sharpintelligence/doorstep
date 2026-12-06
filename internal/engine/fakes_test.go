@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -239,6 +240,49 @@ func (s *fakeStore) RetryState(_ context.Context, id core.DeploymentID) (engine.
 	return s.retryState(id), nil
 }
 
+func (s *fakeStore) StagingRun(_ context.Context, id core.DeploymentID) (core.StagingRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.transitions) - 1; i >= 0; i-- {
+		tr := s.transitions[i]
+		if tr.ID != id || tr.To != core.StateStaging {
+			continue
+		}
+		var data map[string]string
+		if err := json.Unmarshal(tr.Data, &data); err != nil {
+			return core.StagingRun{}, err
+		}
+		run := core.StagingRun{
+			App:        s.deployments[id].Target.App,
+			Deployment: id,
+			Nonce:      data[core.StagingNonceEventKey],
+			Location:   core.StagingLocation{Repository: data[core.StagingRepositoryEventKey], Branch: data[core.StagingBranchEventKey]},
+		}
+		return run, run.Validate()
+	}
+	return core.StagingRun{}, fmt.Errorf("deployment %d never staged: %w", id, core.ErrNotFound)
+}
+
+func (s *fakeStore) StagingLocations(context.Context, time.Duration) ([]core.StagingLocation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []core.StagingLocation
+	for _, tr := range s.transitions {
+		if tr.To != core.StateStaging {
+			continue
+		}
+		var data map[string]string
+		if err := json.Unmarshal(tr.Data, &data); err != nil {
+			return nil, err
+		}
+		l := core.StagingLocation{Repository: data[core.StagingRepositoryEventKey], Branch: data[core.StagingBranchEventKey]}
+		if !slices.Contains(out, l) {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
 func (s *fakeStore) retryState(id core.DeploymentID) engine.RetryState {
 	var state engine.RetryState
 	for _, tr := range s.transitions {
@@ -435,6 +479,7 @@ func (s *fakeSync) waitCalls() []waitCall {
 
 type fakeGates struct {
 	mu          sync.Mutex
+	runs        []core.StagingRun
 	phases      []core.GatePhase
 	outcomes    map[core.GatePhase][]core.GateOutcome
 	err         error
@@ -485,6 +530,13 @@ func (g *fakeGates) Evaluate(_ context.Context, _ core.Deployment, phase core.Ga
 	}
 	next.Phase = phase
 	return next, nil
+}
+
+func (g *fakeGates) EvaluateStaging(ctx context.Context, d core.Deployment, run core.StagingRun) (core.GateOutcome, error) {
+	g.mu.Lock()
+	g.runs = append(g.runs, run)
+	g.mu.Unlock()
+	return g.Evaluate(ctx, d, core.GatePhaseStaging)
 }
 
 func (g *fakeGates) set(phase core.GatePhase, outcomes ...core.GateOutcome) {
@@ -687,7 +739,10 @@ type harness struct {
 	notifier *fakeNotifier
 	metrics  *fakeMetrics
 	policy   *fakePolicy
+	stager   *fakeStager
+	lock     *fakeStagingLock
 	apps     map[core.Target]time.Duration
+	staged   map[core.Target]engine.StagingSettings
 	options  engine.Options
 }
 
@@ -704,7 +759,9 @@ func newHarness() *harness {
 		notifier: &fakeNotifier{},
 		metrics:  &fakeMetrics{},
 		policy:   &fakePolicy{},
+		stager:   &fakeStager{ready: true},
 		apps:     map[core.Target]time.Duration{target: syncTimeout},
+		staged:   map[core.Target]engine.StagingSettings{},
 	}
 }
 
@@ -725,6 +782,13 @@ func (h *harness) engine(t *testing.T) *engine.Engine {
 		d, ok := apps[t]
 		return d, ok
 	}
+	staged := maps.Clone(h.staged)
+	opts.Staging = func(t core.Target) engine.StagingSettings { return staged[t] }
+	opts.Stager = h.stager
+	if h.lock == nil {
+		h.lock = &fakeStagingLock{store: h.store}
+	}
+	opts.StagingLock = h.lock
 	opts.Now = h.clock.Now
 	e, err := engine.New(opts)
 	if err != nil {
@@ -818,4 +882,126 @@ func (r *fakeRollbacks) received() []engine.AutoRollbackRequest {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]engine.AutoRollbackRequest(nil), r.requests...)
+}
+
+type fakeStager struct {
+	mu        sync.Mutex
+	onReady   func()
+	missing   bool
+	ready     bool
+	detail    string
+	stageErr  error
+	readyErr  error
+	staged    []core.StagingRun
+	unstaged  []core.StagingRun
+	files     []engine.StagedFile
+	listed    []core.StagingLocation
+	liveErr   error
+	removed   []engine.StagedFile
+	removeErr error
+}
+
+var stagingLocation = core.StagingLocation{Repository: gitopsRepo, Branch: "doorstep-staging"}
+
+func (s *fakeStager) Location(core.Deployment) (core.StagingLocation, error) {
+	return stagingLocation, nil
+}
+
+func (s *fakeStager) Stage(_ context.Context, d core.Deployment, run core.StagingRun) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d.Digest == "" {
+		return errors.New("staged without a digest")
+	}
+	s.staged = append(s.staged, run)
+	return s.stageErr
+}
+
+func (s *fakeStager) Unstage(_ context.Context, _ core.Deployment, run core.StagingRun) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unstaged = append(s.unstaged, run)
+	return nil
+}
+
+func (s *fakeStager) Ready(context.Context, core.Deployment, core.StagingRun) (engine.StagingStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.onReady != nil {
+		s.onReady()
+	}
+	exists := len(s.staged) > 0 && !s.missing
+	return engine.StagingStatus{Exists: exists, Ready: exists && s.ready, Detail: s.detail}, s.readyErr
+}
+
+func (s *fakeStager) Live(_ context.Context, recorded []core.StagingLocation) ([]engine.StagedFile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.listed = slices.Clone(recorded)
+	return slices.Clone(s.files), s.liveErr
+}
+
+func (s *fakeStager) Remove(_ context.Context, f engine.StagedFile) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.removeErr != nil {
+		return s.removeErr
+	}
+	s.removed = append(s.removed, f)
+	return nil
+}
+
+func (s *fakeStager) setReady(ready bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ready = ready
+}
+
+func (s *fakeStager) calls() (staged, unstaged []core.StagingRun) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.staged), slices.Clone(s.unstaged)
+}
+
+func (s *fakeStager) removals() []engine.StagedFile {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.removed)
+}
+
+type fakeStagingLock struct {
+	store *fakeStore
+
+	mu       sync.Mutex
+	frozen   bool
+	held     map[core.DeploymentID]bool
+	releases int
+}
+
+func (l *fakeStagingLock) Held(_ context.Context, id core.DeploymentID) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.held[id], nil
+}
+
+func (l *fakeStagingLock) Release(ctx context.Context, d core.Deployment, t engine.Transition) (core.Deployment, bool, error) {
+	l.mu.Lock()
+	l.releases++
+	if l.held == nil {
+		l.held = map[core.DeploymentID]bool{}
+	}
+	l.held[d.ID] = true
+	frozen := l.frozen
+	l.mu.Unlock()
+	if frozen {
+		return d, false, nil
+	}
+	released, err := l.store.Transition(ctx, t)
+	return released, err == nil, err
+}
+
+func (l *fakeStagingLock) freeze(frozen bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.frozen = frozen
 }

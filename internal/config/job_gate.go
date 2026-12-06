@@ -94,12 +94,13 @@ func validateLogsURL(template string) error {
 	return nil
 }
 
-func validateJobGate(r reporter, field string, g Gate) {
+func validateJobGate(r reporter, field string, g Gate, phase GatePhase) {
 	if g.Job == nil {
 		r.addf(field+".job", "is required for type %s", g.Type)
 		return
 	}
 	switch ns := g.Job.Namespace; {
+	case ns == "" && phase == PhaseStaging:
 	case ns == "":
 		r.addf(field+".job.namespace", "is required")
 	case !isDNSLabel(ns):

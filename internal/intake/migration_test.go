@@ -124,6 +124,7 @@ func (f *fakeBaselines) LastDeployCommit(_ context.Context, t core.Target) (core
 type migrationHarness struct {
 	*harness
 	source    *fakeMigrations
+	changes   *fakeChanges
 	baselines *fakeBaselines
 	observer  *fakeObserver
 }
@@ -133,12 +134,13 @@ func newMigrationHarness(t *testing.T, apps ...intake.App) *migrationHarness {
 	h := &migrationHarness{
 		harness:   &harness{commits: newFakeCommits(), checks: newFakeChecks(), branches: newFakeBranches()},
 		source:    newFakeMigrations(),
+		changes:   newFakeChanges(),
 		baselines: &fakeBaselines{commits: map[core.Target]core.Commit{}, unreleased: map[core.Target][]core.DeploymentID{}},
 		observer:  &fakeObserver{},
 	}
 	svc, err := intake.New(intake.Options{
 		Apps: apps, Commits: h.commits, Checks: h.checks, Branches: h.branches,
-		Migrations: h.source, Baselines: h.baselines, Observer: h.observer, Now: newTickingClock().Now,
+		Migrations: h.source, Changes: h.changes, Baselines: h.baselines, Observer: h.observer, Now: newTickingClock().Now,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -325,6 +327,160 @@ func TestMigrationFlagReachesEnqueuedDeployment(t *testing.T) {
 	}
 }
 
+func TestMigrationPathsFlagRelease(t *testing.T) {
+	t.Parallel()
+
+	prod := core.Target{App: "blog-prod", Environment: "prod"}
+	pathsOnly := intake.MigrationPolicy{Paths: []string{"db/migrations/**"}}
+	since := func(h *migrationHarness) {
+		h.baselines.commits[prod] = core.Commit{Repository: "example-user/blog", SHA: shaBase}
+	}
+	tests := []struct {
+		name         string
+		policy       intake.MigrationPolicy
+		setup        func(h *migrationHarness)
+		wantReason   string
+		wantCompares int
+		wantRanges   int
+		wantCommits  int
+	}{
+		{
+			name:   "changed migration file without a trailer or label",
+			policy: pathsOnly,
+			setup: func(h *migrationHarness) {
+				since(h)
+				h.changes.set(shaBase, shaA, github.ComparisonAhead, changed("main.go", "db/migrations/0012_add_column.sql")...)
+			},
+			wantReason: "changed db/migrations/0012_add_column.sql", wantCompares: 1,
+		},
+		{
+			name:   "migration file renamed away",
+			policy: pathsOnly,
+			setup: func(h *migrationHarness) {
+				since(h)
+				h.changes.set(shaBase, shaA, github.ComparisonDiverged, github.ChangedFile{Path: "old/0001.sql", PreviousPath: "db/migrations/0001.sql"})
+			},
+			wantReason: "changed db/migrations/0001.sql", wantCompares: 1,
+		},
+		{
+			name:   "no migration file changed",
+			policy: pathsOnly,
+			setup: func(h *migrationHarness) {
+				since(h)
+				h.changes.set(shaBase, shaA, github.ComparisonAhead, changed("main.go", "db/schema.go")...)
+			},
+			wantCompares: 1,
+		},
+		{
+			name:   "head behind the baseline",
+			policy: pathsOnly,
+			setup: func(h *migrationHarness) {
+				since(h)
+				h.changes.set(shaBase, shaA, github.ComparisonBehind, changed("db/migrations/0012_add_column.sql")...)
+			},
+			wantCompares: 1,
+		},
+		{
+			name:   "truncated file list",
+			policy: pathsOnly,
+			setup: func(h *migrationHarness) {
+				since(h)
+				h.changes.comparisons[shaBase+"..."+shaA] = github.FileComparison{Status: github.ComparisonAhead, Files: changed("main.go"), Truncated: true}
+			},
+			wantReason: "at least 1 files changed since 0000000, too many to inspect", wantCompares: 1,
+		},
+		{
+			name:   "invalid commit SHA",
+			policy: pathsOnly,
+			setup: func(h *migrationHarness) {
+				since(h)
+				h.changes.err = fmt.Errorf("compare: %w", github.ErrInvalidCommitSHA)
+			},
+			wantReason: "changed files since 0000000 unreadable", wantCompares: 1,
+		},
+		{
+			name:       "baseline unknown to GitHub",
+			policy:     pathsOnly,
+			setup:      since,
+			wantReason: "changed files since 0000000 unreadable", wantCompares: 1,
+		},
+		{
+			name:       "no earlier deploy",
+			policy:     pathsOnly,
+			setup:      func(*migrationHarness) {},
+			wantReason: "no earlier deploy from Example-User/blog to compare changed files with",
+		},
+		{
+			name:   "baseline from another repository",
+			policy: pathsOnly,
+			setup: func(h *migrationHarness) {
+				h.baselines.commits[prod] = core.Commit{Repository: "example-user/old-blog", SHA: shaBase}
+			},
+			wantReason: "no earlier deploy from Example-User/blog to compare changed files with",
+		},
+		{
+			name:   "baseline is the head itself",
+			policy: pathsOnly,
+			setup: func(h *migrationHarness) {
+				h.baselines.commits[prod] = core.Commit{Repository: "example-user/blog", SHA: shaA}
+			},
+		},
+		{
+			name:   "paths and trailer are both reported",
+			policy: intake.MigrationPolicy{Paths: []string{"db/migrations/**"}, Trailer: true},
+			setup: func(h *migrationHarness) {
+				since(h)
+				h.source.ranges[shaBase+"..."+shaA] = github.CommitRange{
+					Status: github.ComparisonAhead, Total: 1, Commits: []github.CommitInfo{{SHA: shaA, Message: "Doorstep-Migration: true"}},
+					Files: changed("db/migrations/0012_add_column.sql"),
+				}
+			},
+			wantReason: "changed db/migrations/0012_add_column.sql; trailer Doorstep-Migration in aaaaaaa", wantRanges: 1,
+		},
+		{
+			name:   "one compare serves paths and commits",
+			policy: intake.MigrationPolicy{Paths: []string{"db/migrations/**"}, Trailer: true},
+			setup: func(h *migrationHarness) {
+				since(h)
+				h.source.ranges[shaBase+"..."+shaA] = github.CommitRange{
+					Status: github.ComparisonAhead, Total: 60, Files: changed("main.go"), FilesTruncated: true,
+				}
+			},
+			wantReason: "at least 1 files changed since 0000000, too many to inspect; 60 commits since the last release, too many to inspect", wantRanges: 1,
+		},
+		{
+			name:       "baseline unknown to GitHub with the trailer",
+			policy:     intake.MigrationPolicy{Paths: []string{"db/migrations/**"}, Trailer: true},
+			setup:      since,
+			wantReason: "changed files since 0000000 unreadable", wantRanges: 1, wantCommits: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newMigrationHarness(t, migratingApp("prod", tt.policy))
+			h.checks.set("example-user/blog", shaA, green("test"))
+			tt.setup(h)
+
+			results := h.push(t, push(shaA))
+			if len(results) != 1 || !results[0].Enqueued {
+				t.Fatalf("HandlePush = %+v, want one enqueued result", results)
+			}
+			d := h.commits.queue.all()[0]
+			if d.Migration != (tt.wantReason != "") || d.MigrationReason != tt.wantReason {
+				t.Errorf("deployment migration = %v %q, want reason %q", d.Migration, d.MigrationReason, tt.wantReason)
+			}
+			if got := h.changes.callCount(); got != tt.wantCompares {
+				t.Errorf("file comparisons = %d, want %d", got, tt.wantCompares)
+			}
+			ranges, commits, pulls := h.source.counts()
+			if ranges != tt.wantRanges || commits != tt.wantCommits || pulls != 0 {
+				t.Errorf("commit reads = %d ranges, %d commits, %d pull lists; want %d, %d, 0", ranges, commits, pulls, tt.wantRanges, tt.wantCommits)
+			}
+		})
+	}
+}
+
 func TestMigrationDetectionFailsClosed(t *testing.T) {
 	t.Parallel()
 
@@ -341,6 +497,10 @@ func TestMigrationDetectionFailsClosed(t *testing.T) {
 		}},
 		{name: "commit read", policy: intake.MigrationPolicy{Trailer: true}, fail: func(h *migrationHarness, err error) { h.source.commitErr = err }},
 		{name: "pull request read", policy: labelsAndTrailer(), fail: func(h *migrationHarness, err error) { h.source.pullsErr = err }},
+		{name: "file comparison", policy: intake.MigrationPolicy{Paths: []string{"db/migrations/**"}}, fail: func(h *migrationHarness, err error) {
+			h.baselines.commits[core.Target{App: "blog-prod", Environment: "prod"}] = core.Commit{Repository: "Example-User/blog", SHA: shaBase}
+			h.changes.err = err
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -430,28 +590,32 @@ func TestMigrationReadsAreSharedWithinOnePass(t *testing.T) {
 func TestNewRequiresMigrationPorts(t *testing.T) {
 	t.Parallel()
 
-	app := migratingApp("prod", labelsAndTrailer())
+	labels := migratingApp("prod", labelsAndTrailer())
+	paths := migratingApp("prod", intake.MigrationPolicy{Paths: []string{"db/migrations/**"}})
 	tests := []struct {
 		name string
+		app  intake.App
 		opts intake.Options
+		want string
 	}{
-		{name: "no source", opts: intake.Options{Baselines: &fakeBaselines{}}},
-		{name: "no baselines", opts: intake.Options{Migrations: newFakeMigrations()}},
+		{name: "no source", app: labels, opts: intake.Options{Baselines: &fakeBaselines{}}, want: "migration detection needs"},
+		{name: "no baselines", app: labels, opts: intake.Options{Migrations: newFakeMigrations()}, want: "migration detection needs"},
+		{name: "no change source for paths", app: paths, opts: intake.Options{Migrations: newFakeMigrations(), Baselines: &fakeBaselines{}}, want: "migration paths need a change source"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			opts := tt.opts
-			opts.Apps, opts.Commits, opts.Checks, opts.Branches = []intake.App{app}, newFakeCommits(), newFakeChecks(), newFakeBranches()
-			if _, err := intake.New(opts); err == nil || !strings.Contains(err.Error(), "migration detection needs") {
-				t.Errorf("New error = %v, want a missing port error", err)
+			opts.Apps, opts.Commits, opts.Checks, opts.Branches = []intake.App{tt.app}, newFakeCommits(), newFakeChecks(), newFakeBranches()
+			if _, err := intake.New(opts); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("New error = %v, want %q", err, tt.want)
 			}
 		})
 	}
 
 	invalid := migratingApp("prod", intake.MigrationPolicy{})
 	_, err := intake.New(intake.Options{Apps: []intake.App{invalid}, Commits: newFakeCommits(), Checks: newFakeChecks(), Branches: newFakeBranches(), Migrations: newFakeMigrations(), Baselines: &fakeBaselines{}})
-	if err == nil || !strings.Contains(err.Error(), "at least one label or the trailer") {
+	if err == nil || !strings.Contains(err.Error(), "at least one label, path or the trailer") {
 		t.Errorf("New with an empty policy error = %v", err)
 	}
 }
@@ -532,5 +696,35 @@ func TestServiceMigrationFlag(t *testing.T) {
 				t.Errorf("GitHub reads = %d, want %d", ranges+commits, tt.wantReads)
 			}
 		})
+	}
+}
+
+func TestServiceMigrationFlagReadsChangedFiles(t *testing.T) {
+	t.Parallel()
+
+	prod := core.Target{App: "blog-prod", Environment: "prod"}
+	h := newMigrationHarness(t, migratingApp("prod", intake.MigrationPolicy{Paths: []string{"db/migrations/**"}}))
+	h.baselines.commits[prod] = core.Commit{Repository: "example-user/blog", SHA: shaBase}
+	h.changes.set(shaBase, shaA, github.ComparisonAhead, changed("db/migrations/0003_index.sql")...)
+
+	got, err := h.svc.MigrationFlag(t.Context(), prod, core.Commit{Repository: "Example-User/blog", SHA: shaA})
+	want := intake.MigrationFlag{Flagged: true, Reason: "changed db/migrations/0003_index.sql"}
+	if err != nil || got != want {
+		t.Fatalf("MigrationFlag = %+v, %v, want %+v", got, err, want)
+	}
+}
+
+func TestMigrationPathsCancelledContextIsAnError(t *testing.T) {
+	t.Parallel()
+
+	prod := core.Target{App: "blog-prod", Environment: "prod"}
+	h := newMigrationHarness(t, migratingApp("prod", intake.MigrationPolicy{Paths: []string{"db/migrations/**"}}))
+	h.baselines.commits[prod] = core.Commit{Repository: "example-user/blog", SHA: shaBase}
+	h.changes.err = context.Canceled
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := h.svc.MigrationFlag(ctx, prod, core.Commit{Repository: "Example-User/blog", SHA: shaA}); !errors.Is(err, context.Canceled) {
+		t.Errorf("MigrationFlag error = %v, want %v", err, context.Canceled)
 	}
 }

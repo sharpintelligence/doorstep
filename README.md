@@ -11,6 +11,7 @@ On Argo CD, deploying usually means editing an image tag by hand or letting CI p
 - Deploys from merges, gated on the CI checks you name, one at a time per app, newest commit wins.
 - Digest pins in a kustomization or any YAML file, as a direct commit or a self-merged pull request.
 - [Gates](docs/gates.md) before and after the pin: CI, freeze locks, deploy windows, health, soak, Prometheus queries, validation Jobs, external approvals, database backups.
+- Optional [staging](docs/staging.md): each deploy runs in a temporary namespace, rendered by your own ApplicationSet, and must pass its staging gates before production is pinned.
 - Retries on the same version before giving up, to tell a flaky node from a bad release.
 - Manual and automatic rollback, version blocks, freeze locks, and care around database migrations ([operating.md](docs/operating.md)).
 - Slack, signed webhooks and GitHub deployments; a web UI, CLI and JSON API; OIDC or GitHub sign-in with roles; Prometheus metrics.
@@ -42,6 +43,7 @@ DOORSTEP_DATABASE_URL='postgres://postgres:doorstep@127.0.0.1:5432/postgres?sslm
 - [Installing](docs/install.md): kustomize, GitHub App, Argo CD access, sign-in
 - [Configuration](docs/configuration.md): every setting
 - [Gates](docs/gates.md)
+- [Staging](docs/staging.md): each deploy in a temporary namespace before the pin
 - [Operating](docs/operating.md): deploys, rollbacks, blocks, locks, migrations, troubleshooting
 - [Self-hosting](docs/self-hosting.md): doorstep deploying itself
 - [HTTP API](docs/api.md), [Notifications](docs/notifications.md), [Metrics](docs/metrics.md)

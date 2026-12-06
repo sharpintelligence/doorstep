@@ -43,6 +43,10 @@ type Blocks interface {
 	Unblock(ctx context.Context, t core.Target, ref core.BlockRef, actor core.Actor, role core.Role) ([]core.Block, error)
 }
 
+type BlockList interface {
+	ListActiveBlocks(ctx context.Context, limit int) (store.ActiveBlocks, error)
+}
+
 type Deploys interface {
 	Deploy(ctx context.Context, req deploys.Request) (deploys.Result, error)
 	Cancel(ctx context.Context, req deploys.CancelRequest) (core.Deployment, error)

@@ -128,6 +128,14 @@ func (c Catalog) Validate() error {
 				sourceRefOwners[dir] = i
 			}
 		}
+		if file, ok := a.pinFile(); ok {
+			for j, other := range c.Apps {
+				if other.Promoted() && strings.EqualFold(string(other.Source.Repo), string(a.GitOps.Repo)) &&
+					other.Source.Branch == a.GitOps.Branch && other.PathCovered(file) {
+					r.addf("pin", "writes %s, inside the promote.paths of apps[%d] (%s)", file, j, other.Name)
+				}
+			}
+		}
 		if dir, ok := a.kustomizationDir(); ok && a.Pin.Strategy() == PinYAML {
 			if owner, found := kustomizePins[dir]; found {
 				r.addf("pin.yaml.file", "writes the kustomization that apps[%d] (%s) pins with kustomize; use pin.kustomize instead", owner, c.Apps[owner].Name)
@@ -135,8 +143,22 @@ func (c Catalog) Validate() error {
 		}
 	}
 
+	validateStagingBranches(&errs, c.Apps)
 	errs = append(errs, c.Auth.validate()...)
 	return errors.Join(errs...)
+}
+
+func validateStagingBranches(errs *[]error, apps []App) {
+	for i, a := range apps {
+		if !a.Staging.Enabled {
+			continue
+		}
+		for j, other := range apps {
+			if i != j && strings.EqualFold(string(a.GitOps.Repo), string(other.GitOps.Repo)) && a.Staging.Branch == other.GitOps.Branch {
+				newReporter(errs, "apps", i, a.Name).addf("staging.branch", "%s is the gitops.branch of apps[%d] (%s) in %s", a.Staging.Branch, j, other.Name, a.GitOps.Repo)
+			}
+		}
+	}
 }
 
 type field struct {
@@ -245,23 +267,27 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 		}
 		checks[check] = true
 	}
-	validateIgnorePaths(r, a.Source.IgnorePaths)
+	validatePatterns(r, "source.ignore_paths", a.Source.IgnorePaths, MaxIgnorePaths)
 
-	r.check("image.repository", validateImageRepository(a.Image.Repository))
+	if a.Promoted() {
+		validatePromote(r, a)
+	} else {
+		r.check("image.repository", validateImageRepository(a.Image.Repository))
 
-	r.check("gitops.repo", validateRepo(a.GitOps.Repo))
-	r.check("gitops.branch", validateBranch(a.GitOps.Branch))
-	r.check("gitops.path", validateRelativePath(a.GitOps.Path))
+		r.check("gitops.repo", validateRepo(a.GitOps.Repo))
+		r.check("gitops.branch", validateBranch(a.GitOps.Branch))
+		r.check("gitops.path", validateRelativePath(a.GitOps.Path))
 
-	validatePin(r, a.Pin)
-	if a.GitOps.PinSourceRef && a.Pin.Strategy() == PinYAML {
-		r.addf("gitops.pin_source_ref", "needs a kustomize pin; a yaml pin cannot rewrite remote resources")
-	}
+		validatePin(r, a.Pin)
+		if a.GitOps.PinSourceRef && a.Pin.Strategy() == PinYAML {
+			r.addf("gitops.pin_source_ref", "needs a kustomize pin; a yaml pin cannot rewrite remote resources")
+		}
 
-	switch a.Deploy.Mode {
-	case DeployCommit, DeployPullRequest:
-	default:
-		r.addf("deploy.mode", "unknown mode %q (want commit or pull_request)", a.Deploy.Mode)
+		switch a.Deploy.Mode {
+		case DeployCommit, DeployPullRequest:
+		default:
+			r.addf("deploy.mode", "unknown mode %q (want commit or pull_request)", a.Deploy.Mode)
+		}
 	}
 	if n := a.Deploy.BatchLimit(); n < 1 || n > MaxMaxBatch {
 		r.addf("deploy.max_batch", "%d is out of range (want 1 to %d)", n, MaxMaxBatch)
@@ -278,6 +304,7 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 	}
 
 	validateGates(r, a.Gates, servers)
+	validateStaging(r, a)
 	validateMigrations(r, a.Migrations)
 	validateRetry(r, a.RetryPolicy())
 
@@ -292,6 +319,77 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 		}
 		seen[name] = true
 	}
+}
+
+func validatePromote(r reporter, a App) {
+	for _, f := range []field{
+		{"image.repository", a.Image.Repository},
+		{"gitops.repo", string(a.GitOps.Repo)},
+		{"gitops.branch", a.GitOps.Branch},
+		{"gitops.path", a.GitOps.Path},
+		{"deploy.mode", string(a.Deploy.Mode)},
+	} {
+		if f.value != "" {
+			r.addf(f.name, "not allowed with promote; a promoted app deploys from source.repo")
+		}
+	}
+	if a.GitOps.PinSourceRef {
+		r.addf("gitops.pin_source_ref", "not allowed with promote; a promoted app deploys from source.repo")
+	}
+	if a.Pin.Kustomize != nil || a.Pin.YAML != nil {
+		r.addf("pin", "not allowed with promote; doorstep promotes the paths instead of pinning a digest")
+	}
+	if a.Migrations != nil {
+		r.addf("migrations", "not allowed with promote")
+	}
+	paths := a.Promote.Paths
+	switch {
+	case len(paths) == 0:
+		r.addf("promote.paths", "is required")
+	case len(paths) > MaxPromotePaths:
+		r.addf("promote.paths", "has %d paths, more than the limit of %d", len(paths), MaxPromotePaths)
+	}
+	seen := make(map[string]int, len(paths))
+	for i, p := range paths {
+		field := fmt.Sprintf("promote.paths[%d]", i)
+		if err := validatePromotePath(p); err != nil {
+			r.check(field, err)
+			continue
+		}
+		if first, dup := seen[p]; dup {
+			r.addf(field, "duplicate of promote.paths[%d]", first)
+			continue
+		}
+		seen[p] = i
+	}
+}
+
+func validatePromotePath(p string) error {
+	switch {
+	case p == "":
+		return errors.New("must name a directory or file below the repository root")
+	case strings.ContainsFunc(p, unicode.IsControl):
+		return errors.New("must not contain control characters")
+	case pathCovers(p, WorkflowsPath) || pathCovers(WorkflowsPath, p):
+		return fmt.Errorf("%q must not include %s, which doorstep never changes", p, WorkflowsPath)
+	}
+	return validateRelativePath(p)
+}
+
+func pathCovers(dir, p string) bool {
+	return p == dir || strings.HasPrefix(p, dir+"/")
+}
+
+func (a App) PathCovered(p string) bool {
+	if a.Promote == nil {
+		return false
+	}
+	for _, dir := range a.Promote.Paths {
+		if dir != "" && pathCovers(dir, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func validatePin(r reporter, p Pin) {
@@ -334,11 +432,13 @@ func validateGates(r reporter, g Gates, servers []string) {
 	for _, phase := range []struct {
 		phase GatePhase
 		gates []Gate
-	}{{PhaseBefore, g.Before}, {PhaseAfter, g.After}} {
+	}{{PhaseBefore, g.Before}, {PhaseStaging, g.Staging}, {PhaseAfter, g.After}} {
 		for i, gate := range phase.gates {
 			field := fmt.Sprintf("gates.%s[%d]", phase.phase, i)
 			if err := validateName(gate.Name); err != nil {
 				r.check(field+".name", err)
+			} else if gate.Name == StagingLockGate {
+				r.addf(field+".name", "%s is reserved for the freeze check doorstep adds to the staging phase", StagingLockGate)
 			} else if other, dup := names[gate.Name]; dup {
 				r.addf(field+".name", "duplicate of %s", other)
 			} else {
@@ -354,10 +454,13 @@ func validateGates(r reporter, g Gates, servers []string) {
 				}
 				continue
 			}
-			if spec.phase != "" && spec.phase != phase.phase {
-				r.addf(field+".type", "%s gates run only in gates.%s", gate.Type, spec.phase)
+			if !slices.Contains(spec.phases, phase.phase) {
+				r.addf(field+".type", "%s gates run only in %s", gate.Type, phaseFields(spec.phases))
 			}
-			if spec.allowsTimeout && (gate.Timeout == nil || *gate.Timeout <= 0) {
+			if spec.allowsTimeout && gate.Timeout != nil && *gate.Timeout <= 0 {
+				r.addf(field+".timeout", "must be positive")
+			}
+			if spec.allowsTimeout && gate.Timeout == nil && phase.phase != PhaseStaging {
 				r.addf(field+".timeout", "must be positive")
 			}
 			if !spec.allowsTimeout && gate.Timeout != nil {
@@ -393,11 +496,59 @@ func validateGates(r reporter, g Gates, servers []string) {
 				forbidWebhookFields(r, field, gate)
 			}
 			if spec.requiresJob {
-				validateJobGate(r, field, gate)
+				validateJobGate(r, field, gate, phase.phase)
 			} else {
 				forbidJobFields(r, field, gate)
 			}
 		}
+	}
+}
+
+func phaseFields(phases []GatePhase) string {
+	fields := make([]string, len(phases))
+	for i, p := range phases {
+		fields[i] = "gates." + string(p)
+	}
+	return strings.Join(fields, " and ")
+}
+
+func validateStaging(r reporter, a App) {
+	s := a.Staging
+	if !s.Enabled {
+		if len(a.Gates.Staging) > 0 {
+			r.addf("gates.staging", "needs staging.enabled")
+		}
+		return
+	}
+	if a.Promoted() {
+		r.addf("staging.enabled", "staging runs an image digest, so it is not available for an app with promote.paths")
+		return
+	}
+	if len(a.Name) > core.MaxStagingAppNameLen {
+		r.addf("staging.enabled", "app name %q is longer than %d characters, which leaves no room for the staging environment name <app>-stage-<deployment>-<nonce>", a.Name, core.MaxStagingAppNameLen)
+	}
+	if err := validateBranch(s.Branch); err != nil {
+		r.check("staging.branch", err)
+	} else {
+		switch {
+		case s.Branch == a.GitOps.Branch:
+			r.addf("staging.branch", "must differ from gitops.branch (%s)", a.GitOps.Branch)
+		case s.Branch == "deploy" || strings.HasPrefix(s.Branch, "deploy/"):
+			r.addf("staging.branch", "%q is under deploy/, which doorstep reserves for promoted apps' deploy branches", s.Branch)
+		case s.Branch == "doorstep" || strings.HasPrefix(s.Branch, "doorstep/"):
+			r.addf("staging.branch", "%q is under doorstep/, which doorstep reserves for pin pull request branches", s.Branch)
+		}
+	}
+	switch {
+	case s.Path == "":
+		r.addf("staging.path", "is required when staging is enabled")
+	case validateRelativePath(s.Path) != nil:
+		r.check("staging.path", validateRelativePath(s.Path))
+	case s.Path == a.GitOps.Path:
+		r.addf("staging.path", "must differ from gitops.path, which carries production credentials and hostnames")
+	}
+	if s.Timeout != nil && *s.Timeout <= 0 {
+		r.addf("staging.timeout", "must be positive")
 	}
 }
 
@@ -473,19 +624,19 @@ func forbidWebhookFields(r reporter, field string, g Gate) {
 	}
 }
 
-func validateIgnorePaths(r reporter, patterns []string) {
-	if len(patterns) > MaxIgnorePaths {
-		r.addf("source.ignore_paths", "has %d patterns, more than the limit of %d", len(patterns), MaxIgnorePaths)
+func validatePatterns(r reporter, name string, patterns []string, limit int) {
+	if len(patterns) > limit {
+		r.addf(name, "has %d patterns, more than the limit of %d", len(patterns), limit)
 	}
 	seen := make(map[string]int, len(patterns))
 	for i, p := range patterns {
-		field := fmt.Sprintf("source.ignore_paths[%d]", i)
+		field := fmt.Sprintf("%s[%d]", name, i)
 		if err := pathglob.Validate(p); err != nil {
 			r.check(field, err)
 			continue
 		}
 		if first, dup := seen[p]; dup {
-			r.addf(field, "duplicate of source.ignore_paths[%d]", first)
+			r.addf(field, "duplicate of %s[%d]", name, first)
 			continue
 		}
 		seen[p] = i
@@ -496,9 +647,10 @@ func validateMigrations(r reporter, m *Migrations) {
 	if m == nil {
 		return
 	}
-	if len(m.Labels) == 0 && !m.TrailerEnabled() {
-		r.addf("migrations", "set at least one label or enable trailer")
+	if len(m.Labels) == 0 && len(m.Paths) == 0 && !m.TrailerEnabled() {
+		r.addf("migrations", "set at least one label or path, or enable trailer")
 	}
+	validatePatterns(r, "migrations.paths", m.Paths, MaxMigrationPaths)
 	if len(m.Labels) > MaxMigrationLabels {
 		r.addf("migrations.labels", "has %d labels, more than the limit of %d", len(m.Labels), MaxMigrationLabels)
 	}

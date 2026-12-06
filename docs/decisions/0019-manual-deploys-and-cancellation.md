@@ -1,7 +1,7 @@
 # 0019: Manual deploys and cancellation
 
 - Status: Accepted
-- Date: 2026-11-24
+- Date: 2026-12-05
 
 ## Context
 
@@ -11,7 +11,7 @@ Merges deploy themselves through intake. Operators still need to deploy a specif
 
 1. **One command service, `internal/deploys`, modelled on `internal/rollback`.** `Deploy(Request) (Result, error)` and `Cancel(CancelRequest) (Deployment, error)` run over a `Repository` port with `InTx` that `*store.Store` satisfies, and write their audit row (`deploy.request`, `deploy.cancel`) in the same transaction. It imports only `core` and `store`. `cli` wraps it in `announcingDeploys`, which calls `Engine.Queued` for a created deployment and `Engine.Cancelled` after a cancel, once committed. The API and UI (and so the CLI) get the same wrapped service.
 2. **Only commits on the followed branch.** The commit must be a full 40-character SHA reachable from the app's configured branch: `cli` implements the `Commits` port with the branch head and a GitHub compare (`HeadContainsBase`). An unknown commit is `404`, one not on the branch `409 commit_not_on_branch`. Required checks are not re-read at request time; the `before`-phase `checks` gate still applies.
-3. **Migrations and blocks as for merges.** Migration detection is intake's own (`intake.Service.MigrationFlag`, through a `Migrations` port). It runs before the transaction and fails closed: if it or GitHub cannot answer, nothing is queued and the request answers `503` with `Retry-After`. Inside the transaction, after locking the app's row, a block on the commit refuses the request with `409 blocked`.
+3. **Migrations and blocks as for merges.** Migration detection is intake's own (`intake.Service.MigrationFlag`, through a `Migrations` port). It runs before the transaction and fails closed: if it or GitHub cannot answer, nothing is queued and the request answers `503` with `Retry-After`; a file comparison that can never be read (a missing base commit, a truncated list) flags the deploy instead ([ADR 0015](0015-migration-aware-releases.md)). Inside the transaction, after locking the app's row, a block on the commit refuses the request with `409 blocked`. For a promoted app the request is not checked against content blocks; the engine refuses a blocked candidate in `resolving` ([ADR 0026](0026-promoted-app-versions-and-blocks.md)).
 4. **Deduplicated, optionally urgent, attributed to the API.** The deploy is queued through `EnqueueDeployment` at normal or urgent priority; an active deploy of the same commit is returned instead (`200`, `created: false`, priority raised when urgent). The source is `api` for all three entry points; `requested_by` tells a user from a token.
 5. **Any unfinished deployment can be cancelled.** Cancel refuses a terminal deployment with `409 not_cancellable`, locks the app's row and transitions from the state it read to `cancelled` with `cancelled by <actor>[: reason]`, retrying up to three times on a state conflict. Deploys and rollbacks alike, in any non-terminal state.
 6. **Endpoints.** `POST /api/v1/apps/{app}/deployments` (`{commit_sha, urgent, reason}`) and `POST /api/v1/deployments/{id}/cancel` (`{reason}`), both for `deployer`; `doorstep deploy` and `doorstep cancel` call them.

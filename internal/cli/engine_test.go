@@ -474,31 +474,18 @@ func TestAnnouncingRollbacks(t *testing.T) {
 type fakeStatusReader struct {
 	status core.SyncStatus
 	err    error
-	asked  []core.Target
+	asked  []string
 }
 
-func (f *fakeStatusReader) Status(_ context.Context, t core.Target) (core.SyncStatus, error) {
-	f.asked = append(f.asked, t)
+func (f *fakeStatusReader) Inspect(_ context.Context, namespace, name string) (core.SyncStatus, error) {
+	f.asked = append(f.asked, namespace+"/"+name)
 	return f.status, f.err
 }
 
 func TestArgoApplications(t *testing.T) {
 	t.Parallel()
 
-	catalog := loadCatalog(t, `
-apps:
-  - name: blog
-    source:
-      repo: example-user/blog
-    image:
-      repository: ghcr.io/example-user/blog
-    gitops:
-      repo: example-user/homelab
-      path: apps/blog
-    argocd:
-      application: blog-prod
-      namespace: gitops
-`)
+	started := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name      string
 		namespace string
@@ -514,12 +501,13 @@ apps:
 			namespace: "gitops",
 			app:       "blog-prod",
 			status: core.SyncStatus{
-				State:          core.SyncSynced,
-				Revision:       adapterSHA,
-				OperationPhase: "Succeeded",
-				Health:         core.Health{Status: core.HealthHealthy, Message: "all good"},
+				State:              core.SyncSynced,
+				Revision:           adapterSHA,
+				OperationPhase:     "Succeeded",
+				OperationStartedAt: started,
+				Health:             core.Health{Status: core.HealthHealthy, Message: "all good"},
 			},
-			want:      gates.Application{SyncStatus: gates.SyncSynced, Revision: adapterSHA, Health: gates.HealthHealthy, HealthMessage: "all good", OperationPhase: gates.OperationSucceeded},
+			want:      gates.Application{SyncStatus: gates.SyncSynced, Revision: adapterSHA, Health: gates.HealthHealthy, HealthMessage: "all good", OperationPhase: gates.OperationSucceeded, OperationStartedAt: started},
 			wantAsked: true,
 		},
 		{
@@ -539,10 +527,12 @@ apps:
 			wantAsked: true,
 		},
 		{
-			name:      "not configured",
-			namespace: "argocd",
-			app:       "blog",
-			wantErr:   gates.ErrApplicationNotFound,
+			name:      "staging application",
+			namespace: "gitops",
+			app:       "blog-prod",
+			status:    core.SyncStatus{State: core.SyncSynced, Health: core.Health{Status: core.HealthProgressing}},
+			want:      gates.Application{SyncStatus: gates.SyncSynced, Health: gates.HealthProgressing},
+			wantAsked: true,
 		},
 		{
 			name:      "deleted in the cluster",
@@ -565,7 +555,7 @@ apps:
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			reader := &fakeStatusReader{status: tt.status, err: tt.err}
-			got, err := newArgoApplications(reader, catalog).Application(t.Context(), tt.namespace, tt.app)
+			got, err := newArgoApplications(reader).Application(t.Context(), tt.namespace, tt.app)
 			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
 				t.Errorf("Application() error = %v, want %v", err, tt.wantErr)
 			}
@@ -575,8 +565,8 @@ apps:
 			if asked := len(reader.asked) > 0; asked != tt.wantAsked {
 				t.Errorf("asked Argo CD = %t, want %t", asked, tt.wantAsked)
 			}
-			if tt.wantAsked && reader.asked[0] != core.AppTarget("blog") {
-				t.Errorf("asked for %v, want blog", reader.asked[0])
+			if tt.wantAsked && reader.asked[0] != tt.namespace+"/"+tt.app {
+				t.Errorf("asked for %v, want %s/%s", reader.asked[0], tt.namespace, tt.app)
 			}
 		})
 	}
