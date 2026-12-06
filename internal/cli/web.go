@@ -20,6 +20,7 @@ func webApps(catalog config.Catalog) []web.App {
 			Repository:       string(a.Source.Repo),
 			Branch:           a.Source.Branch,
 			GitOpsRepository: string(a.GitOps.Repo),
+			Promoted:         a.Promoted(),
 		}
 		if a.ArgoCD.Application != "" {
 			app.ArgoCDApplication = a.ArgoCD.Namespace + "/" + a.ArgoCD.Application

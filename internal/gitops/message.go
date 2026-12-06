@@ -37,6 +37,8 @@ type Trailers struct {
 	RollbackOf     core.DeploymentID
 	Blocks         []core.Digest
 	Unblocks       []core.Digest
+	BlockCommits   []core.Commit
+	UnblockCommits []core.Commit
 	URL            string
 }
 
@@ -101,8 +103,14 @@ func (t Trailers) Format() (string, error) {
 	for _, block := range t.Blocks {
 		add(TrailerBlock, string(block))
 	}
+	for _, block := range t.BlockCommits {
+		add(TrailerBlock, formatAppCommit(block))
+	}
 	for _, unblock := range t.Unblocks {
 		add(TrailerUnblock, string(unblock))
+	}
+	for _, unblock := range t.UnblockCommits {
+		add(TrailerUnblock, formatAppCommit(unblock))
 	}
 	add(TrailerURL, t.URL)
 	if len(list) == 0 {
@@ -152,10 +160,14 @@ func ParseMessage(message string) Trailers {
 		case TrailerBlock:
 			if d := parseDigest(value); d != "" {
 				t.Blocks = append(t.Blocks, d)
+			} else if c := parseAppCommit(value); c != (core.Commit{}) {
+				t.BlockCommits = append(t.BlockCommits, c)
 			}
 		case TrailerUnblock:
 			if d := parseDigest(value); d != "" {
 				t.Unblocks = append(t.Unblocks, d)
+			} else if c := parseAppCommit(value); c != (core.Commit{}) {
+				t.UnblockCommits = append(t.UnblockCommits, c)
 			}
 		case TrailerURL:
 			t.URL = value

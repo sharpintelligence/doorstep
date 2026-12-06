@@ -361,7 +361,7 @@ func TestHandleAutomaticRollbackOutcomes(t *testing.T) {
 			name:        "same version",
 			plan:        engine.RollbackPlan{Outcome: engine.RollbackSameVersion, To: &to},
 			gateMessage: "checkout broken",
-			wantMessage: "automatic rollback skipped: this digest is the last one that succeeded",
+			wantMessage: "automatic rollback skipped: this version is the last one that succeeded",
 			wantData:    autoRollbackEvent{Outcome: engine.RollbackSameVersion, ToDeploymentID: &to.ID, Digest: digestOld},
 		},
 		{

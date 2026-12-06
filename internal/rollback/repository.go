@@ -11,6 +11,7 @@ type Repository interface {
 	LockTarget(ctx context.Context, t core.Target) error
 	CurrentDeployment(ctx context.Context, t core.Target) (core.Deployment, error)
 	LastSuccessfulDeployment(ctx context.Context, t core.Target, f store.SuccessFilter) (core.Deployment, error)
+	LastSuccessfulPromotion(ctx context.Context, t core.Target, exclude core.Deployment) (core.Deployment, error)
 	MigrationsBetween(ctx context.Context, t core.Target, to, current core.Deployment) ([]core.Deployment, error)
 	GetDeployment(ctx context.Context, id core.DeploymentID) (core.Deployment, error)
 	ListDeployments(ctx context.Context, f store.DeploymentFilter) (store.DeploymentPage, error)
@@ -21,6 +22,10 @@ type Repository interface {
 	ClearBlocks(ctx context.Context, t core.Target, ref core.BlockRef, actor string) ([]core.Block, error)
 	ActiveBlock(ctx context.Context, t core.Target, ref core.BlockRef) (core.Block, bool, error)
 	ListBlocks(ctx context.Context, t core.Target, includeCleared bool) ([]core.Block, error)
+	ActiveContentBlocks(ctx context.Context, t core.Target) ([]core.Block, error)
+	BlocksRestored(ctx context.Context, t core.Target) (bool, error)
+	MarkBlocksRestored(ctx context.Context, t core.Target) error
+	CommitEverBlocked(ctx context.Context, t core.Target, sha string) (bool, error)
 	PendingBlockTrailers(ctx context.Context, t core.Target) (core.BlockTrailers, error)
 	MarkBlocksMirrored(ctx context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit) error
 

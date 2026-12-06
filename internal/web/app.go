@@ -319,7 +319,7 @@ func historyRows(items []core.Deployment, current, replaced *core.Deployment, bl
 			continue
 		}
 		row := historyRow{Deployment: d, Running: current != nil && current.ID == d.ID}
-		row.CanRollBack = d.State == core.StateSucceeded && d.Digest != "" && (replaced == nil || replaced.Digest != d.Digest) && !blocked(d.Digest, blocks)
+		row.CanRollBack = canRollBackTo(d, replaced, blocks)
 		if row.CanRollBack {
 			options = append(options, rollbackOption{Deployment: d})
 		}
@@ -328,8 +328,16 @@ func historyRows(items []core.Deployment, current, replaced *core.Deployment, bl
 	return rows, options
 }
 
-func blocked(digest core.Digest, blocks []core.Block) bool {
-	return slices.ContainsFunc(blocks, func(b core.Block) bool { return b.Digest == digest })
+func canRollBackTo(d core.Deployment, replaced *core.Deployment, blocks []core.Block) bool {
+	if d.State != core.StateSucceeded || (replaced != nil && replaced.ID == d.ID) {
+		return false
+	}
+	if d.Promoted() {
+		return (replaced == nil || !d.SameVersion(*replaced)) && !slices.ContainsFunc(blocks, func(b core.Block) bool {
+			return b.Commit.SHA != "" && b.Commit.SHA == d.Commit.SHA
+		})
+	}
+	return d.Digest != "" && (replaced == nil || replaced.Digest != d.Digest) && !slices.ContainsFunc(blocks, func(b core.Block) bool { return b.Digest == d.Digest })
 }
 
 func (v *appView) selectRollback(raw string, keep bool) {
