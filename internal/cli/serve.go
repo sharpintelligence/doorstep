@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -74,6 +75,8 @@ func newServeCommand(lookupEnv LookupEnv) *cobra.Command {
 		"time allowed for in-flight requests on shutdown (env "+config.EnvShutdownTimeout+")")
 	flags.StringVar(&overrides.Server.PublicURL, flagPublicURL, defaults.Server.PublicURL,
 		"external base URL of doorstep, used for links in notifications and GitHub deployment statuses, and required for sign-in (https unless loopback); links are left out when empty (env "+config.EnvPublicURL+")")
+	flags.BoolVar(&overrides.Staged, flagStaged, false,
+		"run as a staged copy: serve the UI, API and health endpoints from the database, start no worker, intake, poller, sweep, mirror or notifier, connect to nothing outside and refuse writes (env "+config.EnvStaged+")")
 	bindLogFlags(flags, &overrides)
 	bindDatabaseFlags(flags, &overrides)
 	bindKubernetesFlags(flags, &overrides)
@@ -89,6 +92,9 @@ func resolveServeConfig(changed func(name string) bool, overrides config.Config,
 	cfg, err := resolveConfig(changed, overrides, file, lookupEnv)
 	if err != nil {
 		return config.Config{}, config.Catalog{}, err
+	}
+	if changed(flagStaged) {
+		cfg.Staged = overrides.Staged
 	}
 	if changed(flagRegistryAuthFile) {
 		cfg.Registry.CredentialsFile = overrides.Registry.CredentialsFile
@@ -113,30 +119,38 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	if err != nil {
 		return err
 	}
-	if err := in.catalog.CheckSecrets(in.lookupEnv, config.ReadSecretFile); err != nil {
+	catalog := in.catalog
+	if cfg.Staged {
+		catalog = withoutNotifications(catalog)
+		logger.InfoContext(ctx, "staged mode: no worker, intake, poller, sweep, mirrors or notifier, no outside connections, writes refused")
+	} else if err := catalog.CheckSecrets(in.lookupEnv, config.ReadSecretFile); err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
 	if in.configPath != "" {
 		logger.InfoContext(ctx, "configuration loaded",
 			slog.String("path", in.configPath),
-			slog.Int("apps", len(in.catalog.Apps)),
+			slog.Int("apps", len(catalog.Apps)),
 			slog.Int("notifications", len(in.catalog.Notifications)),
 		)
 	}
-	if len(in.catalog.Apps) == 0 {
+	if len(catalog.Apps) == 0 {
 		logger.WarnContext(ctx, "no apps configured")
 	}
-	githubApp, err := newGitHubApp(cfg.GitHub, os.ReadFile, logger)
-	if err != nil {
-		return err
-	}
-	logGitHubApp(ctx, logger, cfg.GitHub, githubApp)
-	watcher, err := engineWatcher(cfg, in.catalog, in.lookupEnv, githubApp, logger)
-	if err != nil {
-		return err
+	var githubApp *github.App
+	var watcher *argocd.Watcher
+	if !cfg.Staged {
+		githubApp, err = newGitHubApp(cfg.GitHub, os.ReadFile, logger)
+		if err != nil {
+			return err
+		}
+		logGitHubApp(ctx, logger, cfg.GitHub, githubApp)
+		watcher, err = engineWatcher(cfg, catalog, in.lookupEnv, githubApp, logger)
+		if err != nil {
+			return err
+		}
 	}
 
-	if cfg.Registry.CredentialsFile != "" {
+	if cfg.Registry.CredentialsFile != "" && !cfg.Staged {
 		creds, err := registry.LoadDockerConfigFile(cfg.Registry.CredentialsFile)
 		if err != nil {
 			return fmt.Errorf("registry credentials: %w", err)
@@ -155,20 +169,20 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	}
 	logger.InfoContext(ctx, "database ready", slog.Any("applied_migrations", migrationVersions(applied)))
 
-	apps := newCatalogApps(in.catalog)
+	apps := newCatalogApps(catalog)
 	q := queue.New(queue.Options{Store: st, MaxBatch: apps.MaxBatch, Shared: apps.SharedApplication, Logger: logger})
 	build := buildinfo.Read()
 	m := metrics.New(metrics.Options{Logger: logger, Build: build, QueueDepth: q.Depth})
-	dispatcher, err := newNotifier(in.catalog, cfg, in.lookupEnv, githubApp, logger, m.Recorder())
+	dispatcher, err := newNotifier(catalog, cfg, in.lookupEnv, githubApp, logger, m.Recorder())
 	if err != nil {
 		return fmt.Errorf("notifications: %w", err)
 	}
 	defer drainNotifications(ctx, dispatcher, cfg.Server.ShutdownTimeout, logger)
-	locksService, reminder, err := newLocks(st, cfg.Locks, newLockNotifier(dispatcher, in.catalog), logger)
+	locksService, reminder, err := newLocks(st, cfg.Locks, newLockNotifier(dispatcher, catalog), logger)
 	if err != nil {
 		return err
 	}
-	authService, err := newAuthService(cfg, in.catalog.Auth, auth.NewRepository(st), in.lookupEnv, logger)
+	authService, err := newAuthService(cfg, catalog.Auth, auth.NewRepository(st), in.lookupEnv, logger)
 	if err != nil {
 		return fmt.Errorf("authentication: %w", err)
 	}
@@ -176,7 +190,9 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	defer background.Wait()
 	probeCtx, stopProbe := context.WithCancel(ctx)
 	defer stopProbe()
-	probeAuth(probeCtx, &background, logger, authService)
+	if !cfg.Staged {
+		probeAuth(probeCtx, &background, logger, authService)
+	}
 
 	rollbacks, err := rollback.New(rollback.Options{
 		Repository:    rollback.NewRepository(st),
@@ -197,7 +213,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		writer = gitops.New(githubApp, gitops.Options{DeploymentURL: links.DeploymentURL, Logger: logger})
 	}
 	promotions, err := newPromotions(promoteInput{
-		catalog:   in.catalog,
+		catalog:   catalog,
 		githubApp: githubApp,
 		watcher:   watcher,
 		writer:    writer,
@@ -214,7 +230,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	if watcher != nil {
 		wiring, err := newEngine(engineInput{
 			config:     cfg,
-			catalog:    in.catalog,
+			catalog:    catalog,
 			apps:       apps,
 			store:      st,
 			queue:      q,
@@ -244,7 +260,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 
 	intakeWiring, err := newIntake(ctx, intakeInput{
 		config:     cfg,
-		catalog:    in.catalog,
+		catalog:    catalog,
 		githubApp:  githubApp,
 		store:      st,
 		maxBatch:   apps.MaxBatch,
@@ -264,7 +280,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	if commitAnnouncer != nil && intakeWiring.service != nil {
 		manualDeploys, err = newDeploys(deploysInput{
 			store:     st,
-			catalog:   in.catalog,
+			catalog:   catalog,
 			githubApp: githubApp,
 			intake:    intakeWiring.service,
 			announcer: commitAnnouncer,
@@ -275,7 +291,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		}
 	}
 
-	gateReports, err := gates.NewReporter(st, in.catalog)
+	gateReports, err := gates.NewReporter(st, catalog)
 	if err != nil {
 		return err
 	}
@@ -291,7 +307,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		Blocks:        rollbacks,
 		Deploys:       manualDeploys,
 		GateReports:   gateReports,
-		KnownApp:      knownApp(in.catalog),
+		KnownApp:      knownApp(catalog),
 		Authenticator: principalAuthenticator{},
 		Middleware:    authenticator.RequireRole(core.RoleViewer),
 	})
@@ -303,7 +319,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	}
 	webRoutes, err := newWeb(webInput{
 		config:        cfg,
-		catalog:       in.catalog,
+		catalog:       catalog,
 		history:       st,
 		queue:         q,
 		locks:         locksService,
@@ -324,6 +340,9 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	}
 	maps.Copy(appRoutes, webRoutes)
 	mainRoutes := wrapRoutes(appRoutes, authenticator.Middleware)
+	if cfg.Staged {
+		mainRoutes = wrapRoutes(mainRoutes, refuseWrites)
+	}
 	maps.Copy(mainRoutes, intakeWiring.routes)
 	checks := map[string]server.Check{"postgres": st.Ping}
 	newServer := func(routes map[string]http.Handler) *server.Server {
@@ -346,8 +365,9 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		slog.Any("build", build),
 	)
 
-	runs := []func(context.Context) error{
-		func(ctx context.Context) error { return reminder.Run(ctx, locks.SweepInterval) },
+	runs := []func(context.Context) error{}
+	if !cfg.Staged {
+		runs = append(runs, func(ctx context.Context) error { return reminder.Run(ctx, locks.SweepInterval) })
 	}
 	runs = append(runs, intakeWiring.runs...)
 	if promotions != nil {
@@ -458,6 +478,26 @@ func knownApp(catalog config.Catalog) api.KnownApp {
 		_, ok := catalog.App(app)
 		return ok
 	}
+}
+
+func withoutNotifications(c config.Catalog) config.Catalog {
+	c.Notifications = nil
+	c.Apps = slices.Clone(c.Apps)
+	for i := range c.Apps {
+		c.Apps[i].Notify = nil
+	}
+	return c
+}
+
+func refuseWrites(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next.ServeHTTP(w, r)
+		default:
+			http.Error(w, "staged mode is read-only", http.StatusForbidden)
+		}
+	})
 }
 
 func wrapRoutes(routes map[string]http.Handler, middleware func(http.Handler) http.Handler) map[string]http.Handler {
