@@ -197,6 +197,10 @@ func failedForms() []failedForm {
 		{name: "lock app", path: "/apps/blog/lock", form: url.Values{"reason": {"x"}, "expires_in": {"tomorrow"}}, control: "lock_reason"},
 		{name: "block", path: "/apps/blog/block", form: url.Values{"ref": {"latest"}}, control: "block_ref"},
 		{name: "freeze", path: "/locks/global", form: url.Values{"reason": {"x"}, "expires_in": {"tomorrow"}}, control: "global_reason"},
+		{name: "lock from locks", path: "/locks/app", form: url.Values{"app": {"blog"}, "reason": {"x"}, "expires_in": {"tomorrow"}}, control: "lock_app"},
+		{name: "lock from locks without an app", path: "/locks/app", form: url.Values{"reason": {"x"}}, control: "lock_app"},
+		{name: "block from locks", path: "/blocks", form: url.Values{"app": {"blog"}, "ref": {"latest"}}, control: "block_app"},
+		{name: "block from locks without an app", path: "/blocks", form: url.Values{"ref": {shaApp}}, control: "block_app"},
 		{name: "token", path: "/tokens", form: url.Values{"name": {"ci"}, "role": {"viewer"}, "expires_in": {"-1h"}}, control: "token_name"},
 		{name: "cancel", path: "/deployments/9/cancel", form: url.Values{}, setup: func(f *fakes) { f.deploys.cancelErr = deploys.ErrNotCancellable }, control: "cancel_reason"},
 	}

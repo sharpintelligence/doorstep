@@ -169,8 +169,15 @@ func validateStagingBranches(errs *[]error, apps []App) {
 			continue
 		}
 		for j, other := range apps {
-			if i != j && strings.EqualFold(string(a.GitOps.Repo), string(other.GitOps.Repo)) && a.Staging.Branch == other.GitOps.Branch {
-				newReporter(errs, "apps", i, a.Name).addf("staging.branch", "%s is the gitops.branch of apps[%d] (%s) in %s", a.Staging.Branch, j, other.Name, a.GitOps.Repo)
+			if i == j || !strings.EqualFold(string(a.GitOpsRepo()), string(other.GitOpsRepo())) {
+				continue
+			}
+			field, branch := "gitops.branch", other.GitOps.Branch
+			if other.Promoted() {
+				field, branch = "source.branch", other.Source.Branch
+			}
+			if a.Staging.Branch == branch {
+				newReporter(errs, "apps", i, a.Name).addf("staging.branch", "%s is the %s of apps[%d] (%s) in %s", a.Staging.Branch, field, j, other.Name, a.GitOpsRepo())
 			}
 		}
 	}
@@ -539,10 +546,6 @@ func validateStaging(r reporter, a App) {
 		}
 		return
 	}
-	if a.Promoted() {
-		r.addf("staging.enabled", "staging runs an image digest, so it is not available for an app with promote.paths")
-		return
-	}
 	if len(a.Name) > core.MaxStagingAppNameLen {
 		r.addf("staging.enabled", "app name %q is longer than %d characters, which leaves no room for the staging environment name <app>-stage-<deployment>-<nonce>", a.Name, core.MaxStagingAppNameLen)
 	}
@@ -550,7 +553,9 @@ func validateStaging(r reporter, a App) {
 		r.check("staging.branch", err)
 	} else {
 		switch {
-		case s.Branch == a.GitOps.Branch:
+		case a.Promoted() && s.Branch == a.Source.Branch:
+			r.addf("staging.branch", "must differ from source.branch (%s), whose merges approve the app's changes", a.Source.Branch)
+		case !a.Promoted() && s.Branch == a.GitOps.Branch:
 			r.addf("staging.branch", "must differ from gitops.branch (%s)", a.GitOps.Branch)
 		case s.Branch == "deploy" || strings.HasPrefix(s.Branch, "deploy/"):
 			r.addf("staging.branch", "%q is under deploy/, which doorstep reserves for promoted apps' deploy branches", s.Branch)
@@ -563,8 +568,10 @@ func validateStaging(r reporter, a App) {
 		r.addf("staging.path", "is required when staging is enabled")
 	case validateRelativePath(s.Path) != nil:
 		r.check("staging.path", validateRelativePath(s.Path))
-	case s.Path == a.GitOps.Path:
+	case !a.Promoted() && s.Path == a.GitOps.Path:
 		r.addf("staging.path", "must differ from gitops.path, which carries production credentials and hostnames")
+	case a.Promoted() && slices.ContainsFunc(a.Promote.Paths, func(p string) bool { return pathCovers(p, s.Path) }):
+		r.addf("staging.path", "must not be or lie under any of promote.paths, which are promoted to production with the app")
 	}
 	if s.Timeout != nil && *s.Timeout <= 0 {
 		r.addf("staging.timeout", "must be positive")

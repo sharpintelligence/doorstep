@@ -45,11 +45,11 @@ func (s *engineServe) pushHomelab(sha string) {
 	}
 }
 
-func (s *engineServe) awaitTracked(repository, sha string) core.TrackedCommit {
+func (s *engineServe) awaitTracked(sha string) core.TrackedCommit {
 	s.t.Helper()
 	deadline := time.Now().Add(engineWaitLimit)
 	for {
-		commits, err := s.store.TrackedCommits(s.t.Context(), repository, sha)
+		commits, err := s.store.TrackedCommits(s.t.Context(), "example-user/homelab", sha)
 		if err != nil {
 			s.t.Fatalf("TrackedCommits: %v", err)
 		}
@@ -124,7 +124,7 @@ func TestEnginePromotesMergesThroughTheDeployBranch(t *testing.T) {
 	})
 	f.homelab.AddPull(githubtest.PullRequest{Title: "bump ntfy", Head: "renovate/ntfy", Base: "main", Merged: true, MergeCommitSHA: bump})
 	s.pushHomelab(bump)
-	tracked := s.awaitTracked("example-user/homelab", bump)
+	tracked := s.awaitTracked(bump)
 	d := s.awaitState(*tracked.DeploymentID, core.StateSucceeded, core.StateFailed)
 	if d.State != core.StateSucceeded {
 		t.Fatalf("deployment %d is %s: %s\n%s", d.ID, d.State, d.FailureReason, s.stderr.String())

@@ -272,9 +272,9 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `argocd.sync_timeout` | `10m` | Wait for synced and healthy, per attempt. With a `job` gate, must cover the Job too. |
 | `gates.before`, `gates.after` | `[checks]`, `[health]` | See [gates.md](gates.md); `[]` runs none. |
 | `gates.staging` | `[{name: staging-health, type: health}]` with staging enabled | Gates run against the staging environment ([gates.md](gates.md#staging-gates)). Needs `staging.enabled`. |
-| `staging.enabled` | `false` | Run each deploy in a temporary namespace before the pin ([staging.md](staging.md)). Rollbacks never stage. The app name must be at most 37 characters. Not available with `promote.paths`. |
-| `staging.path` | required with staging | Staging overlay in `gitops.repo`; must differ from `gitops.path`. |
-| `staging.branch` | `doorstep-staging` | Branch of `gitops.repo` that holds the staging parameter files, used by this doorstep installation only. Must not be the `gitops.branch` of any app in that repository, nor under `deploy/` or `doorstep/`. |
+| `staging.enabled` | `false` | Run each deploy in a temporary namespace before the pin ([staging.md](staging.md)). Rollbacks never stage. The app name must be at most 37 characters. For a promoted app, staging runs the merged `main` commit before the promotion ([staging.md](staging.md#promoted-apps)). |
+| `staging.path` | required with staging | Staging overlay in `gitops.repo` (`source.repo` for a promoted app); must differ from `gitops.path`, and must not be or lie under any of `promote.paths`. |
+| `staging.branch` | `doorstep-staging`; `doorstep-staging-promoted` for a promoted app | Branch of `gitops.repo` (`source.repo` for a promoted app) that holds the staging parameter files, used by this doorstep installation only. Must not be the `gitops.branch` of any app in that repository or the `source.branch` of a promoted app in it, nor under `deploy/` or `doorstep/`. |
 | `staging.timeout` | `30m` | Limit for the Application to appear, sync and pass its staging gates. |
 | `retry.enabled` | `true` | Retry a deploy that does not become healthy on the same pin. |
 | `retry.max_attempts` | `3` | 1 to 10, including the first. |

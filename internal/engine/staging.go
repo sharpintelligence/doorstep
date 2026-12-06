@@ -61,7 +61,7 @@ func (e *Engine) stagingFor(t core.Target) StagingSettings {
 	return e.staging(t)
 }
 
-func (e *Engine) startStaging(ctx context.Context, d core.Deployment, digest core.Digest) (core.Deployment, Result, error) {
+func (e *Engine) startStaging(ctx context.Context, d core.Deployment, resolved string, lineage core.Lineage) (core.Deployment, Result, error) {
 	location, err := e.stager.Location(d)
 	if errors.Is(err, ErrPermanent) {
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "find the staging branch: " + err.Error()})
@@ -87,15 +87,15 @@ func (e *Engine) startStaging(ctx context.Context, d core.Deployment, digest cor
 		From:    d.State,
 		To:      core.StateStaging,
 		Actor:   Actor,
-		Message: "resolved " + d.Image.String() + " to " + string(digest) + "; staging it as " + run.Environment(),
+		Message: resolved + "; staging it as " + run.Environment(),
 		Data:    data,
-		Lineage: core.Lineage{Digest: digest},
+		Lineage: lineage,
 	})
 	if err != nil {
 		return d, Result{}, err
 	}
 	e.logFor(staging).InfoContext(ctx, "deployment staging; waiting for its staging environment",
-		slog.String("digest", string(digest)), slog.String("environment", run.Environment()))
+		slog.String("candidate", resolved), slog.String("environment", run.Environment()))
 	return staging, Result{}, nil
 }
 

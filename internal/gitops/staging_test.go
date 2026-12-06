@@ -21,6 +21,19 @@ func stagingTarget() StagingTarget {
 	}
 }
 
+func promotedStagingTarget() StagingTarget {
+	return StagingTarget{
+		StagingBranch: StagingBranch{Owner: "acme", Repo: "gitops", Branch: "doorstep-staging"},
+		GitOpsBranch:  "main",
+		Overlay:       "kubernetes/staging/ntfy",
+		Paths:         []string{"kubernetes/apps/ntfy", "kubernetes/app-baseline"},
+	}
+}
+
+func promotedCandidate(sha string) StagingCandidate {
+	return StagingCandidate{Commit: core.Commit{Repository: "acme/gitops", SHA: sha}}
+}
+
 func candidate(digest core.Digest) StagingCandidate {
 	return StagingCandidate{Digest: digest, Commit: core.Commit{Repository: "acme/blog", SHA: appSHA}}
 }
@@ -70,7 +83,7 @@ func TestStageCreatesTheOrphanBranchAndTheRunFile(t *testing.T) {
 		Overlay:     StagingOverlay{Repository: "acme/gitops", Path: "apps/blog/staging", Revision: head},
 		Source:      StagingSource{Repository: "acme/blog", Commit: appSHA},
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("staging file = %+v, want %+v", got, want)
 	}
 
@@ -114,6 +127,73 @@ func TestStageRecordsTheCandidateSource(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStagePromotedAppRendersTheMergedCommit(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, Options{})
+	merged := f.repo.Seed("main", "kubernetes/apps/ntfy/kustomization.yaml", "resources: []\n")
+	later := f.repo.Commit("main", "later merge", map[string]string{"kubernetes/apps/ntfy/kustomization.yaml": "resources: [a.yaml]\n"})
+	run := core.StagingRun{App: "ntfy", Deployment: 7, Nonce: "a1b2c3"}
+
+	staged, err := f.writer.Stage(t.Context(), promotedStagingTarget(), run, promotedCandidate(merged))
+	if err != nil || !staged.Changed {
+		t.Fatalf("Stage() = %+v, %v", staged, err)
+	}
+	content, ok := f.repo.File("doorstep-staging", StagingPath(run))
+	if !ok {
+		t.Fatalf("no %s on the staging branch", StagingPath(run))
+	}
+	var got StagingFile
+	if err := json.Unmarshal([]byte(content), &got); err != nil {
+		t.Fatalf("staging file %q: %v", content, err)
+	}
+	want := StagingFile{
+		App:         "ntfy",
+		Deployment:  7,
+		Environment: "ntfy-stage-7-a1b2c3",
+		Nonce:       "a1b2c3",
+		Namespace:   "ntfy-stage-7-a1b2c3",
+		Overlay:     StagingOverlay{Repository: "acme/gitops", Path: "kubernetes/staging/ntfy", Revision: merged},
+		Source:      StagingSource{Repository: "acme/gitops", Commit: merged, Paths: []string{"kubernetes/apps/ntfy", "kubernetes/app-baseline"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("staging file = %+v, want %+v (not the later head %s)", got, want, later)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(content), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["image"]; ok {
+		t.Errorf("a promoted app's staging file has an image: %s", content)
+	}
+
+	message := f.repo.Commits("doorstep-staging")[0].Message
+	if subject, _, _ := strings.Cut(message, "\n"); subject != "stage(ntfy): acme/gitops@"+merged[:12] {
+		t.Errorf("subject = %q", subject)
+	}
+	trailers := ParseMessage(message)
+	if trailers.App != "ntfy" || trailers.Deployment != 7 || trailers.AppCommit != (core.Commit{Repository: "acme/gitops", SHA: merged}) || trailers.Image != "" || trailers.Digest != "" {
+		t.Errorf("trailers = %+v", trailers)
+	}
+
+	again, err := f.writer.Stage(t.Context(), promotedStagingTarget(), run, promotedCandidate(merged))
+	if err != nil || again.Changed || again.Commit != staged.Commit {
+		t.Fatalf("second Stage() = %+v, %v; want the first commit unchanged", again, err)
+	}
+	if _, err := f.writer.Stage(t.Context(), promotedStagingTarget(), run, promotedCandidate(later)); !errors.Is(err, ErrStagingFileMismatch) {
+		t.Fatalf("Stage() of another commit for the same run error = %v, want ErrStagingFileMismatch", err)
+	}
+
+	removed, err := f.writer.Unstage(t.Context(), promotedStagingTarget().StagingBranch, StagingPath(run))
+	if err != nil || !removed {
+		t.Fatalf("Unstage() = %v, %v", removed, err)
+	}
+	message = f.repo.Commits("doorstep-staging")[0].Message
+	if subject, _, _ := strings.Cut(message, "\n"); subject != "unstage(ntfy): acme/gitops@"+merged[:12] {
+		t.Errorf("unstage subject = %q", subject)
 	}
 }
 
@@ -306,6 +386,27 @@ func TestStagingRejectsInvalidRequests(t *testing.T) {
 	}
 	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, StagingCandidate{Digest: digestA, Commit: core.Commit{Repository: "acme/blog", SHA: "main"}}); !errors.Is(err, ErrInvalidStagingRequest) {
 		t.Errorf("Stage() with a bad commit error = %v", err)
+	}
+	promotedTargets := map[string]func(*StagingTarget){
+		"image":          func(s *StagingTarget) { s.ImageRepository = blogImage },
+		"pin source ref": func(s *StagingTarget) { s.PinSourceRef = true },
+		"absolute path":  func(s *StagingTarget) { s.Paths = []string{"/kubernetes"} },
+		"empty path":     func(s *StagingTarget) { s.Paths = []string{""} },
+	}
+	for name, mutate := range promotedTargets {
+		target := promotedStagingTarget()
+		mutate(&target)
+		if _, err := f.writer.Stage(t.Context(), target, run, promotedCandidate(appSHA)); !errors.Is(err, ErrInvalidStagingRequest) {
+			t.Errorf("promoted %s: Stage() error = %v", name, err)
+		}
+	}
+	for name, c := range map[string]StagingCandidate{
+		"digest":       {Digest: digestA, Commit: core.Commit{Repository: "acme/gitops", SHA: appSHA}},
+		"another repo": {Commit: core.Commit{Repository: "acme/blog", SHA: appSHA}},
+	} {
+		if _, err := f.writer.Stage(t.Context(), promotedStagingTarget(), run, c); !errors.Is(err, ErrInvalidStagingRequest) {
+			t.Errorf("promoted candidate with %s: Stage() error = %v", name, err)
+		}
 	}
 	for _, p := range []string{"apps/blog/kustomization.yaml", "staging/x.json", "staging/blog/../x.json", "staging/blog/.json"} {
 		if _, err := f.writer.Unstage(t.Context(), stagingTarget().StagingBranch, p); !errors.Is(err, ErrInvalidStagingRequest) {

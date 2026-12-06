@@ -35,7 +35,11 @@ func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.
 		}
 	}
 	version := content.Version()
-	pinning, err := e.transition(ctx, d, core.StatePinning, "resolved "+commitName(d.Commit)+" to content version "+version[:shortDigestLength], core.Lineage{ContentVersion: version})
+	resolved, lineage := "resolved "+commitName(d.Commit)+" to content version "+version[:shortDigestLength], core.Lineage{ContentVersion: version}
+	if d.Kind == core.KindDeploy && e.stagingFor(d.Target).Enabled {
+		return e.startStaging(ctx, d, resolved, lineage)
+	}
+	pinning, err := e.transition(ctx, d, core.StatePinning, resolved, lineage)
 	if err != nil {
 		return d, Result{}, err
 	}

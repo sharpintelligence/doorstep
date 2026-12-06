@@ -58,7 +58,26 @@ An Application source doorstep cannot promote (a chart from a Helm repository, a
 
 A push is queued for the app when a file under `promote.paths` differs from what `deploy/<app>` runs, ignoring files that match the [ignore patterns](configuration.md#commits-that-change-nothing-deployable) (the built-ins and `source.ignore_paths`). Pushes that touch nothing the app runs create no deployment. A queued promotion whose change turns out to be empty by the time it runs, for example a revert merged while it waited, ends `skipped`. Manual and urgent deploys are never skipped.
 
-The queue works as for any app: a green merge waits for its `required_checks`, a newer merge supersedes an older one still waiting and carries its changes, and freezes, gates, retries and `argocd.sync_timeout` apply. Blocked versions are not promoted automatically. The promotion carries the whole repository tree from the merge, so content the app reads from an unlisted path is promoted with it, but a change to that path alone does not start a promotion until the path is listed. The Application manifest is on the branch too, but Argo CD applies it from `main`.
+The queue works as for any app: a green merge waits for its `required_checks`, a newer merge supersedes an older one still waiting and carries its changes, and freezes, gates, retries, staging and `argocd.sync_timeout` apply. Blocked versions are not promoted automatically. The promotion carries the whole repository tree from the merge, so content the app reads from an unlisted path is promoted with it, but a change to that path alone does not start a promotion until the path is listed. The Application manifest is on the branch too, but Argo CD applies it from `main`.
+
+## Staging
+
+With `staging.enabled`, a promotion stages first: `resolving → staging → pinning`. doorstep commits a parameter file naming the merged `main` commit and the app's `promote.paths` to the branch `doorstep-staging-promoted` of the GitOps repository, and your ApplicationSet renders the staging overlay at that commit into a temporary namespace. Only when the staging gates pass does doorstep write the promotion commit to `deploy/<app>`; a failure in staging leaves `deploy/<app>` where it was. Rollbacks never stage.
+
+```yaml
+apps:
+  - name: ntfy
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [kubernetes/apps/ntfy, kubernetes/app-baseline]
+    staging:
+      enabled: true
+      path: kubernetes/staging/ntfy
+```
+
+The staging overlay composes the app's paths with relative references, such as `../../apps/ntfy`, and adds the [safety profile](staging.md#safety-profile). Promoted files carry no image, so they need an ApplicationSet of their own; the template is in [staging.md](staging.md#promoted-apps). Staging cannot cover cluster-scoped components: a second CRD, operator or controller in the same cluster would fight the first, and the staging AppProject refuses cluster-scoped resources other than `Namespace`. Keep staging off for those apps.
 
 ## Watch a promotion
 
@@ -132,7 +151,7 @@ Labels need the App's *Pull requests: read* permission on the repository.
 
 ## Limits
 
-- Staging is not available for promoted apps yet.
+- Staging is opt-in. A promoted app with `staging.enabled` runs the merged `main` commit in a temporary namespace before the promotion commit is written ([staging.md](staging.md#promoted-apps)). Leave it off for cluster-scoped components such as CRDs, operators, Argo CD and Traefik, which cannot run a second copy in the same cluster.
 - Every source of the Application must track `deploy/<app>`, and a promoted app cannot share its Application with another app ([configuration.md](configuration.md#promoted-apps)).
 - Application sources that read a Helm repository, an OCI registry or another git repository are not supported; keep the chart in the repository, vendored or as a wrapper chart whose dependencies Argo CD fetches.
 - Rollback writes a forward commit with the target's tree, `auto_rollback` applies as for image apps except across a [flagged upgrade](#upgrades-that-cannot-be-rolled-back-safely), and a rollback blocks the rolled-back change (files, not a commit) until a merge changes one of them. `doorstep block` works against what `deploy/<app>` carries. Details are in [operating.md](operating.md#promoted-apps) and [ADR 0026](decisions/0026-promoted-app-versions-and-blocks.md).

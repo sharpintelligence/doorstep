@@ -81,7 +81,7 @@ func (s *engineServe) awaitContentBlocks(app string, n int) []core.Block {
 func (s *engineServe) promoteThroughGate(sha, status string) core.Deployment {
 	s.t.Helper()
 	s.pushHomelab(sha)
-	id := *s.awaitTracked("example-user/homelab", sha).DeploymentID
+	id := *s.awaitTracked(sha).DeploymentID
 	if d := s.awaitState(id, core.StateVerifying, core.StateFailed); d.State != core.StateVerifying {
 		s.t.Fatalf("deployment %d of %s is %s: %s\n%s", id, sha, d.State, d.FailureReason, s.stderr.String())
 	}
