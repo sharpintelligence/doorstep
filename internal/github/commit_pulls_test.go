@@ -164,14 +164,14 @@ func TestClientCommitPullRequests(t *testing.T) {
 		t.Fatalf("CommitPullRequests: %v", err)
 	}
 	want := []CommitPullRequest{
-		{Number: 1, Merged: true, BaseRef: "main", Labels: []string{"DB-Migration", "backend"}},
-		{Number: 2, BaseRef: "release", Labels: []string{"db-migration"}},
+		{Number: 1, URL: "https://github.test/acme/blog/pull/1", Merged: true, BaseRef: "main", Labels: []string{"DB-Migration", "backend"}},
+		{Number: 2, URL: "https://github.test/acme/blog/pull/2", BaseRef: "release", Labels: []string{"db-migration"}},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("CommitPullRequests = %+v, want %+v", got, want)
 	}
 	for i := range want {
-		if got[i].Number != want[i].Number || got[i].Merged != want[i].Merged || got[i].BaseRef != want[i].BaseRef || !slices.Equal(got[i].Labels, want[i].Labels) {
+		if got[i].Number != want[i].Number || got[i].URL != want[i].URL || got[i].Merged != want[i].Merged || got[i].BaseRef != want[i].BaseRef || !slices.Equal(got[i].Labels, want[i].Labels) {
 			t.Errorf("pull %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}

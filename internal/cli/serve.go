@@ -310,6 +310,10 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		return err
 	}
 
+	var promotionViews api.Promotions
+	if promotions != nil {
+		promotionViews = promotions
+	}
 	authenticator := authService.Authenticator()
 	apiHandler := api.New(api.Options{
 		Logger:        logger,
@@ -321,6 +325,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		Blocks:        rollbacks,
 		Deploys:       manualDeploys,
 		GateReports:   gateReports,
+		Promotions:    promotionViews,
 		KnownApp:      knownApp(catalog),
 		Authenticator: principalAuthenticator{},
 		Middleware:    authenticator.RequireRole(core.RoleViewer),
@@ -344,6 +349,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		deploys:       manualDeploys,
 		audit:         st,
 		tokens:        authService.Tokens(),
+		promotions:    promotionViews,
 		authenticator: authenticator,
 		signIn:        authService.Handler() != nil,
 		build:         build,

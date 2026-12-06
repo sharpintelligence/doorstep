@@ -7,6 +7,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/deploys"
 	"github.com/sharpintelligence/doorstep/internal/locks"
+	"github.com/sharpintelligence/doorstep/internal/promote"
 	"github.com/sharpintelligence/doorstep/internal/rollback"
 	"github.com/sharpintelligence/doorstep/internal/store"
 )
@@ -62,4 +63,9 @@ type Tokens interface {
 	Create(ctx context.Context, in auth.CreateTokenInput) (string, store.APIToken, error)
 	List(ctx context.Context) ([]store.APIToken, error)
 	Revoke(ctx context.Context, name string, by auth.Requester) error
+}
+
+type Promotions interface {
+	Pending(ctx context.Context, t core.Target) (promote.Pending, error)
+	MergedPullRequest(ctx context.Context, d core.Deployment) (promote.PullRequest, bool, error)
 }

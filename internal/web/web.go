@@ -44,6 +44,7 @@ type Options struct {
 	Deploys      Deploys
 	Audit        Audit
 	Tokens       Tokens
+	Promotions   Promotions
 	RequireLogin func(http.Handler) http.Handler
 	SignIn       bool
 	CommitURL    func(repository, sha string) string
@@ -65,6 +66,7 @@ type Handler struct {
 	deploys      Deploys
 	audit        Audit
 	tokens       Tokens
+	promotions   Promotions
 	requireLogin func(http.Handler) http.Handler
 	signIn       bool
 	commitURL    func(repository, sha string) string
@@ -109,6 +111,7 @@ func New(opts Options) (*Handler, error) {
 		deploys:      opts.Deploys,
 		audit:        opts.Audit,
 		tokens:       opts.Tokens,
+		promotions:   opts.Promotions,
 		requireLogin: opts.RequireLogin,
 		signIn:       opts.SignIn,
 		commitURL:    opts.CommitURL,

@@ -34,6 +34,7 @@ type appView struct {
 	Lock      *core.Lock
 	CanDeploy bool
 	Form      appForm
+	Pending   *pendingView
 	freeze    *core.Lock
 }
 
@@ -141,6 +142,7 @@ func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID
 		return appView{}, err
 	}
 	view.Lock, view.freeze = locks.apps[app.Name], locks.global
+	view.Pending = h.pending(ctx, app.Target)
 	return view, nil
 }
 

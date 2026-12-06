@@ -39,6 +39,7 @@ func newPromotions(in promoteInput) (*promote.Service, error) {
 		Applications: in.watcher,
 		Git:          promoteGit{GitHub: intake.GitHub{Clients: in.githubApp}, githubAncestry: githubAncestry{repos: in.githubApp, logger: in.logger}},
 		Compare:      deployable.Memoize(intake.GitHub{Clients: in.githubApp}.CompareFiles, compareMemoSize),
+		PullRequests: intake.GitHub{Clients: in.githubApp},
 		Interval:     in.interval,
 		Logger:       in.logger,
 	})

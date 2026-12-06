@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/promote"
 	"github.com/sharpintelligence/doorstep/internal/store"
 )
 
@@ -101,6 +102,8 @@ type deploymentView struct {
 	CanCancel    bool
 	CancelReason string
 	WaitingFor   *core.QueueWait
+	PullRequest  *promote.PullRequest
+	Pending      *pendingView
 }
 
 func (v deploymentView) status() string {
@@ -172,6 +175,10 @@ func (h *Handler) renderDeployment(w http.ResponseWriter, r *http.Request, id co
 	view.Attempts = attemptsFrom(history.Events)
 	view.WaitingFor = h.queue.DeploymentWait(r.Context(), d)
 	view.Timeline = timelineFrom(history.Events)
+	if view.Configured {
+		view.PullRequest = h.mergedPullRequest(r.Context(), d)
+		view.Pending = h.pending(r.Context(), d.Target)
+	}
 	p := h.newPage(r, "Deployment #"+strconv.FormatInt(int64(d.ID), 10), "apps", nil)
 	view.CanCancel = h.deploys != nil && p.CanOperate() && !d.State.Terminal()
 	p.Content = view

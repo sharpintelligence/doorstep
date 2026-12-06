@@ -19,6 +19,9 @@
 <p class="muted">Nothing has been deployed yet.</p>
 {{end}}
 
+{{with .Content.Pending}}<h2>Pending changes</h2>
+{{template "pending-diff" .}}{{end}}
+
 <h2>Queue</h2>
 {{if .Content.Queue}}
 <div class="table-scroll" role="region" aria-labelledby="queue-caption" tabindex="0">
