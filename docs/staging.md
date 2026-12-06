@@ -54,7 +54,7 @@ You need Argo CD's ApplicationSet controller, an AppProject that bounds what sta
 
 ### AppProject
 
-Allow only `*-stage-*` namespaces and no cluster-scoped resource except `Namespace`, and refuse resources that would publish hostnames, request certificates or write backups, so an overlay that forgets to remove one still cannot create it:
+List the GitOps repository in `sourceRepos`, and also the repository of each app that sets `gitops.pin_source_ref` ([below](#apps-that-pin-the-source-ref)), here doorstep's own; Argo CD refuses an Application with any source its project does not permit. Allow only `*-stage-*` namespaces and no cluster-scoped resource except `Namespace`, and refuse resources that would publish hostnames, request certificates or write backups, so an overlay that forgets to remove one still cannot create it:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -65,6 +65,7 @@ metadata:
 spec:
   sourceRepos:
     - https://github.com/example-user/homelab.git
+    - https://github.com/sharpintelligence/doorstep.git
   destinations:
     - server: https://kubernetes.default.svc
       namespace: "*-stage-*"
@@ -103,6 +104,8 @@ spec:
         revision: doorstep-staging
         files:
           - path: "staging/*/*.json"
+          - path: "staging/doorstep/*.json"
+            exclude: true
   template:
     metadata:
       name: "{{.environment}}"
@@ -136,6 +139,7 @@ spec:
 - `FailOnSharedResource=true` makes a sync fail instead of adopting a resource another Application already manages, such as your production `Namespace`.
 - Do not use `CreateNamespace=true`: Argo CD never deletes namespaces it creates that way. The overlay renders the `Namespace` itself.
 - For a Helm overlay, pass `{{.image.reference}}` or `{{.image.digest}}` as a Helm parameter and set the release namespace to `{{.namespace}}` instead of the `kustomize` block.
+- The `exclude` entry leaves the files of an app with its own ApplicationSet ([below](#apps-that-pin-the-source-ref)) to that one; it must come after the path it narrows. Without it, both ApplicationSets render an Application of the same name from the same file and fight over it. Drop it if no app has its own.
 - The generator polls git every three minutes by default. Point the GitOps repository's webhook at the ApplicationSet controller too, or every staged deploy waits up to that long before the Application appears.
 
 ### The staging overlay
@@ -162,7 +166,7 @@ patches:
 
 With [`gitops.pin_source_ref`](configuration.md#pinning-the-source-ref), production takes the app's manifests from `source.repo` through a remote `?ref=` that every pin sets to the deployed commit. A staging run starts before the pin, so at `overlay.revision` that `?ref=` still names the previous deploy's commit, and Argo CD cannot change a remote ref inside an overlay. A staging overlay that composed the manifests through the same remote URL would stage the new image against the old manifests. For these apps the file sets `source.pin_ref`, and the template renders the manifests itself, from `source.repository` at `source.commit`, as a second source of the Application.
 
-Give such an app its own ApplicationSet, and exclude its files from the shared one with `{path: "staging/doorstep/*.json", exclude: true}` under `files`. For doorstep's own install, whose overlay takes `deploy/kustomize/base` from `sharpintelligence/doorstep`:
+Give such an app its own ApplicationSet, exclude its files from the shared one as shown [above](#applicationset), and add its repository to the AppProject's `sourceRepos`. If that repository is private, register credentials for it in Argo CD as for the GitOps repository. For doorstep's own install, whose overlay takes `deploy/kustomize/base` from `sharpintelligence/doorstep`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -211,9 +215,9 @@ spec:
             patches:
               - target: {kind: Deployment, name: doorstep}
                 patch: |-
-                  - op: replace
-                    path: /spec/template/spec/containers/0/args
-                    value: [serve, --staged]
+                  - op: add
+                    path: /spec/template/spec/containers/0/env/-
+                    value: {name: EXAMPLE_STAGING_SETTING, value: "true"}
         {{- end }}
         - repoURL: https://github.com/{{.overlay.repository}}.git
           targetRevision: "{{.overlay.revision}}"
@@ -226,6 +230,7 @@ spec:
 
 - `targetRevision` of the manifests is the commit being deployed, the same one the pin will write into `?ref=`, so staging runs exactly what production will.
 - The staging overlay then holds only what staging adds: the `Namespace`, the NetworkPolicy, the recovered database `Cluster`, the staging configuration and the RoleBinding for a `job` gate. It must not take the manifests from `source.repo` itself.
+- The patch shown is a placeholder: replace it with the app's own staging changes. For doorstep, staged mode (`serve --staged`, [ADR 0027](decisions/0027-ephemeral-staging-before-the-prod-pin.md), decision 11) is not in a release yet: until it is, `serve` rejects the flag and the staged pod fails to start, so do not add it.
 - A patch in the overlay cannot reach resources of the other source. Changes to what the manifests render, such as arguments, configuration and Secret references, go in that source's `kustomize.patches`, which belong to this app's ApplicationSet.
 - When both sources render the same resource, Argo CD keeps the one from the last source, the overlay, and reports a `RepeatedResourceWarning`. Prefer patches, because kustomize appends a hash to generated ConfigMap and Secret names, so a whole replacement from the overlay does not match them.
 - `templatePatch` needs Argo CD 2.10 or later. With `source.pin_ref` false the patch renders the overlay as the only source, so turning `gitops.pin_source_ref` off needs no template change.

@@ -143,7 +143,7 @@ func (w *Writer) Stage(ctx context.Context, t StagingTarget, run core.StagingRun
 		existing, err := repo.GetFile(ctx, result.Path, t.Branch)
 		switch {
 		case err == nil:
-			if err := checkStagingFile(existing.Content, run, candidate.Digest); err != nil {
+			if err := checkStagingFile(existing.Content, run, candidate); err != nil {
 				return fmt.Errorf("%s on %s: %w", result.Path, t.Branch, err)
 			}
 			result.Commit, err = lastCommit(ctx, repo, t.Branch, result.Path)
@@ -184,14 +184,17 @@ func (w *Writer) Stage(ctx context.Context, t StagingTarget, run core.StagingRun
 	return result, nil
 }
 
-func checkStagingFile(content []byte, run core.StagingRun, digest core.Digest) error {
+func checkStagingFile(content []byte, run core.StagingRun, candidate StagingCandidate) error {
 	var f StagingFile
 	if err := json.Unmarshal(content, &f); err != nil {
 		return fmt.Errorf("%w: the existing file is not a staging file: %w", ErrStagingFileMismatch, err)
 	}
-	if f.App != run.App || f.Deployment != int64(run.Deployment) || f.Nonce != run.Nonce || f.Image.Digest != string(digest) {
+	if f.App != run.App || f.Deployment != int64(run.Deployment) || f.Nonce != run.Nonce || f.Image.Digest != string(candidate.Digest) {
 		return fmt.Errorf("%w: it stages %s of deployment %d (nonce %q), not %s of deployment %d",
-			ErrStagingFileMismatch, f.Image.Digest, f.Deployment, f.Nonce, digest, run.Deployment)
+			ErrStagingFileMismatch, f.Image.Digest, f.Deployment, f.Nonce, candidate.Digest, run.Deployment)
+	}
+	if f.Source.Commit != "" && f.Source.Commit != candidate.Commit.SHA {
+		return fmt.Errorf("%w: it stages commit %s, not %s", ErrStagingFileMismatch, f.Source.Commit, candidate.Commit.SHA)
 	}
 	return nil
 }

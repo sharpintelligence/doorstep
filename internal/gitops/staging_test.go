@@ -159,9 +159,29 @@ func TestStageRefusesAFileOfAnotherRun(t *testing.T) {
 	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, candidate(digestB)); !errors.Is(err, ErrStagingFileMismatch) {
 		t.Fatalf("Stage() with another digest error = %v, want ErrStagingFileMismatch", err)
 	}
+	otherCommit := candidate(digestA)
+	otherCommit.Commit.SHA = strings.Repeat("f", 40)
+	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, otherCommit); !errors.Is(err, ErrStagingFileMismatch) {
+		t.Fatalf("Stage() with another commit error = %v, want ErrStagingFileMismatch", err)
+	}
 	f.repo.Commit("doorstep-staging", "hand edit", map[string]string{StagingPath(run): "not json"})
 	if _, err := f.writer.Stage(t.Context(), stagingTarget(), run, candidate(digestA)); !errors.Is(err, ErrStagingFileMismatch) {
 		t.Fatalf("Stage() over a hand-edited file error = %v, want ErrStagingFileMismatch", err)
+	}
+}
+
+func TestStageAcceptsAFileWithoutASource(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, Options{})
+	f.repo.Seed("main", kustomizationPath, "images: []\n")
+	run := core.StagingRun{App: "blog", Deployment: 42, Nonce: "a1b2c3"}
+	earlier := fmt.Sprintf(`{"app": "blog", "deployment": 42, "nonce": "a1b2c3", "image": {"digest": %q}}`, digestA)
+	sha := f.repo.Commit("doorstep-staging", "stage(blog): earlier release", map[string]string{StagingPath(run): earlier})
+
+	staged, err := f.writer.Stage(t.Context(), stagingTarget(), run, candidate(digestA))
+	if err != nil || staged.Changed || staged.Commit.SHA != sha {
+		t.Fatalf("Stage() over a file without source = %+v, %v; want the existing commit %s", staged, err, sha)
 	}
 }
 
