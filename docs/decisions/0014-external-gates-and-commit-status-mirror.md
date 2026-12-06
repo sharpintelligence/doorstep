@@ -1,7 +1,7 @@
 # 0014: External gates and the commit status mirror
 
 - Status: Accepted
-- Date: 2026-11-24
+- Date: 2026-12-05
 
 ## Context
 
@@ -16,7 +16,7 @@ Constraints: the evaluator is the only writer of `gate_results` and its results 
 
 1. **Reports, not results.** A posted result is stored in `gate_reports`, one row per deployment and gate, written only by the API. Gate type `external` reads that row through a port and returns it as its verdict; the evaluator stays the only writer of `gate_results`. A `pending` report may be replaced; a `passed` or `failed` report is final, so the same verdict again is an idempotent success and a different one is a conflict, as is any report for a gate whose result is already final. The report and its `gate.report` audit row are one transaction; identical retries write nothing.
 2. **A `reporter` role** between `viewer` and `deployer`. Posting needs `reporter`, so a CI token can post results but not roll back, freeze or cancel. Deployers and admins can post too, as an audited manual override for a stuck gate. A gate may narrow this with a `reporters` allowlist of actors (`token:<name>`, `user:<provider>:<subject>`), checked for every caller including admins; others get `403`.
-3. **Two endpoints over one service.** `POST /api/v1/deployments/{id}/gates/{gate}` is canonical; `POST /api/v1/apps/{app}/commits/{sha}/gates/{gate}` resolves the newest unfinished deployment of the app whose own commit is `sha`. The gate must be an `external` gate of the deployment's app, the deployment unfinished, a rollback only when the gate sets `apply_to_rollbacks`, and an after gate only while the deployment is `verifying`.
+3. **Two endpoints over one service.** `POST /api/v1/deployments/{id}/gates/{gate}` is canonical; `POST /api/v1/apps/{app}/commits/{sha}/gates/{gate}` resolves the newest unfinished deployment of the app whose own commit is `sha`. The gate must be an `external` gate of the deployment's app, the deployment unfinished, a rollback only when the gate sets `apply_to_rollbacks`, an after gate only while the deployment is `verifying`, and a staging gate ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)) only while the deployment is `staging`, so no verdict is recorded before the staging environment exists.
 4. **A latest-wins, best-effort mirror.** `notify.GateStatuses` observes gates and posts `doorstep/<app>/<phase>/<gate>` commit statuses. It keeps only the latest desired status per repository, commit and context, queues each key once (at most 1024 keys) and delivers in order from one worker with the notification retry policy. No durable outbox. Descriptions are fixed per state (`Gate passed`, `Gate failed`, ...) so gate messages, which can name internal hosts, never reach a public repository; `source.status_messages: true` opts an app into posting the message.
 5. **A reserved context prefix.** Statuses whose context starts with `doorstep/` belong to doorstep. Intake ignores them when deciding whether a commit is green, the `status` webhook ignores them, and `source.required_checks` may not name them.
 6. **Reports and timeouts are serialised.** Saving a report locks the gate result row; recording a final result refuses a verdict that contradicts a final report. A `200` for a final report always becomes the gate's verdict.

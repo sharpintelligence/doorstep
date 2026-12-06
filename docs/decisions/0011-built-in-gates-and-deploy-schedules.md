@@ -16,12 +16,12 @@ Several choices are costly to reverse: the schedule format enters every configur
   | Type | Phase | Kind | On rollback | Default timeout |
   | --- | --- | --- | --- | --- |
   | `checks` | before | `ci` | skipped | `30m` |
-  | `lock` | before | `lock` | skipped | none |
+  | `lock` | before, staging | `lock` | skipped | none |
   | `schedule` | before | `schedule` | per gate | none |
   | `health` | after, staging | `argocd` | runs | `10m` |
   | `soak` | after, staging | `soak` | skipped | `duration` + `10m` |
 
-  The default gates are `before: [checks]`, `after: [health]`, and `staging: [health]` for an app with staging enabled. In the `staging` phase ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)) `health` and `soak` read the run's staging Application instead of `argocd.application`, and a gate without an explicit `timeout` runs until the remaining `staging.timeout` (default `30m`) instead of its type's default.
+  The default gates are `before: [checks]`, `after: [health]`, and for an app with staging enabled `staging: [{name: staging-health, type: health}]`, named apart from the after `health` gate because gate names are unique per app across phases. In the `staging` phase ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)) `health` and `soak` read the run's staging Application instead of `argocd.application`, and a gate without an explicit `timeout` runs until the remaining `staging.timeout` (default `30m`) instead of its type's default. `lock` is not configured in the staging phase; doorstep appends a `staging-lock` gate of that type as the phase's last gate, which holds a staged deployment before its pin while a freeze covers the app (ADR 0027, decision 13).
 - **Deploy windows are a `schedule` gate configured inline**: `timezone` (default `UTC`), `apply_to_rollbacks` (default `false`) and `windows`, each `{effect: allow|deny, cron, duration, timezone, name}`. No top-level catalog of named schedules; YAML anchors share window lists.
 - **Semantics mirror Argo CD sync windows.** A window is active at *now* when a firing *t* satisfies *t* ≤ *now* < *t* + `duration`. Any active deny window holds the deploy; otherwise, if the gate has allow windows, one must be active. Holding is `pending`, never `failed`, so the deployment waits at the head of its queue. A pass is sticky, so windows stop the start of a deploy, not one in flight.
 - **Rollbacks pass schedules by default.** The schedule gate is registered without `SkipOnRollback` and returns `skipped for rollback` itself unless `apply_to_rollbacks: true`.
