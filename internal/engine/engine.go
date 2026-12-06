@@ -28,6 +28,7 @@ type Options struct {
 	Pins        PinWriter
 	Promoter    Promoter
 	Sync        SyncWatcher
+	Shared      SharedApplications
 	Gates       GateEvaluator
 	Blocks      BlockList
 	Rollbacks   AutoRollbacker
@@ -58,6 +59,7 @@ type Engine struct {
 	pins        PinWriter
 	promoter    Promoter
 	sync        SyncWatcher
+	shared      SharedApplications
 	gates       GateEvaluator
 	blocks      BlockList
 	rollbacks   AutoRollbacker
@@ -114,6 +116,7 @@ func New(opts Options) (*Engine, error) {
 		pins:           opts.Pins,
 		promoter:       opts.Promoter,
 		sync:           opts.Sync,
+		shared:         opts.Shared,
 		gates:          opts.Gates,
 		blocks:         opts.Blocks,
 		rollbacks:      opts.Rollbacks,

@@ -624,6 +624,7 @@ func TestSelfHostedExampleManagesItsOwnImage(t *testing.T) {
 		{"required checks", strings.Join(self.Source.RequiredChecks, ","), "check,lint-manifests,image"},
 		{"pin strategy", self.Pin.Strategy(), config.PinKustomize},
 		{"pinned image", self.Pin.Kustomize.Image, doorstepImage},
+		{"source ref pinned", self.GitOps.PinSourceRef, true},
 		{"migration trailer", self.Migrations != nil && self.Migrations.TrailerEnabled() && len(self.Migrations.Labels) == 0, true},
 		{"automatic rollback", self.AutoRollback, true},
 	}

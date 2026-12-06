@@ -36,7 +36,7 @@ flowchart LR
 | System | doorstep | How |
 | --- | --- | --- |
 | GitHub app repositories | reads pushes and CI results; writes commit statuses and GitHub deployments | one [GitHub App](install.md#2-github-app) |
-| GitHub GitOps repository | writes one value (the digest) per deploy, as a commit or a pull request | the same App |
+| GitHub GitOps repository | writes the digest per deploy (and, with `gitops.pin_source_ref`, the `?ref=` of the app's remote manifests in the same file), as a commit or a pull request | the same App |
 | Container registry | resolves `image:<full commit sha>` to a digest | anonymous or [registry credentials](configuration.md#registry-credentials) |
 | Kubernetes | reads Argo CD `Application`s; optionally Jobs and pods, and starts backups for the [`backup` gate](gates.md#backup) | its ServiceAccount, read-only except the opt-in backup role |
 | Postgres | queue, locks, history, gate results, tokens, sessions, audit log | `DOORSTEP_DATABASE_URL` |
@@ -48,7 +48,7 @@ Git is the only thing doorstep writes that changes what runs. It never syncs Arg
 ## A deploy
 
 1. **Intake.** A push to the followed branch arrives by webhook or the poller. doorstep waits until the commit's required checks are green, then queues it. Commits that only change documentation end as `skipped` deployments without deploying ([details](configuration.md#commits-that-change-nothing-deployable)), here or when a queued one's turn comes.
-2. **Queue.** One deploy per app at a time. Several queued commits collapse into the newest; urgent deploys and rollbacks jump ahead.
+2. **Queue.** One deploy per app at a time, and one per Argo CD Application when apps share one. Several queued commits collapse into the newest; urgent deploys and rollbacks jump ahead.
 3. **Before gates.** CI, freeze locks, deploy windows, backups, external approvals ([gates.md](gates.md)).
 4. **Resolve.** `image.repository:<commit sha>` becomes a digest. A blocked digest stops here.
    For an app with staging, the candidate then runs in a temporary namespace that your ApplicationSet renders from a file doorstep commits, and must pass its staging gates before the pin ([staging.md](staging.md)).

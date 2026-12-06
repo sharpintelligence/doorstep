@@ -156,7 +156,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	logger.InfoContext(ctx, "database ready", slog.Any("applied_migrations", migrationVersions(applied)))
 
 	apps := newCatalogApps(in.catalog)
-	q := queue.New(queue.Options{Store: st, MaxBatch: apps.MaxBatch, Logger: logger})
+	q := queue.New(queue.Options{Store: st, MaxBatch: apps.MaxBatch, Shared: apps.SharedApplication, Logger: logger})
 	build := buildinfo.Read()
 	m := metrics.New(metrics.Options{Logger: logger, Build: build, QueueDepth: q.Depth})
 	dispatcher, err := newNotifier(in.catalog, cfg, in.lookupEnv, githubApp, logger, m.Recorder())
@@ -179,9 +179,10 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	probeAuth(probeCtx, &background, logger, authService)
 
 	rollbacks, err := rollback.New(rollback.Options{
-		Repository: rollback.NewRepository(st),
-		Observer:   rollbackMetrics{recorder: m.Recorder()},
-		Logger:     logger,
+		Repository:    rollback.NewRepository(st),
+		Observer:      rollbackMetrics{recorder: m.Recorder()},
+		PinsSourceRef: apps.PinsSourceRef,
+		Logger:        logger,
 	})
 	if err != nil {
 		return err

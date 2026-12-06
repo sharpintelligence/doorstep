@@ -140,14 +140,44 @@ func newNotificationSink(n config.Notification, links notify.Links, secrets secr
 		})
 	case config.NotifyWebhook:
 		opts := notify.WebhookOptions{
-			Name: n.Name, URL: endpoint, Kinds: kinds, Links: links, HTTPClient: client, UserAgent: ua,
+			Name: n.Name, URL: checkedEndpoint(n, endpoint), Kinds: kinds, Links: links, HTTPClient: client, UserAgent: ua,
 		}
 		if ref, ok := n.SigningSecret(); ok {
 			opts.Secret = secrets.reader(ref)
 		}
+		for _, h := range n.Headers {
+			opts.Headers = append(opts.Headers, notify.WebhookHeader{Name: h.Name, Value: headerValue(n.HeaderValue(h), secrets)})
+		}
 		return notify.NewWebhook(opts)
 	}
 	return nil, fmt.Errorf("notification %s: unknown type %q", n.Name, n.Type)
+}
+
+func checkedEndpoint(n config.Notification, read func() (string, error)) func() (string, error) {
+	return func() (string, error) {
+		endpoint, err := read()
+		if err != nil {
+			return "", err
+		}
+		if err := n.CheckEndpoint(endpoint); err != nil {
+			return "", err
+		}
+		return endpoint, nil
+	}
+}
+
+func headerValue(ref config.SecretRef, secrets secretSource) func() (string, error) {
+	read := secrets.reader(ref)
+	return func() (string, error) {
+		value, err := read()
+		if err != nil {
+			return "", err
+		}
+		if err := config.ValidateHeaderValue(value); err != nil {
+			return "", fmt.Errorf("%s: %w", ref.Label, err)
+		}
+		return value, nil
+	}
 }
 
 func notificationKinds(events []string) ([]core.NotificationKind, error) {

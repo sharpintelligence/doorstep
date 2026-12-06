@@ -31,6 +31,8 @@ ORDER BY 1, 2`
 
 const selectDeploymentAppSQL = `SELECT app_id FROM deployments WHERE id = $1`
 
+const selectQueuePrioritySQL = `SELECT priority FROM queue_entries WHERE deployment_id = $1`
+
 const claimStagingSweepSQL = `
 UPDATE staging_sweep_state
 SET next_sweep_at = now() + $1::interval * 0.9
@@ -43,6 +45,7 @@ type StagingRelease struct {
 	Transition Transition
 	Gate       core.GateResult
 	Judge      StagingVerdict
+	Shared     Shared
 }
 
 type StagingReleased struct {
@@ -124,6 +127,11 @@ func (s *Store) ReleaseStaging(ctx context.Context, r StagingRelease) (StagingRe
 		if err != nil {
 			return err
 		}
+		if gate.Status == core.GatePassed && r.Shared != nil {
+			if err := tx.holdForSharedApplication(ctx, d, r.Shared(d.Target), &gate); err != nil {
+				return err
+			}
+		}
 		out.Gate, out.Changed, err = tx.RecordGateResult(ctx, gate)
 		if err != nil {
 			return err
@@ -155,4 +163,30 @@ func (s *Store) ClaimStagingSweep(ctx context.Context, every time.Duration) (boo
 		return false, fmt.Errorf("claim staging sweep: %w", err)
 	}
 	return true, nil
+}
+
+func (s *Store) holdForSharedApplication(ctx context.Context, d core.Deployment, shared SharedApplication, gate *core.GateResult) error {
+	if shared.Key == "" || len(shared.Peers) == 0 {
+		return nil
+	}
+	var priority core.Priority
+	err := s.db.QueryRow(ctx, selectQueuePrioritySQL, d.ID).Scan(&priority)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("deployment %d in staging has no queue entry: %w", d.ID, core.ErrNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("read the queue priority of deployment %d: %w", d.ID, err)
+	}
+	w, held, err := s.lockSharedHolder(ctx, d.ID, priority, shared)
+	if err != nil || !held {
+		return err
+	}
+	evidence, err := json.Marshal(map[string]any{"argocd_application": w.ArgoCDApplication, "app": w.App, "deployment_id": w.DeploymentID})
+	if err != nil {
+		return err
+	}
+	gate.Status = core.GatePending
+	gate.Message = fmt.Sprintf("waiting for %s deployment %d, which shares Argo CD Application %s", w.App, w.DeploymentID, w.ArgoCDApplication)
+	gate.Evidence = evidence
+	return nil
 }

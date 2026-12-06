@@ -82,7 +82,7 @@ func (y yamlPathEditor) splice(src []byte, docs []*yaml.Node, value string) ([]b
 	if err != nil {
 		return nil, 0, err
 	}
-	out, err := replaceScalar(src, node, value)
+	out, err := replaceScalar(src, node, value, safeScalar)
 	return out, 0, err
 }
 

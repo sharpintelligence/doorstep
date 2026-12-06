@@ -51,6 +51,11 @@ func (c Catalog) SecretRefs() []SecretRef {
 		if secret, ok := n.SigningSecret(); ok {
 			refs = append(refs, secret)
 		}
+		for _, h := range n.Headers {
+			if h.secret() {
+				refs = append(refs, n.HeaderValue(h))
+			}
+		}
 	}
 	for _, s := range c.Prometheus {
 		if token, ok := s.BearerToken(); ok {
@@ -234,9 +239,10 @@ type Image struct {
 }
 
 type GitOps struct {
-	Repo   RepoName `yaml:"repo"`
-	Branch string   `yaml:"branch"`
-	Path   string   `yaml:"path"`
+	Repo         RepoName `yaml:"repo"`
+	Branch       string   `yaml:"branch"`
+	Path         string   `yaml:"path"`
+	PinSourceRef bool     `yaml:"pin_source_ref"`
 }
 
 type PinStrategy string
@@ -322,7 +328,7 @@ const (
 	DefaultStagingBranch  = "doorstep-staging"
 	DefaultStagingTimeout = 30 * time.Minute
 	StagingHealthGate     = "staging-health"
-	StagingLockGate       = "staging-lock"
+	StagingLockGate       = core.StagingLockGate
 )
 
 type Staging struct {
@@ -544,6 +550,8 @@ type Notification struct {
 	URLFile        string           `yaml:"url_file"`
 	SecretEnv      string           `yaml:"secret_env"`
 	SecretFile     string           `yaml:"secret_file"`
+	Headers        []Header         `yaml:"headers"`
+	AllowHTTPAuth  bool             `yaml:"allow_http_auth"`
 	Events         []string         `yaml:"events"`
 }
 

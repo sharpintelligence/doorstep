@@ -36,3 +36,5 @@ func AggregateGateStatus(results []GateResult) GateStatus {
 	}
 	return status
 }
+
+const StagingLockGate = "staging-lock"

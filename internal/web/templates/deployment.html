@@ -129,6 +129,7 @@
 <section class="side-card" aria-labelledby="summary-heading">
 <h2 id="summary-heading">Summary</h2>
 <dl class="facts">
+{{with .Content.WaitingFor}}<dt>Waiting</dt><dd>{{template "wait" .}}</dd>{{end}}
 <dt>Kind</dt><dd>{{$d.Kind}}{{with $d.RollbackOfID}}, rolling back <a href="/deployments/{{.}}">#{{.}}</a>{{end}}{{with $d.ParentID}}, retry of <a href="/deployments/{{.}}">#{{.}}</a>{{end}}</dd>
 {{with $d.SupersededByID}}<dt>Superseded by</dt><dd><a href="/deployments/{{.}}">#{{.}}</a></dd>{{end}}
 <dt>Requested</dt><dd>{{template "time" $d.CreatedAt}}</dd>

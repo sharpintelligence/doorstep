@@ -263,16 +263,21 @@ func (s *engineServe) stop() {
 
 func (s *engineServe) push(sha string) (core.DeploymentID, core.Digest) {
 	s.t.Helper()
-	digest := core.Digest(s.fixture.registry.Push("example-user/blog", sha))
-	s.fixture.github.SetBranch("example-user", "blog", "main", sha)
-	s.fixture.github.SetCheckRuns("example-user", "blog", sha, githubtest.CheckRun{ID: 1, Name: "test", Status: "completed", Conclusion: "success"})
-	body := `{"ref":"refs/heads/main","after":"` + sha + `","repository":{"full_name":"example-user/blog"},"sender":{"login":"octocat"}}`
-	if code, resp := postPush(s.t, "http://"+s.addr+"/webhooks/github", "delivery-"+sha, intakeTestSecret, body); code != http.StatusOK {
+	return s.pushTo("blog", sha)
+}
+
+func (s *engineServe) pushTo(repo, sha string) (core.DeploymentID, core.Digest) {
+	s.t.Helper()
+	digest := core.Digest(s.fixture.registry.Push("example-user/"+repo, sha))
+	s.fixture.github.SetBranch("example-user", repo, "main", sha)
+	s.fixture.github.SetCheckRuns("example-user", repo, sha, githubtest.CheckRun{ID: 1, Name: "test", Status: "completed", Conclusion: "success"})
+	body := `{"ref":"refs/heads/main","after":"` + sha + `","repository":{"full_name":"example-user/` + repo + `"},"sender":{"login":"octocat"}}`
+	if code, resp := postPush(s.t, "http://"+s.addr+"/webhooks/github", "delivery-"+repo+"-"+sha, intakeTestSecret, body); code != http.StatusOK {
 		s.t.Fatalf("push %s = %d %s", sha, code, resp)
 	}
 	deadline := time.Now().Add(engineWaitLimit)
 	for {
-		commits, err := s.store.TrackedCommits(s.t.Context(), "example-user/blog", sha)
+		commits, err := s.store.TrackedCommits(s.t.Context(), "example-user/"+repo, sha)
 		if err != nil {
 			s.t.Fatalf("TrackedCommits: %v", err)
 		}
@@ -931,5 +936,58 @@ func TestEngineRollsBackAutomaticallyWhenTheSyncFails(t *testing.T) {
 		t.Fatalf("second deployment = %+v, want failed by the sync", d)
 	}
 	s.assertRolledBack(second, firstDigest, secondDigest, "sync_failed")
+	s.stop()
+}
+
+func TestEngineRefusesToDeployIntoAnApplicationAnotherAppLeftUnhealthy(t *testing.T) {
+	t.Parallel()
+
+	f := newEngineFixture(t)
+	f.github.Install("example-user", "worker", 1)
+	f.homelab.Seed("main", "apps/worker/kustomization.yaml", "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nimages:\n  - name: "+f.registry.Repo("example-user/worker")+"\n    newTag: initial\n")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.followGitOps(ctx, syncFailedAt)
+	cfg := engineConfig + `
+  - name: worker
+    source:
+      repo: example-user/worker
+      required_checks: [test]
+      deployments: false
+    image:
+      repository: ghcr.io/example-user/worker
+    gitops:
+      repo: example-user/homelab
+      path: apps/worker
+    argocd:
+      application: blog
+    auto_rollback: true
+    notify: [hooks]
+`
+	s := startEngineServeWith(t, f, cfg)
+
+	failed, _ := s.push(strings.Repeat("a", 40))
+	if d := s.awaitState(failed, core.StateSucceeded, core.StateFailed); d.State != core.StateFailed {
+		t.Fatalf("blog deployment = %+v, want failed by the sync", d)
+	}
+	worker, _ := s.pushTo("worker", strings.Repeat("b", 40))
+	d := s.awaitState(worker, core.StateSucceeded, core.StateFailed)
+	want := "Argo CD Application already degraded (last failure: app blog, deployment " + strconv.FormatInt(int64(failed), 10) + ")"
+	if d.State != core.StateFailed || !strings.Contains(d.FailureReason, want) {
+		t.Fatalf("worker deployment = %s %q, want failed with %q", d.State, d.FailureReason, want)
+	}
+	if got := s.transitions(worker); !slices.Equal(got, []core.State{core.StateQueued, core.StateFailed}) {
+		t.Errorf("worker transitions = %v, want queued then failed", got)
+	}
+	page, err := s.store.ListDeployments(t.Context(), store.DeploymentFilter{App: "worker", Kinds: []core.Kind{core.KindRollback}})
+	if err != nil || len(page.Items) != 0 {
+		t.Errorf("worker rollbacks = %+v, %v, want none", page.Items, err)
+	}
+
+	fix, _ := s.push(strings.Repeat("c", 40))
+	s.awaitState(fix, core.StateSucceeded, core.StateFailed)
+	if got := s.transitions(fix); !slices.Contains(got, core.StateSyncing) {
+		t.Errorf("blog fix transitions = %v, want it to reach syncing", got)
+	}
 	s.stop()
 }

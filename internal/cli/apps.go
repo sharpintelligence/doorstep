@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
@@ -53,7 +54,7 @@ func migrationPolicy(m *config.Migrations) *intake.MigrationPolicy {
 	return &intake.MigrationPolicy{Labels: m.Labels, Trailer: m.TrailerEnabled(), Paths: m.Paths}
 }
 
-func (w appWiring) gitops() gitops.Target {
+func (w appWiring) gitops(githubHost string) gitops.Target {
 	a := w.app
 	t := gitops.Target{
 		App:             a.Name,
@@ -66,6 +67,9 @@ func (w appWiring) gitops() gitops.Target {
 	}
 	if a.Deploy.Mode == config.DeployPullRequest {
 		t.Mode = gitops.ModePullRequest
+	}
+	if a.GitOps.PinSourceRef {
+		t.SourceRef = &gitops.SourceRef{Host: githubHost, Repository: string(a.Source.Repo)}
 	}
 	switch {
 	case a.Pin.YAML != nil:
@@ -127,12 +131,32 @@ func (c catalogApps) MaxBatch(app string) int {
 	return a.app.Deploy.BatchLimit()
 }
 
+func (c catalogApps) SharedApplication(app string) (string, []string) {
+	a, ok := c[app]
+	if !ok {
+		return "", nil
+	}
+	var peers []string
+	for name, other := range c {
+		if name != app && other.app.ArgoCD.Namespace == a.app.ArgoCD.Namespace && other.app.ArgoCD.Application == a.app.ArgoCD.Application {
+			peers = append(peers, name)
+		}
+	}
+	slices.Sort(peers)
+	return a.app.ArgoCD.Namespace + "/" + a.app.ArgoCD.Application, peers
+}
+
 func (c catalogApps) byTarget(t core.Target) (appWiring, bool) {
 	a, ok := c[t.App]
 	if !ok || a.target() != t {
 		return appWiring{}, false
 	}
 	return a, true
+}
+
+func (c catalogApps) PinsSourceRef(t core.Target) bool {
+	a, ok := c.byTarget(t)
+	return ok && a.app.GitOps.PinSourceRef
 }
 
 func (c catalogApps) SyncTimeout(t core.Target) (time.Duration, bool) {

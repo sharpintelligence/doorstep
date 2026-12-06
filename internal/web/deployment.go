@@ -100,6 +100,7 @@ type deploymentView struct {
 	Timeline     []timelineEvent
 	CanCancel    bool
 	CancelReason string
+	WaitingFor   *core.QueueWait
 }
 
 func (v deploymentView) status() string {
@@ -169,6 +170,7 @@ func (h *Handler) renderDeployment(w http.ResponseWriter, r *http.Request, id co
 	view.After = newGateGroup(core.GatePhaseAfter, history.Gates, now)
 	view.Steps = phaseSteps(history)
 	view.Attempts = attemptsFrom(history.Events)
+	view.WaitingFor = h.queue.DeploymentWait(r.Context(), d)
 	view.Timeline = timelineFrom(history.Events)
 	p := h.newPage(r, "Deployment #"+strconv.FormatInt(int64(d.ID), 10), "apps", nil)
 	view.CanCancel = h.deploys != nil && p.CanOperate() && !d.State.Terminal()

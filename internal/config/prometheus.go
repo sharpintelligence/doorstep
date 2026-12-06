@@ -56,7 +56,11 @@ func (s PrometheusServer) sendsCredentialsInCleartext() bool {
 	if s.AllowHTTPAuth || (!bearer && !password && s.Username == "") {
 		return false
 	}
-	u, err := url.Parse(s.URL)
+	return isCleartextRemote(s.URL)
+}
+
+func isCleartextRemote(rawURL string) bool {
+	u, err := url.Parse(rawURL)
 	return err == nil && u.Scheme == "http" && !isLoopbackHost(u.Hostname())
 }
 

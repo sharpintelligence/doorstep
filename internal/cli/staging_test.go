@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -134,5 +135,57 @@ func TestClassifyStagingError(t *testing.T) {
 	}
 	if classifyStagingError(nil) != nil {
 		t.Error("classifyStagingError(nil) != nil")
+	}
+}
+
+type recordingStagingWriter struct {
+	stagingWriter
+	target    gitops.StagingTarget
+	candidate gitops.StagingCandidate
+}
+
+func (w *recordingStagingWriter) Stage(_ context.Context, t gitops.StagingTarget, _ core.StagingRun, c gitops.StagingCandidate) (gitops.Staged, error) {
+	w.target, w.candidate = t, c
+	return gitops.Staged{}, nil
+}
+
+func TestStagerStagesTheCandidateCommit(t *testing.T) {
+	t.Parallel()
+
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	for _, pinSourceRef := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pin_source_ref %t", pinSourceRef), func(t *testing.T) {
+			t.Parallel()
+			apps := newCatalogApps(loadCatalog(t, fmt.Sprintf(`
+apps:
+  - name: blog
+    source:
+      repo: example-user/blog
+    image:
+      repository: ghcr.io/example-user/blog
+    gitops:
+      repo: example-user/homelab
+      path: apps/blog
+      pin_source_ref: %t
+    staging:
+      enabled: true
+      path: apps/blog-staging
+`, pinSourceRef)))
+			writer := &recordingStagingWriter{}
+			d := core.Deployment{
+				Target: core.AppTarget("blog"),
+				Commit: core.Commit{Repository: "example-user/blog", SHA: sha},
+				Digest: core.Digest("sha256:" + strings.Repeat("a", 64)),
+			}
+			if err := (stager{writer: writer, apps: apps}).Stage(t.Context(), d, core.StagingRun{App: "blog", Deployment: 42, Nonce: "a1b2c3"}); err != nil {
+				t.Fatalf("Stage() error = %v", err)
+			}
+			if writer.target.PinSourceRef != pinSourceRef {
+				t.Errorf("PinSourceRef = %t, want %t", writer.target.PinSourceRef, pinSourceRef)
+			}
+			if want := (gitops.StagingCandidate{Digest: d.Digest, Commit: d.Commit}); writer.candidate != want {
+				t.Errorf("candidate = %+v, want %+v", writer.candidate, want)
+			}
+		})
 	}
 }

@@ -30,6 +30,7 @@ func (w appWiring) stagingTarget() gitops.StagingTarget {
 		GitOpsBranch:    a.GitOps.Branch,
 		Overlay:         a.Staging.Path,
 		ImageRepository: a.Image.Repository,
+		PinSourceRef:    a.GitOps.PinSourceRef,
 	}
 }
 
@@ -52,7 +53,7 @@ func (c catalogApps) staged() []appWiring {
 }
 
 type stagingWriter interface {
-	Stage(ctx context.Context, t gitops.StagingTarget, run core.StagingRun, digest core.Digest) (gitops.Staged, error)
+	Stage(ctx context.Context, t gitops.StagingTarget, run core.StagingRun, candidate gitops.StagingCandidate) (gitops.Staged, error)
 	Unstage(ctx context.Context, b gitops.StagingBranch, path string) (bool, error)
 	StagingFiles(ctx context.Context, b gitops.StagingBranch) ([]gitops.StagedFile, error)
 }
@@ -93,7 +94,7 @@ func (s stager) Stage(ctx context.Context, d core.Deployment, run core.StagingRu
 	if err != nil {
 		return err
 	}
-	_, err = s.writer.Stage(ctx, a.stagingTarget(), run, d.Digest)
+	_, err = s.writer.Stage(ctx, a.stagingTarget(), run, gitops.StagingCandidate{Digest: d.Digest, Commit: d.Commit})
 	return classifyStagingError(err)
 }
 
@@ -205,6 +206,15 @@ type stagingLockStore interface {
 type stagingLock struct {
 	store    stagingLockStore
 	recorder stagingRecorder
+	shared   func(app string) (string, []string)
+}
+
+func (l stagingLock) sharedApplication(t core.Target) store.SharedApplication {
+	if l.shared == nil {
+		return store.SharedApplication{}
+	}
+	application, apps := l.shared(t.App)
+	return store.NewSharedApplication(t, application, apps)
 }
 
 func (l stagingLock) Held(ctx context.Context, id core.DeploymentID) (bool, error) {
@@ -225,6 +235,7 @@ func (l stagingLock) Release(ctx context.Context, d core.Deployment, t engine.Tr
 			ev, err := gates.LockVerdict(locks)
 			return ev.Status, ev.Message, ev.Evidence, err
 		},
+		Shared: l.sharedApplication,
 	})
 	if err != nil {
 		return d, false, err
