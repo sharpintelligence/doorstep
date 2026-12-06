@@ -65,6 +65,14 @@ SET last_lease_owner = lease_owner,
 WHERE deployment_id = $1
   AND lease_owner = $2`
 
+const wakeQueueSQL = `
+UPDATE queue_entries
+SET available_at = now()
+WHERE lease_owner IS NULL
+  AND available_at > now()
+  AND ($1::bigint IS NULL OR app_id = $1)
+  AND ($2::bigint IS NULL OR deployment_id = $2)`
+
 const completeSQL = `DELETE FROM queue_entries WHERE deployment_id = $1 AND lease_owner = $2`
 
 const queueEntriesSQL = `
@@ -293,4 +301,11 @@ func (s *Store) QueueDepth(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("count queued deployments: %w", err)
 	}
 	return n, nil
+}
+
+func (s *Store) wakeQueue(ctx context.Context, app *AppID, deployment *core.DeploymentID) error {
+	if _, err := s.db.Exec(ctx, wakeQueueSQL, app, deployment); err != nil {
+		return fmt.Errorf("wake queue: %w", err)
+	}
+	return nil
 }
