@@ -10,7 +10,7 @@ Rollbacks never stage. Manual and urgent deploys stage like any deploy. Turn sta
 
 ## How it works
 
-doorstep never writes to the cluster. For each run it commits one parameter file to a branch of the app's GitOps repository, and an ApplicationSet you own turns that file into an Argo CD Application:
+doorstep creates nothing in the cluster for staging. For each run it commits one parameter file to a branch of the app's GitOps repository, and an ApplicationSet you own turns that file into an Argo CD Application:
 
 1. On entering `staging`, doorstep records the run's repository and branch and commits `staging/<app>/<environment>.json` to `staging.branch` (default `doorstep-staging`). It creates the branch on first use as an orphan with no files, so it never contains your production manifests. Staging commits go straight to this branch, also for apps with `deploy.mode: pull_request`. doorstep writes the file only while the run's Application does not exist; once it does, doorstep only reads it.
 2. Your ApplicationSet's git files generator sees the file and creates an Application named after the environment, which deploys `staging.path` at the recorded commit, with the candidate image, into a namespace of the same name. For an app with `gitops.pin_source_ref`, it also renders the app's manifests from `source.repo` at the deployed commit.
@@ -175,7 +175,7 @@ patches:
 
 - Render exactly one `Namespace`; the `kustomize.namespace` override in the ApplicationSet renames it to the run's namespace.
 - Keep the staged copy inert with the [safety profile](#safety-profile): a default-deny NetworkPolicy, no production Secrets, no Ingress or routes, `ClusterIP` Services only, CronJobs suspended, and mail, webhooks and other outbound integrations off.
-- For an app with a CloudNativePG database, declare a `Cluster` that recovers from the production backups with a read-only object store key, so the candidate's migrations run against real data. The Application, and so the staging gates, wait until the `Cluster` is ready.
+- For an app with a CloudNativePG database, declare a `Cluster` that recovers from the production backups with a read-only object store key, so the candidate's migrations run against real data. The Application, and so the staging gates, wait until the `Cluster` is ready. For a migration release, a [`backup` gate](gates.md#backup) runs in the before phase, so staging recovers from that fresh backup when it writes to the same object store. [Cloning the database](#cloning-the-database) has components for it, which compose with the safety profile.
 - A `job` gate in `gates.staging` without `job.namespace` reads its Job in the staging namespace. Render a RoleBinding there that gives doorstep's ServiceAccount `get` on Jobs, or install `components/job-gate` ([install.md](install.md#argo-cd-access)).
 
 ### Safety profile
@@ -201,7 +201,7 @@ components:
 
 The patches select by kind, so they cover only what the overlay renders. Argo CD's `Rollout` and other custom workload kinds need the same patch added to your overlay. A Service that was a `NodePort` or `LoadBalancer` keeps `nodePort`, `loadBalancerIP` and similar fields, which a `ClusterIP` Service rejects: remove them in the overlay. An `ExternalName` Service keeps `externalName`, which a `ClusterIP` Service also rejects, and would point at an external host: delete such Services in the overlay.
 
-The component does not select the pods of a CloudNativePG database. `staging-default-deny` blocks them completely, so the database overlay must add its own policy for what CloudNativePG needs in a default-deny namespace: ingress from the operator's namespace on TCP 8000, ingress from the app's pods on TCP 5432, and egress to the API server and the backup object store ([ADR 0027](decisions/0027-ephemeral-staging-before-the-prod-pin.md), decision 8).
+The component does not allow the pods of a CloudNativePG database. `staging-default-deny` blocks them completely, so the database overlay must add a policy for what CloudNativePG needs in a default-deny namespace; the `staging-cnpg` and `staging-cnpg-plugin` components in [Cloning the database](#cloning-the-database) include one (`staging-cnpg-network`). Those needs are: ingress from the operator's namespace on TCP 8000, ingress from the app's pods on TCP 5432, and egress to the API server and the backup object store ([ADR 0027](decisions/0027-ephemeral-staging-before-the-prod-pin.md), decision 8).
 
 Things the component cannot enforce, to check for each app:
 
@@ -219,6 +219,60 @@ Things the component cannot enforce, to check for each app:
 - [ ] The overlay removes `Ingress`, route, `Certificate` and `DNSEndpoint` resources from the composed manifests where it can; the AppProject blacklist refuses them regardless.
 - [ ] The database is the recovered `Cluster` and no connection string points at the production instance.
 - [ ] For doorstep itself, nothing makes it write to GitHub, Argo CD or the GitOps repository, or claim work from the production database.
+
+### Cloning the database
+
+For an app on CloudNativePG, the staging `Cluster` bootstraps from the production backups, so the candidate's migrations run against real data. doorstep does not create the `Cluster`: your staging overlay does, and doorstep only observes it through the Application's health. Two components in `deploy/kustomize/components` are a starting point; copy them into your overlay repository and replace the placeholders.
+
+| Component | Recovery source |
+| --- | --- |
+| `staging-cnpg` | `barmanObjectStore` in `externalClusters`, the in-tree Barman integration |
+| `staging-cnpg-plugin` | the Barman Cloud plugin: an `ObjectStore` plus `plugin` in `externalClusters` |
+
+Each adds a `Cluster` named `app-db` with `bootstrap.recovery` and no source of writes, and the NetworkPolicy `staging-cnpg` (from `staging-cnpg-network`, which both include). Add one to the overlay's `components` and patch the `Cluster` to match your production one:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - ../blog/base
+  - network-policy.yaml
+  - backup-reader-secret.yaml
+components:
+  - ../components/staging-cnpg
+patches:
+  - target: {kind: Cluster, name: app-db}
+    patch: |-
+      - op: replace
+        path: /spec/externalClusters/0/barmanObjectStore/destinationPath
+        value: s3://homelab-backups/
+      - op: replace
+        path: /spec/externalClusters/0/barmanObjectStore/serverName
+        value: blog-db
+```
+
+What to replace:
+
+- `destinationPath`, `endpointURL` and `serverName` name the production backup location and the production `Cluster`'s name in it. Rename the staging `Cluster`, and set `instances` and `storage`, to what the app's database settings expect.
+- `staging-backup-reader` is the `Secret` holding `ACCESS_KEY_ID` and `ACCESS_SECRET_KEY`. It must hold a read-only key for the backup bucket. Each run has a new namespace, so it cannot be created ahead: render it from a source that is not bound to one namespace, such as an ExternalSecret against a ClusterSecretStore or a cluster-wide sealed secret.
+- The NetworkPolicy `staging-cnpg` selects the pods labelled `cnpg.io/cluster`, which includes the recovery Job's pod. It admits the operator (namespace `cnpg-system`, pods `app.kubernetes.io/name: cloudnative-pg`) on TCP 8000 and 5432, admits and reaches the cluster's own pods on 8000 and 5432 so that `instances` above 1 replicate, admits the namespace's pods on 5432, and lets the cluster pods out to DNS, the Kubernetes API server and the object store. Replace the placeholder `192.0.2.10/32` (API server, port 6443) and `192.0.2.20/32` (object store, port 9000) with the real addresses. The API server rule is an `ipBlock` because on k3s the `kubernetes` Service address is translated before the policy is checked, so a namespace selector does not match it. For an object store inside the cluster, such as MinIO, replace the `ipBlock` with a `namespaceSelector` and `podSelector` for its pods and the pod port.
+- The second NetworkPolicy, `staging-cnpg-clients`, lets every pod in the namespace reach the database pods on 5432. Egress to DNS is not in it: it comes from the [safety profile](#safety-profile)'s `staging-default-deny` and `staging-app-pods`, which allow DNS and the namespace's own pods. Policies add up, so the profile and these two compose, with `staging-app-pods` skipping the pods labelled `cnpg.io/cluster` that `staging-cnpg` covers; the staged app can then reach its database and nothing else.
+- `serverName` under `externalClusters` is the production `Cluster`'s name in the object store: recovery must read that path, so it stays the production name. A `Cluster` archives to a path named after its own `metadata.name` unless an archiving stanza sets `serverName`, so if one is added by mistake, give it a staging-specific `serverName` such as `app-db-staging` to keep it off the production path. The read-only key remains the guarantee.
+
+What the clone does:
+
+- Recovery replays the latest base backup and every archived WAL segment to the end, with no `recoveryTarget`. The `Cluster` has no `backup` stanza, no plugin with `isWALArchiver` and no `ScheduledBackup`, so it archives nothing; with the read-only key, one added by mistake fails instead of writing to the production location.
+- The Application stays `Progressing` until the `Cluster` is ready, and `staging-health` stays pending until then. That time counts against `staging.timeout` (default `30m`), so raise it when recovering a large database or a long WAL tail takes longer. It also proves your backups restore.
+- Recovery that fails, because no backup exists, the key is refused or the object store is unreachable, usually leaves the `Cluster` `Progressing` rather than `Degraded`, so the deploy fails when `staging.timeout` runs out. The failure reason then says what was last seen, for example `staging blog-stage-42-a1b2c3 did not pass its staging gates within 30m0s; last seen: staging-health: waiting for Argo CD Application argocd/blog-stage-42-a1b2c3: sync Synced, health Progressing: Cluster Is Not Ready`. The cause is in the logs of the recovery Job's pod in the staging namespace, which `kubectl -n <environment> logs -l cnpg.io/cluster=<name>` shows while the namespace exists.
+- When the release carries migrations, the `backup` gate runs before staging, so staging recovers from that fresh backup if the receiver writes to the same object store.
+
+Caveats:
+
+- The environment holds a copy of production data for the length of the run. Keep the namespace isolated as above, and keep real credentials, outbound integrations and mail out of the staged app.
+- Recovery time grows with the size of the database and the WAL since the last base backup.
+- For backups that are volume snapshots, recover from a snapshot instead; the recovery source is the overlay's choice.
+- The AppProject refuses `Backup` and `ScheduledBackup`. `ObjectStore` stays allowed because the plugin variant needs one; its credentials must be the read-only key.
 
 ### Apps that pin the source ref
 
@@ -288,7 +342,7 @@ spec:
 
 - `targetRevision` of the manifests is the commit being deployed, the same one the pin will write into `?ref=`, so staging runs exactly what production will.
 - The staging overlay then holds only what staging adds: the `Namespace`, the NetworkPolicy, the recovered database `Cluster`, the staging configuration and the RoleBinding for a `job` gate. It must not take the manifests from `source.repo` itself.
-- The patch shown is a placeholder: replace it with the app's own staging changes. For doorstep, staged mode (`serve --staged`, [ADR 0027](decisions/0027-ephemeral-staging-before-the-prod-pin.md), decision 11) is not in a release yet: until it is, `serve` rejects the flag and the staged pod fails to start, so do not add it.
+- The patch shown is a placeholder: replace it with the app's own staging changes. For doorstep, start the staged pod with `serve --staged` (or `DOORSTEP_STAGED=true`; [configuration.md](configuration.md), [ADR 0027](decisions/0027-ephemeral-staging-before-the-prod-pin.md), decision 11). Staged mode runs no worker, intake, poller, staging sweep, mirrors or notifier, so it never deletes the parameter file of the run that stages it, and it refuses writes with `403`. It opens no connection to a sign-in provider, so interactive sign-in is off in the staged copy and only API tokens recovered with the database work. A GitHub webhook secret set without the GitHub App is ignored.
 - A patch in the overlay cannot reach resources of the other source. Changes to what the manifests render, such as arguments, configuration and Secret references, go in that source's `kustomize.patches`, which belong to this app's ApplicationSet.
 - When both sources render the same resource, Argo CD keeps the one from the last source, the overlay, and reports a `RepeatedResourceWarning`. Prefer patches, because kustomize appends a hash to generated ConfigMap and Secret names, so a whole replacement from the overlay does not match them.
 - `templatePatch` needs Argo CD 2.10 or later. With `source.pin_ref` false the patch renders the overlay as the only source, so turning `gitops.pin_source_ref` off needs no template change.
@@ -305,7 +359,7 @@ A freeze does not stop a staging run, but it stops the pin after it. Once the st
 
 ## When staging fails
 
-A failure in `staging` fails the deployment before anything is pinned: production is untouched, nothing is rolled back and no block is created. The next merge or a [manual deploy](operating.md#deploys) tries again with a fresh run. The failure reason names the gate or the limit that ran out, and the staging gates' results stay on the deployment page and as `doorstep/<app>/staging/<gate>` commit statuses.
+A failure in `staging` fails the deployment before anything is pinned: production is untouched, nothing is rolled back and no block is created. The next merge or a [manual deploy](operating.md#deploys) tries again with a fresh run. The failure reason names the gate or the limit that ran out, and for a timeout what was still pending, and the staging gates' results stay on the deployment page and as `doorstep/<app>/staging/<gate>` commit statuses.
 
 ## Cleanup
 

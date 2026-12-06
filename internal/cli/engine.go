@@ -208,6 +208,10 @@ func (s engineStore) StagingRun(ctx context.Context, id core.DeploymentID) (core
 	return s.store.StagingRun(ctx, id)
 }
 
+func (s engineStore) ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error) {
+	return s.store.ListGateResults(ctx, id)
+}
+
 func (s engineStore) StagingLocations(ctx context.Context, finishedWithin time.Duration) ([]core.StagingLocation, error) {
 	return s.store.StagingLocations(ctx, finishedWithin)
 }

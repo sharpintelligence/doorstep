@@ -221,6 +221,59 @@ func TestHandleStagingTimeout(t *testing.T) {
 	}
 }
 
+func TestHandleStagingTimeoutNamesWhatWasPending(t *testing.T) {
+	t.Parallel()
+
+	h := stagedHarness()
+	h.stager.setReady(true)
+	h.gates.set(core.GatePhaseStaging, pending())
+	d := h.store.add(deploy())
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	h.store.mu.Lock()
+	h.store.gateResults = append(h.store.gateResults, core.GateResult{
+		DeploymentID: d.ID,
+		Name:         "staging-health",
+		Phase:        core.GatePhaseStaging,
+		Status:       core.GatePending,
+		Message:      "waiting for Argo CD Application argocd/blog-stage: sync Synced, health Progressing: Cluster is recovering",
+	})
+	h.store.mu.Unlock()
+
+	h.clock.Advance(stagingTimeout)
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	got := h.store.deployment(d.ID)
+	want := "did not pass its staging gates within 30m0s; last seen: staging-health: waiting for Argo CD Application argocd/blog-stage: sync Synced, health Progressing: Cluster is recovering"
+	if got.State != core.StateFailed || !strings.Contains(got.FailureReason, want) {
+		t.Fatalf("deployment = %s %q, want reason containing %q", got.State, got.FailureReason, want)
+	}
+}
+
+func TestHandleStagingTimeoutNamesTheApplicationDetail(t *testing.T) {
+	t.Parallel()
+
+	h := stagedHarness()
+	h.stager.setReady(false)
+	h.stager.detail = "Argo CD Application argocd/blog-stage is OutOfSync"
+	d := h.store.add(deploy())
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+
+	h.clock.Advance(stagingTimeout)
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	got := h.store.deployment(d.ID)
+	want := "within 30m0s; last seen: Argo CD Application argocd/blog-stage is OutOfSync"
+	if got.State != core.StateFailed || !strings.Contains(got.FailureReason, want) {
+		t.Fatalf("deployment = %s %q, want reason containing %q", got.State, got.FailureReason, want)
+	}
+}
+
 func TestHandleStagingTransientErrorsBackOff(t *testing.T) {
 	t.Parallel()
 

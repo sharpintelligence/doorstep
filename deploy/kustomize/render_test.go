@@ -132,6 +132,11 @@ func assertRenderedPod(t *testing.T, documents []document, wantEnv map[string]st
 	}
 }
 
+func assertClusterBindingsInDoorstep(t *testing.T, documents []document, want ...string) {
+	t.Helper()
+	assertBindingSubjectsNamespaced(t, documents, "doorstep", want...)
+}
+
 func assertBindingSubjectsNamespaced(t *testing.T, documents []document, namespace string, want ...string) {
 	t.Helper()
 	bindings := renderedOfKind(documents, "ClusterRoleBinding")
@@ -248,7 +253,7 @@ func TestJobGateComponentRenders(t *testing.T) {
 		"components": []string{"../components/job-gate"},
 	})
 	documents := render(t, dir)
-	assertBindingSubjectsNamespaced(t, documents, "doorstep", "doorstep-applications-reader", "doorstep-jobs-reader")
+	assertClusterBindingsInDoorstep(t, documents, "doorstep-applications-reader", "doorstep-jobs-reader")
 	var roles []string
 	for _, role := range renderedOfKind(documents, "ClusterRole") {
 		roles = append(roles, role.lookup(t, "metadata", "name").(string))
@@ -289,7 +294,7 @@ func TestPodDiagnosticsComponentsRender(t *testing.T) {
 				"components": tt.components,
 			})
 			documents := render(t, dir)
-			assertBindingSubjectsNamespaced(t, documents, "doorstep", tt.wantBindings...)
+			assertClusterBindingsInDoorstep(t, documents, tt.wantBindings...)
 			var roles []string
 			for _, role := range renderedOfKind(documents, "ClusterRole") {
 				roles = append(roles, role.lookup(t, "metadata", "name").(string))
@@ -305,26 +310,88 @@ func TestPodDiagnosticsComponentsRender(t *testing.T) {
 	}
 }
 
-func TestDocumentedPodsRoleBindingMatchesComponent(t *testing.T) {
+func TestDocumentedRoleBindingsMatchComponents(t *testing.T) {
 	t.Parallel()
 
-	blocks := documentedKubernetesBlocks(t, "doorstep-pods-reader")
-	if len(blocks) != 1 {
-		t.Fatalf("got %d documented blocks naming doorstep-pods-reader, want 1", len(blocks))
+	tests := []struct {
+		role string
+		file string
+	}{
+		{role: "doorstep-pods-reader", file: "components/pod-diagnostics/rbac.yaml"},
+		{role: "doorstep-backup-runner", file: "components/backup-gate/rbac.yaml"},
 	}
-	var binding map[string]any
-	if err := yaml.Unmarshal([]byte(blocks[0]), &binding); err != nil {
-		t.Fatal(err)
+	for _, tt := range tests {
+		t.Run(tt.role, func(t *testing.T) {
+			t.Parallel()
+			blocks := documentedKubernetesBlocks(t, tt.role)
+			if len(blocks) != 1 {
+				t.Fatalf("got %d documented blocks naming %s, want 1", len(blocks), tt.role)
+			}
+			var binding map[string]any
+			if err := yaml.Unmarshal([]byte(blocks[0]), &binding); err != nil {
+				t.Fatal(err)
+			}
+			doc := document(binding)
+			if kind := doc.lookup(t, "kind"); kind != "RoleBinding" {
+				t.Errorf("documented kind = %v, want RoleBinding", kind)
+			}
+			if ref := doc.lookup(t, "roleRef", "name"); ref != findDocument(t, tt.file, "ClusterRole", tt.role).lookup(t, "metadata", "name") {
+				t.Errorf("documented roleRef = %v", ref)
+			}
+			if subject := doc.lookup(t, "subjects", 0, "name"); subject != "doorstep" {
+				t.Errorf("documented subject = %v, want doorstep", subject)
+			}
+		})
 	}
-	doc := document(binding)
-	if kind := doc.lookup(t, "kind"); kind != "RoleBinding" {
-		t.Errorf("documented kind = %v, want RoleBinding", kind)
+}
+
+func TestBackupGateComponentRendersWithoutBinding(t *testing.T) {
+	t.Parallel()
+
+	dir := writeOverlay(t, map[string]any{
+		"apiVersion": "kustomize.config.k8s.io/v1beta1",
+		"kind":       "Kustomization",
+		"namespace":  "doorstep",
+		"resources":  []string{"../base"},
+		"components": []string{"../components/backup-gate"},
+	})
+	documents := render(t, dir)
+	assertClusterBindingsInDoorstep(t, documents, "doorstep-applications-reader")
+	if bindings := renderedOfKind(documents, "RoleBinding"); len(bindings) != 0 {
+		t.Errorf("component renders %d RoleBindings; operators bind it per namespace", len(bindings))
 	}
-	if ref := doc.lookup(t, "roleRef", "name"); ref != findDocument(t, "components/pod-diagnostics/rbac.yaml", "ClusterRole", "doorstep-pods-reader").lookup(t, "metadata", "name") {
-		t.Errorf("documented roleRef = %v", ref)
+	var roles []string
+	for _, role := range renderedOfKind(documents, "ClusterRole") {
+		roles = append(roles, role.lookup(t, "metadata", "name").(string))
 	}
-	if subject := doc.lookup(t, "subjects", 0, "name"); subject != "doorstep" {
-		t.Errorf("documented subject = %v, want doorstep", subject)
+	slices.Sort(roles)
+	if want := []string{"doorstep-applications-reader", "doorstep-backup-runner"}; !slices.Equal(roles, want) {
+		t.Errorf("cluster roles = %v, want %v", roles, want)
+	}
+}
+
+func TestSelfHostedExampleBindsBackupRunner(t *testing.T) {
+	t.Parallel()
+
+	bindings := renderedOfKind(render(t, "examples/self-hosted"), "RoleBinding")
+	if len(bindings) != 1 {
+		t.Fatalf("got %d RoleBindings, want 1", len(bindings))
+	}
+	binding := bindings[0]
+	checks := []struct {
+		path []any
+		want any
+	}{
+		{[]any{"metadata", "namespace"}, "doorstep"},
+		{[]any{"roleRef", "kind"}, "ClusterRole"},
+		{[]any{"roleRef", "name"}, "doorstep-backup-runner"},
+		{[]any{"subjects", 0, "name"}, "doorstep"},
+		{[]any{"subjects", 0, "namespace"}, "doorstep"},
+	}
+	for _, c := range checks {
+		if got := binding.lookup(t, c.path...); got != c.want {
+			t.Errorf("%v = %v, want %v", c.path, got, c.want)
+		}
 	}
 }
 
