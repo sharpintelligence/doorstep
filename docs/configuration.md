@@ -28,6 +28,7 @@ Settings come from, highest first: command-line flags, `DOORSTEP_*` environment 
 | `DOORSTEP_KUBECONFIG` | `--kubeconfig` | `kubernetes.kubeconfig` | in-cluster | Kubeconfig for reading Argo CD. `$KUBECONFIG` and `~/.kube/config` are never used. |
 | `DOORSTEP_KUBE_CONTEXT` | `--kube-context` | `kubernetes.context` | `current-context` | Needs a kubeconfig. |
 | `DOORSTEP_KUBE_POD_DIAGNOSTICS` | | `kubernetes.pod_diagnostics` | `false` | Read pods of a failing deploy to tell a bad node from a bad version ([install.md](install.md#argo-cd-access)). |
+| `DOORSTEP_STAGED` | `--staged` | | `false` | Staged copy of doorstep ([staging.md](staging.md)): serves the UI, API and health endpoints from the database and refuses writes with `403`. Runs no deployment worker, intake, poller, staging sweep, mirrors or notifier, and connects to no GitHub, registry, Kubernetes, Prometheus, sign-in provider or notification endpoint. |
 | `DOORSTEP_LOCK_REMINDER_INTERVAL` | | `locks.reminder_interval` | `24h` | Remind about held freeze locks; `0s` disables. |
 
 A secret given through a variable replaces the file key: setting either database variable replaces `database.url_file`, and two sources at the same level conflict. With at least one app configured, `serve` needs the GitHub App and a Kubernetes connection. It connects to Postgres, applies migrations and only then listens; on failure it exits and relies on the supervisor to restart it.
