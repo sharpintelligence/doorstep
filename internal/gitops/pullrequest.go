@@ -259,6 +259,7 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 			slog.String("app", t.App), slog.Int("pull_request", pr.Number))
 		return Result{}, false, r.syncHead(ctx, expected, subject+"\n\n"+body)
 	}
+	ctx = context.WithoutCancel(ctx)
 	sha, err := r.repo.MergePullRequest(ctx, pr.Number, github.MergeRequest{
 		SHA:     pr.HeadSHA,
 		Title:   subject,
