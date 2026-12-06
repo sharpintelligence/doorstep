@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
@@ -28,17 +30,64 @@ func (f *fakeContentBlocks) set(blocks ...core.Block) {
 	f.blocks = blocks
 }
 
+func (f *fakeContentBlocks) fail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.err = err
+}
+
 func (f *fakeContentBlocks) ActiveContentBlocks(context.Context, core.Target) ([]core.Block, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.blocks, f.err
 }
 
+type githubGit struct {
+	intake.GitHub
+	fakeGit
+}
+
+func (g githubGit) BranchHead(ctx context.Context, repository, branch string) (string, error) {
+	return g.GitHub.BranchHead(ctx, repository, branch)
+}
+
+type pullCompare struct {
+	compare func(ctx context.Context, repository, base, head string) (github.FileComparison, error)
+	mu      sync.Mutex
+	fail    map[string]bool
+	calls   map[string]int
+}
+
+func (c *pullCompare) files(ctx context.Context, repository, base, head string) (github.FileComparison, error) {
+	c.mu.Lock()
+	c.calls[head]++
+	failing := c.fail[head]
+	c.mu.Unlock()
+	if failing {
+		return github.FileComparison{}, errors.New("no common ancestor")
+	}
+	return c.compare(ctx, repository, base, head)
+}
+
+func (c *pullCompare) failing(head string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fail[head] = true
+}
+
+func (c *pullCompare) count(head string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls[head]
+}
+
 type pullFixture struct {
-	srv    *githubtest.Server
-	repo   *githubtest.Repo
-	blocks *fakeContentBlocks
-	svc    *Service
+	srv     *githubtest.Server
+	repo    *githubtest.Repo
+	blocks  *fakeContentBlocks
+	compare *pullCompare
+	now     atomic.Pointer[time.Time]
+	svc     *Service
 }
 
 func newPullFixture(t *testing.T, apps ...App) *pullFixture {
@@ -51,22 +100,36 @@ func newPullFixture(t *testing.T, apps ...App) *pullFixture {
 	}
 	writer := gitops.New(client, gitops.Options{})
 	gh := intake.GitHub{Clients: client}
-	blocks := &fakeContentBlocks{}
-	svc, err := New(Options{
+	f := &pullFixture{
+		srv:     srv,
+		repo:    repo,
+		blocks:  &fakeContentBlocks{},
+		compare: &pullCompare{compare: gh.CompareFiles, fail: map[string]bool{}, calls: map[string]int{}},
+	}
+	start := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	f.now.Store(&start)
+	f.svc, err = New(Options{
 		Apps:         apps,
 		Branches:     writer,
 		Trees:        writer,
 		Applications: fakeApplications{},
-		Git:          fakeGit{},
+		Git:          githubGit{GitHub: gh},
 		Compare:      gh.CompareFiles,
 		PullStatuses: gh,
-		Blocks:       blocks,
+		PullCompare:  f.compare.files,
+		Blocks:       f.blocks,
 		AppURL:       func(app string) string { return "https://doorstep.example/apps/" + app },
+		Now:          func() time.Time { return *f.now.Load() },
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	return &pullFixture{srv: srv, repo: repo, blocks: blocks, svc: svc}
+	return f
+}
+
+func (f *pullFixture) advance(d time.Duration) {
+	next := f.now.Load().Add(d)
+	f.now.Store(&next)
 }
 
 func (f *pullFixture) statuses(sha string) []githubtest.Status {
@@ -86,21 +149,8 @@ func (f *pullFixture) mark(t *testing.T) {
 	}
 }
 
-func statusApp() App {
-	app := ntfyApp()
-	app.Statuses = true
-	return app
-}
-
-func TestMarkPullRequestsThatCarryABlockedChange(t *testing.T) {
-	t.Parallel()
-
-	f := newPullFixture(t, statusApp())
-	good := f.repo.Commit("main", "ntfy v1", map[string]string{
-		"kubernetes/apps/ntfy/app.yaml":    "tag: v1\n",
-		"kubernetes/apps/ntfy/values.yaml": "replicas: 1\n",
-	})
-	bad := f.repo.Commit("main", "ntfy v2", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v2\n"})
+func (f *pullFixture) block(t *testing.T, good, bad string) core.Block {
+	t.Helper()
 	kept, err := f.svc.Content(t.Context(), ntfy, good)
 	if err != nil {
 		t.Fatalf("Content: %v", err)
@@ -109,8 +159,42 @@ func TestMarkPullRequestsThatCarryABlockedChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Content: %v", err)
 	}
-	block := core.Block{ID: 7, Target: ntfy, Commit: core.Commit{Repository: homelab, SHA: bad}, Files: core.ContentChange(kept, blocked)}
-	f.blocks.set(block)
+	b := core.Block{ID: 7, Target: ntfy, Commit: core.Commit{Repository: homelab, SHA: bad}, Files: core.ContentChange(kept, blocked)}
+	f.blocks.set(b)
+	return b
+}
+
+func statusApp() App {
+	app := ntfyApp()
+	app.Statuses = true
+	return app
+}
+
+func heldStatus(bad string) githubtest.Status {
+	return githubtest.Status{
+		Context:     "doorstep/ntfy/blocked",
+		State:       "failure",
+		Description: "Block 7 holds the change of " + bad[:12] + "; ntfy will not promote this until a blocked file changes or the block is cleared",
+		TargetURL:   "https://doorstep.example/apps/ntfy",
+	}
+}
+
+var freeStatus = githubtest.Status{Context: "doorstep/ntfy/blocked", State: "success", Description: "No doorstep block holds this change", TargetURL: "https://doorstep.example/apps/ntfy"}
+
+func (f *pullFixture) seed() string {
+	return f.repo.Commit("main", "ntfy v1", map[string]string{
+		"kubernetes/apps/ntfy/app.yaml":    "tag: v1\n",
+		"kubernetes/apps/ntfy/values.yaml": "replicas: 1\n",
+	})
+}
+
+func TestMarkPullRequestsThatCarryABlockedChange(t *testing.T) {
+	t.Parallel()
+
+	f := newPullFixture(t, statusApp())
+	good := f.seed()
+	bad := f.repo.Commit("main", "ntfy v2", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v2\n"})
+	block := f.block(t, good, bad)
 
 	values := f.open("values", map[string]string{"kubernetes/apps/ntfy/values.yaml": "replicas: 2\n"})
 	fix := f.open("fix", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v3\n"})
@@ -118,18 +202,11 @@ func TestMarkPullRequestsThatCarryABlockedChange(t *testing.T) {
 	docs := f.open("docs", map[string]string{"kubernetes/apps/ntfy/README.md": "# ntfy\n"})
 	f.mark(t)
 
-	held := githubtest.Status{
-		Context:     "doorstep/ntfy/blocked",
-		State:       "failure",
-		Description: "Block 7 holds the change of " + bad[:12] + "; ntfy will not promote this until a blocked file changes or the block is cleared",
-		TargetURL:   "https://doorstep.example/apps/ntfy",
+	if got := f.statuses(values); len(got) != 1 || got[0] != heldStatus(bad) {
+		t.Errorf("statuses of the values change = %+v, want %+v", got, heldStatus(bad))
 	}
-	free := githubtest.Status{Context: "doorstep/ntfy/blocked", State: "success", Description: "No doorstep block holds this change", TargetURL: "https://doorstep.example/apps/ntfy"}
-	if got := f.statuses(values); len(got) != 1 || got[0] != held {
-		t.Errorf("statuses of the values change = %+v, want %+v", got, held)
-	}
-	if got := f.statuses(fix); len(got) != 1 || got[0] != free {
-		t.Errorf("statuses of the fix = %+v, want %+v", got, free)
+	if got := f.statuses(fix); len(got) != 1 || got[0] != freeStatus {
+		t.Errorf("statuses of the fix = %+v, want %+v", got, freeStatus)
 	}
 	if got := append(f.statuses(grafana), f.statuses(docs)...); len(got) != 0 {
 		t.Errorf("statuses of pull requests that leave the app's paths alone = %+v", got)
@@ -143,7 +220,7 @@ func TestMarkPullRequestsThatCarryABlockedChange(t *testing.T) {
 
 	f.blocks.set()
 	f.mark(t)
-	if got := f.statuses(values); len(got) != 2 || got[1] != free {
+	if got := f.statuses(values); len(got) != 2 || got[1] != freeStatus {
 		t.Errorf("statuses of the values change after the block cleared = %+v, want success last", got)
 	}
 	if got := f.statuses(fix); len(got) != 1 {
@@ -153,8 +230,34 @@ func TestMarkPullRequestsThatCarryABlockedChange(t *testing.T) {
 	f.blocks.set(block)
 	pushed := f.repo.Commit("values", "fix too", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v3\n"})
 	f.mark(t)
-	if got := f.statuses(pushed); len(got) != 1 || got[0] != free {
-		t.Errorf("statuses of the values change after it changed app.yaml = %+v, want %+v", got, free)
+	if got := f.statuses(pushed); len(got) != 1 || got[0] != freeStatus {
+		t.Errorf("statuses of the values change after it changed app.yaml = %+v, want %+v", got, freeStatus)
+	}
+}
+
+func TestMarkPullRequestsJudgesWhatMainHoldsAfterTheMerge(t *testing.T) {
+	t.Parallel()
+
+	f := newPullFixture(t, statusApp())
+	good := f.seed()
+	early := f.open("early", map[string]string{"kubernetes/apps/ntfy/values.yaml": "replicas: 2\n"})
+	bad := f.repo.Commit("main", "ntfy v2", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v2\n"})
+	f.block(t, good, bad)
+	late := f.open("late", map[string]string{"kubernetes/apps/ntfy/values.yaml": "replicas: 3\n"})
+	f.mark(t)
+
+	for name, head := range map[string]string{"branched before the blocked merge": early, "branched after it": late} {
+		if got := f.statuses(head); len(got) != 1 || got[0] != heldStatus(bad) {
+			t.Errorf("statuses of the pull request %s = %+v, want %+v", name, got, heldStatus(bad))
+		}
+	}
+
+	f.repo.Commit("main", "ntfy v3", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v3\n"})
+	f.mark(t)
+	for name, head := range map[string]string{"branched before the blocked merge": early, "branched after it": late} {
+		if got := f.statuses(head); len(got) != 2 || got[1] != freeStatus {
+			t.Errorf("statuses of the pull request %s once main fixed app.yaml = %+v, want success last", name, got)
+		}
 	}
 }
 
@@ -162,7 +265,7 @@ func TestMarkPullRequestsSkipsAppsWithoutStatuses(t *testing.T) {
 	t.Parallel()
 
 	f := newPullFixture(t, ntfyApp())
-	f.repo.Commit("main", "ntfy v1", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v1\n"})
+	f.seed()
 	head := f.open("bump", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v2\n"})
 	f.mark(t)
 	if got := f.statuses(head); len(got) != 0 {
@@ -174,7 +277,7 @@ func TestMarkPullRequestsReportsFailuresAndKeepsGoing(t *testing.T) {
 	t.Parallel()
 
 	f := newPullFixture(t, statusApp())
-	f.repo.Commit("main", "ntfy v1", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v1\n"})
+	f.seed()
 	first := f.open("first", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v2\n"})
 	second := f.open("second", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v3\n"})
 	var rejected atomic.Bool
@@ -197,10 +300,67 @@ func TestMarkPullRequestsReportsFailuresAndKeepsGoing(t *testing.T) {
 		t.Errorf("statuses of the first pull request after a retry = %+v, want one", got)
 	}
 
-	f.blocks.mu.Lock()
-	f.blocks.err = errors.New("database down")
-	f.blocks.mu.Unlock()
+	f.blocks.fail(errors.New("database down"))
 	if err := f.svc.MarkPullRequests(t.Context()); err == nil || !strings.Contains(err.Error(), "database down") {
 		t.Errorf("MarkPullRequests error = %v, want the blocks error", err)
+	}
+}
+
+func TestMarkPullRequestsBacksOffFailedReadsAndForgetsClosedPulls(t *testing.T) {
+	t.Parallel()
+
+	f := newPullFixture(t, statusApp())
+	f.seed()
+	fork := f.open("fork", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v2\n"})
+	closed := f.open("closed", map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v3\n"})
+	f.compare.failing(fork)
+	if err := f.svc.MarkPullRequests(t.Context()); err == nil || !strings.Contains(err.Error(), "pull request #1") {
+		t.Fatalf("MarkPullRequests error = %v, want one naming pull request #1", err)
+	}
+	f.repo.ClosePull(2)
+	f.mark(t)
+	if got := f.compare.count(fork); got != 1 {
+		t.Errorf("compared the failing head %d times within the backoff, want 1", got)
+	}
+	marks := f.svc.marks.apps[ntfy]
+	if _, ok := marks.reads[closed]; ok {
+		t.Error("kept the read of a closed pull request")
+	}
+	if _, ok := marks.posted[closed]; ok {
+		t.Error("kept the status of a closed pull request")
+	}
+
+	f.advance(FailedReadBackoff)
+	if err := f.svc.MarkPullRequests(t.Context()); err == nil {
+		t.Error("MarkPullRequests after the backoff succeeded, want the failing read retried")
+	}
+	if got := f.compare.count(fork); got != 2 {
+		t.Errorf("compared the failing head %d times after the backoff, want 2", got)
+	}
+}
+
+func TestMarkPullRequestsReadsABoundedNumberOfNewHeadsPerRound(t *testing.T) {
+	t.Parallel()
+
+	f := newPullFixture(t, statusApp())
+	f.seed()
+	var heads []string
+	for i := range MaxNewHeadsPerRound + 2 {
+		heads = append(heads, f.open("bump-"+strconv.Itoa(i), map[string]string{"kubernetes/apps/ntfy/app.yaml": "tag: v" + strconv.Itoa(i+2) + "\n"}))
+	}
+	marked := func() int {
+		n := 0
+		for _, head := range heads {
+			n += len(f.statuses(head))
+		}
+		return n
+	}
+	f.mark(t)
+	if got := marked(); got != MaxNewHeadsPerRound {
+		t.Errorf("marked %d pull requests in the first round, want %d", got, MaxNewHeadsPerRound)
+	}
+	f.mark(t)
+	if got := marked(); got != len(heads) {
+		t.Errorf("marked %d pull requests after two rounds, want %d", got, len(heads))
 	}
 }

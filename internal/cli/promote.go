@@ -44,6 +44,7 @@ func newPromotions(in promoteInput) (*promote.Service, error) {
 		Compare:      deployable.Memoize(intake.GitHub{Clients: in.githubApp}.CompareFiles, compareMemoSize),
 		PullRequests: intake.GitHub{Clients: in.githubApp},
 		PullStatuses: intake.GitHub{Clients: in.githubApp},
+		PullCompare:  intake.GitHub{Clients: in.githubApp}.CompareFiles,
 		Blocks:       in.blocks,
 		AppURL:       in.appURL,
 		Interval:     in.interval,

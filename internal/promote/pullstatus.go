@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 
 const (
 	MaxOpenPullRequests = 100
+	MaxNewHeadsPerRound = 10
+	FailedReadBackoff   = 15 * time.Minute
 	shortSHALength      = 12
 	markWarnInterval    = time.Hour
 )
@@ -30,20 +33,57 @@ func BlockedStatusContext(app string) string {
 	return core.StatusContextPrefix + app + "/blocked"
 }
 
-type pullKey struct {
-	target core.Target
-	sha    string
-}
-
 type pullRead struct {
 	touches bool
-	content core.Content
+	full    bool
+	changes core.Content
+	err     error
+	retry   time.Time
+}
+
+func (r pullRead) merged(main core.Content) core.Content {
+	if r.full {
+		return r.changes
+	}
+	out := maps.Clone(main)
+	for path, blob := range r.changes {
+		if blob == "" {
+			delete(out, path)
+		} else {
+			out[path] = blob
+		}
+	}
+	return out
+}
+
+type appMarks struct {
+	mainHead string
+	main     core.Content
+	reads    map[string]pullRead
+	posted   map[string]github.CommitStatusRequest
+}
+
+func (m *appMarks) keep(pulls []github.PullRequest) {
+	open := make(map[string]bool, len(pulls))
+	for _, pr := range pulls {
+		open[pr.HeadSHA] = true
+	}
+	maps.DeleteFunc(m.reads, func(sha string, _ pullRead) bool { return !open[sha] })
+	maps.DeleteFunc(m.posted, func(sha string, _ github.CommitStatusRequest) bool { return !open[sha] })
 }
 
 type pullMarks struct {
-	mu     sync.Mutex
-	reads  map[pullKey]pullRead
-	posted map[pullKey]github.CommitStatusRequest
+	mu   sync.Mutex
+	apps map[core.Target]*appMarks
+}
+
+func (p *pullMarks) app(t core.Target) *appMarks {
+	m, ok := p.apps[t]
+	if !ok {
+		m = &appMarks{reads: map[string]pullRead{}, posted: map[string]github.CommitStatusRequest{}}
+		p.apps[t] = m
+	}
+	return m
 }
 
 type openPulls struct {
@@ -59,7 +99,6 @@ func (s *Service) MarkPullRequests(ctx context.Context) error {
 	defer s.marks.mu.Unlock()
 	var errs []error
 	listed := map[string]openPulls{}
-	seen := map[pullKey]bool{}
 	for _, t := range s.order {
 		app := s.apps[t]
 		if !app.Statuses {
@@ -71,69 +110,123 @@ func (s *Service) MarkPullRequests(ctx context.Context) error {
 			open.pulls, open.err = s.pullStatuses.OpenPullRequests(ctx, app.Branch.Repository, app.Branch.Main, MaxOpenPullRequests)
 			listed[key] = open
 		}
-		err := open.err
-		if err == nil {
-			err = s.markApp(ctx, app, open.pulls, seen)
+		if open.err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", t, open.err))
+			continue
 		}
-		if err != nil {
+		marks := s.marks.app(t)
+		marks.keep(open.pulls)
+		if err := s.markApp(ctx, app, marks, open.pulls); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", t, err))
 		}
-	}
-	if len(errs) == 0 {
-		s.marks.forget(seen)
 	}
 	return errors.Join(errs...)
 }
 
-func (s *Service) markApp(ctx context.Context, app App, pulls []github.PullRequest, seen map[pullKey]bool) error {
+func (s *Service) markApp(ctx context.Context, app App, m *appMarks, pulls []github.PullRequest) error {
 	blocks, err := s.contentBlocks.ActiveContentBlocks(ctx, app.Target)
 	if err != nil {
 		return err
 	}
+	if err := s.readMain(ctx, app, m); err != nil {
+		return err
+	}
 	var errs []error
+	budget := MaxNewHeadsPerRound
 	for _, pr := range pulls {
 		if core.ValidateCommitSHA(pr.HeadSHA) != nil || core.ValidateCommitSHA(pr.BaseSHA) != nil {
 			continue
 		}
-		key := pullKey{target: app.Target, sha: pr.HeadSHA}
-		seen[key] = true
-		read, err := s.readPull(ctx, app, pr, key)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("pull request #%d: %w", pr.Number, err))
+		read, ok := m.reads[pr.HeadSHA]
+		if !ok || (read.err != nil && !s.now().Before(read.retry)) {
+			if budget == 0 {
+				continue
+			}
+			budget--
+			read = s.readPull(ctx, app, pr)
+			m.reads[pr.HeadSHA] = read
+			if read.err != nil {
+				errs = append(errs, fmt.Errorf("pull request #%d: %w", pr.Number, read.err))
+			}
+		}
+		if read.err != nil || !read.touches {
 			continue
 		}
-		if !read.touches {
-			continue
-		}
-		req := s.blockedStatus(app, blocks, read.content)
-		if s.marks.posted[key] == req {
+		req := s.blockedStatus(app, blocks, read.merged(m.main))
+		if m.posted[pr.HeadSHA] == req {
 			continue
 		}
 		if err := s.pullStatuses.CreateCommitStatus(ctx, app.Branch.Repository, pr.HeadSHA, req); err != nil {
 			errs = append(errs, fmt.Errorf("pull request #%d: %w", pr.Number, err))
-			continue
+			break
 		}
-		s.marks.posted[key] = req
+		m.posted[pr.HeadSHA] = req
 	}
 	return errors.Join(errs...)
 }
 
-func (s *Service) readPull(ctx context.Context, app App, pr github.PullRequest, key pullKey) (pullRead, error) {
-	if read, ok := s.marks.reads[key]; ok {
-		return read, nil
+func (s *Service) readMain(ctx context.Context, app App, m *appMarks) error {
+	head, err := s.git.BranchHead(ctx, app.Branch.Repository, app.Branch.Main)
+	if err != nil {
+		return err
 	}
-	files, truncated, err := s.changedFiles(ctx, app, pr.BaseSHA, pr.HeadSHA)
+	if head == "" {
+		return fmt.Errorf("branch %s of %s does not exist", app.Branch.Main, app.Branch.Repository)
+	}
+	if head == m.mainHead {
+		return nil
+	}
+	content, err := s.Content(ctx, app.Target, head)
+	if err != nil {
+		return err
+	}
+	m.mainHead, m.main = head, content
+	return nil
+}
+
+func (s *Service) readPull(ctx context.Context, app App, pr github.PullRequest) pullRead {
+	read, err := s.pullChanges(ctx, app, pr)
+	if err != nil {
+		return pullRead{err: err, retry: s.now().Add(FailedReadBackoff)}
+	}
+	return read
+}
+
+func (s *Service) pullChanges(ctx context.Context, app App, pr github.PullRequest) (pullRead, error) {
+	comparison, err := s.pullCompare(ctx, app.Branch.Repository, pr.BaseSHA, pr.HeadSHA)
 	if err != nil {
 		return pullRead{}, err
 	}
-	read := pullRead{touches: truncated || len(files) > 0}
-	if read.touches {
-		if read.content, err = s.Content(ctx, app.Target, pr.HeadSHA); err != nil {
-			return pullRead{}, err
+	if comparison.Truncated {
+		content, err := s.Content(ctx, app.Target, pr.HeadSHA)
+		return pullRead{touches: true, full: true, changes: content}, err
+	}
+	changes := core.Content{}
+	for _, f := range comparison.Files {
+		if f.PreviousPath != "" && app.counts(f.PreviousPath) {
+			changes[f.PreviousPath] = ""
+		}
+		if app.counts(f.Path) {
+			changes[f.Path] = ""
 		}
 	}
-	s.marks.reads[key] = read
-	return read, nil
+	if len(changes) == 0 {
+		return pullRead{}, nil
+	}
+	commit, err := s.trees.ReadCommit(ctx, app.Branch, pr.HeadSHA)
+	if err != nil {
+		return pullRead{}, err
+	}
+	for path := range changes {
+		entry, found, err := s.lookup(ctx, app, commit.Tree, path)
+		if err != nil {
+			return pullRead{}, err
+		}
+		if found && entry.Type == github.TreeTypeBlob {
+			changes[path] = entry.SHA
+		}
+	}
+	return pullRead{touches: true, changes: changes}, nil
 }
 
 func (s *Service) blockedStatus(app App, blocks []core.Block, content core.Content) github.CommitStatusRequest {
@@ -154,19 +247,6 @@ func (s *Service) blockedStatus(app App, blocks []core.Block, content core.Conte
 		}
 	}
 	return req
-}
-
-func (m *pullMarks) forget(seen map[pullKey]bool) {
-	for key := range m.reads {
-		if !seen[key] {
-			delete(m.reads, key)
-		}
-	}
-	for key := range m.posted {
-		if !seen[key] {
-			delete(m.posted, key)
-		}
-	}
 }
 
 func shortSHA(sha string) string {

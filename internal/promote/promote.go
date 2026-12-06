@@ -12,7 +12,6 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/argocd"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/deployable"
-	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
 	"github.com/sharpintelligence/doorstep/internal/pathglob"
 )
@@ -68,6 +67,7 @@ type Options struct {
 	Compare      deployable.Compare
 	PullRequests PullRequests
 	PullStatuses PullStatuses
+	PullCompare  deployable.Compare
 	Blocks       ContentBlocks
 	AppURL       func(app string) string
 	Interval     time.Duration
@@ -87,6 +87,7 @@ type Service struct {
 	compare       deployable.Compare
 	pullRequests  PullRequests
 	pullStatuses  PullStatuses
+	pullCompare   deployable.Compare
 	contentBlocks ContentBlocks
 	appURL        func(app string) string
 	marks         pullMarks
@@ -120,13 +121,17 @@ func New(opts Options) (*Service, error) {
 		compare:       opts.Compare,
 		pullRequests:  opts.PullRequests,
 		pullStatuses:  opts.PullStatuses,
+		pullCompare:   opts.PullCompare,
 		contentBlocks: opts.Blocks,
 		appURL:        opts.AppURL,
-		marks:         pullMarks{reads: map[pullKey]pullRead{}, posted: map[pullKey]github.CommitStatusRequest{}},
+		marks:         pullMarks{apps: map[core.Target]*appMarks{}},
 		interval:      opts.Interval,
 		now:           opts.Now,
 		logger:        opts.Logger,
 		restored:      map[core.Target]bool{},
+	}
+	if s.pullCompare == nil {
+		s.pullCompare = s.compare
 	}
 	if s.interval <= 0 {
 		s.interval = DefaultOnboardInterval

@@ -40,9 +40,9 @@ Blocks of promoted apps live in the `blocks` table beside digest and commit bloc
 
 ### Pull requests that carry a blocked change
 
-Before the merge, doorstep marks open pull requests into the app's `main` with a `doorstep/<app>/blocked` commit status on their head, in doorstep's reserved status prefix ([ADR 0014](0014-external-gates-and-commit-status-mirror.md)). A pull request is marked for an app when it changes a counted file under the app's paths, by the compare of its base and head (a truncated compare counts as a change); the head's content, read like a candidate's, is `failure` when an active block of the app holds it, naming the block and its blocked commit, and `success` otherwise. Pull requests that change none of the app's files are not marked, since `main` holds whatever they leave alone.
+Before the merge, doorstep marks open pull requests into the app's `main` with a `doorstep/<app>/blocked` commit status on their head, in doorstep's reserved status prefix ([ADR 0014](0014-external-gates-and-commit-status-mirror.md)). A pull request is marked for an app when it changes a counted file under the app's paths, by the compare of its base and head, which GitHub takes from their merge base. What is judged is what `main` would hold after the merge: the content of the current head of `main`, with each counted file the pull request changes set to its blob at the pull request's head, or removed when the head lacks it. A pull request branched before a blocked merge therefore carries that change once merged, and one branched after it no longer does once a fix reaches `main`. Conflicts are not modelled, and a truncated compare falls back to the head's whole content. The status is `failure` when an active block of the app holds that content, naming the block and its blocked commit, and `success` otherwise. Pull requests that change none of the app's files are not marked, since `main` holds whatever they leave alone.
 
-doorstep lists open pull requests on the promoted apps' onboarding cadence, which is the intake poll interval, or a minute with polling off: at most the 100 most recently updated per repository and branch, with no webhook. It reads each new head once (compare and content, from the commit and tree caches), keeps the reads and the last posted status per app and head in memory for heads still open, re-checks blocks every round from Postgres, and posts only when the status changes. Like the gate status mirror it is best effort and never affects deploys: a failure is retried the next round and logged at most hourly unless it changes, and `source.statuses: false` turns it off.
+doorstep lists open pull requests on the promoted apps' onboarding cadence, which is the intake poll interval, or a minute with polling off: at most the 100 most recently updated per repository and branch, with no webhook. Each round it reads the content of `main` again only when its head moved, re-checks blocks from Postgres, and posts only when a status changes. It reads each new pull request head once, at most 10 new heads per app per round: one compare, kept out of intake's compare cache, and the head's blobs of the changed files, from the commit and tree caches. The reads and the last posted status are kept in memory per app and head, and forgotten for heads no longer open whenever the app's list loads, so they stay within the listed pull requests. A head whose read fails, such as a fork whose commits cannot be read, is retried after 15 minutes rather than every round. Like the gate status mirror it is best effort and never affects deploys: a failed status is retried the next round, failures are logged at most hourly unless they change, and `source.statuses: false` turns it off.
 
 Pros:
 
@@ -111,11 +111,11 @@ Cons:
 Pros:
 
 - One pass follows both new heads and blocks created or cleared, with the permissions and events the App already has, and with webhooks inactive.
-- Bounded: one list call per repository each round, GitHub reads only for new heads, one Postgres query per app.
+- Bounded: one list call per repository each round, GitHub reads only for new heads (at most 10 per app per round) and for a moved `main`, one Postgres query per app.
 
 Cons:
 
-- A status lags a push or a block by up to a poll interval, and more than 100 open pull requests into one branch leaves the oldest unmarked.
+- A status lags a push, a merge to `main` or a block by up to a poll interval (longer for a burst of new heads), and more than 100 open pull requests into one branch leaves the oldest unmarked.
 - Every replica marks pull requests on its own; the statuses are identical, so the cost is duplicate API calls.
 
 ### No signal before the merge
