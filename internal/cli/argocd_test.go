@@ -245,6 +245,7 @@ func TestGitHubAncestry(t *testing.T) {
 		{name: "diverged", repository: "example-user/homelab", ancestor: second, descendant: side},
 		{name: "unknown commit", repository: "example-user/homelab", ancestor: first, descendant: strings.Repeat("e", 40), wantWarning: true},
 		{name: "malformed repository", repository: "homelab", ancestor: first, descendant: second, wantErr: "must be owner/name"},
+		{name: "repository with extra segment", repository: "example-user/homelab/extra", ancestor: first, descendant: second, wantErr: "must be owner/name"},
 		{name: "not installed", repository: "example-user/other", ancestor: first, descendant: second, wantErr: "not installed"},
 	}
 	for _, tt := range tests {

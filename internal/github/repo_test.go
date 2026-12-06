@@ -468,3 +468,24 @@ func TestCreatePullRequestAlreadyExists(t *testing.T) {
 		})
 	}
 }
+
+func TestSplitRepository(t *testing.T) {
+	tests := []struct {
+		in          string
+		owner, name string
+		ok          bool
+	}{
+		{"acme/blog", "acme", "blog", true},
+		{"acme", "", "", false},
+		{"/blog", "", "", false},
+		{"acme/", "", "", false},
+		{"acme/blog/extra", "", "", false},
+		{"", "", "", false},
+	}
+	for _, tt := range tests {
+		owner, name, ok := SplitRepository(tt.in)
+		if owner != tt.owner || name != tt.name || ok != tt.ok {
+			t.Errorf("SplitRepository(%q) = %q, %q, %v; want %q, %q, %v", tt.in, owner, name, ok, tt.owner, tt.name, tt.ok)
+		}
+	}
+}
