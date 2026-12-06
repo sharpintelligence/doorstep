@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
@@ -419,12 +418,8 @@ func TestSchemaOneActiveDeploymentPerApp(t *testing.T) {
 				if !errors.As(err, &pgErr) {
 					t.Fatalf("second active deployment: error %v, want a unique violation", err)
 				}
-				want := []string{"deployments_one_active_per_app", "deployments_one_in_flight_per_app"}
-				if first == core.StateStaging || second == core.StateStaging {
-					want = want[1:]
-				}
-				if !slices.Contains(want, pgErr.ConstraintName) {
-					t.Errorf("violated constraint %q, want one of %v", pgErr.ConstraintName, want)
+				if pgErr.ConstraintName != "deployments_one_in_flight_per_app" {
+					t.Errorf("violated constraint %q, want deployments_one_in_flight_per_app", pgErr.ConstraintName)
 				}
 
 				if _, err := insertRaw(t, st, "api", b); err != nil {
