@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd/argocdtest"
+	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
@@ -228,7 +229,7 @@ func (s *engineServe) awaitUnstaged(id core.DeploymentID) core.StagingRun {
 	}
 	deadline := time.Now().Add(engineWaitLimit)
 	for {
-		if _, ok := s.fixture.homelab.File("doorstep-staging", gitops.StagingPath(run)); !ok {
+		if _, ok := s.fixture.homelab.File(config.PromotedStagingBranch, gitops.StagingPath(run)); !ok {
 			return run
 		}
 		if time.Now().After(deadline) {
@@ -256,7 +257,7 @@ func TestEngineStagesAPromotedAppBeforePromoting(t *testing.T) {
 
 	run := s.awaitUnstaged(d.ID)
 	var stage githubtest.Commit
-	for _, c := range f.homelab.Commits("doorstep-staging") {
+	for _, c := range f.homelab.Commits(config.PromotedStagingBranch) {
 		if strings.HasPrefix(c.Message, "stage(") {
 			stage = c
 		}

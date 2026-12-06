@@ -12,7 +12,7 @@ Rollbacks never stage. Manual and urgent deploys stage like any deploy. Turn sta
 
 doorstep creates nothing in the cluster for staging. For each run it commits one parameter file to a branch of the app's GitOps repository, and an ApplicationSet you own turns that file into an Argo CD Application:
 
-1. On entering `staging`, doorstep records the run's repository and branch and commits `staging/<app>/<environment>.json` to `staging.branch` (default `doorstep-staging`). It creates the branch on first use as an orphan with no files, so it never contains your production manifests. Staging commits go straight to this branch, also for apps with `deploy.mode: pull_request`. doorstep writes the file only while the run's Application does not exist; once it does, doorstep only reads it.
+1. On entering `staging`, doorstep records the run's repository and branch and commits `staging/<app>/<environment>.json` to `staging.branch` (default `doorstep-staging`, or `doorstep-staging-promoted` for a [promoted app](#promoted-apps)). It creates the branch on first use as an orphan with no files, so it never contains your production manifests. Staging commits go straight to this branch, also for apps with `deploy.mode: pull_request`. doorstep writes the file only while the run's Application does not exist; once it does, doorstep only reads it.
 2. Your ApplicationSet's git files generator sees the file and creates an Application named after the environment, which deploys `staging.path` at the recorded commit, with the candidate image, into a namespace of the same name; for a promoted app the recorded commit is the candidate itself. For an app with `gitops.pin_source_ref`, it also renders the app's manifests from `source.repo` at the deployed commit.
 3. doorstep waits until that Application exists, is synced and has no operation running, then evaluates `gates.staging` (default: `staging-health`, a [`health`](gates.md#health) gate on the staging Application).
 4. When the gates pass, doorstep moves the deployment to `pinning` and deletes the file. The ApplicationSet deletes the Application and Argo CD prunes everything in it, the namespace included. When they fail or time out, doorstep fails the deployment and deletes the file the same way.
@@ -106,7 +106,7 @@ spec:
 
 ### ApplicationSet
 
-One ApplicationSet serves every staged app in the repository. It reads only `staging/*/*.json` on the staging branch:
+One ApplicationSet serves every staged image app in the repository. It reads only `staging/*/*.json` on the staging branch:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -163,7 +163,7 @@ spec:
 
 ### The staging overlay
 
-`staging.path` is a directory you own that composes the app's manifests for staging. It must not be `gitops.path`, or for a promoted app one of its `promote.paths`, which carry production credentials and hostnames. A kustomize overlay:
+`staging.path` is a directory you own that composes the app's manifests for staging. It must not be `gitops.path`, which carries production credentials and hostnames. For a promoted app it must not be or lie under one of its `promote.paths`, which are copied to `deploy/<app>` and can be rendered by the prod Application. A kustomize overlay:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -368,7 +368,7 @@ patches:
   - path: no-ingress.yaml
 ```
 
-The file has no `image`, so the shared template above fails on it under `missingkey=error`. Give the promoted apps an ApplicationSet of their own that lists their files, and exclude the same paths from the shared one with `exclude: true` entries after its `staging/*/*.json`:
+The file has no `image`, so the image apps' template above fails on it under `missingkey=error`, and one file the ApplicationSet controller cannot render stops it from creating or deleting any Application of that ApplicationSet: every image app's staging run on the branch would time out, and torn-down runs would keep their namespaces. Promoted apps therefore default to their own staging branch, `doorstep-staging-promoted`, watched by an ApplicationSet of their own:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -382,10 +382,9 @@ spec:
   generators:
     - git:
         repoURL: https://github.com/example-user/homelab.git
-        revision: doorstep-staging
+        revision: doorstep-staging-promoted
         files:
-          - path: "staging/ntfy/*.json"
-          - path: "staging/grafana/*.json"
+          - path: "staging/*/*.json"
   template:
     metadata:
       name: "{{.environment}}"
@@ -413,6 +412,7 @@ spec:
 ```
 
 - `targetRevision` is a commit of `main`, never `deploy/<app>`: staging runs the change before it is promoted.
+- To put a promoted app's files on the image apps' branch instead, by setting its `staging.branch` to `doorstep-staging`, first add an `exclude: true` entry for `staging/<app>/*.json` after the shared ApplicationSet's `staging/*/*.json` and give this ApplicationSet a second git generator on `doorstep-staging` for the same path, and only then enable staging for the app. Keep the two lists in step for every promoted app.
 - For a chart vendored in the repository, render the overlay with kustomize's `helmCharts` from a path relative to it, or replace `source` with a `templatePatch` whose sources are the chart path and a `ref:` source for value files, both at `{{.source.commit}}`, with the release namespace set to `{{.namespace}}`. `source.paths` lists the app's paths for such templates (`{{index .source.paths 0}}`).
 - Charts often render cluster-scoped RBAC, CRDs or webhooks. Remove them in the overlay: the AppProject refuses them, and a second copy would collide with production's. An app that cannot run without its cluster-scoped resources, such as an operator, a CRD bundle, Argo CD or an ingress controller, cannot stage; leave `staging.enabled` off for it.
 - The staging Application reads `main` directly. That does not bypass doorstep: nothing in the staging namespace serves production, and the namespace is deleted when the run ends.

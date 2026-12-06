@@ -326,6 +326,7 @@ func (a ArgoCD) Timeout() time.Duration {
 
 const (
 	DefaultStagingBranch  = "doorstep-staging"
+	PromotedStagingBranch = "doorstep-staging-promoted"
 	DefaultStagingTimeout = 30 * time.Minute
 	StagingHealthGate     = "staging-health"
 	StagingLockGate       = core.StagingLockGate
@@ -609,7 +610,7 @@ func (a App) withDefaults() App {
 	a.ArgoCD.Namespace = orDefault(a.ArgoCD.Namespace, DefaultArgoCDNamespace)
 	a.ArgoCD.SyncTimeout = new(Duration(a.ArgoCD.Timeout()))
 	a.Gates = a.Gates.withDefaults(a.Staging.Enabled)
-	a.Staging = a.Staging.withDefaults()
+	a.Staging = a.Staging.withDefaults(a.Promoted())
 	a.Notify = slices.Clone(a.Notify)
 	if a.Migrations != nil {
 		m := Migrations{Labels: slices.Clone(a.Migrations.Labels), Trailer: new(a.Migrations.TrailerEnabled()), Paths: slices.Clone(a.Migrations.Paths)}
@@ -657,8 +658,12 @@ func (p Pin) withDefaults(repository string) Pin {
 	return out
 }
 
-func (s Staging) withDefaults() Staging {
-	s.Branch = orDefault(s.Branch, DefaultStagingBranch)
+func (s Staging) withDefaults(promoted bool) Staging {
+	branch := DefaultStagingBranch
+	if promoted {
+		branch = PromotedStagingBranch
+	}
+	s.Branch = orDefault(s.Branch, branch)
 	s.Path = cleanRelative(s.Path)
 	s.Timeout = new(Duration(s.TimeoutOrDefault()))
 	return s

@@ -224,6 +224,12 @@ func TestStagingForPromotedApps(t *testing.T) {
 	if got := promotedCatalog(staged(nil)).Apps[0].Gates.Staging; len(got) != 1 || got[0].Name != StagingHealthGate {
 		t.Errorf("staging gates = %+v, want the staging-health default", got)
 	}
+	if got := promotedCatalog(staged(nil)).Apps[0].Staging.Branch; got != PromotedStagingBranch {
+		t.Errorf("staging.branch = %q, want %q", got, PromotedStagingBranch)
+	}
+	if err := promotedCatalog(staged(func(s *Staging) { s.Path = "kubernetes/apps/ntfy-staging" })).Validate(); err != nil {
+		t.Errorf("a staging path that only shares a prefix with a promoted path was refused: %v", err)
+	}
 	tests := []struct {
 		name    string
 		catalog Catalog
@@ -242,7 +248,12 @@ func TestStagingForPromotedApps(t *testing.T) {
 		{
 			name:    "staging path is a promoted path",
 			catalog: promotedCatalog(staged(func(s *Staging) { s.Path = "kubernetes/app-baseline/" })),
-			wantErr: "apps[0] (ntfy): staging.path: must differ from each of promote.paths",
+			wantErr: "apps[0] (ntfy): staging.path: must not be or lie under any of promote.paths",
+		},
+		{
+			name:    "staging path under a promoted path",
+			catalog: promotedCatalog(staged(func(s *Staging) { s.Path = "kubernetes/apps/ntfy/staging" })),
+			wantErr: "apps[0] (ntfy): staging.path: must not be or lie under any of promote.paths",
 		},
 		{
 			name:    "staging path required",
@@ -271,9 +282,9 @@ func TestStagingBranchIsNotAPromotedAppsSourceBranch(t *testing.T) {
 	staged := promotedApp()
 	staged.Staging = Staging{Enabled: true, Path: "kubernetes/staging/ntfy"}
 	other := minimalApp()
-	other.GitOps.Branch = DefaultStagingBranch
+	other.GitOps.Branch = PromotedStagingBranch
 	err = File{Apps: []App{staged, other}}.Catalog().Validate()
-	assertErrorContains(t, err, []string{"apps[0] (ntfy): staging.branch: doorstep-staging is the gitops.branch of apps[1] (blog) in example-user/homelab"})
+	assertErrorContains(t, err, []string{"apps[0] (ntfy): staging.branch: doorstep-staging-promoted is the gitops.branch of apps[1] (blog) in example-user/homelab"})
 }
 
 func stagingJob() Gate {

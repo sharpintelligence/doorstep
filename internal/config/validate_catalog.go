@@ -573,8 +573,8 @@ func validateStaging(r reporter, a App) {
 		r.check("staging.path", validateRelativePath(s.Path))
 	case !a.Promoted() && s.Path == a.GitOps.Path:
 		r.addf("staging.path", "must differ from gitops.path, which carries production credentials and hostnames")
-	case a.Promoted() && slices.Contains(a.Promote.Paths, s.Path):
-		r.addf("staging.path", "must differ from each of promote.paths, which carry production credentials and hostnames")
+	case a.Promoted() && slices.ContainsFunc(a.Promote.Paths, func(p string) bool { return pathCovers(p, s.Path) }):
+		r.addf("staging.path", "must not be or lie under any of promote.paths, which are promoted to production with the app")
 	}
 	if s.Timeout != nil && *s.Timeout <= 0 {
 		r.addf("staging.timeout", "must be positive")

@@ -206,7 +206,7 @@ apps:
       path: kubernetes/staging/ntfy
 `))
 	want := gitops.StagingTarget{
-		StagingBranch: gitops.StagingBranch{Owner: "example-user", Repo: "homelab", Branch: config.DefaultStagingBranch},
+		StagingBranch: gitops.StagingBranch{Owner: "example-user", Repo: "homelab", Branch: config.PromotedStagingBranch},
 		GitOpsBranch:  "main",
 		Overlay:       "kubernetes/staging/ntfy",
 		Paths:         []string{"kubernetes/apps/ntfy", "kubernetes/app-baseline"},

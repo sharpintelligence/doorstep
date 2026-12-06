@@ -62,7 +62,7 @@ The queue works as for any app: a green merge waits for its `required_checks`, a
 
 ## Staging
 
-With `staging.enabled`, a promotion stages first: `resolving → staging → pinning`. doorstep commits a parameter file naming the merged `main` commit and the app's `promote.paths` to the staging branch of the GitOps repository, and your ApplicationSet renders the staging overlay at that commit into a temporary namespace. Only when the staging gates pass does doorstep write the promotion commit to `deploy/<app>`; a failure in staging leaves `deploy/<app>` where it was. Rollbacks never stage.
+With `staging.enabled`, a promotion stages first: `resolving → staging → pinning`. doorstep commits a parameter file naming the merged `main` commit and the app's `promote.paths` to the branch `doorstep-staging-promoted` of the GitOps repository, and your ApplicationSet renders the staging overlay at that commit into a temporary namespace. Only when the staging gates pass does doorstep write the promotion commit to `deploy/<app>`; a failure in staging leaves `deploy/<app>` where it was. Rollbacks never stage.
 
 ```yaml
 apps:
