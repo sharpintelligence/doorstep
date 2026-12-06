@@ -220,7 +220,7 @@ func TestPagesRender(t *testing.T) {
 			name:      "locks",
 			path:      "/locks",
 			principal: deployer,
-			want:      []string{"All apps are locked by user:oidc:bob: release &lt;script&gt;", `action="/locks/global/release"`, `action="/apps/blog/unlock"`, "db work", "locked"},
+			want:      []string{`<p class="freeze-reason">release &lt;script&gt;alert(1)&lt;/script&gt;</p>`, `action="/locks/global/release"`, `action="/apps/blog/unlock"`, "db work", "locked"},
 			reject:    []string{hostile, `action="/locks/global"`},
 		},
 		{

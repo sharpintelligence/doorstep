@@ -280,6 +280,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		queue:         q,
 		locks:         locksService,
 		lockEvents:    st,
+		blockList:     st,
 		rollbacks:     rollbackAPI,
 		blocks:        rollbacks,
 		deploys:       manualDeploys,
