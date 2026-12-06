@@ -29,15 +29,15 @@
 <p class="muted">No global freeze. Deploys run unless their app is locked.</p>
 </div>
 {{if $.CanOperate}}
-<details class="freeze-release"{{if or $.Content.Form.Reason $.Content.Form.ExpiresIn}} open{{end}}>
+<details class="freeze-release"{{if eq $.Content.Form.Failed "global"}} open{{end}}>
 <summary>Freeze all apps</summary>
 <form method="post" action="/locks/global">
 {{template "csrf" $}}
-<p class="hint">A global freeze stops new deploys of every app. Rollbacks still run.</p>
+<p id="global_hint" class="hint">A global freeze stops new deploys of every app. Rollbacks still run.</p>
 <label for="global_reason">Reason</label>
-<input id="global_reason" name="reason" required maxlength="500" value="{{$.Content.Form.Reason}}">
+<input id="global_reason" name="reason" required maxlength="500" aria-describedby="{{describedBy "global_hint" (and (eq $.Content.Form.Failed "global") "form-error")}}" value="{{$.Content.Form.Global.Reason}}">
 <label for="global_expires_in">Expires in (optional, such as 2h)</label>
-<input id="global_expires_in" name="expires_in" maxlength="20" value="{{$.Content.Form.ExpiresIn}}">
+<input id="global_expires_in" name="expires_in" maxlength="20" value="{{$.Content.Form.Global.ExpiresIn}}">
 <button type="submit" class="danger">Freeze all apps</button>
 </form>
 </details>
@@ -60,14 +60,14 @@
 <td>{{.Owner}}</td>
 <td>{{template "time" .CreatedAt}}</td>
 <td>{{with .ExpiresAt}}{{template "time" .}}{{else}}never{{end}}</td>
-{{if $.CanOperate}}<td class="actions"><details class="row-action"><summary>Unlock</summary><form method="post" action="/apps/{{pathEscape .Target.App}}/unlock">{{template "csrf" $}}<p class="hint">Lets queued deploys of {{.Target.App}} run again.</p><button type="submit" class="danger">Unlock {{.Target.App}}</button></form></details></td>{{end}}
+{{if $.CanOperate}}<td class="actions"><details class="row-action"><summary>Unlock</summary><form method="post" action="/apps/{{pathEscape .Target.App}}/unlock">{{template "csrf" $}}<input type="hidden" name="return" value="/locks"><p class="hint">Lets queued deploys of {{.Target.App}} run again.</p><button type="submit" class="danger">Unlock {{.Target.App}}</button></form></details></td>{{end}}
 </tr>
 {{end}}
 </tbody>
 </table>
 </div>
 {{else}}
-<p class="muted">No app is locked. Lock one from its app page.</p>
+<p class="muted">No app is locked.</p>
 {{end}}
 </section>
 
@@ -85,7 +85,7 @@
 <td>{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} <span class="muted">commit</span> <code title="{{.}}">{{shortSHA .}}</code>{{end}}</td>
 <td>{{.Reason}}{{with .RollbackID}} <span class="muted">(rollback <a href="/deployments/{{.}}">#{{.}}</a>)</span>{{end}}</td>
 <td>{{.CreatedBy}}, {{template "time" .CreatedAt}}</td>
-{{if $.CanOperate}}<td class="actions">{{if .Configured}}<details class="row-action"><summary>Unblock</summary><form method="post" action="/apps/{{pathEscape .Target.App}}/unblock">{{template "csrf" $}}<input type="hidden" name="ref" value="{{.Ref.String}}"><p class="hint">Lets this version of {{.Target.App}} be deployed again, automatically or by hand.</p><button type="submit" class="danger">Unblock this version</button></form></details>{{end}}</td>{{end}}
+{{if $.CanOperate}}<td class="actions">{{if .Configured}}<details class="row-action"><summary>Unblock</summary><form method="post" action="/apps/{{pathEscape .Target.App}}/unblock">{{template "csrf" $}}<input type="hidden" name="return" value="/locks"><input type="hidden" name="ref" value="{{.Ref.String}}"><p class="hint">Lets this version of {{.Target.App}} be deployed again, automatically or by hand.</p><button type="submit" class="danger">Unblock this version</button></form></details>{{end}}</td>{{end}}
 </tr>
 {{end}}
 </tbody>
@@ -93,9 +93,49 @@
 </div>
 {{if lt (len .Content.Blocks) .Content.BlocksTotal}}<p class="muted">Showing the newest {{len .Content.Blocks}} of {{.Content.BlocksTotal}} blocked versions.</p>{{end}}
 {{else}}
-<p class="muted">No versions are blocked. Block one from its app page.</p>
+<p class="muted">No versions are blocked.</p>
 {{end}}
 </section>
+
+{{if .CanOperate}}
+<section aria-labelledby="add-heading">
+<details class="add-restriction"{{if .Content.Form.AppOpen}} open{{end}}>
+<summary id="add-heading">Lock an app or block a version</summary>
+<div class="add-restriction-forms">
+<form method="post" action="/locks/app">
+{{template "csrf" $}}
+<h3>Lock an app</h3>
+<p id="add_lock_hint" class="hint">A lock stops new deploys of the app. Rollbacks still run.</p>
+<label for="lock_app">App</label>
+<select id="lock_app" name="app" required aria-describedby="{{describedBy "add_lock_hint" (and (eq .Content.Form.Failed "lock") "form-error")}}">
+<option value=""{{if not .Content.Form.LockApp}} selected{{end}}>Choose an app</option>
+{{range .Content.Choices}}<option value="{{.Name}}"{{if eq .Name $.Content.Form.LockApp}} selected{{end}}>{{.Name}}</option>{{end}}
+</select>
+<label for="lock_reason">Reason</label>
+<input id="lock_reason" name="reason" required maxlength="500" value="{{.Content.Form.AppLock.Reason}}">
+<label for="lock_expires_in">Expires in (optional, such as 2h)</label>
+<input id="lock_expires_in" name="expires_in" maxlength="20" value="{{.Content.Form.AppLock.ExpiresIn}}">
+<button type="submit" class="danger">Lock app</button>
+</form>
+<form method="post" action="/blocks">
+{{template "csrf" $}}
+<h3>Block a version</h3>
+<p id="add_block_hint" class="hint">Blocking does not deploy, cancel or roll back anything. It only stops automatic deploys of that version; rollbacks are never stopped.</p>
+<label for="block_app">App</label>
+<select id="block_app" name="app" required aria-describedby="{{describedBy "add_block_hint" (and (eq .Content.Form.Failed "block") "form-error")}}">
+<option value=""{{if not .Content.Form.BlockApp}} selected{{end}}>Choose an app</option>
+{{range .Content.Choices}}<option value="{{.Name}}"{{if eq .Name $.Content.Form.BlockApp}} selected{{end}}>{{.Name}}{{if .Promoted}} (promoted){{end}}</option>{{end}}
+</select>
+<label for="block_ref">Digest, or full commit SHA for a promoted app</label>
+<input id="block_ref" name="ref" required autocomplete="off" spellcheck="false" value="{{.Content.Form.BlockRef}}">
+<label for="block_reason">Reason</label>
+<input id="block_reason" name="reason" required maxlength="500" value="{{.Content.Form.BlockReason}}">
+<button type="submit" class="danger">Block version</button>
+</form>
+</div>
+</details>
+</section>
+{{end}}
 
 <section aria-labelledby="lock-events-heading">
 <h2 id="lock-events-heading">Recent lock events</h2>

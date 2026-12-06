@@ -39,8 +39,14 @@ type FileComparison struct {
 	Truncated bool
 }
 
+type CommitChanges struct {
+	Files     []ChangedFile
+	Truncated bool
+}
+
 type CommitPullRequest struct {
 	Number  int
+	URL     string
 	Merged  bool
 	BaseRef string
 	Labels  []string
@@ -169,6 +175,32 @@ func (c *Client) Commit(ctx context.Context, owner, repo, sha string) (CommitInf
 	return out.info(), nil
 }
 
+func (c *Client) CommitFiles(ctx context.Context, owner, repo, sha string) (CommitChanges, error) {
+	path, err := commitPath(owner, repo, sha)
+	if err != nil {
+		return CommitChanges{}, err
+	}
+	var out struct {
+		SHA   string         `json:"sha"`
+		Files []fileResponse `json:"files"`
+	}
+	path += "?" + url.Values{"per_page": {strconv.Itoa(MaxCompareFiles)}}.Encode()
+	if err := c.Do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		if hasStatus(err, http.StatusNotFound) || hasStatus(err, http.StatusUnprocessableEntity) {
+			return CommitChanges{}, fmt.Errorf("files of commit %s in %s/%s: %w: %w", sha, owner, repo, ErrCommitNotFound, err)
+		}
+		return CommitChanges{}, fmt.Errorf("files of commit %s in %s/%s: %w", sha, owner, repo, err)
+	}
+	if out.SHA != sha {
+		return CommitChanges{}, fmt.Errorf("files of commit %s in %s/%s: response names commit %q", sha, owner, repo, out.SHA)
+	}
+	files, truncated, err := changedFiles(out.Files)
+	if err != nil {
+		return CommitChanges{}, fmt.Errorf("files of commit %s in %s/%s: %w", sha, owner, repo, err)
+	}
+	return CommitChanges{Files: files, Truncated: truncated}, nil
+}
+
 func (c *Client) CommitPullRequests(ctx context.Context, owner, repo, sha string) ([]CommitPullRequest, error) {
 	path, err := commitPath(owner, repo, sha, "pulls")
 	if err != nil {
@@ -176,6 +208,7 @@ func (c *Client) CommitPullRequests(ctx context.Context, owner, repo, sha string
 	}
 	var out []struct {
 		Number   int     `json:"number"`
+		HTMLURL  string  `json:"html_url"`
 		Merged   bool    `json:"merged"`
 		MergedAt *string `json:"merged_at"`
 		Base     struct {
@@ -194,7 +227,7 @@ func (c *Client) CommitPullRequests(ctx context.Context, owner, repo, sha string
 	}
 	pulls := make([]CommitPullRequest, 0, len(out))
 	for _, p := range out {
-		pr := CommitPullRequest{Number: p.Number, Merged: p.Merged || p.MergedAt != nil, BaseRef: p.Base.Ref}
+		pr := CommitPullRequest{Number: p.Number, URL: p.HTMLURL, Merged: p.Merged || p.MergedAt != nil, BaseRef: p.Base.Ref}
 		for _, l := range p.Labels {
 			pr.Labels = append(pr.Labels, l.Name)
 		}

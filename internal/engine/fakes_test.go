@@ -936,7 +936,10 @@ func (s *fakeStager) Location(core.Deployment) (core.StagingLocation, error) {
 func (s *fakeStager) Stage(_ context.Context, d core.Deployment, run core.StagingRun) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if d.Digest == "" {
+	switch {
+	case d.Promoted() && (d.ContentVersion == "" || d.Digest != ""):
+		return errors.New("staged a promoted app without its content version")
+	case !d.Promoted() && d.Digest == "":
 		return errors.New("staged without a digest")
 	}
 	s.staged = append(s.staged, run)

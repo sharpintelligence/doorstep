@@ -25,8 +25,18 @@ func (w appWiring) staging() engine.StagingSettings {
 
 func (w appWiring) stagingTarget() gitops.StagingTarget {
 	a := w.app
+	repo := a.GitOpsRepo()
+	branch := gitops.StagingBranch{Owner: repo.Owner(), Repo: repo.Name(), Branch: a.Staging.Branch}
+	if a.Promoted() {
+		return gitops.StagingTarget{
+			StagingBranch: branch,
+			GitOpsBranch:  a.Source.Branch,
+			Overlay:       a.Staging.Path,
+			Paths:         slices.Clone(a.Promote.Paths),
+		}
+	}
 	return gitops.StagingTarget{
-		StagingBranch:   gitops.StagingBranch{Owner: a.GitOps.Repo.Owner(), Repo: a.GitOps.Repo.Name(), Branch: a.Staging.Branch},
+		StagingBranch:   branch,
 		GitOpsBranch:    a.GitOps.Branch,
 		Overlay:         a.Staging.Path,
 		ImageRepository: a.Image.Repository,

@@ -23,6 +23,7 @@ type appForm struct {
 	LockExpiresIn  string
 	BlockRef       string
 	BlockReason    string
+	Failed         string
 }
 
 type nowStep struct {
@@ -107,6 +108,7 @@ type appView struct {
 	CanOperate  bool
 	BlockedChip chip
 	Form        appForm
+	Pending     *pendingView
 	freeze      *core.Lock
 	lockCount   int
 }
@@ -158,7 +160,7 @@ func (v appView) Shown() string {
 }
 
 func (v appView) RollbackOpen() bool {
-	return v.RollbackTo > 0 || v.Form.RollbackReason != ""
+	return v.RollbackTo > 0 || v.Form.RollbackReason != "" || v.Form.Failed == "rollback"
 }
 
 func (h *Handler) lookupApp(w http.ResponseWriter, r *http.Request) (App, bool) {
@@ -246,6 +248,7 @@ func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID
 		return appView{}, err
 	}
 	view.Lock, view.freeze, view.lockCount = locks.apps[app.Name], locks.global, locks.count
+	view.Pending = h.pending(ctx, app.Target)
 	return view, nil
 }
 

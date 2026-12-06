@@ -9,6 +9,7 @@ JSON under `/api/v1` on the main listener, authenticated with `Authorization: Be
 | `GET /apps/{app}/queue` | `viewer` | unfinished deployments in run order |
 | `GET /locks` | `viewer` | live freezes |
 | `GET /apps/{app}/blocks` | `viewer` | active blocks |
+| `GET /apps/{app}/pending` | `viewer` | what a [promoted app](promoted-apps.md) would promote next |
 | `POST /apps/{app}/deployments` | `deployer` | queue a deploy: `{"commit_sha": "...", "urgent": true, "reason": "..."}` |
 | `POST /deployments/{id}/cancel` | `deployer` | cancel: `{"reason": "..."}` |
 | `POST /apps/{app}/rollback` | `deployer` | roll back: `{"to_deployment_id": 41, "to_digest": "...", "reason": "...", "confirm_migration_rollback": true}`, all optional; promoted apps take no `to_digest` |
@@ -25,7 +26,7 @@ Behaviour behind each action is in [operating.md](operating.md). A manual deploy
 
 `GET /apps/{app}/deployments` takes `environment`, `state`, `kind`, `commit`, `digest` (which deployment shipped this digest?), `limit` (1 to 200, default 50) and `cursor` (the previous page's `next_cursor`). Unknown or invalid parameters are `400`.
 
-A deployment has `id`, `app`, `environment`, `kind` (`deploy` or `rollback`), `state`, `trigger` (`source`, `requested_by`), `commit`, `image` (`repository`, `tag`, `digest`, `previous_digest`), `content_version` (for a promoted app, a hash of the content of its paths), `gitops.commit_sha` (the pin or promotion commit), `argocd.revision`, `failure_reason`, `migration`, `migration_reason`, `skip_reason` (why a `skipped` deployment did not deploy), links (`parent_id` for retries, `rollback_of_id`, `superseded_by_id`) and timestamps. Empty fields are omitted; ignore unknown ones.
+A deployment has `id`, `app`, `environment`, `kind` (`deploy` or `rollback`), `state`, `trigger` (`source`, `requested_by`), `commit`, `image` (`repository`, `tag`, `digest`, `previous_digest`), `content_version` (for a promoted app, a hash of the content of its paths), `gitops.commit_sha` (the pin or promotion commit), `argocd.revision`, `failure_reason`, `migration` and `migration_reason` (a release flagged as not safely reversible, and why), `skip_reason` (why a `skipped` deployment did not deploy), links (`parent_id` for retries, `rollback_of_id`, `superseded_by_id`) and timestamps. Empty fields are omitted; ignore unknown ones.
 
 A block has `id`, `digest` and/or `commit`, `reason`, `created_by`, the `deployment_id` and `rollback_id` that created it, `recorded_in_git`, and, for a promoted app, `files`: each file of the blocked change with its blocked `blob`, or `deleted`. Such a block holds back a merge while every one of those files still has that content.
 
@@ -49,6 +50,18 @@ When an app freeze and a global freeze both hold it, the one that lasts longer i
 ```
 
 `GET /deployments/{id}` of that queued deployment has the same `waiting_for` next to `deployment`. If doorstep cannot work out the reason, the queue and the deployment are returned without it.
+
+## Promoted apps
+
+`GET /apps/{app}/pending` lists the files under `promote.paths` that differ between the `main` commit `deploy/<app>` carries and the head of `main`, leaving out [ignored files](configuration.md#commits-that-change-nothing-deployable):
+
+```json
+{"app": "ntfy", "deploy_branch": "deploy/ntfy", "deploy_head": "...", "carries": {"repository": "example-user/homelab", "sha": "..."}, "main_branch": "main", "main_head": "...", "files": ["kubernetes/apps/ntfy/app.yaml"], "truncated": false}
+```
+
+`files` is empty when nothing is pending, and lists at most 100 files; `truncated` is `true` when more may differ than are listed. `deploy_head` and `carries` are omitted while `deploy/<app>` does not exist, and `carries` also when its head is someone else's commit that is not on `main`. The answer is cached for 30 seconds, and when GitHub cannot be read the last answer is returned. An app that is not promoted is `404`; when GitHub cannot be read and there is no earlier answer it is `503` `unavailable`.
+
+`GET /deployments/{id}` of a promoted app's deployment has `pull_request` (`number`, `url`) next to `deployment`: the pull request merged into `main` that made its commit. It is omitted when the commit came from a direct push, or when GitHub cannot be read.
 
 ## Errors
 

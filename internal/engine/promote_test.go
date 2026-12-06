@@ -343,3 +343,94 @@ func TestHandlePromotedRollbackWithoutItsContent(t *testing.T) {
 		t.Fatalf("rollback is %s (%s) with version %q, want succeeded without a content version", got.State, got.FailureReason, got.ContentVersion)
 	}
 }
+
+func stagedPromotedHarness() (*harness, *fakePromoter) {
+	h, p := promotedHarness()
+	h.staged[target] = engine.StagingSettings{Enabled: true, Timeout: stagingTimeout}
+	return h, p
+}
+
+func TestHandlePromotionStagesBeforePromoting(t *testing.T) {
+	t.Parallel()
+
+	h, p := stagedPromotedHarness()
+	d := h.store.add(promotedDeploy())
+
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	want := []core.State{core.StateResolving, core.StateStaging, core.StatePinning, core.StateSyncing, core.StateVerifying, core.StateSucceeded}
+	if got := h.store.states(); !slices.Equal(got, want) {
+		t.Fatalf("transitions = %v, want %v", got, want)
+	}
+	toStaging := h.store.recorded()[1]
+	if toStaging.Lineage.ContentVersion == "" || toStaging.Lineage.Digest != "" || !strings.Contains(toStaging.Message, "content version") {
+		t.Errorf("-> staging transition = %+v, want the content version and no digest", toStaging)
+	}
+	run, err := h.store.StagingRun(t.Context(), d.ID)
+	if err != nil {
+		t.Fatalf("StagingRun: %v", err)
+	}
+	staged, unstaged := h.stager.calls()
+	if !slices.Equal(staged, []core.StagingRun{run}) || !slices.Equal(unstaged, []core.StagingRun{run}) {
+		t.Errorf("staged %v, unstaged %v; want %v once each", staged, unstaged, run)
+	}
+	if got := h.gates.evaluated(); !slices.Equal(got, []core.GatePhase{core.GatePhaseBefore, core.GatePhaseStaging, core.GatePhaseAfter}) {
+		t.Errorf("gate phases = %v", got)
+	}
+	if len(p.requests) != 1 || p.requests[0].Deployment.ID != d.ID {
+		t.Errorf("promote requests = %+v, want one after staging", p.requests)
+	}
+	if got := h.store.deployment(d.ID); got.PinCommitSHA != pinSHA || got.ContentVersion != toStaging.Lineage.ContentVersion {
+		t.Errorf("deployment = pin %s content %s", got.PinCommitSHA, got.ContentVersion)
+	}
+	if h.resolver.calls() != 0 || len(h.pins.pinRequests()) != 0 {
+		t.Errorf("resolved %d images and wrote %d pins, want none", h.resolver.calls(), len(h.pins.pinRequests()))
+	}
+}
+
+func TestHandlePromotionThatFailsStagingPromotesNothing(t *testing.T) {
+	t.Parallel()
+
+	h, p := stagedPromotedHarness()
+	h.gates.set(core.GatePhaseStaging, failedGate("staging-health", "Argo CD Application stayed degraded"))
+	d := h.store.add(promotedDeploy())
+
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	got := h.store.deployment(d.ID)
+	if got.State != core.StateFailed || !strings.Contains(got.FailureReason, "staging gates failed: staging-health") {
+		t.Fatalf("deployment = %s %q, want failed by its staging gate", got.State, got.FailureReason)
+	}
+	if decided := h.policy.decided(); len(decided) != 1 || decided[0].Stage != core.StateStaging {
+		t.Errorf("failure = %+v, want one at stage staging", decided)
+	}
+	if len(p.requests) != 0 || got.PinCommitSHA != "" {
+		t.Errorf("promote requests = %+v and pin commit %q, want none", p.requests, got.PinCommitSHA)
+	}
+	if _, unstaged := h.stager.calls(); len(unstaged) != 1 {
+		t.Errorf("unstaged %v, want the run torn down once", unstaged)
+	}
+}
+
+func TestHandlePromotedRollbackNeverStages(t *testing.T) {
+	t.Parallel()
+
+	h, p := stagedPromotedHarness()
+	bad := h.store.add(in(core.StateSucceeded, promotedDeploy()))
+	r := promotedDeploy()
+	r.Kind = core.KindRollback
+	r.RollbackOfID = &bad.ID
+	rb := h.store.add(r)
+
+	if _, err := h.run(t, t.Context(), rb.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if slices.Contains(h.store.states(), core.StateStaging) {
+		t.Fatalf("rollback staged: %v", h.store.states())
+	}
+	if staged, _ := h.stager.calls(); len(staged) != 0 || len(p.requests) != 1 {
+		t.Fatalf("staged %v and promoted %d times, want no staging and one promotion", staged, len(p.requests))
+	}
+}

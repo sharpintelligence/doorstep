@@ -31,6 +31,12 @@ func TestCatalogValidatePromotedApps(t *testing.T) {
 	}{
 		{name: "valid", catalog: promotedCatalog(nil)},
 		{
+			name: "migrations",
+			catalog: promotedCatalog(func(a *App) {
+				a.Migrations = &Migrations{Labels: []string{"crd-upgrade"}, Paths: []string{"kubernetes/apps/ntfy/Chart.lock"}}
+			}),
+		},
+		{
 			name:    "paths required",
 			catalog: promotedCatalog(func(a *App) { a.Promote.Paths = nil }),
 			wantErr: []string{"apps[0] (ntfy): promote.paths: is required"},
@@ -67,7 +73,6 @@ func TestCatalogValidatePromotedApps(t *testing.T) {
 				a.GitOps = GitOps{Repo: "example-user/homelab", Path: "apps/ntfy"}
 				a.Pin = Pin{Kustomize: &KustomizePin{}}
 				a.Deploy.Mode = DeployPullRequest
-				a.Migrations = &Migrations{Labels: []string{"migration"}}
 			}),
 			wantErr: []string{
 				"image.repository: not allowed with promote",
@@ -75,7 +80,6 @@ func TestCatalogValidatePromotedApps(t *testing.T) {
 				"gitops.path: not allowed with promote",
 				"pin: not allowed with promote",
 				"deploy.mode: not allowed with promote",
-				"migrations: not allowed with promote",
 			},
 		},
 		{

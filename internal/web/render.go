@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/auth"
 	"github.com/sharpintelligence/doorstep/internal/buildinfo"
@@ -84,7 +85,7 @@ func (p page) ActorName() string {
 }
 
 func (h *Handler) parseTemplates() (map[string]*template.Template, error) {
-	base, err := template.New("layout.html").Funcs(h.funcs()).ParseFS(templateFS, "templates/layout.html", "templates/chips.html")
+	base, err := template.New("layout.html").Funcs(h.funcs()).ParseFS(templateFS, "templates/layout.html", "templates/chips.html", "templates/promoted.html")
 	if err != nil {
 		return nil, fmt.Errorf("web: parse layout: %w", err)
 	}
@@ -209,7 +210,11 @@ func (h *Handler) notFound(w http.ResponseWriter, r *http.Request) {
 func seeOther(w http.ResponseWriter, path, notice string) {
 	target := auth.SafeReturnPath(path)
 	if notice != "" {
-		target += "?notice=" + url.QueryEscape(notice)
+		sep := "?"
+		if strings.Contains(target, "?") {
+			sep = "&"
+		}
+		target += sep + "notice=" + url.QueryEscape(notice)
 	}
 	w.Header().Set("Location", target)
 	w.WriteHeader(http.StatusSeeOther)

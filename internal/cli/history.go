@@ -331,7 +331,7 @@ func optionalTime(t *time.Time) string {
 func lineageFields(d deploymentInfo) [][2]string {
 	migration := ""
 	if d.Migration {
-		migration = joinNonEmpty(": ", "yes", printable(d.MigrationReason))
+		migration = joinNonEmpty(": ", "not safely reversible", printable(d.MigrationReason))
 	}
 	return [][2]string{
 		{"trigger", joinNonEmpty(" by ", printable(d.Trigger.Source), printable(d.Trigger.RequestedBy))},
@@ -345,7 +345,7 @@ func lineageFields(d deploymentInfo) [][2]string {
 		{"rollback of", idText(d.RollbackOfID)},
 		{"retry of", idText(d.ParentID)},
 		{"superseded by", idText(d.SupersededByID)},
-		{"migration", migration},
+		{"flagged", migration},
 		{"failure", printable(d.FailureReason)},
 		{"not deployed", printable(d.SkipReason)},
 		{"created", d.CreatedAt.UTC().Format(time.RFC3339)},

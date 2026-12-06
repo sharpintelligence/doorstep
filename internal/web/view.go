@@ -45,7 +45,18 @@ func (h *Handler) funcs() template.FuncMap {
 		"evidenceLinks": evidenceLinks,
 		"csrfHeaders":   csrfHeaders,
 		"pathEscape":    url.PathEscape,
+		"describedBy":   describedBy,
 	}
+}
+
+func describedBy(ids ...any) string {
+	var out []string
+	for _, id := range ids {
+		if s, ok := id.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 func shortSHA(sha string) string {

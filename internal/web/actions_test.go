@@ -532,3 +532,145 @@ func TestCreatedTokenIsNeverStored(t *testing.T) {
 		t.Fatalf("token list shows the secret")
 	}
 }
+
+func TestLocksPageActions(t *testing.T) {
+	t.Parallel()
+
+	lockRequested := func(t *testing.T, f *fakes) {
+		t.Helper()
+		if len(f.locks.requests) != 1 {
+			t.Fatalf("lock requests = %+v, want one", f.locks.requests)
+		}
+		req := f.locks.requests[0]
+		if req.Target == nil || *req.Target != blog || req.Reason != "db work" || req.Actor != alice || req.Role != core.RoleDeployer {
+			t.Errorf("lock request = %+v", req)
+		}
+		if req.ExpiresIn == nil || *req.ExpiresIn != 2*time.Hour {
+			t.Errorf("lock expiry = %v, want 2h", req.ExpiresIn)
+		}
+	}
+	noLock := func(t *testing.T, f *fakes) {
+		t.Helper()
+		if len(f.locks.requests) != 0 {
+			t.Errorf("lock requests = %+v, want none", f.locks.requests)
+		}
+	}
+	noBlock := func(t *testing.T, f *fakes) {
+		t.Helper()
+		if len(f.rollbacks.blockReqs) != 0 {
+			t.Errorf("block requests = %+v, want none", f.rollbacks.blockReqs)
+		}
+	}
+	runActions(t, []actionCase{
+		{
+			name: "lock an app", path: "/locks/app", form: url.Values{"app": {"blog"}, "reason": {"db work"}, "expires_in": {"2h"}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/locks?notice=locked", check: lockRequested,
+		},
+		{
+			name: "lock without an app", path: "/locks/app", form: url.Values{"reason": {"db work"}},
+			wantStatus: http.StatusBadRequest, wantBody: "choose one of the configured apps", check: noLock,
+		},
+		{
+			name: "lock an unknown app", path: "/locks/app", form: url.Values{"app": {"nope"}, "reason": {"db work"}},
+			wantStatus: http.StatusBadRequest, wantBody: `value="db work"`, check: noLock,
+		},
+		{
+			name: "lock bad expiry keeps the values", path: "/locks/app", form: url.Values{"app": {"blog"}, "reason": {"x"}, "expires_in": {"tomorrow"}},
+			wantStatus: http.StatusBadRequest, wantBody: `<option value="blog" selected>`, check: noLock,
+		},
+		{
+			name: "lock held", path: "/locks/app", form: url.Values{"app": {"blog"}, "reason": {"x"}},
+			setup: func(f *fakes) {
+				f.locks.lockErr = &core.LockHeldError{Lock: core.Lock{Target: blog, Owner: "user:oidc:bob", Reason: "mine"}}
+			},
+			wantStatus: http.StatusConflict, wantBody: "already locked by user:oidc:bob",
+		},
+		{
+			name: "lock service error", path: "/locks/app", form: url.Values{"app": {"blog"}, "reason": {"x"}},
+			setup:      func(f *fakes) { f.locks.lockErr = errBoom },
+			wantStatus: http.StatusInternalServerError,
+		},
+		{
+			name: "lock as viewer", path: "/locks/app", form: url.Values{"app": {"blog"}, "reason": {"x"}},
+			principal: &viewer, wantStatus: http.StatusForbidden, check: noLock,
+		},
+		{
+			name: "block a digest", path: "/blocks", form: url.Values{"app": {"blog"}, "ref": {" " + string(digestB) + " "}, "reason": {"leaks memory"}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/locks?notice=blocked",
+			check: func(t *testing.T, f *fakes) {
+				t.Helper()
+				if len(f.rollbacks.blockReqs) != 1 {
+					t.Fatalf("block requests = %+v, want one", f.rollbacks.blockReqs)
+				}
+				req := f.rollbacks.blockReqs[0]
+				if req.Target != blog || req.Ref != (core.BlockRef{Digest: digestB}) || req.Reason != "leaks memory" || req.Actor != alice || req.Role != core.RoleDeployer {
+					t.Errorf("block request = %+v", req)
+				}
+			},
+		},
+		{
+			name: "block a commit that is already blocked", path: "/blocks", form: url.Values{"app": {"blog"}, "ref": {shaApp}, "reason": {"again"}},
+			setup:      func(f *fakes) { f.rollbacks.blockExists = true },
+			wantStatus: http.StatusSeeOther, wantLocation: "/locks?notice=block_exists",
+		},
+		{
+			name: "block without an app", path: "/blocks", form: url.Values{"ref": {shaApp}, "reason": {"x"}},
+			wantStatus: http.StatusBadRequest, wantBody: "choose one of the configured apps", check: noBlock,
+		},
+		{
+			name: "block with a malformed ref keeps the values", path: "/blocks", form: url.Values{"app": {"blog"}, "ref": {"latest"}, "reason": {"why"}},
+			wantStatus: http.StatusBadRequest, wantBody: `value="latest"`, check: noBlock,
+		},
+		{
+			name: "block rejected by the service", path: "/blocks", form: url.Values{"app": {"blog"}, "ref": {shaApp}},
+			setup:      func(f *fakes) { f.rollbacks.blockErr = fmt.Errorf("%w: reason is required", core.ErrInvalidBlock) },
+			wantStatus: http.StatusBadRequest, wantBody: "reason is required",
+		},
+		{
+			name: "block service error", path: "/blocks", form: url.Values{"app": {"blog"}, "ref": {shaApp}, "reason": {"x"}},
+			setup:      func(f *fakes) { f.rollbacks.blockErr = errBoom },
+			wantStatus: http.StatusInternalServerError,
+		},
+		{
+			name: "block as viewer", path: "/blocks", form: url.Values{"app": {"blog"}, "ref": {shaApp}, "reason": {"x"}},
+			principal: &viewer, wantStatus: http.StatusForbidden, check: noBlock,
+		},
+		{
+			name: "unlock returns to the locks page", path: "/apps/blog/unlock", form: url.Values{"return": {"/locks"}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/locks?notice=unlocked",
+		},
+		{
+			name: "unlock ignores an off-site return", path: "/apps/blog/unlock", form: url.Values{"return": {"https://evil.example/locks"}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog?notice=unlocked",
+		},
+		{
+			name: "unlock ignores a backslash return", path: "/apps/blog/unlock", form: url.Values{"return": {`/\evil`}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog?notice=unlocked",
+		},
+		{
+			name: "unlock ignores an encoded protocol-relative return", path: "/apps/blog/unlock", form: url.Values{"return": {"/%2F%2Fevil"}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog?notice=unlocked",
+		},
+		{
+			name: "unlock ignores another local path", path: "/apps/blog/unlock", form: url.Values{"return": {"/audit"}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog?notice=unlocked",
+		},
+		{
+			name: "unlock ignores a protocol-relative return", path: "/apps/blog/unlock", form: url.Values{"return": {"//evil.example"}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog?notice=unlocked",
+		},
+		{
+			name: "unlock failure from the locks page shows the locks page", path: "/apps/blog/unlock", form: url.Values{"return": {"/locks"}},
+			setup:      func(f *fakes) { f.locks.unlockErr = core.ErrNotFound },
+			wantStatus: http.StatusNotFound, wantBody: "<h1>Locks and blocks</h1>",
+		},
+		{
+			name: "unblock returns to the locks page", path: "/apps/blog/unblock", form: url.Values{"ref": {string(digestB)}, "return": {"/locks"}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/locks?notice=unblocked",
+		},
+		{
+			name: "unblock failure from the locks page shows the locks page", path: "/apps/blog/unblock", form: url.Values{"ref": {"latest"}, "return": {"/locks"}},
+			wantStatus: http.StatusBadRequest, wantBody: "<h1>Locks and blocks</h1>",
+		},
+	})
+}

@@ -22,6 +22,7 @@ type deploymentDetail struct {
 	Rollbacks       []deployment `json:"rollbacks"`
 	Retries         []deployment `json:"retries"`
 	WaitingFor      *queueWait   `json:"waiting_for,omitempty"`
+	PullRequest     *pullRequest `json:"pull_request,omitempty"`
 }
 
 type deployment struct {
