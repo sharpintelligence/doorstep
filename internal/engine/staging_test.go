@@ -252,6 +252,28 @@ func TestHandleStagingTimeoutNamesWhatWasPending(t *testing.T) {
 	}
 }
 
+func TestHandleStagingTimeoutNamesTheApplicationDetail(t *testing.T) {
+	t.Parallel()
+
+	h := stagedHarness()
+	h.stager.setReady(false)
+	h.stager.detail = "Argo CD Application argocd/blog-stage is OutOfSync"
+	d := h.store.add(deploy())
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+
+	h.clock.Advance(stagingTimeout)
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	got := h.store.deployment(d.ID)
+	want := "within 30m0s; last seen: Argo CD Application argocd/blog-stage is OutOfSync"
+	if got.State != core.StateFailed || !strings.Contains(got.FailureReason, want) {
+		t.Fatalf("deployment = %s %q, want reason containing %q", got.State, got.FailureReason, want)
+	}
+}
+
 func TestHandleStagingTransientErrorsBackOff(t *testing.T) {
 	t.Parallel()
 

@@ -174,10 +174,16 @@ func (e *Engine) runStaging(ctx context.Context, d core.Deployment, run core.Sta
 func (e *Engine) stagingTimeoutReason(ctx context.Context, d core.Deployment, run core.StagingRun, timeout time.Duration) string {
 	reason := fmt.Sprintf("staging %s did not pass its staging gates within %s", run.Environment(), timeout)
 	var waiting []string
-	if status, err := e.stager.Ready(ctx, d, run); err == nil && !status.Ready && status.Detail != "" {
+	status, err := e.stager.Ready(ctx, d, run)
+	if err != nil {
+		e.logFor(d).WarnContext(ctx, "read the staging Application for the timeout reason", slog.Any("error", err))
+	} else if !status.Ready && status.Detail != "" {
 		waiting = append(waiting, status.Detail)
 	}
-	if results, err := e.store.ListGateResults(ctx, d.ID); err == nil {
+	results, err := e.store.ListGateResults(ctx, d.ID)
+	if err != nil {
+		e.logFor(d).WarnContext(ctx, "read the staging gate results for the timeout reason", slog.Any("error", err))
+	} else {
 		for _, r := range results {
 			if r.Phase == core.GatePhaseStaging && r.Status == core.GatePending && r.Message != "" {
 				waiting = append(waiting, r.Name+": "+r.Message)

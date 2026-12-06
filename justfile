@@ -50,7 +50,7 @@ deadcode:
 lint-actions:
     actionlint
 
-crd_schemas := "https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+crd_schemas := "https://raw.githubusercontent.com/datreeio/CRDs-catalog/a156431e79b70bc42c4a280a90abc1d5f1045e69/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 
 lint-manifests:
     for dir in deploy/kustomize/base deploy/kustomize/examples/*/; do echo "$dir"; kustomize build "$dir" | kubeconform -strict -summary -kubernetes-version {{kubernetes_version}} -; done

@@ -639,7 +639,7 @@ func TestStagingCNPGComponentsRecoverWithoutWriting(t *testing.T) {
 		{
 			name:      "barmanObjectStore",
 			component: "staging-cnpg",
-			kinds:     []string{"Cluster", "NetworkPolicy"},
+			kinds:     []string{"Cluster", "NetworkPolicy", "NetworkPolicy"},
 			source: func(t *testing.T, external map[string]any) {
 				t.Helper()
 				store, ok := external["barmanObjectStore"].(map[string]any)
@@ -657,7 +657,7 @@ func TestStagingCNPGComponentsRecoverWithoutWriting(t *testing.T) {
 		{
 			name:      "Barman Cloud plugin",
 			component: "staging-cnpg-plugin",
-			kinds:     []string{"Cluster", "NetworkPolicy", "ObjectStore"},
+			kinds:     []string{"Cluster", "NetworkPolicy", "NetworkPolicy", "ObjectStore"},
 			source: func(t *testing.T, external map[string]any) {
 				t.Helper()
 				plugin, ok := external["plugin"].(map[string]any)
@@ -712,7 +712,12 @@ func TestStagingCNPGComponentsRecoverWithoutWriting(t *testing.T) {
 			}
 			tt.source(t, external)
 
-			policy := renderedOfKind(documents, "NetworkPolicy")[0]
+			var policy document
+			for _, candidate := range renderedOfKind(documents, "NetworkPolicy") {
+				if candidate.lookup(t, "metadata", "name") == "staging-cnpg" {
+					policy = candidate
+				}
+			}
 			if got := policy.lookup(t, "metadata", "namespace"); got != "blog-stage-1-abc123" {
 				t.Errorf("policy namespace = %v", got)
 			}
@@ -726,8 +731,11 @@ func TestStagingCNPGComponentsRecoverWithoutWriting(t *testing.T) {
 			if got := policy.lookup(t, "spec", "ingress", 0, "from", 0, "namespaceSelector", "matchLabels", "kubernetes.io/metadata.name"); got != "cnpg-system" {
 				t.Errorf("operator namespace = %v", got)
 			}
-			if got := len(policy.lookup(t, "spec", "egress").([]any)); got != 3 {
-				t.Errorf("egress rules = %d, want DNS, API server and object store", got)
+			if got := len(policy.lookup(t, "spec", "ingress", 0, "ports").([]any)); got != 2 {
+				t.Errorf("operator ingress ports = %d, want 8000 and 5432", got)
+			}
+			if got := len(policy.lookup(t, "spec", "egress").([]any)); got != 4 {
+				t.Errorf("egress rules = %d, want peers, DNS, API server and object store", got)
 			}
 		})
 	}
