@@ -39,7 +39,7 @@ func TestLabels(t *testing.T) {
 		{"gate argocd", GateKindArgoCD.label(), "argocd"},
 		{"gate soak", GateKindSoak.label(), "soak"},
 		{"gate metrics", GateKindMetrics.label(), "metrics"},
-		{"gate manual", GateKindManual.label(), "manual"},
+		{"gate manual", GateKind("manual").label(), "unknown"},
 		{"gate schedule", GateKindSchedule.label(), "schedule"},
 		{"gate external", GateKindExternal.label(), "external"},
 		{"gate backup", GateKindBackup.label(), "backup"},

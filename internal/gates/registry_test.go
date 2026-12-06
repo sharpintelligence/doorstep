@@ -3,6 +3,7 @@ package gates_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -294,5 +295,30 @@ apps:
 	}
 	if p, ok := empty["api"]; !ok || len(p.Before) != 0 || len(p.After) != 0 {
 		t.Errorf("plans = %+v, want an empty plan for api", empty)
+	}
+}
+
+func TestEveryRegisteredGateKindIsPrimed(t *testing.T) {
+	t.Parallel()
+
+	r := gates.NewRegistry()
+	f := newBuiltinFakes()
+	backup := newBackupFixture(t)
+	registrations := map[string]error{
+		"builtins":   gates.RegisterBuiltins(r, f.deps()),
+		"prometheus": gates.RegisterPrometheus(r, gates.Prometheus{}),
+		"job":        gates.RegisterJobGate(r, gates.JobGateDeps{Jobs: &fakeJobs{}, Applications: f.apps}),
+		"external":   gates.RegisterExternal(r, newFakeReports()),
+		"backup":     gates.RegisterBackup(r, backup.deps),
+	}
+	for name, err := range registrations {
+		if err != nil {
+			t.Fatalf("register %s: %v", name, err)
+		}
+	}
+	primed := metrics.GateKinds()
+	slices.Sort(primed)
+	if kinds := r.Kinds(); !slices.Equal(kinds, primed) {
+		t.Errorf("registered gate kinds = %v, primed gate kinds = %v; they must match", kinds, primed)
 	}
 }
