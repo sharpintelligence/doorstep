@@ -112,38 +112,52 @@ apps:
     argocd:
       application: argocd
       sync_timeout: 15m
+    retry:
+      max_attempts: 1
     auto_rollback: true
     gates:
       after:
         - type: health
         - type: soak
           duration: 10m
+        - type: prometheus
+          name: controller-up
+          query: min(up{job="argocd-application-controller"})
+          condition: "== 1"
+          no_data: fail
 ```
 
-- **While Argo CD restarts.** doorstep reads the Application through the Kubernetes API, not through Argo CD, so it keeps working. A restarting controller does not update the Application's status, so it still shows the old revision and the deployment keeps waiting with `not_observed`. It succeeds once the Application reports the new revision synced and healthy. Allow the upgrade `argocd.sync_timeout` per attempt, times `retry.max_attempts`; 15 minutes covers a controller restart and the resync.
-- **Soak.** The soak starts when the Application is healthy again and restarts if it degrades, so a new controller that syncs and then crash-loops fails the deploy. A controller that reports `Healthy` once and then dies without updating the Application passes the soak. Only an external check sees that: add a [`prometheus` gate](gates.md#prometheus) on the controller's own metrics, for example `up{job="argocd-application-controller"} == 1` or a bound on its reconcile errors.
-- **When the upgrade is broken.** With `auto_rollback`, doorstep writes the rollback to `deploy/argocd` like any other. If Argo CD can still sync, it applies the previous version. If it cannot, the write does nothing harm: `deploy/argocd` is back at the last good content and nothing is applied.
-- **A failed rollback of this app means act now.** You get `deploy.failed` and then a failed rollback (`rollback_failed` in [metrics](metrics.md)). Nothing in the cluster will fix itself, and no other promoted app deploys until Argo CD works again. Alert on it:
+- **While Argo CD restarts.** doorstep reads the Application through the Kubernetes API, not through Argo CD, so it keeps working. A restarting controller does not update the Application's status, so it still shows the old revision and the deployment keeps waiting with `not_observed`. It succeeds once the Application reports the new revision synced and healthy.
+- **How long a failure takes to show.** `sync_timeout` is per attempt and a controller restart fits inside 15 minutes, so retrying a dead Argo CD only delays the alert: with `retry.max_attempts: 1` the deploy fails after 15 minutes, with `2` after about 31 (15 + 1 backoff + 15). The automatic rollback then waits its own `sync_timeout` before it can end as `rollback_failed`.
+- **What the soak sees.** doorstep reads the Application, and only the application controller writes its status. A controller that is crash-looping stops updating it, so the Application stays `Healthy` and the soak passes. The soak catches a broken version only while the controller is alive enough to report it, for example a degraded server or repo-server Deployment. Use the `prometheus` gate for the controller itself; the `job` label depends on how your ServiceMonitor is set up, and `no_data: fail` turns a missing series into a failure instead of waiting for the timeout. `min()` keeps one value when the controller runs as several replicas.
+- **When the upgrade is broken.** With `auto_rollback`, doorstep writes the rollback to `deploy/argocd` like any other. If Argo CD can still sync, it applies the previous version. If it cannot, the write does no harm: nothing is applied. It leaves `deploy/argocd` at the last good content only when a rollback was written, which it is not when `auto_rollback` is off, no target exists, the target is the same version, or the failure came before the pin was written.
+- **A failed rollback of this app means act now.** You get `deploy.failed` and then a failed rollback (`rollback_failed` in [metrics](metrics.md)). The alert in metrics.md that matches `failed|rollback_failed` fires first; this one is narrower:
 
 ```promql
-sum by (app) (increase(doorstep_deployment_duration_seconds_count{app="argocd",outcome="rollback_failed"}[1h])) > 0
+sum by (app) (max_over_time(doorstep_deployment_duration_seconds_count{app="argocd",outcome="rollback_failed"}[1h])) > 0
 ```
+
+While Argo CD is down, other apps still start deploying, write their branches, time out and, with `auto_rollback`, fail and block versions that were fine.
 
 ### Repairing a broken Argo CD
 
-1. Look at what is wrong: `kubectl -n argocd get pods` and the logs of the failing pod.
-2. Check out the head of `deploy/argocd` in the GitOps repository. After a rollback it holds the last good content.
-3. Render `kubernetes/bootstrap/argocd` the way you did at bootstrap and apply it directly:
+1. [Freeze deploys globally](#freezing-deploys): `doorstep lock --global --reason "argo cd repair"`. Release it with `doorstep unlock --global` once Argo CD is healthy.
+2. Look at what is wrong: `kubectl -n argocd get pods` and the logs of the failing pod.
+3. Check out `deploy/argocd` (not `main`) and look at its head: the subject `rollback(argocd)` and a `Doorstep-App-Commit` trailer naming the last good `main` commit mean it holds the last good content. A subject `promote(argocd)` naming the broken commit means no rollback was written: revert the upgrade on `main` and let doorstep promote the revert, or write a forward commit to `deploy/argocd` restoring the earlier tree ([ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md)), then check out the new head.
+4. From that checkout, render the app with the release name and namespace the Application uses (`helm.releaseName`, destination namespace) and apply it server-side. `--force-conflicts` is needed because Argo CD owns the fields that differ between the broken and the good version:
 
    ```sh
-   <render command> | kubectl apply --server-side -f -
+   helm dependency build kubernetes/bootstrap/argocd >/dev/null   # needs registry access
+   helm template argocd kubernetes/bootstrap/argocd --namespace argocd --no-hooks \
+     | kubectl apply --server-side --force-conflicts --field-manager=doorstep-repair -f -
    ```
 
-4. Let Argo CD converge: it syncs the Application to the same content, and the Application reports synced and healthy again.
+   For a kustomize install, replace the render with `kubectl kustomize kubernetes/bootstrap/argocd`. Nothing is pruned: resources the broken version added stay until Argo CD syncs again.
+5. Let Argo CD converge: it syncs the Application to the same content and reports synced and healthy. Then release the freeze.
 
-The failed version stays blocked, so doorstep does not retry it. It is promoted again when a later merge changes `kubernetes/bootstrap/argocd`; the [block](#blocks) holds until main changes those files. If you decide the upgrade is fine after all, unblock it.
+The failed version stays blocked ([Blocks](#blocks)). The block holds until a merge changes one of the files the failed upgrade changed, for example the chart version in `Chart.yaml`; a merge that leaves them untouched, such as a `values.yaml` tweak, stays held back. A promoted app's block names a `main` commit: list it with `doorstep blocks argocd` and clear it with `doorstep unblock argocd <commit sha>` if you decide the upgrade is fine after all.
 
-Staging cannot cover this: Argo CD's install is cluster-scoped, so a staging copy of the app never exercises it. Read the upgrade notes and take the soak and external gate seriously instead.
+Staging cannot cover this: Argo CD's install is cluster-scoped, so a staging copy of the app never exercises it. Read the upgrade notes and rely on the gates instead.
 
 ## Troubleshooting
 

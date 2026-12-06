@@ -112,7 +112,7 @@ func TestAssess(t *testing.T) {
 			},
 		},
 		{
-			name:          "older or diverged commit",
+			name:          "older or diverged commit, or a stale status while the controller restarts",
 			app:           synced(otherSHA),
 			contained:     map[string]bool{otherSHA: false},
 			wantState:     core.SyncSynced,
@@ -667,24 +667,6 @@ func TestAssessWithoutAncestryUsesEquality(t *testing.T) {
 	got := assess(decode(t, synced(laterSHA)), repository, pinSHA, nil, time.Now())
 	if got.Reached || got.Failure == nil || got.Failure.Reason != core.SyncReasonNotObserved {
 		t.Fatalf("assess = %+v", got)
-	}
-}
-
-func TestAssessStaleApplicationIsNotReady(t *testing.T) {
-	t.Parallel()
-
-	stale := with(synced(otherSHA), func(a *argocdtest.Application) {
-		a.Operation = &argocdtest.Operation{Phase: "Succeeded", Message: "successfully synced (all tasks run)", Revision: otherSHA}
-	})
-	got := assess(decode(t, stale), repository, pinSHA, func(string) bool { return false }, time.Now())
-	if got.Ready() || got.Reached {
-		t.Fatalf("stale healthy application is ready: %+v", got)
-	}
-	if got.State != core.SyncSynced || got.Health.Status != core.HealthHealthy {
-		t.Fatalf("state = %s, health = %s, want the old synced and healthy status reported as is", got.State, got.Health.Status)
-	}
-	if got.Failure == nil || got.Failure.Reason != core.SyncReasonNotObserved || got.Failure.Class != core.FailureTransient {
-		t.Fatalf("failure = %+v, want transient not_observed", got.Failure)
 	}
 }
 
