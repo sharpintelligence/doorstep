@@ -26,6 +26,10 @@ apps:
       paths: [internal/store/migrations/**]
       trailer: true
     gates:
+      before:
+        - type: checks
+        - type: backup
+          cronjob: doorstep/doorstep-db-backup
       after:
         - type: health
         - type: soak

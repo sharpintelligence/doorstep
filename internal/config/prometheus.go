@@ -480,6 +480,7 @@ func (g Gate) withCopiedPointers() Gate {
 	g.Interval = copyOf(g.Interval)
 	g.SuccessThreshold = copyOf(g.SuccessThreshold)
 	g.FailureThreshold = copyOf(g.FailureThreshold)
+	g.Keep = copyOf(g.Keep)
 	if g.Baseline != nil {
 		b := *g.Baseline
 		b.Window = copyOf(b.Window)

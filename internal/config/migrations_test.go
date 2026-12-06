@@ -153,6 +153,67 @@ apps:
 	}
 }
 
+func TestParseBackupGateSources(t *testing.T) {
+	t.Parallel()
+
+	c := parseCatalog(t, `
+apps:
+  - name: blog
+    source: {repo: example-user/blog}
+    image: {repository: ghcr.io/example-user/blog}
+    gitops: {repo: example-user/homelab, path: apps/blog}
+    gates:
+      before:
+        - type: backup
+          cronjob: blog/db-backup
+        - type: backup
+          name: snapshot
+          cnpg: blog/db
+        - type: backup
+          name: unpruned
+          cnpg: blog/db
+          keep: 0
+`)
+	if err := c.Validate(); err != nil {
+		t.Fatalf("Validate() = %v", err)
+	}
+	if refs := c.SecretRefs(); len(refs) != 0 {
+		t.Errorf("SecretRefs() = %v, want none", refs)
+	}
+	tests := []struct {
+		gate Gate
+		want BackupSource
+	}{
+		{c.Apps[0].Gates.Before[0], BackupSource{Kind: BackupCronJob, Namespace: "blog", Name: "db-backup"}},
+		{c.Apps[0].Gates.Before[1], BackupSource{Kind: BackupCNPG, Namespace: "blog", Name: "db"}},
+	}
+	for _, tt := range tests {
+		got, ok := tt.gate.BackupSource()
+		if !ok || got != tt.want {
+			t.Errorf("BackupSource() = %+v, %v, want %+v", got, ok, tt.want)
+		}
+		if tt.gate.When != GateWhenMigration || tt.gate.Timeout == nil || tt.gate.Timeout.Std() != DefaultBackupTimeout {
+			t.Errorf("gate %s defaults = when %q timeout %v", tt.gate.Name, tt.gate.When, tt.gate.Timeout)
+		}
+	}
+	keeps := []struct {
+		gate Gate
+		want *int
+	}{
+		{c.Apps[0].Gates.Before[0], nil},
+		{c.Apps[0].Gates.Before[1], new(DefaultBackupKeep)},
+		{c.Apps[0].Gates.Before[2], new(0)},
+	}
+	for _, tt := range keeps {
+		if (tt.gate.Keep == nil) != (tt.want == nil) || tt.gate.Keep != nil && *tt.gate.Keep != *tt.want {
+			t.Errorf("gate %s keep = %v, want %v", tt.gate.Name, tt.gate.Keep, tt.want)
+		}
+	}
+	if _, ok := (Gate{Type: GateBackup, Webhook: &GateWebhook{URL: "https://b.example"}}).BackupSource(); ok {
+		t.Error("webhook gate has a backup source")
+	}
+}
+
 func TestParseRejectsUnknownMigrationAndWebhookKeys(t *testing.T) {
 	t.Parallel()
 
@@ -180,15 +241,15 @@ func TestBackupGateIsBeforePhaseWithTimeout(t *testing.T) {
 	t.Parallel()
 
 	spec, ok := gateSpecs()[GateBackup]
-	if !ok || !slices.Equal(spec.phases, []GatePhase{PhaseBefore}) || !spec.allowsTimeout || !spec.allowsRollbackOptIn || !spec.webhook {
+	if !ok || !slices.Equal(spec.phases, []GatePhase{PhaseBefore}) || !spec.allowsTimeout || !spec.allowsRollbackOptIn || !spec.backup {
 		t.Fatalf("backup gate spec = %+v, %v", spec, ok)
 	}
 	if got := spec.defaultTimeout(Gate{}); got != DefaultBackupTimeout {
 		t.Errorf("default timeout = %s, want %s", got, DefaultBackupTimeout)
 	}
 	for gateType, s := range gateSpecs() {
-		if s.webhook != (gateType == GateBackup) {
-			t.Errorf("gate type %s webhook = %v", gateType, s.webhook)
+		if s.backup != (gateType == GateBackup) {
+			t.Errorf("gate type %s backup = %v", gateType, s.backup)
 		}
 	}
 }

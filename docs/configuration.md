@@ -209,9 +209,8 @@ apps:
               duration: 63h
         - type: backup
           when: migration
-          webhook:
-            url_env: API_BACKUP_URL
-            secret_file: /etc/doorstep/secrets/api-backup-secret
+          cnpg: api/api-db
+          keep: 5
       after:
         - type: health
         - type: soak
@@ -342,11 +341,19 @@ Each gate has `type`, an optional `name` (default: the type, unique per app acro
 | `prometheus` | `server`, `query`, `condition`, `interval` (`1m`), `initial_delay` (`0s`), `success_threshold` (`5`), `failure_threshold` (`3`), `no_data` (`pending` or `fail`), `baseline`, `timeout` |
 | `job` | `job.namespace` (required except in `gates.staging`, where it defaults to the staging namespace), `job.name` (required), `job.logs_url`, `timeout` (`10m`) |
 | `external` | `reporters`, `timeout` (`24h`), `apply_to_rollbacks` (`false`) |
-| `backup` | `webhook.url` / `webhook.url_env` / `webhook.url_file`, `webhook.secret_env` / `webhook.secret_file` (required), `when` (`migration` or `always`), `timeout` (`30m`), `apply_to_rollbacks` (`false`) |
+| `backup` | exactly one source below, `when` (`migration` or `always`), `timeout` (`30m`), `apply_to_rollbacks` (`false`) |
 
 `schedule` windows: `effect` (`allow` or `deny`), `cron` (five fields, local to `timezone`), `duration`, and optional `name` and `timezone`. Any active `deny` holds deploys; if `allow` windows exist, one must be active.
 
 `prometheus` baseline: `baseline.direction` (`increase` when higher is worse, or `decrease`), `baseline.ratio` and `baseline.absolute` (allowed change; one must be above 0), `baseline.window` (`30m` before the deploy), `baseline.no_data` (`ignore` or `fail`).
+
+`backup` sources ([gates.md](gates.md#backup)):
+
+| Source | Description |
+| --- | --- |
+| `cronjob` | `<namespace>/<name>` of a CronJob to run once. |
+| `cnpg` | `<namespace>/<cluster>` of a CloudNativePG cluster to back up. `keep` (`3`): how many of doorstep's completed Backups of the cluster to keep, the new one included; older ones are deleted after a run succeeds, `0` keeps all. |
+| `webhook` | Your endpoint: `url` / `url_env` / `url_file`, and `secret_env` / `secret_file` (required). |
 
 `job.logs_url` is a link template with `{app}`, `{namespace}`, `{job}`, `{uid}`, `{deployment}`, `{argocd_namespace}`, `{argocd_application}`.
 
