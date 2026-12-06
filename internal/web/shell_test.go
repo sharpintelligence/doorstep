@@ -36,7 +36,7 @@ func TestNavigationByRole(t *testing.T) {
 			for _, want := range []string{
 				`<nav class="primary" aria-label="Main">`,
 				`<a href="/">Apps</a>`,
-				`<a href="/locks">Locks and blocks</a>`,
+				`<a href="/locks">Locks and blocks<span id="nav-active"><span class="badge"`,
 				`<a href="/audit" aria-current="page">Audit</a>`,
 			} {
 				if !strings.Contains(html, want) {
@@ -301,6 +301,73 @@ func TestEachPageReadsLocksOnce(t *testing.T) {
 			pageAs(t, f, path, viewer)
 			if f.locks.lists != 1 {
 				t.Errorf("lock list read %d times, want once", f.locks.lists)
+			}
+			wantCount := 1
+			if path == "/locks" {
+				wantCount = 0
+			}
+			if f.rollbacks.blockCounts != wantCount || f.rollbacks.blockLists != 1-wantCount {
+				t.Errorf("blocks counted %d times and listed %d times", f.rollbacks.blockCounts, f.rollbacks.blockLists)
+			}
+		})
+	}
+}
+
+const lockBadge = `Locks and blocks<span id="nav-active"><span class="badge" aria-hidden="true">3</span><span class="visually-hidden">, 3 active</span></span></a>`
+
+const lockLink = `<a href="/locks">Locks and blocks<span id="nav-active"></span></a>`
+
+func TestNavigationBadgeIsInThePollResponse(t *testing.T) {
+	t.Parallel()
+
+	html := pageAs(t, richFakes(), "/", viewer)
+	if !strings.Contains(html, `<span id="nav-active"><span class="badge"`) {
+		t.Error("poll response does not contain the badge in #nav-active")
+	}
+	if !strings.Contains(html, `#nav-active:innerHTML`) {
+		t.Error("live region does not pull the badge out of the poll response")
+	}
+}
+
+func TestNavigationBadgeCountsLocksAndBlocks(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{"/", "/apps/blog", "/locks", "/deployments/9", "/audit"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			if html := pageAs(t, richFakes(), path, viewer); !strings.Contains(html, lockBadge) {
+				t.Errorf("navigation does not contain %s", lockBadge)
+			}
+		})
+	}
+}
+
+func TestNavigationBadgeIsAbsentWhenNothingIsActive(t *testing.T) {
+	t.Parallel()
+
+	f := unlockedFakes()
+	f.rollbacks.blocks, f.rollbacks.otherBlocks = nil, nil
+	html := pageAs(t, f, "/audit", viewer)
+	if !strings.Contains(html, lockLink) || strings.Contains(html, `class="badge"`) {
+		t.Errorf("navigation shows a badge with nothing active:\n%s", html)
+	}
+}
+
+func TestNavigationBadgeDegradesOnReadFailure(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]func(*fakes){
+		"locks":  func(f *fakes) { f.locks.listErr = errBoom },
+		"blocks": func(f *fakes) { f.rollbacks.listErr = errBoom },
+	}
+	for name, fail := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := richFakes()
+			fail(f)
+			html := pageAnyStatus(t, f, "/audit", viewer)
+			if !strings.Contains(html, lockLink) || strings.Contains(html, `class="badge"`) {
+				t.Errorf("navigation shows a badge after a failed read:\n%s", html)
 			}
 		})
 	}

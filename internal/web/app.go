@@ -108,6 +108,7 @@ type appView struct {
 	BlockedChip chip
 	Form        appForm
 	freeze      *core.Lock
+	lockCount   int
 }
 
 func (v appView) status() string {
@@ -200,7 +201,7 @@ func (h *Handler) renderApp(w http.ResponseWriter, r *http.Request, app App, bef
 	p.Error = message
 	p.Crumbs = []crumb{{Text: "Apps", URL: "/"}, {Text: app.Name, Current: true}}
 	p.Status = view.status()
-	p.setFreeze(view.freeze)
+	p.setLocks(view.freeze, view.lockCount)
 	p.Live = view.pageURL(before)
 	h.render(w, r, status, "app", p)
 }
@@ -244,7 +245,7 @@ func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID
 	if err != nil {
 		return appView{}, err
 	}
-	view.Lock, view.freeze = locks.apps[app.Name], locks.global
+	view.Lock, view.freeze, view.lockCount = locks.apps[app.Name], locks.global, locks.count
 	return view, nil
 }
 
