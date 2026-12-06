@@ -31,6 +31,13 @@ spec:
               - "{{.image.repository}}@{{.image.digest}}"
             components:
               - ../components/staged-doorstep
+              - ../components/staging-safety
+            patches:
+              - target: {kind: NetworkPolicy}
+                patch: |-
+                  - op: add
+                    path: /metadata/annotations
+                    value: {argocd.argoproj.io/sync-wave: "-2"}
         - repoURL: https://github.com/{{.overlay.repository}}.git
           targetRevision: "{{.overlay.revision}}"
           path: "{{.overlay.path}}"

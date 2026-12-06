@@ -41,3 +41,10 @@ patches:
       kind: ClusterRoleBinding
       metadata:
         name: doorstep-applications-reader
+  - target: {kind: ConfigMap, name: doorstep-config}
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: doorstep-config

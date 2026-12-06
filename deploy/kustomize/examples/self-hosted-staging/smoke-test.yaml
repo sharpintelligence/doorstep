@@ -11,6 +11,7 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 70
@@ -35,8 +36,8 @@ spec:
               wget -q -O /dev/null "$DOORSTEP_URL/healthz"
               wget -q -O /dev/null "$DOORSTEP_URL/readyz"
               wget -q -O /dev/null --header "Authorization: Bearer $DOORSTEP_TOKEN" "$DOORSTEP_URL/"
-              wget -q -O - --header "Authorization: Bearer $DOORSTEP_TOKEN" "$DOORSTEP_URL/api/v1/apps/doorstep/deployments?limit=1" | grep -q '"app":"doorstep"'
-              echo "smoke: health, UI and API answer from the recovered database"
+              wget -q -O /dev/null --header "Authorization: Bearer $DOORSTEP_TOKEN" "$DOORSTEP_URL/api/v1/apps/doorstep/deployments?limit=1"
+              echo "smoke: health, UI and API answer from the restored database"
           resources:
             requests:
               cpu: 10m

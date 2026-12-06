@@ -639,17 +639,8 @@ func TestSelfHostedExampleManagesItsOwnImage(t *testing.T) {
 	if timeout := self.ArgoCD.Timeout(); timeout < 5*time.Minute+time.Minute {
 		t.Errorf("sync timeout %s does not cover the 300 s startup probe", timeout)
 	}
-	if !self.Staging.Enabled || self.Staging.Path == "" {
-		t.Errorf("staging = %+v, want enabled with a path", self.Staging)
-	}
-	var smoke string
-	for _, gate := range self.Gates.Staging {
-		if gate.Type == "job" && gate.Job != nil {
-			smoke = gate.Job.Name
-		}
-	}
-	if smoke != "doorstep-staging-smoke" {
-		t.Errorf("staging job gate reads %q, want doorstep-staging-smoke, the PostSync Job of examples/self-hosted-staging", smoke)
+	if self.Staging.Enabled {
+		t.Error("examples/self-hosted enables staging: a new copy would fail every deploy until the staging setup exists")
 	}
 	var gates []string
 	for _, gate := range self.Gates.After {

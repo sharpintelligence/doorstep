@@ -8,8 +8,10 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"text/template"
@@ -700,8 +702,8 @@ func TestSelfHostedStagingRendersAStagedDoorstep(t *testing.T) {
 	for _, component := range namesFromStrings(baseKustomize["components"]) {
 		components = append(components, filepath.ToSlash(filepath.Join("..", "base", component)))
 	}
-	if !slices.Equal(components, []string{"../components/staged-doorstep"}) {
-		t.Fatalf("base components = %v, want staged-doorstep", components)
+	if !slices.Equal(components, []string{"../components/staged-doorstep", "../components/staging-safety"}) {
+		t.Fatalf("base components = %v, want staged-doorstep and staging-safety from the deployed commit", components)
 	}
 
 	documents := render(t, writeOverlay(t, map[string]any{
@@ -710,8 +712,14 @@ func TestSelfHostedStagingRendersAStagedDoorstep(t *testing.T) {
 		"namespace":  namespace,
 		"resources":  []string{"../base"},
 		"components": components,
+		"patches":    baseKustomize["patches"],
 	}))
-	overlayDocuments := render(t, "examples/self-hosted-staging")
+	overlayDocuments := render(t, writeOverlay(t, map[string]any{
+		"apiVersion": "kustomize.config.k8s.io/v1beta1",
+		"kind":       "Kustomization",
+		"namespace":  namespace,
+		"resources":  []string{"../examples/self-hosted-staging"},
+	}))
 	documents = append(documents, overlayDocuments...)
 
 	podSpec := findRendered(t, renderedOfKind(documents, "Deployment"), "doorstep").lookup(t, "spec", "template", "spec").(map[string]any)
@@ -730,22 +738,45 @@ func TestSelfHostedStagingRendersAStagedDoorstep(t *testing.T) {
 	}
 	_, configMaps := volumeNamesAndConfigMaps(podSpec)
 	for _, item := range podSpec["volumes"].([]any) {
-		if _, ok := item.(map[string]any)["secret"]; ok {
-			t.Errorf("staged doorstep mounts a Secret: %v", item)
+		volume := item.(map[string]any)
+		for _, forbidden := range []string{"secret", "projected", "csi"} {
+			if _, ok := volume[forbidden]; ok {
+				t.Errorf("staged doorstep mounts a %s volume: %v", forbidden, volume)
+			}
 		}
 	}
-	config := findRendered(t, overlayDocuments, configMaps["config"])
-	production, err := os.ReadFile("examples/self-hosted/config.yaml")
-	if err != nil {
-		t.Fatal(err)
+	for name := range env {
+		if strings.HasSuffix(name, "_FILE") {
+			t.Errorf("staged doorstep reads %s: no credential file exists in staging", name)
+		}
 	}
-	if got := config.lookup(t, "data", "config.yaml"); got != string(production) {
-		t.Error("staged config.yaml differs from examples/self-hosted/config.yaml: stage the production configuration")
+	for _, item := range podSpec["containers"].([]any) {
+		container := item.(map[string]any)
+		if _, ok := container["envFrom"]; ok {
+			t.Errorf("staged doorstep container %v uses envFrom", container["name"])
+		}
+		for _, entry := range container["env"].([]any) {
+			if from, ok := entry.(map[string]any)["valueFrom"].(map[string]any); ok {
+				if _, ok := from["secretKeyRef"]; ok {
+					t.Errorf("staged doorstep reads a Secret through env %v", entry)
+				}
+			}
+		}
 	}
+	staged := findRendered(t, overlayDocuments, configMaps["config"]).lookup(t, "data", "config.yaml").(string)
+	assertStagedConfigOptsIn(t, staged)
 
 	database := findRendered(t, renderedOfKind(overlayDocuments, "Deployment"), "doorstep-db")
-	if got := database.lookup(t, "metadata", "annotations", "argocd.argoproj.io/sync-wave"); got != "-1" {
-		t.Errorf("database sync wave = %v, want -1 so doorstep starts after the restore", got)
+	databaseWave := syncWave(database)
+	if doorstepWave := syncWave(findRendered(t, renderedOfKind(documents, "Deployment"), "doorstep")); databaseWave >= doorstepWave {
+		t.Errorf("database sync wave %d is not before doorstep's %d: doorstep must start after the restore", databaseWave, doorstepWave)
+	}
+	for _, kind := range []string{"Namespace", "ConfigMap", "NetworkPolicy"} {
+		for _, doc := range renderedOfKind(documents, kind) {
+			if syncWave(doc) >= databaseWave {
+				t.Errorf("%s %v sync wave %d is not before the database's %d", kind, doc.lookup(t, "metadata", "name"), syncWave(doc), databaseWave)
+			}
+		}
 	}
 	for _, doc := range renderedOfKind(overlayDocuments, "Service") {
 		if doc.lookup(t, "metadata", "name") == "doorstep-db" && doc.lookup(t, "spec", "ports", 0, "port") != 5432 {
@@ -788,11 +819,22 @@ func TestSelfHostedStagingRendersAStagedDoorstep(t *testing.T) {
 			t.Errorf("%s %v mounts a service account token", kind, doc.lookup(t, "metadata", "name"))
 		}
 	}
-	if len(namespaces) != 1 {
-		t.Errorf("namespaces = %v, want exactly one, renamed by the ApplicationSet", namespaces)
+	if len(namespaces) != 1 || namespaces[0] != namespace {
+		t.Errorf("namespaces = %v, want exactly %s, renamed by the ApplicationSet", namespaces, namespace)
 	}
-	findRendered(t, overlayDocuments, "staging-default-deny")
-	findRendered(t, overlayDocuments, "staging-app-pods")
+	findRendered(t, documents, "staging-default-deny")
+	findRendered(t, documents, "staging-app-pods")
+}
+
+func syncWave(doc document) int {
+	metadata, _ := doc["metadata"].(map[string]any)
+	annotations, _ := metadata["annotations"].(map[string]any)
+	wave, _ := annotations["argocd.argoproj.io/sync-wave"].(string)
+	n, err := strconv.Atoi(cmp.Or(wave, "0"))
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 func podTemplateSpec(doc document) (map[string]any, bool) {
@@ -800,4 +842,39 @@ func podTemplateSpec(doc document) (map[string]any, bool) {
 	template, _ := spec["template"].(map[string]any)
 	pod, ok := template["spec"].(map[string]any)
 	return pod, ok
+}
+
+func assertStagedConfigOptsIn(t *testing.T, staged string) {
+	t.Helper()
+	var stagedConfig, production map[string]any
+	if err := yaml.Unmarshal([]byte(staged), &stagedConfig); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("examples/self-hosted/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(data, &production); err != nil {
+		t.Fatal(err)
+	}
+	app := stagedConfig["apps"].([]any)[0].(map[string]any)
+	staging := app["staging"].(map[string]any)
+	if staging["enabled"] != true || staging["path"] == nil {
+		t.Errorf("staged config staging = %v, want enabled with a path", staging)
+	}
+	gates := app["gates"].(map[string]any)
+	var smoke any
+	for _, item := range gates["staging"].([]any) {
+		if gate := item.(map[string]any); gate["type"] == "job" {
+			smoke = gate["job"].(map[string]any)["name"]
+		}
+	}
+	if smoke != "doorstep-staging-smoke" {
+		t.Errorf("staging job gate reads %v, want doorstep-staging-smoke", smoke)
+	}
+	delete(app, "staging")
+	delete(gates, "staging")
+	if !reflect.DeepEqual(stagedConfig, production) {
+		t.Error("staged config.yaml is not examples/self-hosted/config.yaml plus staging and gates.staging: stage the production configuration")
+	}
 }

@@ -6,8 +6,9 @@ resources:
   - database.yaml
   - smoke-test.yaml
   - smoke-token.yaml
-components:
-  - ../../components/staging-safety
+generatorOptions:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
 configMapGenerator:
   - name: doorstep-staging-config
     files:
