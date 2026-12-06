@@ -23,7 +23,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0015](0015-migration-aware-releases.md) | Migration-aware releases | Accepted | 2026-12-06 |
 | [0016](0016-validation-job-gate.md) | The validation Job gate reads a PostSync hook | Accepted | 2026-12-05 |
 | [0017](0017-retry-before-rollback.md) | Retry before rollback | Accepted | 2026-12-06 |
-| [0018](0018-server-rendered-web-ui.md) | Server-rendered web UI | Accepted | 2026-11-24 |
+| [0018](0018-server-rendered-web-ui.md) | Server-rendered web UI | Accepted | 2026-12-06 |
 | [0019](0019-manual-deploys-and-cancellation.md) | Manual deploys and cancellation | Accepted | 2026-12-05 |
 | [0020](0020-automatic-rollback.md) | Automatic rollback | Accepted | 2026-12-06 |
 | [0021](0021-mvp-acceptance-evidence.md) | MVP acceptance evidence | Accepted | 2026-11-30 |

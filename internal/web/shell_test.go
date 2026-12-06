@@ -67,7 +67,7 @@ func TestSignedOutPagesHaveNoNavigationOrFreeze(t *testing.T) {
 	}
 }
 
-var freezePattern = regexp.MustCompile(`(?s)<div id="freeze"><div class="freeze" role="note"><p>` + regexp.QuoteMeta(chipHTML(roleLock, iconLock, "frozen")) + ` <strong>All deploys are frozen</strong> by user:oidc:bob: release &lt;script&gt;alert\(1\)&lt;/script&gt;\. Since <time datetime="2026-11-24T11:50:00Z">10 minutes ago <span class="abs">2026-11-24 11:50 UTC</span></time>\. Rollbacks still run\.</p>(<a href="/locks#global">Details</a>)?</div></div>`)
+var freezePattern = regexp.MustCompile(`(?s)<div id="freeze"><section class="freeze" aria-label="Freeze notice"><p>` + regexp.QuoteMeta(chipHTML(roleLock, iconLock, "frozen")) + ` <strong>All deploys are frozen</strong> by user:oidc:bob: release &lt;script&gt;alert\(1\)&lt;/script&gt;\. Since <time datetime="2026-11-24T11:50:00Z">10 minutes ago <span class="abs">2026-11-24 11:50 UTC</span></time>\. Rollbacks still run\.</p>(<a href="/locks#global">Details</a>)?</section></div>`)
 
 func TestFreezeStripOnEveryPage(t *testing.T) {
 	t.Parallel()

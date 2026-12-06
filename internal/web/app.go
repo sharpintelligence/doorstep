@@ -23,6 +23,7 @@ type appForm struct {
 	LockExpiresIn  string
 	BlockRef       string
 	BlockReason    string
+	Failed         string
 }
 
 type nowStep struct {
@@ -158,7 +159,7 @@ func (v appView) Shown() string {
 }
 
 func (v appView) RollbackOpen() bool {
-	return v.RollbackTo > 0 || v.Form.RollbackReason != ""
+	return v.RollbackTo > 0 || v.Form.RollbackReason != "" || v.Form.Failed == "rollback"
 }
 
 func (h *Handler) lookupApp(w http.ResponseWriter, r *http.Request) (App, bool) {

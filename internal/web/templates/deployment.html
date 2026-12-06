@@ -165,13 +165,13 @@
 {{end}}
 
 {{if .Content.CanCancel}}
-<details class="side-card cancel"{{if .Content.CancelReason}} open{{end}}>
+<details class="side-card cancel"{{if or .Content.CancelReason $.Error}} open{{end}}>
 <summary>Cancel deployment #{{$d.ID}}</summary>
 <form method="post" action="/deployments/{{$d.ID}}/cancel">
 {{template "csrf" .}}
-{{if $d.PinCommitSHA}}<p class="warning" role="note">This deployment already pinned its version in git. Cancelling stops it, but the version stays pinned until a rollback or a newer deploy replaces it.</p>{{end}}
+{{if $d.PinCommitSHA}}<p id="cancel_warning" class="warning" role="note">This deployment already pinned its version in git. Cancelling stops it, but the version stays pinned until a rollback or a newer deploy replaces it.</p>{{end}}
 <label for="cancel_reason">Reason (optional)</label>
-<input id="cancel_reason" name="reason" maxlength="500" value="{{.Content.CancelReason}}">
+<input id="cancel_reason" name="reason" maxlength="500"{{with describedBy (and $d.PinCommitSHA "cancel_warning") (and $.Error "form-error")}} aria-describedby="{{.}}"{{end}} value="{{.Content.CancelReason}}">
 <button type="submit" class="danger">Cancel deployment</button>
 </form>
 </details>
