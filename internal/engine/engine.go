@@ -245,6 +245,7 @@ func (e *Engine) elapsed(ctx context.Context, d core.Deployment) (time.Duration,
 func (e *Engine) logFor(d core.Deployment) *slog.Logger {
 	return e.logger.With(
 		slog.Int64("deployment_id", int64(d.ID)),
+		slog.String("app", d.Target.App),
 		slog.String("target", d.Target.String()),
 		slog.String("kind", string(d.Kind)),
 		slog.String("state", string(d.State)),

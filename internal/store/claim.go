@@ -16,6 +16,7 @@ type Claim struct {
 	Attempt        int
 	LeaseExpiresAt time.Time
 	Priority       core.Priority
+	PreviousHolder string
 	Skipped        []SkippedTarget
 }
 
@@ -33,7 +34,7 @@ type SkippedTarget struct {
 
 const claimSQL = `
 WITH head AS (
-    SELECT q.deployment_id
+    SELECT q.deployment_id, coalesce(q.lease_owner, q.last_lease_owner, '') AS previous_holder
     FROM queue_entries q
     JOIN deployments d ON d.id = q.deployment_id
     JOIN apps a ON a.id = q.app_id
@@ -73,7 +74,7 @@ SET lease_owner = $1,
     attempts = q.attempts + 1
 FROM head
 WHERE q.deployment_id = head.deployment_id
-RETURNING q.deployment_id, q.app_id, q.attempts, q.lease_expires_at, q.priority`
+RETURNING q.deployment_id, q.app_id, q.attempts, q.lease_expires_at, q.priority, head.previous_holder`
 
 const recheckClaimSQL = `
 SELECT
@@ -158,7 +159,7 @@ func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Durat
 		var id core.DeploymentID
 		err := tx.db.QueryRow(ctx, claimSQL, workerID, lease, core.ClaimableStates(), excluded,
 			core.StateQueued, core.KindRollback, core.LockFreeze).
-			Scan(&id, &r.appID, &r.claim.Attempt, &r.claim.LeaseExpiresAt, &r.claim.Priority)
+			Scan(&id, &r.appID, &r.claim.Attempt, &r.claim.LeaseExpiresAt, &r.claim.Priority, &r.claim.PreviousHolder)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

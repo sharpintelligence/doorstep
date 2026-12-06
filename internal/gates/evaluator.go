@@ -176,6 +176,7 @@ func (e *Evaluator) settle(ctx context.Context, d core.Deployment, b Binding, pr
 func (e *Evaluator) evaluateGate(ctx context.Context, d core.Deployment, b Binding, previous *core.GateResult) (core.GateResult, error) {
 	candidate := core.GateResult{DeploymentID: d.ID, Name: b.Name, Type: string(b.Type), Phase: b.Phase}
 	var (
+		ev           Evaluation
 		evalErr      error
 		callDuration time.Duration
 	)
@@ -183,7 +184,6 @@ func (e *Evaluator) evaluateGate(ctx context.Context, d core.Deployment, b Bindi
 		candidate.Status = core.GateSkipped
 		candidate.Message = skippedForRollback
 	} else {
-		var ev Evaluation
 		ev, callDuration, evalErr = e.call(ctx, b, Request{Deployment: d, Phase: b.Phase, Previous: previous})
 		if err := ctx.Err(); err != nil {
 			return core.GateResult{}, err
@@ -209,10 +209,12 @@ func (e *Evaluator) evaluateGate(ctx context.Context, d core.Deployment, b Bindi
 	if err != nil {
 		return core.GateResult{}, err
 	}
+	log := e.logger.With(
+		slog.Int64("deployment_id", int64(d.ID)), slog.String("app", d.Target.App),
+		slog.String("gate", b.Name), slog.String("phase", string(b.Phase)),
+	)
 	if evalErr != nil {
-		e.logger.WarnContext(ctx, "gate evaluation error",
-			slog.Int64("deployment", int64(d.ID)), slog.String("app", d.Target.App),
-			slog.String("gate", b.Name), slog.Any("error", evalErr))
+		log.WarnContext(ctx, "gate evaluation error", slog.Any("error", evalErr))
 		e.metrics.GateEvaluated(d.Target.App, b.Kind, metricsPhase(d), metrics.GateResultError, callDuration)
 	}
 	if stored.Status == core.GatePending && b.Timeout > 0 && stored.UpdatedAt.Sub(stored.StartedAt) >= b.Timeout {
@@ -224,9 +226,37 @@ func (e *Evaluator) evaluateGate(ctx context.Context, d core.Deployment, b Bindi
 		if errors.Is(err, core.ErrGateReported) {
 			return stored, nil
 		}
+		if err == nil {
+			logProgress(ctx, log, b, previous, failed, Evaluation{})
+		}
 		return failed, err
 	}
+	logProgress(ctx, log, b, previous, stored, ev)
 	return stored, nil
+}
+
+func logProgress(ctx context.Context, log *slog.Logger, b Binding, previous *core.GateResult, stored core.GateResult, ev Evaluation) {
+	switch {
+	case stored.Status.Terminal() && (previous == nil || previous.Status != stored.Status):
+		attrs := []any{slog.String("verdict", string(stored.Status)), slog.String("message", stored.Message)}
+		if stored.FinishedAt != nil {
+			attrs = append(attrs, slog.Duration("duration", stored.FinishedAt.Sub(stored.StartedAt)))
+		}
+		log.InfoContext(ctx, "gate finished", attrs...)
+	case stored.Status == core.GatePending && (previous == nil || previous.Status.Terminal()):
+		attrs := []any{slog.String("message", stored.Message)}
+		if b.Timeout > 0 {
+			attrs = append(attrs, slog.Duration("timeout", b.Timeout), slog.Time("deadline", stored.StartedAt.Add(b.Timeout)))
+		}
+		log.InfoContext(ctx, "gate started", attrs...)
+	}
+	if ev.Progress != "" && stored.Status == core.GatePending {
+		attrs := []any{}
+		if !ev.Deadline.IsZero() {
+			attrs = append(attrs, slog.Time("deadline", ev.Deadline))
+		}
+		log.InfoContext(ctx, ev.Progress, attrs...)
+	}
 }
 
 func (e *Evaluator) record(ctx context.Context, d core.Deployment, b Binding, candidate core.GateResult, callDuration time.Duration) (core.GateResult, error) {
@@ -243,7 +273,7 @@ func (e *Evaluator) record(ctx context.Context, d core.Deployment, b Binding, ca
 	for _, o := range e.observers {
 		if err := o.GateRecorded(ctx, d, stored); err != nil {
 			e.logger.WarnContext(ctx, "gate observer failed",
-				slog.Int64("deployment", int64(d.ID)), slog.String("app", d.Target.App),
+				slog.Int64("deployment_id", int64(d.ID)), slog.String("app", d.Target.App),
 				slog.String("gate", b.Name), slog.String("status", string(stored.Status)),
 				slog.Any("error", err))
 		}
@@ -307,7 +337,7 @@ func (e *Evaluator) abandonCall(ctx context.Context, key callKey, state *callSta
 	state.abandoned = true
 	e.abandoned[key]++
 	e.logger.WarnContext(ctx, "gate call abandoned while still running",
-		slog.Int64("deployment", int64(key.deployment)), slog.String("gate", key.gate))
+		slog.Int64("deployment_id", int64(key.deployment)), slog.String("gate", key.gate))
 }
 
 func (e *Evaluator) callReturned(key callKey, state *callState) {

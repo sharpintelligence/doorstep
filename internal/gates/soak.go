@@ -43,8 +43,10 @@ func (g soakGate) Evaluate(ctx context.Context, req Request) (Evaluation, error)
 	if soaking && (healthySince.After(now) || o.condition == appDegraded) {
 		soaking = false
 	}
+	progress := ""
 	if !soaking && o.condition == appReady {
 		healthySince, soaking = now, true
+		progress = "soak started"
 	}
 	if soaking {
 		ev.HealthySince = timestamp(healthySince)
@@ -75,5 +77,10 @@ func (g soakGate) Evaluate(ctx context.Context, req Request) (Evaluation, error)
 	if err != nil {
 		return Evaluation{}, err
 	}
-	return Evaluation{Status: status, Message: message, Evidence: evidence}, nil
+	result := Evaluation{Status: status, Message: message, Evidence: evidence}
+	if progress != "" {
+		result.Progress = progress
+		result.Deadline = healthySince.Add(g.duration)
+	}
+	return result, nil
 }
