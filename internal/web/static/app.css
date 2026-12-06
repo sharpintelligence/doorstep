@@ -178,9 +178,12 @@ pre {
   left: var(--s-4);
   top: var(--s-2);
   z-index: 1;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   background: var(--surface);
   border-radius: var(--radius-control);
-  padding: var(--s-1) var(--s-2);
+  padding: 0 var(--s-3);
 }
 
 .visually-hidden {
@@ -1791,5 +1794,54 @@ form.app-panel {
 
   .app-action summary {
     padding-block: 12px;
+  }
+}
+
+.table-scroll {
+  position: relative;
+}
+
+:is(td, tbody th, .facts dd, .lineage dd, ul.related, .app-now-head, .gate-links, .crumbs, .freeze, .app-pager) a:not(.button) {
+  position: relative;
+}
+
+:is(td, tbody th, .facts dd, .lineage dd, ul.related, .app-now-head, .gate-links, .crumbs, .freeze, .app-pager) a:not(.button)::after {
+  content: "";
+  position: absolute;
+  inset: -0.5rem 0;
+}
+
+details.row-action summary, details.detail summary, details.evidence summary, .freeze-release summary, .app-action summary {
+  padding-block: 7px;
+}
+
+details.cancel summary {
+  min-height: 32px;
+}
+
+.who button.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+@media (max-width: 40rem), (pointer: coarse) {
+  :root {
+    --control-height: 44px;
+  }
+
+  .freeze-release summary, .app-action summary {
+    padding-block: 12px;
+  }
+
+  label.check {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    min-height: 44px;
+  }
+
+  details.cancel summary {
+    min-height: 44px;
   }
 }

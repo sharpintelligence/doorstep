@@ -140,12 +140,12 @@
 <h2>Deploy a commit</h2>
 {{template "csrf" .}}
 <label for="commit_sha">Commit SHA</label>
-<input id="commit_sha" name="commit_sha" required minlength="40" maxlength="40" pattern="[0-9a-fA-F]{40}" autocomplete="off" spellcheck="false" placeholder="40 hex characters on {{$app.Branch}}" value="{{$v.Form.CommitSHA}}">
+<input id="commit_sha" name="commit_sha" required minlength="40" maxlength="40" pattern="[0-9a-fA-F]{40}" autocomplete="off" spellcheck="false" placeholder="40 hex characters on {{$app.Branch}}" aria-describedby="{{describedBy "deploy_hint" (and (eq $v.Form.Failed "deploy") "form-error")}}" value="{{$v.Form.CommitSHA}}">
 <label for="deploy_reason">Reason (optional)</label>
 <input id="deploy_reason" name="reason" maxlength="500" value="{{$v.Form.DeployReason}}">
 <label class="check"><input type="checkbox" name="urgent" value="1"{{if $v.Form.Urgent}} checked{{end}}> Urgent: run ahead of normal deploys</label>
 <button type="submit">Queue deploy</button>
-<p class="hint">The commit must be on <code>{{$app.Branch}}</code> of <code>{{$app.Repository}}</code>. Before gates, including required checks, run when the deploy starts.</p>
+<p id="deploy_hint" class="hint">The commit must be on <code>{{$app.Branch}}</code> of <code>{{$app.Repository}}</code>. Before gates, including required checks, run when the deploy starts.</p>
 </form>
 {{end}}
 
@@ -155,11 +155,11 @@
 <form method="post" action="/apps/{{pathEscape $app.Name}}/rollback">
 {{template "csrf" .}}
 <label for="rollback_to">To</label>
-<select id="rollback_to" name="to_deployment_id">
+<select id="rollback_to" name="to_deployment_id" aria-describedby="{{describedBy "rollback_hint" (and (eq $v.Form.Failed "rollback") "form-error")}}">
 <option value="">Last good version: the newest successful, unblocked one{{if $app.Promoted}} with other content{{end}}</option>
 {{range $v.Rollback}}<option value="{{.Deployment.ID}}"{{if .Selected}} selected{{end}}>#{{.Deployment.ID}}{{if .Chosen}}, as chosen{{else}} · {{shortSHA .Deployment.Commit.SHA}} ({{relTime .Deployment.CreatedAt}}){{end}}</option>
 {{end}}</select>
-{{if $app.Promoted}}<p class="hint">Writes the content of that version to <code>deploy/{{$app.Name}}</code>, cancels the deploy in flight and blocks the change it replaces until one of its files changes on <code>{{$app.Branch}}</code>. The list holds the versions on this history page.</p>{{else}}<p class="hint">Re-pins that version, cancels the deploy in flight and blocks the version it replaces. The list holds the versions on this history page.</p>{{end}}
+{{if $app.Promoted}}<p id="rollback_hint" class="hint">Writes the content of that version to <code>deploy/{{$app.Name}}</code>, cancels the deploy in flight and blocks the change it replaces until one of its files changes on <code>{{$app.Branch}}</code>. The list holds the versions on this history page.</p>{{else}}<p id="rollback_hint" class="hint">Re-pins that version, cancels the deploy in flight and blocks the version it replaces. The list holds the versions on this history page.</p>{{end}}
 <label for="rollback_reason">Reason (optional)</label>
 <input id="rollback_reason" name="reason" maxlength="500" value="{{$v.Form.RollbackReason}}">
 <button type="submit" class="danger">Roll back {{$app.Name}}{{with $v.RollbackTo}} to #{{.}}{{end}}</button>
@@ -176,13 +176,13 @@
 </form>
 </details>
 {{else}}
-<details class="app-action"{{if or $v.Form.LockReason $v.Form.LockExpiresIn}} open{{end}}>
+<details class="app-action"{{if or $v.Form.LockReason $v.Form.LockExpiresIn (eq $v.Form.Failed "lock")}} open{{end}}>
 <summary>Lock {{$app.Name}}</summary>
 <form method="post" action="/apps/{{pathEscape $app.Name}}/lock">
 {{template "csrf" .}}
-<p class="hint">A lock stops new deploys of {{$app.Name}}. Rollbacks still run.</p>
+<p id="lock_hint" class="hint">A lock stops new deploys of {{$app.Name}}. Rollbacks still run.</p>
 <label for="lock_reason">Reason</label>
-<input id="lock_reason" name="reason" required maxlength="500" value="{{$v.Form.LockReason}}">
+<input id="lock_reason" name="reason" required maxlength="500" aria-describedby="{{describedBy "lock_hint" (and (eq $v.Form.Failed "lock") "form-error")}}" value="{{$v.Form.LockReason}}">
 <label for="lock_expires_in">Expires in (optional, such as 2h)</label>
 <input id="lock_expires_in" name="expires_in" maxlength="20" value="{{$v.Form.LockExpiresIn}}">
 <button type="submit" class="danger">Lock</button>
@@ -190,14 +190,14 @@
 </details>
 {{end}}
 
-<details class="app-action"{{if or $v.Form.BlockRef $v.Form.BlockReason}} open{{end}}>
+<details class="app-action"{{if or $v.Form.BlockRef $v.Form.BlockReason (eq $v.Form.Failed "block")}} open{{end}}>
 <summary>Block a version</summary>
 <form method="post" action="/apps/{{pathEscape $app.Name}}/block">
 {{template "csrf" .}}
-<p class="hint">Blocking does not deploy, cancel or roll back anything. It only stops automatic deploys of that version; rollbacks are never stopped.</p>
-{{if $app.Promoted}}<p class="hint">For {{$app.Name}}, blocking a commit holds back its change: the files that differ from what runs now, until one of them changes again.</p>
+<p id="block_hint" class="hint">Blocking does not deploy, cancel or roll back anything. It only stops automatic deploys of that version; rollbacks are never stopped.</p>
+{{if $app.Promoted}}<p id="block_promoted_hint" class="hint">For {{$app.Name}}, blocking a commit holds back its change: the files that differ from what runs now, until one of them changes again.</p>
 <label for="block_ref">Full commit SHA on {{$app.Branch}}</label>{{else}}<label for="block_ref">Digest or full commit SHA</label>{{end}}
-<input id="block_ref" name="ref" required maxlength="71" autocomplete="off" spellcheck="false" value="{{$v.Form.BlockRef}}">
+<input id="block_ref" name="ref" required maxlength="71" autocomplete="off" spellcheck="false" aria-describedby="{{describedBy "block_hint" (and $app.Promoted "block_promoted_hint") (and (eq $v.Form.Failed "block") "form-error")}}" value="{{$v.Form.BlockRef}}">
 <label for="block_reason">Reason</label>
 <input id="block_reason" name="reason" required maxlength="500" value="{{$v.Form.BlockReason}}">
 <button type="submit" class="danger">Block version</button>
