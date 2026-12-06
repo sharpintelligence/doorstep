@@ -105,10 +105,11 @@ func newEngine(in engineInput) (engineWiring, error) {
 		Blocks:    in.blocks,
 		Rollbacks: autoRollbacks{apps: in.apps, rollbacks: in.rollbacks},
 		Changes: changeChecker{
-			baselines:   in.store,
-			compare:     deployable.Memoize(intake.GitHub{Clients: in.githubApp}.CompareFiles, compareMemoSize),
-			ignorePaths: in.apps.IgnorePaths,
-			promoted:    promotedChanges{promotions: in.promotions},
+			baselines:      in.store,
+			compare:        deployable.Memoize(intake.GitHub{Clients: in.githubApp}.CompareFiles, compareMemoSize),
+			ignorePaths:    in.apps.IgnorePaths,
+			migrationPaths: in.apps.MigrationPaths,
+			promoted:       promotedChanges{promotions: in.promotions},
 		},
 		Notifier:    in.notifier,
 		Metrics:     engineMetrics{recorder: in.recorder},
@@ -372,10 +373,11 @@ func classifyPinError(err error) error {
 const compareMemoSize = 256
 
 type changeChecker struct {
-	baselines   deployable.Baselines
-	compare     deployable.Compare
-	ignorePaths func(core.Target) []string
-	promoted    promotedChanges
+	baselines      deployable.Baselines
+	compare        deployable.Compare
+	ignorePaths    func(core.Target) []string
+	migrationPaths func(core.Target) []string
+	promoted       promotedChanges
 }
 
 func (c changeChecker) NothingDeployable(ctx context.Context, d core.Deployment, log *slog.Logger) (engine.Skip, bool) {
@@ -383,12 +385,13 @@ func (c changeChecker) NothingDeployable(ctx context.Context, d core.Deployment,
 		return c.promoted.unchanged(ctx, d, log)
 	}
 	skip, ok := deployable.Check(ctx, deployable.Request{
-		Target:      d.Target,
-		Commit:      d.Commit,
-		IgnorePaths: c.ignorePaths(d.Target),
-		Baselines:   c.baselines,
-		Compare:     c.compare,
-		Logger:      log,
+		Target:         d.Target,
+		Commit:         d.Commit,
+		IgnorePaths:    c.ignorePaths(d.Target),
+		MigrationPaths: c.migrationPaths(d.Target),
+		Baselines:      c.baselines,
+		Compare:        c.compare,
+		Logger:         log,
 	})
 	if !ok {
 		return engine.Skip{}, false

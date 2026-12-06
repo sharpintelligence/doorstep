@@ -159,6 +159,14 @@ func (c catalogApps) IgnorePaths(t core.Target) []string {
 	return a.app.Source.IgnorePatterns()
 }
 
+func (c catalogApps) MigrationPaths(t core.Target) []string {
+	a, ok := c.byTarget(t)
+	if !ok || a.app.Migrations == nil {
+		return nil
+	}
+	return a.app.Migrations.Paths
+}
+
 func (c catalogApps) AutoRollback(t core.Target) bool {
 	a, ok := c.byTarget(t)
 	return ok && a.app.AutoRollback && !a.app.Promoted()

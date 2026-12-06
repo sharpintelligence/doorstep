@@ -306,7 +306,7 @@ Names match check runs and commit status contexts exactly. Check runs pass on `s
 
 #### Commits that change nothing deployable
 
-A green commit is not deployed when every file it changes since the app's last succeeded deployment matches an ignore pattern. It still gets a numbered deployment, in state `skipped`, with the reason, for example `No code changes since #41, which is already running. 1 file changed: README.md.` Nothing is pinned or synced and no gate runs. Anything uncertain deploys: no earlier deployment, diverged history, an empty diff, 300 or more files, or a GitHub error. Skipped changes ship with the next deploy.
+A green commit is not deployed when every file it changes since the app's last succeeded deployment matches an ignore pattern. It still gets a numbered deployment, in state `skipped`, with the reason, for example `No code changes since #41, which is already running. 1 file changed: README.md.` Nothing is pinned or synced and no gate runs. A commit that changes a file matching `migrations.paths` is never skipped, even if that file also matches an ignore pattern. Anything uncertain deploys: no earlier deployment, diverged history, an empty diff, 300 or more files, or a GitHub error. Skipped changes ship with the next deploy.
 
 A docs-only merge that lands while a code deploy is queued or running is queued behind it, then checked again when its turn comes. If the code deploy succeeded, it ends as `skipped` without pinning; if the code deploy failed, it runs and ships that code. Manual, urgent and rollback deploys always run.
 
