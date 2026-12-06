@@ -358,6 +358,26 @@ func TestListBlocks(t *testing.T) {
 	}
 }
 
+func TestCountActiveBlocks(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	if n, err := st.CountActiveBlocks(t.Context()); err != nil || n != 0 {
+		t.Fatalf("CountActiveBlocks(empty) = %d, %v, want 0", n, err)
+	}
+	mustBlock(t, st, newBlock(testDigest, ""))
+	mustBlock(t, st, newBlock(otherDigest, ""))
+	staging := newBlock(testDigest, "")
+	staging.Target.Environment = "staging"
+	mustBlock(t, st, staging)
+	if _, err := st.ClearBlocks(t.Context(), blogProd, core.BlockRef{Digest: otherDigest}, "user:bob"); err != nil {
+		t.Fatalf("ClearBlocks: %v", err)
+	}
+	if n, err := st.CountActiveBlocks(t.Context()); err != nil || n != 2 {
+		t.Errorf("CountActiveBlocks = %d, %v, want 2 across environments", n, err)
+	}
+}
+
 func TestListActiveBlocks(t *testing.T) {
 	t.Parallel()
 

@@ -189,6 +189,7 @@ type fakeRollbacks struct {
 	blockErr    error
 	otherBlocks []core.Block
 	blockLists  int
+	blockCounts int
 	listErr     error
 }
 
@@ -214,6 +215,16 @@ func (f *fakeRollbacks) ListActiveBlocks(_ context.Context, limit int) (store.Ac
 	f.blockLists++
 	all := append(append([]core.Block(nil), f.blocks...), f.otherBlocks...)
 	return store.ActiveBlocks{Items: all[:min(limit, len(all))], Total: len(all)}, f.listErr
+}
+
+func (f *fakeRollbacks) CountActiveBlocks(context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.blockCounts++
+	if f.listErr != nil {
+		return 0, f.listErr
+	}
+	return len(f.blocks) + len(f.otherBlocks), nil
 }
 
 func (f *fakeRollbacks) Block(_ context.Context, req rollback.BlockRequest) (core.Block, bool, error) {

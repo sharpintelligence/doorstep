@@ -74,6 +74,8 @@ WHERE b.cleared_at IS NULL
 ORDER BY b.id DESC
 LIMIT $1`
 
+const countActiveBlocksSQL = `SELECT count(*) FROM blocks WHERE cleared_at IS NULL`
+
 const pendingBlockDigestsSQL = `
 SELECT b.digest
 FROM blocks b
@@ -343,6 +345,14 @@ func (s *Store) ListActiveBlocks(ctx context.Context, limit int) (ActiveBlocks, 
 		return ActiveBlocks{}, fmt.Errorf("list active blocks: %w", err)
 	}
 	return page, nil
+}
+
+func (s *Store) CountActiveBlocks(ctx context.Context) (int, error) {
+	var n int
+	if err := s.db.QueryRow(ctx, countActiveBlocksSQL).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count active blocks: %w", err)
+	}
+	return n, nil
 }
 
 func (s *Store) PendingBlockTrailers(ctx context.Context, t core.Target) (core.BlockTrailers, error) {

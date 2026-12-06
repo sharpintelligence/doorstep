@@ -36,7 +36,7 @@ func TestNavigationByRole(t *testing.T) {
 			for _, want := range []string{
 				`<nav class="primary" aria-label="Main">`,
 				`<a href="/">Apps</a>`,
-				`<a href="/locks">Locks and blocks<span class="badge"`,
+				`<a href="/locks">Locks and blocks<span id="nav-active"><span class="badge"`,
 				`<a href="/audit" aria-current="page">Audit</a>`,
 			} {
 				if !strings.Contains(html, want) {
@@ -298,16 +298,32 @@ func TestEachPageReadsLocksOnce(t *testing.T) {
 			if f.locks.lists != 1 {
 				t.Errorf("lock list read %d times, want once", f.locks.lists)
 			}
-			if f.rollbacks.blockLists != 1 {
-				t.Errorf("active blocks read %d times, want once", f.rollbacks.blockLists)
+			wantCount := 1
+			if path == "/locks" {
+				wantCount = 0
+			}
+			if f.rollbacks.blockCounts != wantCount || f.rollbacks.blockLists != 1-wantCount {
+				t.Errorf("blocks counted %d times and listed %d times", f.rollbacks.blockCounts, f.rollbacks.blockLists)
 			}
 		})
 	}
 }
 
-const lockBadge = `Locks and blocks<span class="badge" aria-hidden="true">3</span><span class="visually-hidden">, 3 active</span></a>`
+const lockBadge = `Locks and blocks<span id="nav-active"><span class="badge" aria-hidden="true">3</span><span class="visually-hidden">, 3 active</span></span></a>`
 
-const lockLink = `<a href="/locks">Locks and blocks</a>`
+const lockLink = `<a href="/locks">Locks and blocks<span id="nav-active"></span></a>`
+
+func TestNavigationBadgeIsInThePollResponse(t *testing.T) {
+	t.Parallel()
+
+	html := pageAs(t, richFakes(), "/", viewer)
+	if !strings.Contains(html, `<span id="nav-active"><span class="badge"`) {
+		t.Error("poll response does not contain the badge in #nav-active")
+	}
+	if !strings.Contains(html, `#nav-active:innerHTML`) {
+		t.Error("live region does not pull the badge out of the poll response")
+	}
+}
 
 func TestNavigationBadgeCountsLocksAndBlocks(t *testing.T) {
 	t.Parallel()

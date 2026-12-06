@@ -161,12 +161,12 @@ func (h *Handler) readShell(ctx context.Context, p *page) {
 		}
 	}
 	if !p.blocksSet {
-		blocks, err := h.blockList.ListActiveBlocks(ctx, 1)
+		blocks, err := h.blockList.CountActiveBlocks(ctx)
 		if err != nil {
 			h.logger.WarnContext(ctx, "counting active blocks for navigation failed", slog.String("error", err.Error()))
 			known = false
 		} else {
-			p.blocks = blocks.Total
+			p.blocks = blocks
 		}
 	}
 	if known {
