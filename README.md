@@ -44,6 +44,7 @@ DOORSTEP_DATABASE_URL='postgres://postgres:doorstep@127.0.0.1:5432/postgres?sslm
 - [Configuration](docs/configuration.md): every setting
 - [Gates](docs/gates.md)
 - [Staging](docs/staging.md): each deploy in a temporary namespace before the pin
+- [Promoted apps](docs/promoted-apps.md): deploying Helm charts and third-party manifests from the GitOps repository
 - [Operating](docs/operating.md): deploys, rollbacks, blocks, locks, migrations, troubleshooting
 - [Self-hosting](docs/self-hosting.md): doorstep deploying itself
 - [HTTP API](docs/api.md), [Notifications](docs/notifications.md), [Metrics](docs/metrics.md)

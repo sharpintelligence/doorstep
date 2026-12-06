@@ -11,7 +11,7 @@ Today those Applications track the GitOps repository's `main`, so a merge is liv
 
 Constraints:
 
-- doorstep never writes to the cluster or triggers a sync ([ADR 0001](0001-go-and-core-design.md), decision 2). What a prod Application runs can only change through git.
+- doorstep never writes deployment state to the cluster or triggers a sync ([ADR 0001](0001-go-and-core-design.md), decision 2). What a prod Application runs can only change through git.
 - The GitOps repository may be a private repository on a GitHub plan without rulesets or branch protection. Nothing in it, `main` or any other ref, can be restricted to the doorstep App, so the design cannot depend on protection. Its administrators and the installed GitHub Apps are its only writers.
 - Git history is the audit record of what was deployed, what each rollback reverted and which versions are blocked: pin commits carry it in trailers ([ADR 0005](0005-pin-commits-and-trailers.md), [ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)), and doorstep does not rebuild an image app's state from them ([ADR 0001](0001-go-and-core-design.md), decision 3). Apps without pin commits need the same record.
 - The doorstep App holds *Contents* write on the GitOps repository but not *Workflows*, and GitHub refuses a ref update by an App that brings in changes to workflow files without it. Pushes made with an App's installation token trigger GitHub Actions.
@@ -440,7 +440,7 @@ Cons:
 ## Consequences
 
 - Third-party apps get queueing, freeze locks, gates, retries, rollback and blocks without doorstep editing their manifests, and Renovate keeps working on any pin format.
-- doorstep's writes to the GitOps repository grow from commits on its branch (and pull requests it merges) to commits through the Git Data API on `deploy/*` branches and creating those branches, with the same *Contents* permission and without *Workflows*. It still never writes to the cluster.
+- doorstep's writes to the GitOps repository grow from commits on its branch (and pull requests it merges) to commits through the Git Data API on `deploy/*` branches and creating those branches, with the same *Contents* permission and without *Workflows*. It still never writes deployment state to the cluster.
 - A promoted app's deployments carry no image or digest. Read models, notifications and the UI show the promoted `main` commit and its pull request instead. Retry evidence keyed on digests ([ADR 0017](0017-retry-before-rollback.md), decision 7) has no previous digest to compare with, so crash loops and OOM kills of promoted apps are judged by the distinct-nodes rule or retried as unknown.
 - `main` shows what is approved, `deploy/<app>` what is promoted. A merge whose promotion is blocked, frozen or failed is on `main` and not in the cluster, and the pending change for an app is its paths between the promoted `main` commit and the head of `main`.
 - The Application manifests stay on `main`, so changes to them (sync options, inline Helm parameters, sources) reach the cluster without doorstep. App configuration belongs in the app's paths, not in its Application, and Applications that take a chart from a Helm repository cannot be promoted apps.

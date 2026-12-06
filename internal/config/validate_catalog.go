@@ -512,10 +512,10 @@ func validateGates(r reporter, g Gates, servers []string) {
 			} else if gate.Reporters != nil {
 				r.addf(field+".reporters", "not allowed for type %s", gate.Type)
 			}
-			if spec.webhook {
-				validateWebhookGate(r, field, gate)
+			if spec.backup {
+				validateBackupGate(r, field, gate)
 			} else {
-				forbidWebhookFields(r, field, gate)
+				forbidBackupFields(r, field, gate)
 			}
 			if spec.requiresJob {
 				validateJobGate(r, field, gate, phase.phase)
@@ -608,18 +608,59 @@ func validateReporterActor(actor string) error {
 	return core.Actor{Kind: core.ActorKind(kind), ID: id}.Validate()
 }
 
-func validateWebhookGate(r reporter, gateField string, g Gate) {
+func validateBackupGate(r reporter, gateField string, g Gate) {
 	switch g.When {
 	case GateWhenMigration, GateWhenAlways:
 	default:
 		r.addf(gateField+".when", "unknown value %q (want %s or %s)", g.When, GateWhenMigration, GateWhenAlways)
 	}
-	if g.Webhook == nil {
-		r.addf(gateField+".webhook", "is required for type %s", g.Type)
-		return
+	sources := 0
+	for _, set := range []bool{g.Webhook != nil, g.CronJob != "", g.CNPG != ""} {
+		if set {
+			sources++
+		}
 	}
-	w := *g.Webhook
-	prefix := gateField + ".webhook."
+	if sources != 1 {
+		r.addf(gateField, "set exactly one of webhook, cronjob or cnpg for type %s", g.Type)
+	}
+	if g.CronJob != "" {
+		r.check(gateField+".cronjob", validateBackupRef(g.CronJob, maxCronJobName))
+	}
+	if g.CNPG != "" {
+		r.check(gateField+".cnpg", validateBackupRef(g.CNPG, maxDNSSubdomain))
+	}
+	if g.Webhook != nil {
+		validateWebhook(r, gateField+".webhook.", *g.Webhook)
+	}
+	switch {
+	case g.Keep == nil:
+	case g.CNPG == "":
+		r.addf(gateField+".keep", "only allowed with cnpg")
+	case *g.Keep < 0:
+		r.addf(gateField+".keep", "must be 0 or more")
+	}
+}
+
+const maxCronJobName = 52
+
+func validateBackupRef(ref string, maxName int) error {
+	namespace, name, ok := strings.Cut(ref, "/")
+	if !ok {
+		return fmt.Errorf("%q must be <namespace>/<name>", ref)
+	}
+	if !isDNSLabel(namespace) {
+		return fmt.Errorf("namespace %q must be a DNS label", namespace)
+	}
+	if err := validateDNSSubdomain(name); err != nil {
+		return fmt.Errorf("name %q: %w", name, err)
+	}
+	if len(name) > maxName {
+		return fmt.Errorf("name %q must be at most %d characters", name, maxName)
+	}
+	return nil
+}
+
+func validateWebhook(r reporter, prefix string, w GateWebhook) {
 	exactlyOne(r, []field{{prefix + "url", w.URL}, {prefix + "url_env", w.URLEnv}, {prefix + "url_file", w.URLFile}})
 	if w.URL != "" {
 		r.check(prefix+"url", validateURL(w.URL, "url_env or url_file"))
@@ -637,12 +678,21 @@ func validateWebhookGate(r reporter, gateField string, g Gate) {
 	}
 }
 
-func forbidWebhookFields(r reporter, field string, g Gate) {
+func forbidBackupFields(r reporter, field string, g Gate) {
 	if g.When != "" {
 		r.addf(field+".when", "not allowed for type %s", g.Type)
 	}
 	if g.Webhook != nil {
 		r.addf(field+".webhook", "not allowed for type %s", g.Type)
+	}
+	if g.CronJob != "" {
+		r.addf(field+".cronjob", "not allowed for type %s", g.Type)
+	}
+	if g.CNPG != "" {
+		r.addf(field+".cnpg", "not allowed for type %s", g.Type)
+	}
+	if g.Keep != nil {
+		r.addf(field+".keep", "not allowed for type %s", g.Type)
 	}
 }
 

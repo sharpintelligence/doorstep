@@ -28,6 +28,7 @@ Settings come from, highest first: command-line flags, `DOORSTEP_*` environment 
 | `DOORSTEP_KUBECONFIG` | `--kubeconfig` | `kubernetes.kubeconfig` | in-cluster | Kubeconfig for reading Argo CD. `$KUBECONFIG` and `~/.kube/config` are never used. |
 | `DOORSTEP_KUBE_CONTEXT` | `--kube-context` | `kubernetes.context` | `current-context` | Needs a kubeconfig. |
 | `DOORSTEP_KUBE_POD_DIAGNOSTICS` | | `kubernetes.pod_diagnostics` | `false` | Read pods of a failing deploy to tell a bad node from a bad version ([install.md](install.md#argo-cd-access)). |
+| `DOORSTEP_STAGED` | `--staged` | | `false` | Staged copy of doorstep ([staging.md](staging.md)): serves the UI, API and health endpoints from the database and refuses writes with `403`. Runs no deployment worker, intake, poller, staging sweep, mirrors or notifier, and connects to no GitHub, registry, Kubernetes, Prometheus, sign-in provider or notification endpoint. |
 | `DOORSTEP_LOCK_REMINDER_INTERVAL` | | `locks.reminder_interval` | `24h` | Remind about held freeze locks; `0s` disables. |
 
 A secret given through a variable replaces the file key: setting either database variable replaces `database.url_file`, and two sources at the same level conflict. With at least one app configured, `serve` needs the GitHub App and a Kubernetes connection. It connects to Postgres, applies migrations and only then listens; on failure it exits and relies on the supervisor to restart it.
@@ -209,9 +210,8 @@ apps:
               duration: 63h
         - type: backup
           when: migration
-          webhook:
-            url_env: API_BACKUP_URL
-            secret_file: /etc/doorstep/secrets/api-backup-secret
+          cnpg: api/api-db
+          keep: 5
       after:
         - type: health
         - type: soak
@@ -304,6 +304,8 @@ A deploy that fails, or is cancelled after it pinned, leaves its version pinned 
 
 #### Promoted apps
 
+The walkthrough, with onboarding and limits, is in [promoted-apps.md](promoted-apps.md).
+
 An app with `promote.paths` deploys software described entirely in the GitOps repository, such as a Helm chart bumped by Renovate, instead of an image doorstep pins. `source.repo` and `source.branch` name the GitOps repository and the branch whose merges approve changes; `image`, `gitops`, `pin`, `deploy.mode` and `migrations` are not allowed. A green merge to `source.branch` that changes a file under `promote.paths` (other than ignored files) since what the app runs is queued like any deploy, and doorstep promotes it by writing a commit to the branch `deploy/<app>` with that merge's tree, keeping `.github/workflows` as it was on the branch. The app's Argo CD Application must track `deploy/<app>` for every source; until it does, doorstep keeps the branch level with what the Application runs and queues nothing. A promotion waits for Argo CD to sync exactly that commit, then runs the after gates. If someone else writes to `deploy/<app>`, automatic promotions of the app stop and fail until an operator requests a deploy, which builds on top of that write. Paths must not include `.github/workflows`, and an image app's pin file must not lie inside a promoted app's paths. Rolling back writes a forward commit with the earlier tree, and `auto_rollback` applies as for image apps ([operating.md](operating.md#promoted-apps), [ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md), [ADR 0026](decisions/0026-promoted-app-versions-and-blocks.md)). Add a promoted app, or turn an image app into one, only once a release that supports promoted apps has finished rolling out: a pod of an earlier release still running during the rollout would claim the app's deployments and fail them.
 
 ```yaml
@@ -342,11 +344,19 @@ Each gate has `type`, an optional `name` (default: the type, unique per app acro
 | `prometheus` | `server`, `query`, `condition`, `interval` (`1m`), `initial_delay` (`0s`), `success_threshold` (`5`), `failure_threshold` (`3`), `no_data` (`pending` or `fail`), `baseline`, `timeout` |
 | `job` | `job.namespace` (required except in `gates.staging`, where it defaults to the staging namespace), `job.name` (required), `job.logs_url`, `timeout` (`10m`) |
 | `external` | `reporters`, `timeout` (`24h`), `apply_to_rollbacks` (`false`) |
-| `backup` | `webhook.url` / `webhook.url_env` / `webhook.url_file`, `webhook.secret_env` / `webhook.secret_file` (required), `when` (`migration` or `always`), `timeout` (`30m`), `apply_to_rollbacks` (`false`) |
+| `backup` | exactly one source below, `when` (`migration` or `always`), `timeout` (`30m`), `apply_to_rollbacks` (`false`) |
 
 `schedule` windows: `effect` (`allow` or `deny`), `cron` (five fields, local to `timezone`), `duration`, and optional `name` and `timezone`. Any active `deny` holds deploys; if `allow` windows exist, one must be active.
 
 `prometheus` baseline: `baseline.direction` (`increase` when higher is worse, or `decrease`), `baseline.ratio` and `baseline.absolute` (allowed change; one must be above 0), `baseline.window` (`30m` before the deploy), `baseline.no_data` (`ignore` or `fail`).
+
+`backup` sources ([gates.md](gates.md#backup)):
+
+| Source | Description |
+| --- | --- |
+| `cronjob` | `<namespace>/<name>` of a CronJob to run once. |
+| `cnpg` | `<namespace>/<cluster>` of a CloudNativePG cluster to back up. `keep` (`3`): how many of doorstep's completed Backups of the cluster to keep, the new one included; older ones are deleted after a run succeeds, `0` keeps all. |
+| `webhook` | Your endpoint: `url` / `url_env` / `url_file`, and `secret_env` / `secret_file` (required). |
 
 `job.logs_url` is a link template with `{app}`, `{namespace}`, `{job}`, `{uid}`, `{deployment}`, `{argocd_namespace}`, `{argocd_application}`.
 

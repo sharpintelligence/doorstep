@@ -208,7 +208,8 @@ func TestBackupFactoryRejectsBadConfig(t *testing.T) {
 		mutate func(*config.Gate)
 		want   string
 	}{
-		{name: "no webhook", mutate: func(g *config.Gate) { g.Webhook = nil }, want: "has no webhook"},
+		{name: "no source", mutate: func(g *config.Gate) { g.Webhook = nil }, want: "has no webhook, cronjob or cnpg"},
+		{name: "cronjob without kubernetes", mutate: func(g *config.Gate) { g.Webhook, g.CronJob = nil, "db/nightly" }, want: "needs Kubernetes access"},
 		{name: "unknown when", mutate: func(g *config.Gate) { g.When = "sometimes" }, want: `unknown when "sometimes"`},
 		{name: "no secret", mutate: func(g *config.Gate) { g.Webhook = &config.GateWebhook{URLEnv: "BACKUP_URL"} }, want: "has no webhook secret"},
 	}

@@ -1,7 +1,7 @@
 # 0027: Ephemeral staging before the prod pin
 
 - Status: Accepted
-- Date: 2026-12-05
+- Date: 2026-12-06
 
 ## Context
 
@@ -11,7 +11,7 @@ A per-release staging step closes that gap: after the merge and before the prod 
 
 Constraints:
 
-- doorstep never writes to the cluster. Its Kubernetes access is read-only, it holds no Argo CD token, and Argo CD is the only applier; its write targets are the GitOps repository, GitHub statuses and deployments, its own Postgres and notification endpoints, checkable in review and RBAC ([ADR 0001](0001-go-and-core-design.md), decision 2; [ADR 0008](0008-kubernetes-rest-client.md)).
+- doorstep never writes deployment state to the cluster. Its Kubernetes access is read-only apart from the opt-in backup runs of [ADR 0015](0015-migration-aware-releases.md), it holds no Argo CD token, and Argo CD is the only applier; its write targets are the GitOps repository, GitHub statuses and deployments, its own Postgres, notification endpoints and, with the backup role bound, backup Jobs and CloudNativePG Backups, checkable in review and RBAC ([ADR 0001](0001-go-and-core-design.md), decision 2; [ADR 0008](0008-kubernetes-rest-client.md)).
 - The cluster is never reconciled from Postgres; git is the source of truth for desired state (ADR 0001, decision 3).
 - Every check that can hold or fail a deploy is a recorded gate (ADR 0001, decision 4). Validation Jobs are user-declared PostSync hooks that doorstep only reads ([ADR 0016](0016-validation-job-gate.md)).
 - One active deployment per target; every engine step is idempotent and resumes from persisted state after a crash, and every state has a deadline ([ADR 0012](0012-deployment-engine.md)).
@@ -79,7 +79,7 @@ Pros:
 
 Cons:
 - An Application can deploy anything its AppProject allows, so `create` on Applications is effectively cluster write power bounded only by the project.
-- Breaks "never writes to the cluster" and the property that doorstep's writes are checkable in RBAC.
+- Breaks "never writes deployment state to the cluster" and the property that doorstep's writes are checkable in RBAC.
 - doorstep would author whole Application specs (project, destination, sync policy, sources), configuration it then owns for every app.
 - No audit trail of staging runs in git.
 

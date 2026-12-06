@@ -66,6 +66,7 @@ type DeploymentStore interface {
 	TimeInState(ctx context.Context, id core.DeploymentID, state core.State) (time.Duration, error)
 	RetryState(ctx context.Context, id core.DeploymentID) (RetryState, error)
 	StagingRun(ctx context.Context, id core.DeploymentID) (core.StagingRun, error)
+	ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error)
 	StagingLocations(ctx context.Context, finishedWithin time.Duration) ([]core.StagingLocation, error)
 }
 
