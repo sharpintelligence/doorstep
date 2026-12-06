@@ -193,11 +193,12 @@ func (f *fakeRollbacks) ListBlocks(context.Context, core.Target) ([]core.Block, 
 	return f.blocks, nil
 }
 
-func (f *fakeRollbacks) ListActiveBlocks(context.Context) ([]core.Block, error) {
+func (f *fakeRollbacks) ListActiveBlocks(_ context.Context, limit int) (store.ActiveBlocks, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.blockLists++
-	return append(append([]core.Block(nil), f.blocks...), f.otherBlocks...), f.listErr
+	all := append(append([]core.Block(nil), f.blocks...), f.otherBlocks...)
+	return store.ActiveBlocks{Items: all[:min(limit, len(all))], Total: len(all)}, f.listErr
 }
 
 func (f *fakeRollbacks) Block(_ context.Context, req rollback.BlockRequest) (core.Block, bool, error) {

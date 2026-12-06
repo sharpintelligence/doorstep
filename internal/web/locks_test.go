@@ -18,6 +18,12 @@ func blocksAcrossApps() *fakes {
 		{ID: 5, Target: core.AppTarget("retired"), Commit: core.Commit{SHA: shaApp}, Reason: "gone " + hostile, CreatedBy: "user:oidc:bob", CreatedAt: testNow.Add(-time.Hour)},
 		{ID: 4, Target: blog, Digest: digestA, Commit: core.Commit{SHA: shaPin}, Reason: "health failed", CreatedBy: "doorstep", RollbackID: &rollback, CreatedAt: testNow.Add(-2 * time.Hour)},
 	}
+	rollbackEntry := deployment(13, core.StateQueued)
+	rollbackEntry.Kind = core.KindRollback
+	f.queue.entries = append(f.queue.entries,
+		core.QueueEntry{Position: 3, Deployment: rollbackEntry, AvailableAt: testNow.Add(-time.Minute)},
+		core.QueueEntry{Position: 4, Deployment: deployment(14, core.StateQueued), AvailableAt: testNow.Add(time.Minute)},
+	)
 	return f
 }
 
@@ -37,7 +43,7 @@ func TestLocksPageShowsWhatStopsDeploys(t *testing.T) {
 		`<button type="submit" class="danger">Release the global freeze</button>`,
 		`<h2 id="app-locks-heading">App locks <span class="count">1</span></h2>`,
 		`<h2 id="blocks-heading">Blocked versions <span class="count">3, across all apps</span></h2>`,
-		`<th scope="row">retired/default</th>`,
+		`<th scope="row">retired/default<br><span class="muted">app not in the current config, so it cannot be unblocked here</span></th>`,
 		`gone &lt;script&gt;`,
 		`<code title="` + string(digestA) + `">` + shortDigest(digestA) + `</code> <span class="muted">commit</span> <code title="` + shaPin + `">` + shortSHA(shaPin) + `</code>`,
 		`health failed <span class="muted">(rollback <a href="/deployments/12">#12</a>)</span>`,
@@ -144,6 +150,35 @@ func TestFreezeProgress(t *testing.T) {
 	want := `<progress class="freeze-progress" max="11400" value="600" aria-label="Share of the freeze that has passed"></progress>`
 	if !strings.Contains(html, want) {
 		t.Errorf("locks page does not show %s", want)
+	}
+}
+
+func TestLocksPageCapsLongLists(t *testing.T) {
+	t.Parallel()
+
+	f := richFakes()
+	f.queue.entries = nil
+	for i := range heldMax + 2 {
+		f.queue.entries = append(f.queue.entries, core.QueueEntry{Position: i + 1, Deployment: deployment(core.DeploymentID(100+i), core.StateQueued)})
+	}
+	f.rollbacks.blocks = nil
+	for i := range blocksMax + 3 {
+		f.rollbacks.blocks = append(f.rollbacks.blocks, core.Block{ID: core.BlockID(i + 1), Target: blog, Digest: digestA, Reason: "r", CreatedBy: "u", CreatedAt: testNow})
+	}
+	html := pageAs(t, f, "/locks", viewer)
+	for _, want := range []string{
+		`<dt>Holding</dt><dd>7 queued deploys: `,
+		`<a href="/deployments/104">blog #104</a> and 2 more</dd>`,
+		`<span class="count">203, across all apps</span>`,
+		`<p class="muted">Showing the newest 200 of 203 blocked versions.</p>`,
+		"203 versions are blocked.",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("locks page does not contain %s", want)
+		}
+	}
+	if strings.Contains(html, "blog #105") {
+		t.Error("locks page lists more held deploys than the cap")
 	}
 }
 

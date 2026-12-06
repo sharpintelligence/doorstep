@@ -17,6 +17,8 @@ const (
 	historyLimit  = 25
 	auditLimit    = 50
 	lockEventsMax = 50
+	blocksMax     = 200
+	heldMax       = 5
 )
 
 type App struct {

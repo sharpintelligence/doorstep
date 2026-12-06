@@ -25,13 +25,15 @@ type freezeProgress struct {
 }
 
 type locksView struct {
-	Global   *core.Lock
-	Held     []core.QueueEntry
-	Progress *freezeProgress
-	Apps     []core.Lock
-	Blocks   []blockRow
-	Events   []core.LockEvent
-	Form     lockForm
+	Global      *core.Lock
+	Held        []core.QueueEntry
+	HeldTotal   int
+	Progress    *freezeProgress
+	Apps        []core.Lock
+	Blocks      []blockRow
+	BlocksTotal int
+	Events      []core.LockEvent
+	Form        lockForm
 }
 
 func (v locksView) status() string {
@@ -48,7 +50,7 @@ func (v locksView) status() string {
 	default:
 		s = "Nothing is stopping deploys."
 	}
-	switch n := len(v.Blocks); {
+	switch n := v.BlocksTotal; {
 	case n == 1:
 		s += " 1 version is blocked."
 	case n > 1:
@@ -58,7 +60,15 @@ func (v locksView) status() string {
 }
 
 func (v locksView) HeldCount() string {
-	return plural(len(v.Held), "queued deploy")
+	return plural(v.HeldTotal, "queued deploy")
+}
+
+func (v locksView) MoreHeld() int {
+	return v.HeldTotal - len(v.Held)
+}
+
+func heldByFreeze(e core.QueueEntry, now time.Time) bool {
+	return !e.InFlight() && e.Deployment.State == core.StateQueued && e.Deployment.Kind != core.KindRollback && !e.AvailableAt.After(now)
 }
 
 func newFreezeProgress(l *core.Lock, now time.Time) *freezeProgress {
@@ -106,22 +116,28 @@ func (h *Handler) loadLocks(ctx context.Context) (locksView, error) {
 		view.Apps = append(view.Apps, l)
 	}
 	if view.Global != nil {
-		view.Progress = newFreezeProgress(view.Global, h.now())
+		now := h.now()
+		view.Progress = newFreezeProgress(view.Global, now)
 		entries, err := h.queue.Entries(ctx, "")
 		if err != nil {
 			return locksView{}, fmt.Errorf("queue: %w", err)
 		}
 		for _, e := range entries {
-			if !e.InFlight() {
+			if !heldByFreeze(e, now) {
+				continue
+			}
+			view.HeldTotal++
+			if len(view.Held) < heldMax {
 				view.Held = append(view.Held, e)
 			}
 		}
 	}
-	blocks, err := h.blockList.ListActiveBlocks(ctx)
+	blocks, err := h.blockList.ListActiveBlocks(ctx, blocksMax)
 	if err != nil {
 		return locksView{}, fmt.Errorf("list blocks: %w", err)
 	}
-	for _, b := range blocks {
+	view.BlocksTotal = blocks.Total
+	for _, b := range blocks.Items {
 		app, ok := h.byName[b.Target.App]
 		view.Blocks = append(view.Blocks, blockRow{Block: b, Configured: ok && app.Target == b.Target})
 	}

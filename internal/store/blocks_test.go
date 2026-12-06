@@ -362,8 +362,11 @@ func TestListActiveBlocks(t *testing.T) {
 	t.Parallel()
 
 	st := storetest.Open(t)
-	if got, err := st.ListActiveBlocks(t.Context()); err != nil || len(got) != 0 {
-		t.Fatalf("ListActiveBlocks(empty) = %v, %v, want none", got, err)
+	if got, err := st.ListActiveBlocks(t.Context(), 10); err != nil || len(got.Items) != 0 || got.Total != 0 {
+		t.Fatalf("ListActiveBlocks(empty) = %+v, %v, want none", got, err)
+	}
+	if _, err := st.ListActiveBlocks(t.Context(), 0); err == nil {
+		t.Error("ListActiveBlocks(0) succeeded")
 	}
 	first := mustBlock(t, st, newBlock(testDigest, ""))
 	mustBlock(t, st, newBlock(otherDigest, ""))
@@ -377,15 +380,20 @@ func TestListActiveBlocks(t *testing.T) {
 	staging.Target.Environment = "staging"
 	staging = mustBlock(t, st, staging)
 
-	got, err := st.ListActiveBlocks(t.Context())
+	page, err := st.ListActiveBlocks(t.Context(), 10)
 	if err != nil {
 		t.Fatalf("ListActiveBlocks: %v", err)
 	}
-	if want := []core.BlockID{staging.ID, web.ID, first.ID}; !slices.Equal(blockIDs(got), want) {
-		t.Fatalf("ListActiveBlocks = %v, want %v", blockIDs(got), want)
+	got := page.Items
+	if want := []core.BlockID{staging.ID, web.ID, first.ID}; !slices.Equal(blockIDs(got), want) || page.Total != 3 {
+		t.Fatalf("ListActiveBlocks = %v of %d, want %v of 3", blockIDs(got), page.Total, want)
 	}
 	if got[1].Target.App != "web" || got[1].Commit.SHA != testSHA || got[2].Target != blogProd || got[2].Digest != testDigest {
 		t.Errorf("ListActiveBlocks rows = %+v", got)
+	}
+	capped, err := st.ListActiveBlocks(t.Context(), 2)
+	if err != nil || !slices.Equal(blockIDs(capped.Items), []core.BlockID{staging.ID, web.ID}) || capped.Total != 3 {
+		t.Errorf("ListActiveBlocks(2) = %v of %d, %v, want the newest 2 of 3", blockIDs(capped.Items), capped.Total, err)
 	}
 }
 

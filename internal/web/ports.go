@@ -44,7 +44,7 @@ type Blocks interface {
 }
 
 type BlockList interface {
-	ListActiveBlocks(ctx context.Context) ([]core.Block, error)
+	ListActiveBlocks(ctx context.Context, limit int) (store.ActiveBlocks, error)
 }
 
 type Deploys interface {
