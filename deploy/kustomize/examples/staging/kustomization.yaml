@@ -7,6 +7,21 @@ resources:
   - workloads.yaml
 components:
   - ../../components/staging-safety
+patches:
+  - target: {kind: ClusterRole}
+    patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata:
+        name: doorstep-applications-reader
+  - target: {kind: ClusterRoleBinding}
+    patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: doorstep-applications-reader
 images:
   - name: ghcr.io/sharpintelligence/doorstep
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

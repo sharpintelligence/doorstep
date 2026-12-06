@@ -170,6 +170,11 @@ func TestRenderedExamples(t *testing.T) {
 		},
 	}
 	namespaces := map[string]string{"examples/staging": "doorstep-stage-example"}
+	bindings := map[string][]string{
+		"examples/homelab":     {"doorstep-applications-reader"},
+		"examples/self-hosted": {"doorstep-applications-reader"},
+		"examples/staging":     nil,
+	}
 	overlays, err := filepath.Glob("examples/*")
 	if err != nil || len(overlays) == 0 {
 		t.Fatalf("no example overlays found: %v", err)
@@ -184,7 +189,7 @@ func TestRenderedExamples(t *testing.T) {
 			wantEnv := maps.Clone(common)
 			maps.Copy(wantEnv, examples[overlay])
 			assertRenderedPod(t, documents, wantEnv)
-			assertBindingSubjectsNamespaced(t, documents, cmp.Or(namespaces[overlay], "doorstep"), "doorstep-applications-reader")
+			assertBindingSubjectsNamespaced(t, documents, cmp.Or(namespaces[overlay], "doorstep"), bindings[overlay]...)
 			assertRollingUpdateOnReadiness(t, documents)
 		})
 	}
@@ -429,6 +434,21 @@ func TestStagingSafetyComponent(t *testing.T) {
 		}
 	})
 
+	t.Run("no cluster-scoped resources besides the namespace", func(t *testing.T) {
+		t.Parallel()
+		for _, doc := range documents {
+			kind := doc["kind"].(string)
+			if strings.HasPrefix(kind, "Cluster") || kind == "PersistentVolume" || kind == "StorageClass" {
+				t.Errorf("staging example renders cluster-scoped %s", kind)
+			}
+		}
+		for _, kind := range []string{"Role", "RoleBinding"} {
+			if got := len(renderedOfKind(documents, kind)); got != 0 {
+				t.Errorf("staging example renders %d %s, want none", got, kind)
+			}
+		}
+	})
+
 	t.Run("cron jobs are suspended", func(t *testing.T) {
 		t.Parallel()
 		for _, cronJob := range renderedOfKind(documents, "CronJob") {
@@ -516,6 +536,17 @@ func TestStagingAppProjectIsHardened(t *testing.T) {
 	}
 	if len(spec["sourceRepos"].([]any)) == 0 {
 		t.Error("sourceRepos is empty")
+	}
+
+	var allowed []string
+	for _, item := range spec["namespaceResourceWhitelist"].([]any) {
+		entry := item.(map[string]any)
+		allowed = append(allowed, entry["group"].(string)+"/"+entry["kind"].(string))
+	}
+	for _, refused := range []string{"/Secret", "rbac.authorization.k8s.io/Role", "rbac.authorization.k8s.io/RoleBinding", "external-secrets.io/ExternalSecret", "networking.k8s.io/Ingress"} {
+		if slices.Contains(allowed, refused) {
+			t.Errorf("namespaceResourceWhitelist allows %s", refused)
+		}
 	}
 
 	var blacklisted []string

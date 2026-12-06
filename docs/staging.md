@@ -54,7 +54,7 @@ You need Argo CD's ApplicationSet controller, an AppProject that bounds what sta
 
 ### AppProject
 
-List the GitOps repository in `sourceRepos`, and also the repository of each app that sets `gitops.pin_source_ref` ([below](#apps-that-pin-the-source-ref)), here doorstep's own; Argo CD refuses an Application with any source its project does not permit. Allow only `*-stage-*` namespaces and no cluster-scoped resource except `Namespace`, and refuse resources that would publish hostnames, request certificates or write backups, so an overlay that forgets to remove one still cannot create it:
+List the GitOps repository in `sourceRepos`, and also the repository of each app that sets `gitops.pin_source_ref` ([below](#apps-that-pin-the-source-ref)), here doorstep's own; Argo CD refuses an Application with any source its project does not permit. Allow only `*-stage-*` namespaces and no cluster-scoped resource except `Namespace`. Whitelist the namespaced kinds an app needs, so `Secret`, `ExternalSecret`, `Role` and `RoleBinding` are refused unless you add them, and also blacklist the resources that would publish hostnames, request certificates or write backups, so an overlay that forgets to remove one still cannot create it. The whitelist below is a starting point; add the kinds your overlays use. The read-only backup key of a database recovery is a `Secret` or `ExternalSecret` the project refuses by default: add exactly that kind, and give the project to no app that does not need it:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -72,6 +72,22 @@ spec:
   clusterResourceWhitelist:
     - group: ""
       kind: Namespace
+  namespaceResourceWhitelist:
+    - {group: apps, kind: Deployment}
+    - {group: apps, kind: StatefulSet}
+    - {group: apps, kind: DaemonSet}
+    - {group: batch, kind: Job}
+    - {group: batch, kind: CronJob}
+    - {group: autoscaling, kind: HorizontalPodAutoscaler}
+    - {group: policy, kind: PodDisruptionBudget}
+    - {group: networking.k8s.io, kind: NetworkPolicy}
+    - {group: "", kind: Service}
+    - {group: "", kind: ConfigMap}
+    - {group: "", kind: PersistentVolumeClaim}
+    - {group: "", kind: ServiceAccount}
+    - {group: postgresql.cnpg.io, kind: Cluster}
+    - {group: postgresql.cnpg.io, kind: Pooler}
+    - {group: barmancloud.cnpg.io, kind: ObjectStore}
   namespaceResourceBlacklist:
     - {group: networking.k8s.io, kind: Ingress}
     - {group: gateway.networking.k8s.io, kind: HTTPRoute}
@@ -183,11 +199,18 @@ components:
 - Suspends every CronJob.
 - Sets every Service to `type: ClusterIP`.
 
-The patches select by kind, so they cover only what the overlay renders. Argo CD's `Rollout` and other custom workload kinds need the same patch added to your overlay. A Service that was a `NodePort` or `LoadBalancer` keeps `nodePort`, `loadBalancerIP` and similar fields, which a `ClusterIP` Service rejects: remove them in the overlay.
+The patches select by kind, so they cover only what the overlay renders. Argo CD's `Rollout` and other custom workload kinds need the same patch added to your overlay. A Service that was a `NodePort` or `LoadBalancer` keeps `nodePort`, `loadBalancerIP` and similar fields, which a `ClusterIP` Service rejects: remove them in the overlay. An `ExternalName` Service keeps `externalName`, which a `ClusterIP` Service also rejects, and would point at an external host: delete such Services in the overlay.
 
 The component does not select the pods of a CloudNativePG database. `staging-default-deny` blocks them completely, so the database overlay must add its own policy for what CloudNativePG needs in a default-deny namespace: ingress from the operator's namespace on TCP 8000, ingress from the app's pods on TCP 5432, and egress to the API server and the backup object store ([ADR 0027](decisions/0027-ephemeral-staging-before-the-prod-pin.md), decision 8).
 
 Things the component cannot enforce, to check for each app:
+
+- [ ] The CNI enforces NetworkPolicy. A cluster that runs k3s with `--disable-network-policy`, or a CNI that ignores policies, gives no isolation and no error.
+- [ ] No pod uses `hostNetwork: true`, which bypasses NetworkPolicy.
+- [ ] DNS is the one egress path left open: a staged pod can still resolve names, so a hostile or buggy workload can leak data through DNS queries.
+- [ ] The overlay renders no bare `Pod` or `ReplicaSet`, and no custom workload kind the patches skip. Pods an operator creates, such as CloudNativePG instances, are not touched by the token setting.
+- [ ] The Namespace the overlay renders is the run's. Argo CD checks `destinations` against namespaced resources, not against the name of a cluster-scoped `Namespace`, so rely on the ApplicationSet's `kustomize.namespace` override and `FailOnSharedResource`, and review overlays that render a `Namespace` of their own.
+- [ ] The example overlay deletes the base's `ClusterRole` and `ClusterRoleBinding`; an overlay must not render cluster-scoped RBAC, which the AppProject refuses.
 
 - [ ] Mail, webhook, chat and other outbound integrations are off or point at nothing in the staging configuration. The component blocks the traffic, but an app that fails when a send fails will never go healthy.
 - [ ] Notification targets, payment, analytics and OAuth callbacks use test credentials or are disabled.
