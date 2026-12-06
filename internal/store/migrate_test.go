@@ -78,8 +78,8 @@ func TestMigrateFreshSchema(t *testing.T) {
 	if ahead != nil {
 		t.Errorf("MigrationStatus reports a newer database after Migrate: %+v", ahead)
 	}
-	if floor := queryInt(t, st, "SELECT min_binary_schema FROM schema_compatibility"); floor != 12 {
-		t.Errorf("min_binary_schema = %d, want 12", floor)
+	if floor := queryInt(t, st, "SELECT min_binary_schema FROM schema_compatibility"); floor != 20 {
+		t.Errorf("min_binary_schema = %d, want 20", floor)
 	}
 	for i, m := range status {
 		if !m.Applied || m.AppliedAt.IsZero() {
