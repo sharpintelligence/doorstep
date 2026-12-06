@@ -67,6 +67,15 @@ The queue works as for any app: a green merge waits for its `required_checks`, a
 - `git log deploy/<app>` has one commit per deployment, naming the `main` commit it carries.
 - [Notifications](notifications.md), GitHub deployments and the [log lines](operating.md#following-a-deploy-in-the-logs) work as for any app.
 
+## Pull requests and blocks
+
+After a rollback the rolled-back change is still on `main`, and a merge that leaves the blocked files as they are is not promoted ([operating.md](operating.md#promoted-apps)). So that this shows before the merge, doorstep posts a `doorstep/<app>/blocked` commit status on the head of every open pull request into `main` that changes a file under the app's `promote.paths` (ignored files do not count):
+
+- `failure` when a block of the app would hold the pull request's content, naming the block and the blocked merge, so a values change beside a rolled-back chart bump shows that merging it will not deploy;
+- `success` otherwise, including once the pull request changes a blocked file or the block is cleared.
+
+The status links to the app's page when `server.public_url` is set. doorstep lists open pull requests on every poll (`intake.poll_interval`, or every minute with polling off), up to the 100 most recently updated per repository, and reads each new head once; a block created or cleared shows on the next poll. It needs no extra webhook events, uses the *Pull requests* and *Commit statuses* permissions the App already has, and is off with `source.statuses: false`. Like doorstep's other `doorstep/` statuses it never counts as CI. Do not make it a required check: pull requests that leave the app's paths alone never get it.
+
 If someone else writes to `deploy/<app>`, automatic promotions stop and fail with a reason naming that commit until an operator requests a deploy, which builds on top of it. The next promotion carries a `main` tree again, so a hotfix pushed to the branch lasts only until then unless it is also on `main`.
 
 ## Manual deploys

@@ -87,6 +87,22 @@ func (g GitHub) PullRequests(ctx context.Context, repository, sha string) ([]git
 	return client.CommitPullRequests(ctx, owner, name, sha)
 }
 
+func (g GitHub) OpenPullRequests(ctx context.Context, repository, base string, limit int) ([]github.PullRequest, error) {
+	client, owner, name, err := g.client(ctx, repository)
+	if err != nil {
+		return nil, fmt.Errorf("list open pull requests into %s in %s: %w", base, repository, err)
+	}
+	return client.OpenPullRequests(ctx, owner, name, base, limit)
+}
+
+func (g GitHub) CreateCommitStatus(ctx context.Context, repository, sha string, req github.CommitStatusRequest) error {
+	client, owner, name, err := g.client(ctx, repository)
+	if err != nil {
+		return fmt.Errorf("create commit status %s for %s@%s: %w", req.Context, repository, sha, err)
+	}
+	return client.CreateCommitStatus(ctx, owner, name, sha, req)
+}
+
 func (g GitHub) client(ctx context.Context, repository string) (*github.Client, string, string, error) {
 	owner, name, err := splitRepository(repository)
 	if err != nil {

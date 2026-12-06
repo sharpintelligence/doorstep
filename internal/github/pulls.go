@@ -17,6 +17,8 @@ const (
 
 	MergeableBehind = "behind"
 	MergeableDirty  = "dirty"
+
+	maxPullsPerPage = 100
 )
 
 type PullRequest struct {
@@ -29,6 +31,7 @@ type PullRequest struct {
 	HeadSHA        string
 	HeadRepo       string
 	BaseRef        string
+	BaseSHA        string
 	Title          string
 	Body           string
 	HTMLURL        string
@@ -75,6 +78,7 @@ type pullResponse struct {
 	} `json:"head"`
 	Base struct {
 		Ref string `json:"ref"`
+		SHA string `json:"sha"`
 	} `json:"base"`
 }
 
@@ -87,6 +91,7 @@ func (p pullResponse) toPullRequest() PullRequest {
 		HeadRef:        p.Head.Ref,
 		HeadSHA:        p.Head.SHA,
 		BaseRef:        p.Base.Ref,
+		BaseSHA:        p.Base.SHA,
 		Title:          p.Title,
 		HTMLURL:        p.HTMLURL,
 		ChangedFiles:   p.ChangedFiles,
@@ -207,6 +212,33 @@ func (r *Repo) UpdatePullRequestBranch(ctx context.Context, number int, expected
 		return fmt.Errorf("update branch of pull request #%d in %s: %w", number, r.FullName(), err)
 	}
 	return nil
+}
+
+func (c *Client) OpenPullRequests(ctx context.Context, owner, repo, base string, limit int) ([]PullRequest, error) {
+	if err := validateRef(base); err != nil {
+		return nil, err
+	}
+	p, err := repoPath(owner, repo, "pulls")
+	if err != nil {
+		return nil, err
+	}
+	limit = min(max(limit, 1), maxPullsPerPage)
+	query := url.Values{
+		"state":     {PullStateOpen},
+		"base":      {base},
+		"sort":      {"updated"},
+		"direction": {"desc"},
+		"per_page":  {strconv.Itoa(limit)},
+	}
+	var out []pullResponse
+	if err := c.Do(ctx, http.MethodGet, p+"?"+query.Encode(), nil, &out); err != nil {
+		return nil, fmt.Errorf("list open pull requests into %s in %s/%s: %w", base, owner, repo, err)
+	}
+	pulls := make([]PullRequest, 0, min(len(out), limit))
+	for _, pr := range out[:min(len(out), limit)] {
+		pulls = append(pulls, pr.toPullRequest())
+	}
+	return pulls, nil
 }
 
 func (r *Repo) pullEndpoint(number int) string {

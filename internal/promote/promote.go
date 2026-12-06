@@ -12,6 +12,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/argocd"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/deployable"
+	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
 	"github.com/sharpintelligence/doorstep/internal/pathglob"
 )
@@ -23,6 +24,7 @@ type App struct {
 	Branch      gitops.DeployBranch
 	Paths       []string
 	IgnorePaths []string
+	Statuses    bool
 }
 
 func (a App) Covers(path string) bool {
@@ -65,6 +67,9 @@ type Options struct {
 	Git          Git
 	Compare      deployable.Compare
 	PullRequests PullRequests
+	PullStatuses PullStatuses
+	Blocks       ContentBlocks
+	AppURL       func(app string) string
 	Interval     time.Duration
 	Now          func() time.Time
 	Logger       *slog.Logger
@@ -73,22 +78,26 @@ type Options struct {
 type Handoff func(ctx context.Context, repository, branch, sha string) error
 
 type Service struct {
-	apps         map[core.Target]App
-	order        []core.Target
-	branches     Branches
-	trees        Trees
-	applications Applications
-	git          Git
-	compare      deployable.Compare
-	pullRequests PullRequests
-	interval     time.Duration
-	now          func() time.Time
-	logger       *slog.Logger
-	handoff      Handoff
-	cache        *lookups
-	restorer     BlockRestorer
-	mu           sync.Mutex
-	restored     map[core.Target]bool
+	apps          map[core.Target]App
+	order         []core.Target
+	branches      Branches
+	trees         Trees
+	applications  Applications
+	git           Git
+	compare       deployable.Compare
+	pullRequests  PullRequests
+	pullStatuses  PullStatuses
+	contentBlocks ContentBlocks
+	appURL        func(app string) string
+	marks         pullMarks
+	interval      time.Duration
+	now           func() time.Time
+	logger        *slog.Logger
+	handoff       Handoff
+	cache         *lookups
+	restorer      BlockRestorer
+	mu            sync.Mutex
+	restored      map[core.Target]bool
 }
 
 func New(opts Options) (*Service, error) {
@@ -103,17 +112,21 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("promote: a compare function is required")
 	}
 	s := &Service{
-		apps:         make(map[core.Target]App, len(opts.Apps)),
-		branches:     opts.Branches,
-		trees:        opts.Trees,
-		applications: opts.Applications,
-		git:          opts.Git,
-		compare:      opts.Compare,
-		pullRequests: opts.PullRequests,
-		interval:     opts.Interval,
-		now:          opts.Now,
-		logger:       opts.Logger,
-		restored:     map[core.Target]bool{},
+		apps:          make(map[core.Target]App, len(opts.Apps)),
+		branches:      opts.Branches,
+		trees:         opts.Trees,
+		applications:  opts.Applications,
+		git:           opts.Git,
+		compare:       opts.Compare,
+		pullRequests:  opts.PullRequests,
+		pullStatuses:  opts.PullStatuses,
+		contentBlocks: opts.Blocks,
+		appURL:        opts.AppURL,
+		marks:         pullMarks{reads: map[pullKey]pullRead{}, posted: map[pullKey]github.CommitStatusRequest{}},
+		interval:      opts.Interval,
+		now:           opts.Now,
+		logger:        opts.Logger,
+		restored:      map[core.Target]bool{},
 	}
 	if s.interval <= 0 {
 		s.interval = DefaultOnboardInterval

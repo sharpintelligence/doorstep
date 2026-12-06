@@ -24,6 +24,8 @@ type promoteInput struct {
 	githubApp *github.App
 	watcher   *argocd.Watcher
 	writer    *gitops.Writer
+	blocks    promote.ContentBlocks
+	appURL    func(app string) string
 	interval  time.Duration
 	logger    *slog.Logger
 }
@@ -41,6 +43,9 @@ func newPromotions(in promoteInput) (*promote.Service, error) {
 		Git:          promoteGit{GitHub: intake.GitHub{Clients: in.githubApp}, githubAncestry: githubAncestry{repos: in.githubApp, logger: in.logger}},
 		Compare:      deployable.Memoize(intake.GitHub{Clients: in.githubApp}.CompareFiles, compareMemoSize),
 		PullRequests: intake.GitHub{Clients: in.githubApp},
+		PullStatuses: intake.GitHub{Clients: in.githubApp},
+		Blocks:       in.blocks,
+		AppURL:       in.appURL,
 		Interval:     in.interval,
 		Logger:       in.logger,
 	})
