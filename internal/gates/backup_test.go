@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/gates"
@@ -64,7 +65,7 @@ func fakeSign(secret, body []byte) string {
 }
 
 type backupFixture struct {
-	clock    *fakeClock
+	clock    *clocktest.Clock
 	receiver *backupReceiver
 	server   *httptest.Server
 	secrets  map[string]string

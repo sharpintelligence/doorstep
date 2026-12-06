@@ -52,7 +52,7 @@ func openStore(t *testing.T) (*store.Store, *pgxpool.Pool) {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(st.Close)
-	if _, err := st.Migrate(t.Context(), slog.New(slog.DiscardHandler), store.WithoutSessionLock()); err != nil {
+	if _, err := st.Migrate(t.Context(), slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	pool, err := pgxpool.New(t.Context(), databaseURL)

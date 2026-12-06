@@ -74,7 +74,7 @@ func (e *Engine) unhealthyAfterPeerFailure(ctx context.Context, d core.Deploymen
 
 func (e *Engine) resolve(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
 	if d.Promoted() {
-		return e.resolvePromotion(ctx, d)
+		return e.withPromoter(ctx, d, e.resolvePromotion)
 	}
 	digest := d.Digest
 	if d.Kind == core.KindRollback {
@@ -133,7 +133,7 @@ func (e *Engine) awaitImage(ctx context.Context, d core.Deployment, cause error)
 
 func (e *Engine) pin(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
 	if d.Promoted() {
-		return e.promote(ctx, d)
+		return e.withPromoter(ctx, d, e.promote)
 	}
 	if d.Digest == "" {
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "no digest to pin"})
@@ -384,7 +384,7 @@ func (e *Engine) verify(ctx context.Context, d core.Deployment) (core.Deployment
 	}
 	switch {
 	case d.Promoted():
-		return e.confirmStillPromoted(ctx, d)
+		return e.withPromoter(ctx, d, e.confirmStillPromoted)
 	case d.Kind == core.KindRollback:
 		return e.confirmRollbackPin(ctx, d)
 	}

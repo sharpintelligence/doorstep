@@ -44,7 +44,7 @@ func TestMigrateFreshSchema(t *testing.T) {
 		}
 	}
 
-	applied, err := st.Migrate(t.Context(), discard(), store.WithoutSessionLock())
+	applied, err := st.Migrate(t.Context(), discard())
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestMigrateFreshSchema(t *testing.T) {
 		}
 	}
 
-	again, err := st.Migrate(t.Context(), discard(), store.WithoutSessionLock())
+	again, err := st.Migrate(t.Context(), discard())
 	if err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestMigrateNilLogger(t *testing.T) {
 	t.Parallel()
 
 	st := openUnmigrated(t, storetest.DatabaseURL(t))
-	if _, err := st.Migrate(t.Context(), nil, store.WithoutSessionLock()); err != nil {
+	if _, err := st.Migrate(t.Context(), nil); err != nil {
 		t.Fatalf("Migrate with nil logger: %v", err)
 	}
 }
@@ -161,7 +161,7 @@ func TestMigrateAgainstNewerDatabase(t *testing.T) {
 			t.Parallel()
 			st := openUnmigrated(t, storetest.DatabaseURL(t))
 			if tt.migrated {
-				if _, err := st.Migrate(t.Context(), discard(), store.WithoutSessionLock()); err != nil {
+				if _, err := st.Migrate(t.Context(), discard()); err != nil {
 					t.Fatalf("Migrate: %v", err)
 				}
 			}
@@ -171,7 +171,7 @@ func TestMigrateAgainstNewerDatabase(t *testing.T) {
 			mustExec(t, st, "INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, true)", newerVersion)
 			rowsBefore := queryInt(t, st, "SELECT count(*) FROM goose_db_version")
 
-			applied, err := st.Migrate(t.Context(), discard(), store.WithoutSessionLock())
+			applied, err := st.Migrate(t.Context(), discard())
 			if tt.compatible && err != nil {
 				t.Fatalf("Migrate error = %v, want compatibility mode", err)
 			}

@@ -1,37 +1,20 @@
 package github
 
 import (
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
 )
 
-type fakeClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func newFakeClock() *fakeClock {
-	return &fakeClock{now: time.Date(2026, 3, 14, 15, 9, 26, 0, time.UTC)}
-}
-
-func (c *fakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
+func newFakeClock() *clocktest.Clock {
+	return clocktest.New(time.Date(2026, 3, 14, 15, 9, 26, 0, time.UTC))
 }
 
 type fixture struct {
 	srv   *githubtest.Server
-	clock *fakeClock
+	clock *clocktest.Clock
 	app   *App
 }
 
@@ -43,7 +26,7 @@ func newFixture(t *testing.T) *fixture {
 	return &fixture{srv: srv, clock: clock, app: newApp(t, srv, srv.URL, clock)}
 }
 
-func newApp(t *testing.T, srv *githubtest.Server, baseURL string, clock *fakeClock) *App {
+func newApp(t *testing.T, srv *githubtest.Server, baseURL string, clock *clocktest.Clock) *App {
 	t.Helper()
 	app, err := New(Options{
 		AppID:      srv.AppID,

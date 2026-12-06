@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
 )
 
@@ -73,7 +74,7 @@ func TestPendingOutlivesTheRequest(t *testing.T) {
 func TestLookupCacheEvictsExpiringEntriesFirst(t *testing.T) {
 	t.Parallel()
 
-	clock := &fakeClock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	clock := clocktest.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	c := newLookupCache[string, int](3, time.Second, time.Minute, clock.Now, nil)
 	fetches := 0
 	get := func(key string, ttl time.Duration) {

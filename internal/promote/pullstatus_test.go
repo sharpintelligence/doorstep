@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
@@ -122,7 +123,7 @@ type pullFixture struct {
 	repo    *githubtest.Repo
 	blocks  *fakeContentBlocks
 	compare *pullCompare
-	now     atomic.Pointer[time.Time]
+	clock   *clocktest.Clock
 	svc     *Service
 }
 
@@ -146,8 +147,7 @@ func newPullFixture(t *testing.T, apps ...App) *pullFixture {
 		blocks:  &fakeContentBlocks{},
 		compare: &pullCompare{compare: gh.CompareFiles, fail: map[string]bool{}, calls: map[string]int{}, rewrite: map[string]func(github.FileComparison) github.FileComparison{}},
 	}
-	start := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
-	f.now.Store(&start)
+	f.clock = clocktest.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	f.svc, err = New(Options{
 		Apps:         apps,
 		Branches:     writer,
@@ -159,17 +159,12 @@ func newPullFixture(t *testing.T, apps ...App) *pullFixture {
 		PullCompare:  f.compare.files,
 		Blocks:       f.blocks,
 		AppURL:       func(app string) string { return "https://doorstep.example/apps/" + app },
-		Now:          func() time.Time { return *f.now.Load() },
+		Now:          f.clock.Now,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	return f
-}
-
-func (f *pullFixture) advance(d time.Duration) {
-	next := f.now.Load().Add(d)
-	f.now.Store(&next)
 }
 
 func (f *pullFixture) statuses(sha string) []githubtest.Status {
@@ -432,7 +427,7 @@ func TestMarkPullRequestsBacksOffFailedReadsAndForgetsClosedPulls(t *testing.T) 
 		t.Error("kept the status of a closed pull request")
 	}
 
-	f.advance(FailedReadBackoff)
+	f.clock.Advance(FailedReadBackoff)
 	if err := f.svc.MarkPullRequests(t.Context()); err == nil {
 		t.Error("MarkPullRequests after the backoff succeeded, want the failing read retried")
 	}

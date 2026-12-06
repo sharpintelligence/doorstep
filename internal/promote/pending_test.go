@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
@@ -28,24 +29,7 @@ func (f *fakePulls) PullRequests(_ context.Context, _, sha string) ([]github.Com
 	return f.pulls[sha], f.err
 }
 
-type fakeClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *fakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
-
-func newPendingService(t *testing.T, branches *fakeBranches, git *fakeGit, compare *fakeCompare, pulls *fakePulls, clock *fakeClock) *Service {
+func newPendingService(t *testing.T, branches *fakeBranches, git *fakeGit, compare *fakeCompare, pulls *fakePulls, clock *clocktest.Clock) *Service {
 	t.Helper()
 	opts := Options{Apps: []App{ntfyApp()}, Branches: branches, Applications: &fakeApplications{}, Git: git, Compare: compare.compare, Now: clock.Now}
 	if pulls != nil {
@@ -143,7 +127,7 @@ func TestPending(t *testing.T) {
 				heads = map[string]gitops.DeployHead{"deploy/ntfy": carrying(shaA)}
 			}
 			compare := tt.compare
-			s := newPendingService(t, &fakeBranches{heads: heads}, &fakeGit{main: tt.main}, &compare, nil, &fakeClock{})
+			s := newPendingService(t, &fakeBranches{heads: heads}, &fakeGit{main: tt.main}, &compare, nil, clocktest.New(time.Time{}))
 			got, err := s.Pending(t.Context(), ntfy)
 			if err != nil {
 				t.Fatalf("Pending: %v", err)
@@ -159,13 +143,13 @@ func TestPending(t *testing.T) {
 func TestPendingErrorsAndCache(t *testing.T) {
 	t.Parallel()
 
-	if _, err := newPendingService(t, &fakeBranches{}, &fakeGit{}, &fakeCompare{}, nil, &fakeClock{}).Pending(t.Context(), core.AppTarget("blog")); !errors.Is(err, ErrNotPromoted) {
+	if _, err := newPendingService(t, &fakeBranches{}, &fakeGit{}, &fakeCompare{}, nil, clocktest.New(time.Time{})).Pending(t.Context(), core.AppTarget("blog")); !errors.Is(err, ErrNotPromoted) {
 		t.Errorf("Pending() of an image app error = %v, want ErrNotPromoted", err)
 	}
 
 	branches := &fakeBranches{heads: map[string]gitops.DeployHead{"deploy/ntfy": carrying(shaA)}}
 	compare := &fakeCompare{err: errors.New("github down")}
-	clock := &fakeClock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	clock := clocktest.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	s := newPendingService(t, branches, &fakeGit{main: shaB}, compare, nil, clock)
 	if _, err := s.Pending(t.Context(), ntfy); err == nil {
 		t.Fatal("Pending() with a failing compare = nil error")
@@ -175,7 +159,7 @@ func TestPendingErrorsAndCache(t *testing.T) {
 	if _, err := s.Pending(t.Context(), ntfy); err == nil || compare.calls != 1 {
 		t.Errorf("Pending() within the cache period = %v after %d compares, want the cached error", err, compare.calls)
 	}
-	clock.advance(LookupTTL)
+	clock.Advance(LookupTTL)
 	got, err := s.Pending(t.Context(), ntfy)
 	if err != nil || !slices.Equal(got.Files, []string{"kubernetes/apps/ntfy/app.yaml"}) {
 		t.Fatalf("Pending() after the cache period = %+v, %v", got, err)
@@ -184,7 +168,7 @@ func TestPendingErrorsAndCache(t *testing.T) {
 	if again, err := s.Pending(t.Context(), ntfy); err != nil || !slices.Equal(again.Files, got.Files) {
 		t.Errorf("Pending() within the cache period = %+v, %v; want the cached result", again, err)
 	}
-	clock.advance(LookupTTL)
+	clock.Advance(LookupTTL)
 	if stale, err := s.Pending(t.Context(), ntfy); err != nil || !slices.Equal(stale.Files, got.Files) {
 		t.Errorf("Pending() with GitHub down after a good read = %+v, %v; want the last good result", stale, err)
 	}
@@ -200,7 +184,7 @@ func TestMergedPullRequest(t *testing.T) {
 		shaA: {{Number: 3, BaseRef: "main"}, {Number: 4, URL: "https://github.com/example-user/homelab/pull/4", Merged: true, BaseRef: "release"}, {Number: 5, URL: "https://github.com/example-user/homelab/pull/5", Merged: true, BaseRef: "main"}},
 		shaB: {{Number: 6, Merged: true, BaseRef: "release"}},
 	}}
-	clock := &fakeClock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	clock := clocktest.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	s := newPendingService(t, &fakeBranches{}, &fakeGit{}, &fakeCompare{}, pulls, clock)
 
 	pr, ok, err := s.MergedPullRequest(t.Context(), deployment(shaA))
@@ -213,13 +197,13 @@ func TestMergedPullRequest(t *testing.T) {
 	pulls.mu.Lock()
 	pulls.pulls[shaB] = []github.CommitPullRequest{{Number: 8, Merged: true, BaseRef: "main"}}
 	pulls.mu.Unlock()
-	clock.advance(LookupTTL)
+	clock.Advance(LookupTTL)
 	for range 2 {
 		if pr, ok, err := s.MergedPullRequest(t.Context(), deployment(shaB)); !ok || err != nil || pr.Number != 8 {
 			t.Errorf("MergedPullRequest() after the cache period = %+v, %v, %v; want #8", pr, ok, err)
 		}
 	}
-	clock.advance(time.Hour)
+	clock.Advance(time.Hour)
 	if pr, ok, err := s.MergedPullRequest(t.Context(), deployment(shaA)); !ok || err != nil || pr.Number != 5 || pulls.calls != 3 {
 		t.Errorf("GitHub was asked %d times, want found pull requests remembered", pulls.calls)
 	}
