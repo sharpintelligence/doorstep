@@ -18,7 +18,7 @@
 
 A pin is one file, read with `GET /repos/{owner}/{repo}/contents/{path}?ref={branch}` and written with one `PUT` carrying the blob `sha` and `branch`: one commit per pin with a compare-and-set on the blob. Commits to other files never conflict; a concurrent edit of the same file returns `409`, and doorstep re-reads, re-edits and retries a bounded number of times. Branch protection and ruleset refusals (`409` or `422`) are recognised by message and not retried. No author is given, so GitHub attributes and signs the commit as the App.
 
-A promoted app's commits on `deploy/<app>` (promotions, rollbacks and the `track` commits written while onboarding) are written with the Git Data API instead: create a commit whose only parent is the branch head, then update the ref with `force: false`, which refuses the update if the branch moved. The branch has no other writer in normal operation, so the head compare-and-set does not contend with merges. [ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md) records the tree, retry and foreign-head rules.
+A promoted app's commits on `deploy/<app>` (promotions, rollbacks and the `track` commits written while onboarding) are written with the Git Data API instead: create the tree (the promoted `main` tree with `.github/workflows` carried forward from the head), create a commit whose only parent is the branch head, then update the ref with `force: false`, which refuses the update if the branch moved. The branch has no other writer in normal operation, so the head compare-and-set does not contend with merges. [ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md) records the tree, retry and foreign-head rules.
 
 ### Edits splice bytes; the parser only locates
 
@@ -36,7 +36,7 @@ The head branch is `doorstep/<app>-<deployment id>`, so a flow is rediscovered f
 
 ### Contents API (chosen for pins) or Git Data API
 
-The Git Data API takes five calls per pin (ref, blob, tree, commit, ref update) and its branch-head compare-and-set makes every unrelated commit on a busy GitOps branch a conflict. The Contents API does it in one call with a finer blob CAS. A deploy branch is the opposite case: a promotion replaces the whole tree with an existing `main` tree, which the Contents API cannot write, and nothing else commits to the branch, so the head compare-and-set is exactly the check needed (Git Data API chosen for deploy branches).
+The Git Data API takes five calls per pin (ref, blob, tree, commit, ref update) and its branch-head compare-and-set makes every unrelated commit on a busy GitOps branch a conflict. The Contents API does it in one call with a finer blob CAS. A deploy branch is the opposite case: a promotion replaces the whole tree with the `main` tree with `.github/workflows` carried forward, which the Contents API cannot write, and nothing else commits to the branch, so the head compare-and-set is exactly the check needed (Git Data API chosen for deploy branches).
 
 ### Byte splicing (chosen) or re-encoding the node tree
 

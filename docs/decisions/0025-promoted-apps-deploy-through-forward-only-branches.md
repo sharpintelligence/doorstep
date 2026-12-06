@@ -368,7 +368,7 @@ Pros:
 
 Cons:
 
-- A second exception to "doorstep does not rebuild state from trailers", limited to one table and one app kind.
+- An exception to "doorstep does not rebuild state from trailers", limited to one table and one app kind.
 - A block cleared in Postgres whose unblock had not yet reached git comes back after a restore, so an operator clears it again.
 
 #### Treat the log as audit-only
