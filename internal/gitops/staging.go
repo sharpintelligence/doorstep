@@ -52,6 +52,7 @@ type StagingTarget struct {
 	GitOpsBranch    string
 	Overlay         string
 	ImageRepository string
+	PinSourceRef    bool
 }
 
 func (t StagingTarget) Validate() error {
@@ -79,6 +80,16 @@ type StagingFile struct {
 	Namespace   string         `json:"namespace"`
 	Image       StagingImage   `json:"image"`
 	Overlay     StagingOverlay `json:"overlay"`
+	Source      StagingSource  `json:"source"`
+}
+
+type StagingCandidate struct {
+	Digest core.Digest
+	Commit core.Commit
+}
+
+func (c StagingCandidate) validate() error {
+	return errors.Join(c.Digest.Validate(), c.Commit.Validate())
 }
 
 type StagingImage struct {
@@ -91,6 +102,12 @@ type StagingOverlay struct {
 	Repository string `json:"repository"`
 	Path       string `json:"path"`
 	Revision   string `json:"revision"`
+}
+
+type StagingSource struct {
+	Repository string `json:"repository"`
+	Commit     string `json:"commit"`
+	PinRef     bool   `json:"pin_ref"`
 }
 
 type Staged struct {
@@ -110,8 +127,8 @@ func StagingPath(run core.StagingRun) string {
 	return path.Join(StagingRoot, run.App, run.Environment()+".json")
 }
 
-func (w *Writer) Stage(ctx context.Context, t StagingTarget, run core.StagingRun, digest core.Digest) (Staged, error) {
-	if err := errors.Join(t.Validate(), run.Validate(), digest.Validate()); err != nil {
+func (w *Writer) Stage(ctx context.Context, t StagingTarget, run core.StagingRun, candidate StagingCandidate) (Staged, error) {
+	if err := errors.Join(t.Validate(), run.Validate(), candidate.validate()); err != nil {
 		return Staged{}, fmt.Errorf("%w: %w", ErrInvalidStagingRequest, err)
 	}
 	repo, err := w.repos.Repo(ctx, t.Owner, t.Repo)
@@ -126,7 +143,7 @@ func (w *Writer) Stage(ctx context.Context, t StagingTarget, run core.StagingRun
 		existing, err := repo.GetFile(ctx, result.Path, t.Branch)
 		switch {
 		case err == nil:
-			if err := checkStagingFile(existing.Content, run, digest); err != nil {
+			if err := checkStagingFile(existing.Content, run, candidate.Digest); err != nil {
 				return fmt.Errorf("%s on %s: %w", result.Path, t.Branch, err)
 			}
 			result.Commit, err = lastCommit(ctx, repo, t.Branch, result.Path)
@@ -138,11 +155,11 @@ func (w *Writer) Stage(ctx context.Context, t StagingTarget, run core.StagingRun
 		if err != nil {
 			return fmt.Errorf("read the head of %s: %w", t.GitOpsBranch, err)
 		}
-		content, err := stagingFile(t, run, digest, revision)
+		content, err := stagingFile(t, run, candidate, revision)
 		if err != nil {
 			return err
 		}
-		message, err := stagingMessage("stage", "Stage", run.App, run.Deployment, run.Environment(), t.ImageRepository, digest)
+		message, err := stagingMessage("stage", "Stage", run.App, run.Deployment, run.Environment(), t.ImageRepository, candidate.Digest)
 		if err != nil {
 			return err
 		}
@@ -209,7 +226,7 @@ func (w *Writer) ensureStagingBranch(ctx context.Context, repo *github.Repo, bra
 	return nil
 }
 
-func stagingFile(t StagingTarget, run core.StagingRun, digest core.Digest, revision string) ([]byte, error) {
+func stagingFile(t StagingTarget, run core.StagingRun, candidate StagingCandidate, revision string) ([]byte, error) {
 	f := StagingFile{
 		App:         run.App,
 		Deployment:  int64(run.Deployment),
@@ -218,10 +235,11 @@ func stagingFile(t StagingTarget, run core.StagingRun, digest core.Digest, revis
 		Namespace:   run.Environment(),
 		Image: StagingImage{
 			Repository: t.ImageRepository,
-			Digest:     string(digest),
-			Reference:  t.ImageRepository + "@" + string(digest),
+			Digest:     string(candidate.Digest),
+			Reference:  t.ImageRepository + "@" + string(candidate.Digest),
 		},
 		Overlay: StagingOverlay{Repository: t.Owner + "/" + t.Repo, Path: t.Overlay, Revision: revision},
+		Source:  StagingSource{Repository: candidate.Commit.Repository, Commit: candidate.Commit.SHA, PinRef: t.PinSourceRef},
 	}
 	content, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {

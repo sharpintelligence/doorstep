@@ -35,6 +35,8 @@ In your copy of the overlay, point `resources` and `components` at the repositor
 
 The Argo CD Application for the overlay needs automated sync with self-heal, so the escape hatch below works without doorstep.
 
+To stage self-deploys ([staging.md](staging.md)), give doorstep a staging overlay that does not take `deploy/kustomize/base` itself: with `pin_source_ref`, its ApplicationSet renders the base from the deployed commit, as [Apps that pin the source ref](staging.md#apps-that-pin-the-source-ref) shows. An overlay that composed the base through its own `?ref=` would stage the new image against the previous deploy's manifests.
+
 ## What happens during a self-deploy
 
 1. The running doorstep pins the new digest and manifests and waits for Argo CD.
