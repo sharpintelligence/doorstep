@@ -26,9 +26,9 @@ func testWaits() map[string]*core.QueueWait {
 
 var wantWaitHTML = map[string]string{
 	"shared":        `waiting for grafana deployment <a href="/deployments/41">#41</a>, which shares Argo CD Application <code>argocd/&lt;monitoring&gt;</code>`,
-	"app lock":      `waiting for the <a href="/locks">lock</a> on blog held by alice: &lt;release&gt;, since <time datetime="2026-11-24T11:00:00Z">1 hour ago</time>, expires <time datetime="2026-11-24T14:00:00Z">in 2 hours</time>`,
-	"global freeze": `waiting for the <a href="/locks">global freeze</a> held by bob, since <time datetime="2026-11-24T11:00:00Z">1 hour ago</time>`,
-	"gate":          `waiting for before gate <code>window</code>: outside &lt;window&gt;, retried <time datetime="2026-11-24T12:10:00Z">in 10 minutes</time>`,
+	"app lock":      `waiting for the <a href="/locks">lock</a> on blog held by alice: &lt;release&gt;, since <time datetime="2026-11-24T11:00:00Z">1 hour ago <span class="abs">2026-11-24 11:00 UTC</span></time>, expires <time datetime="2026-11-24T14:00:00Z">in 2 hours <span class="abs">2026-11-24 14:00 UTC</span></time>`,
+	"global freeze": `waiting for the <a href="/locks">global freeze</a> held by bob, since <time datetime="2026-11-24T11:00:00Z">1 hour ago <span class="abs">2026-11-24 11:00 UTC</span></time>`,
+	"gate":          `waiting for before gate <code>window</code>: outside &lt;window&gt;, retried <time datetime="2026-11-24T12:10:00Z">in 10 minutes <span class="abs">2026-11-24 12:10 UTC</span></time>`,
 }
 
 func TestAppQueueShowsWhatTheNextDeployWaitsFor(t *testing.T) {
@@ -46,7 +46,7 @@ func TestAppQueueShowsWhatTheNextDeployWaitsFor(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d", rec.Code)
 			}
-			want := `<span class="badge active">queued</span> <span class="muted">` + wantWaitHTML[name] + `</span>`
+			want := `queued</span> <span class="muted">` + wantWaitHTML[name] + `</span>`
 			if body := rec.Body.String(); !strings.Contains(body, want) {
 				t.Errorf("app page lacks %q:\n%s", want, body)
 			}

@@ -3,9 +3,8 @@ package queue
 import (
 	"context"
 	"log/slog"
-	"slices"
-
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
