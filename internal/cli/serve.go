@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/logging"
 	"github.com/sharpintelligence/doorstep/internal/metrics"
 	"github.com/sharpintelligence/doorstep/internal/notify"
+	"github.com/sharpintelligence/doorstep/internal/promote"
 	"github.com/sharpintelligence/doorstep/internal/queue"
 	"github.com/sharpintelligence/doorstep/internal/registry"
 	"github.com/sharpintelligence/doorstep/internal/rollback"
@@ -96,6 +98,9 @@ func resolveServeConfig(changed func(name string) bool, overrides config.Config,
 	if changed(flagStaged) {
 		cfg.Staged = overrides.Staged
 	}
+	if cfg.Staged {
+		cfg.GitHub.WebhookSecret, cfg.GitHub.WebhookSecretFile = "", ""
+	}
 	if changed(flagRegistryAuthFile) {
 		cfg.Registry.CredentialsFile = overrides.Registry.CredentialsFile
 	}
@@ -121,7 +126,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	}
 	catalog := in.catalog
 	if cfg.Staged {
-		catalog = withoutNotifications(catalog)
+		catalog = stagedCatalog(catalog)
 		logger.InfoContext(ctx, "staged mode: no worker, intake, poller, sweep, mirrors or notifier, no outside connections, writes refused")
 	} else if err := catalog.CheckSecrets(in.lookupEnv, config.ReadSecretFile); err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
@@ -130,7 +135,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		logger.InfoContext(ctx, "configuration loaded",
 			slog.String("path", in.configPath),
 			slog.Int("apps", len(catalog.Apps)),
-			slog.Int("notifications", len(in.catalog.Notifications)),
+			slog.Int("notifications", len(catalog.Notifications)),
 		)
 	}
 	if len(catalog.Apps) == 0 {
@@ -212,22 +217,28 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	if githubApp != nil {
 		writer = gitops.New(githubApp, gitops.Options{DeploymentURL: links.DeploymentURL, Logger: logger})
 	}
-	promotions, err := newPromotions(promoteInput{
-		catalog:   catalog,
-		githubApp: githubApp,
-		watcher:   watcher,
-		writer:    writer,
-		interval:  cfg.Intake.PollInterval,
-		logger:    logger,
-	})
-	if err != nil {
-		return err
+	var promotions *promote.Service
+	if !cfg.Staged {
+		promotions, err = newPromotions(promoteInput{
+			catalog:   catalog,
+			githubApp: githubApp,
+			watcher:   watcher,
+			writer:    writer,
+			interval:  cfg.Intake.PollInterval,
+			logger:    logger,
+		})
+		if err != nil {
+			return err
+		}
 	}
 
 	var engineRuns []func(context.Context) error
 	var rollbackAPI api.RollbackService = rollbacks
 	var commitAnnouncer announcer
-	if watcher != nil {
+	switch {
+	case cfg.Staged:
+		logger.InfoContext(ctx, "engine not started: staged mode")
+	case watcher != nil:
 		wiring, err := newEngine(engineInput{
 			config:     cfg,
 			catalog:    catalog,
@@ -254,24 +265,27 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		rollbackAPI = announcingRollbacks{rollbacks: rollbacks, announcer: wiring.engine}
 		commitAnnouncer = wiring.engine
 		logger.InfoContext(ctx, "engine started", slog.Int("apps", len(apps)))
-	} else {
+	default:
 		logger.InfoContext(ctx, "engine idle: no apps configured")
 	}
 
-	intakeWiring, err := newIntake(ctx, intakeInput{
-		config:     cfg,
-		catalog:    catalog,
-		githubApp:  githubApp,
-		store:      st,
-		maxBatch:   apps.MaxBatch,
-		readFile:   config.ReadSecretFile,
-		recorder:   m.Recorder(),
-		announcer:  commitAnnouncer,
-		promotions: promotions,
-		logger:     logger,
-	})
-	if err != nil {
-		return fmt.Errorf("intake: %w", err)
+	intakeWiring := intakeWiring{routes: map[string]http.Handler{}}
+	if !cfg.Staged {
+		intakeWiring, err = newIntake(ctx, intakeInput{
+			config:     cfg,
+			catalog:    catalog,
+			githubApp:  githubApp,
+			store:      st,
+			maxBatch:   apps.MaxBatch,
+			readFile:   config.ReadSecretFile,
+			recorder:   m.Recorder(),
+			announcer:  commitAnnouncer,
+			promotions: promotions,
+			logger:     logger,
+		})
+		if err != nil {
+			return fmt.Errorf("intake: %w", err)
+		}
 	}
 	if promotions != nil && intakeWiring.service != nil && cfg.Intake.PollInterval <= 0 {
 		promotions.HandHeadsTo(handHeadsTo(intakeWiring.service))
@@ -340,10 +354,10 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	}
 	maps.Copy(appRoutes, webRoutes)
 	mainRoutes := wrapRoutes(appRoutes, authenticator.Middleware)
+	maps.Copy(mainRoutes, intakeWiring.routes)
 	if cfg.Staged {
 		mainRoutes = wrapRoutes(mainRoutes, refuseWrites)
 	}
-	maps.Copy(mainRoutes, intakeWiring.routes)
 	checks := map[string]server.Check{"postgres": st.Ping}
 	newServer := func(routes map[string]http.Handler) *server.Server {
 		return server.New(server.Options{
@@ -480,8 +494,10 @@ func knownApp(catalog config.Catalog) api.KnownApp {
 	}
 }
 
-func withoutNotifications(c config.Catalog) config.Catalog {
+func stagedCatalog(c config.Catalog) config.Catalog {
 	c.Notifications = nil
+	c.Auth.OIDC = nil
+	c.Auth.GitHub = nil
 	c.Apps = slices.Clone(c.Apps)
 	for i := range c.Apps {
 		c.Apps[i].Notify = nil
@@ -495,6 +511,13 @@ func refuseWrites(next http.Handler) http.Handler {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 			next.ServeHTTP(w, r)
 		default:
+			if strings.HasPrefix(r.URL.Path, api.Prefix) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"error":{"code":"staged_read_only","message":"staged mode is read-only"}}`+"\n")
+				return
+			}
 			http.Error(w, "staged mode is read-only", http.StatusForbidden)
 		}
 	})

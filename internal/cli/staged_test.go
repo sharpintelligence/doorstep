@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -50,6 +51,7 @@ func TestRunServeStaged(t *testing.T) {
 				{http.MethodPut, "/api/v1/locks/blog"},
 				{http.MethodDelete, "/api/v1/locks/blog"},
 				{http.MethodPost, "/apps/blog/rollback"},
+				{http.MethodPost, "/webhooks/github"},
 			} {
 				req, err := http.NewRequestWithContext(t.Context(), tc.method, "http://"+addr+tc.path, http.NoBody)
 				if err != nil {
@@ -59,9 +61,13 @@ func TestRunServeStaged(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s %s: %v", tc.method, tc.path, err)
 				}
+				body, _ := io.ReadAll(resp.Body)
 				_ = resp.Body.Close()
 				if resp.StatusCode != http.StatusForbidden {
 					t.Errorf("%s %s = %d, want 403", tc.method, tc.path, resp.StatusCode)
+				}
+				if strings.HasPrefix(tc.path, "/api/v1/") && !strings.Contains(string(body), `"code":"staged_read_only"`) {
+					t.Errorf("%s %s body = %q, want the API error shape", tc.method, tc.path, body)
 				}
 			}
 			time.Sleep(300 * time.Millisecond)
@@ -87,7 +93,7 @@ func TestRunServeStaged(t *testing.T) {
 			if !strings.Contains(logs, "staged mode") {
 				t.Errorf("logs missing the staged mode notice: %s", logs)
 			}
-			for _, started := range []string{"github app configured", "engine started", "github intake"} {
+			for _, started := range []string{"github app configured", "engine started", "engine idle", "github intake"} {
 				if strings.Contains(logs, started) {
 					t.Errorf("staged mode logged %q: %s", started, logs)
 				}
@@ -99,5 +105,18 @@ func TestRunServeStaged(t *testing.T) {
 				t.Errorf("Argo CD requests = %d, want 0", n)
 			}
 		})
+	}
+}
+
+func TestResolveServeConfigStagedIgnoresWebhookSecretWithoutApp(t *testing.T) {
+	t.Parallel()
+
+	env := envFrom(map[string]string{config.EnvDatabaseURL: "postgres://doorstep@localhost/doorstep", config.EnvGitHubWebhookSecret: "s3cret"})
+	if _, _, err := resolveServeConfig(func(string) bool { return false }, config.Config{}, "", env); err == nil {
+		t.Fatal("a webhook secret without the GitHub App is accepted outside staged mode")
+	}
+	env = envFrom(map[string]string{config.EnvDatabaseURL: "postgres://doorstep@localhost/doorstep", config.EnvGitHubWebhookSecret: "s3cret", config.EnvStaged: "true"})
+	if _, _, err := resolveServeConfig(func(string) bool { return false }, config.Config{}, "", env); err != nil {
+		t.Fatalf("staged mode rejects a webhook secret without the GitHub App: %v", err)
 	}
 }
