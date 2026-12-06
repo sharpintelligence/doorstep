@@ -1219,3 +1219,94 @@ details.cancel summary {
     padding: var(--s-3) var(--s-4);
   }
 }
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-3);
+  margin: 0 0 var(--s-5);
+}
+
+.tile {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 14px var(--s-4);
+}
+
+.tile dt {
+  font: var(--text-label);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.tile dd {
+  margin: 0;
+  font-size: 1.625rem;
+  line-height: 2.125rem;
+  font-weight: 650;
+}
+
+.tile dd.tile-run {
+  color: var(--run-fg);
+}
+
+.tile dd.tile-fail {
+  color: var(--fail-fg);
+}
+
+.tile dd.tile-lock {
+  color: var(--lock-fg);
+}
+
+.apps table {
+  min-width: 55rem;
+}
+
+.apps table :is(th, td) {
+  padding-block: 14px;
+}
+
+.apps table thead th {
+  padding-block: 10px;
+}
+
+.apps table tbody th {
+  font-weight: 400;
+}
+
+.apps table tbody td:nth-child(4) {
+  white-space: nowrap;
+}
+
+.app-name {
+  font-weight: 600;
+  font-size: 0.9375rem;
+}
+
+.apps table .line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+}
+
+.apps table .sub {
+  display: block;
+  margin-top: var(--s-1);
+  font: var(--text-small);
+  color: var(--text-muted);
+}
+
+.apps table .sub.detail {
+  color: var(--text);
+  max-width: 32rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 40rem) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -159,17 +159,21 @@ func TestStatusSentences(t *testing.T) {
 
 	failed := deployment(3, core.StateFailed)
 	cancelled := deployment(4, core.StateCancelled)
+	rel := (&Handler{now: func() time.Time { return testNow }}).relTime
 	tests := []struct {
 		name string
 		got  string
 		want string
 	}{
-		{name: "no apps", got: overviewView{}.status(), want: "No apps are configured."},
-		{name: "idle apps", got: overviewView{Apps: []appSummary{{App: blogApp}}}.status(), want: "Nothing is deploying."},
+		{name: "no apps", got: overviewView{}.status(rel), want: "No apps are configured."},
+		{name: "idle apps", got: overviewView{Apps: []appSummary{{App: blogApp}}}.status(rel), want: "Nothing is deploying."},
 		{
 			name: "busy apps",
-			got:  overviewView{Apps: []appSummary{{App: blogApp, InFlight: 2, QueueDepth: 3, Latest: &failed, Lock: &core.Lock{}}, {App: App{Name: "shop"}, Latest: &failed}}}.status(),
-			want: "2 deploys in flight, 3 waiting. Latest deployment failed: blog, shop. 1 app locked.",
+			got: overviewView{
+				Apps:  []appSummary{{App: blogApp, Activity: &failed}, {App: App{Name: "shop"}, Activity: &failed}, {App: App{Name: "wiki"}, Activity: &cancelled}},
+				Tiles: overviewTiles{InFlight: 2, Queued: 3, Locked: 1},
+			}.status(rel),
+			want: "2 deploys in flight, 3 waiting. blog failed 1 hour ago, shop failed 1 hour ago. 1 app locked.",
 		},
 		{name: "new app", got: appView{App: blogApp}.status(), want: "Nothing deployed yet."},
 		{name: "cancelled deployment", got: deploymentView{}.withDeployment(cancelled).status(), want: "Deployment #4 was cancelled."},

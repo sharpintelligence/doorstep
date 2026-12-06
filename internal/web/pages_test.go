@@ -111,14 +111,15 @@ func TestPagesRender(t *testing.T) {
 			name: "overview",
 			path: "/",
 			want: []string{
-				`<a href="/apps/blog">blog</a>`,
+				`<a class="app-name" href="/apps/blog">blog</a><span class="sub">acme/blog · main</span>`,
 				`href="https://github.example/acme/blog/commit/` + shaApp + `"`,
-				"1 waiting, 1 in flight",
+				"<td>1 waiting</td>",
+				chipHTML(roleRun, iconArc, "syncing") + ` <a href="/deployments/9">#9</a>`,
+				`<span class="sub detail">After gate soak: pending</span>`,
 				`<strong>All deploys are frozen</strong> by user:oidc:bob: release &lt;script&gt;`,
 				`hx-get="/" hx-select="#live" hx-select-oob="#status:innerHTML,#freeze:innerHTML" hx-swap="outerHTML" hx-trigger="every 5s"`,
 				`<time datetime="2026-11-24T11:50:00Z">10 minutes ago <span class="abs">2026-11-24 11:50 UTC</span></time>`,
 				`<p id="status" class="status" aria-live="polite">Deploys are frozen. 1 deploy in flight, 1 waiting. 1 app locked.</p>`,
-				chipHTML(roleOK, iconCheck, "succeeded"),
 				chipHTML(roleLock, iconLock, "frozen"),
 				chipHTML(roleNeutral, iconUser, "viewer"),
 				`<svg class="sprite" aria-hidden="true" focusable="false">`,
@@ -580,16 +581,16 @@ func TestOverviewQueriesDoNotGrowWithApps(t *testing.T) {
 	if !slices.Equal(f.queue.apps, []string{""}) {
 		t.Errorf("queue reads = %q, want one read of every app", f.queue.apps)
 	}
-	if f.history.bulk != 2 || len(f.history.filters) != 0 {
-		t.Errorf("history reads = %d bulk and %d per app, want 2 bulk and none per app", f.history.bulk, len(f.history.filters))
+	if f.history.bulk != 2 || len(f.history.filters) != 0 || len(f.history.since) != 1 {
+		t.Errorf("history reads = %d bulk, %d failure counts and %d per app, want 2 bulk, 1 count and none per app", f.history.bulk, len(f.history.since), len(f.history.filters))
 	}
 	html := rec.Body.String()
 	for _, name := range []string{"shop", "wiki", "mail"} {
-		if !strings.Contains(html, `<a href="/apps/`+name+`">`+name+`</a>`) {
+		if !strings.Contains(html, `<a class="app-name" href="/apps/`+name+`">`+name+`</a>`) {
 			t.Errorf("overview does not list %s", name)
 		}
 	}
-	if strings.Count(html, "0 waiting") != 3 || !strings.Contains(html, "1 waiting, 1 in flight") {
+	if strings.Count(html, `<td><span class="muted">none</span></td>`) != 3 || !strings.Contains(html, "<td>1 waiting</td>") {
 		t.Errorf("queue counts are not per app:\n%s", html)
 	}
 }

@@ -124,6 +124,8 @@ CROSS JOIN LATERAL (
 ) d
 ORDER BY a.name, a.environment`
 
+const countFailedSinceSQL = `SELECT count(*) FROM deployments WHERE state = 'failed' AND finished_at >= $1`
+
 func (f DeploymentFilter) validate() error {
 	var errs []error
 	for _, s := range f.States {
@@ -307,6 +309,14 @@ func (s *Store) LatestDeployments(ctx context.Context) ([]core.Deployment, error
 		return nil, fmt.Errorf("latest deployments: %w", err)
 	}
 	return items, nil
+}
+
+func (s *Store) CountFailedSince(ctx context.Context, since time.Time) (int, error) {
+	var n int
+	if err := s.db.QueryRow(ctx, countFailedSinceSQL, since).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count failed deployments: %w", err)
+	}
+	return n, nil
 }
 
 func (s *Store) TimeInState(ctx context.Context, id core.DeploymentID, state core.State) (time.Duration, error) {

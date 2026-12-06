@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/auth"
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -17,6 +18,8 @@ type History interface {
 	CurrentDeployment(ctx context.Context, t core.Target) (core.Deployment, error)
 	CurrentDeployments(ctx context.Context) ([]core.Deployment, error)
 	LatestDeployments(ctx context.Context) ([]core.Deployment, error)
+	ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error)
+	CountFailedSince(ctx context.Context, since time.Time) (int, error)
 }
 
 type Queue interface {

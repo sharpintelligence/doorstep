@@ -1,56 +1,129 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
 
+const failedWindow = 24 * time.Hour
+
+type urgency int
+
+const (
+	urgencyFailed urgency = iota
+	urgencyInFlight
+	urgencyQueued
+	urgencyLocked
+	urgencyIdle
+)
+
+type waitReason struct {
+	Text string
+	At   *time.Time
+}
+
 type appSummary struct {
 	App        App
 	Current    *core.Deployment
-	Latest     *core.Deployment
+	Activity   *core.Deployment
+	Gate       *core.GateResult
+	Waiting    *waitReason
 	QueueDepth int
 	InFlight   int
 	Lock       *core.Lock
 }
 
+func (a appSummary) urgency() urgency {
+	switch {
+	case a.Activity != nil && a.Activity.State == core.StateFailed:
+		return urgencyFailed
+	case a.InFlight > 0:
+		return urgencyInFlight
+	case a.QueueDepth > 0:
+		return urgencyQueued
+	case a.Lock != nil:
+		return urgencyLocked
+	}
+	return urgencyIdle
+}
+
+func (a appSummary) Since() time.Time {
+	return settledAt(*a.Current)
+}
+
+func (a appSummary) WhenLabel() string {
+	switch {
+	case a.InFlight > 0:
+		return "started"
+	case a.Activity.State == core.StateQueued:
+		return "queued"
+	}
+	return ""
+}
+
+func (a appSummary) WhenAt() time.Time {
+	d := a.Activity
+	switch {
+	case a.InFlight > 0 && d.StartedAt != nil:
+		return *d.StartedAt
+	case a.InFlight > 0 || d.State == core.StateQueued:
+		return d.CreatedAt
+	}
+	return settledAt(*d)
+}
+
+func settledAt(d core.Deployment) time.Time {
+	switch {
+	case d.FinishedAt != nil:
+		return *d.FinishedAt
+	case d.StartedAt != nil:
+		return *d.StartedAt
+	}
+	return d.CreatedAt
+}
+
+type overviewTiles struct {
+	InFlight int
+	Queued   int
+	Failed   int
+	Locked   int
+}
+
 type overviewView struct {
 	Apps   []appSummary
+	Tiles  overviewTiles
 	freeze *core.Lock
 }
 
-func (v overviewView) status() string {
+func (v overviewView) status(rel func(any) string) string {
 	if len(v.Apps) == 0 {
 		return "No apps are configured."
 	}
-	var inFlight, waiting, locked int
-	var failed []string
-	for _, a := range v.Apps {
-		inFlight += a.InFlight
-		waiting += a.QueueDepth
-		if a.Lock != nil {
-			locked++
-		}
-		if a.Latest != nil && a.Latest.State == core.StateFailed {
-			failed = append(failed, a.App.Name)
-		}
-	}
 	var parts []string
-	if inFlight == 0 && waiting == 0 {
+	if v.Tiles.InFlight == 0 && v.Tiles.Queued == 0 {
 		parts = append(parts, "Nothing is deploying.")
 	} else {
-		parts = append(parts, fmt.Sprintf("%s in flight, %d waiting.", plural(inFlight, "deploy"), waiting))
+		parts = append(parts, fmt.Sprintf("%s in flight, %d waiting.", plural(v.Tiles.InFlight, "deploy"), v.Tiles.Queued))
+	}
+	var failed []string
+	for _, a := range v.Apps {
+		if a.urgency() == urgencyFailed {
+			failed = append(failed, a.App.Name+" failed "+rel(a.WhenAt()))
+		}
 	}
 	if len(failed) > 0 {
-		parts = append(parts, "Latest deployment failed: "+strings.Join(failed, ", ")+".")
+		parts = append(parts, strings.Join(failed, ", ")+".")
 	}
-	if locked > 0 {
-		parts = append(parts, plural(locked, "app")+" locked.")
+	if v.Tiles.Locked > 0 {
+		parts = append(parts, plural(v.Tiles.Locked, "app")+" locked.")
 	}
 	return strings.Join(parts, " ")
 }
@@ -94,7 +167,7 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := h.newPage(r, "Apps", "apps", view)
-	p.Status = view.status()
+	p.Status = view.status(h.relTime)
 	p.setFreeze(view.freeze)
 	p.Live = "/"
 	h.render(w, r, http.StatusOK, "overview", p)
@@ -104,6 +177,37 @@ func byTarget(deployments []core.Deployment) map[core.Target]*core.Deployment {
 	out := make(map[core.Target]*core.Deployment, len(deployments))
 	for i := range deployments {
 		out[deployments[i].Target] = &deployments[i]
+	}
+	return out
+}
+
+type targetQueue struct {
+	inFlight    *core.QueueEntry
+	nextWaiting *core.QueueEntry
+	inFlightN   int
+	waitingN    int
+}
+
+func queuesByTarget(entries []core.QueueEntry) map[core.Target]*targetQueue {
+	out := map[core.Target]*targetQueue{}
+	for i := range entries {
+		e := &entries[i]
+		q := out[e.Deployment.Target]
+		if q == nil {
+			q = &targetQueue{}
+			out[e.Deployment.Target] = q
+		}
+		if e.InFlight() {
+			q.inFlightN++
+			if q.inFlight == nil {
+				q.inFlight = e
+			}
+			continue
+		}
+		q.waitingN++
+		if q.nextWaiting == nil {
+			q.nextWaiting = e
+		}
 	}
 	return out
 }
@@ -125,25 +229,67 @@ func (h *Handler) loadOverview(ctx context.Context) (overviewView, error) {
 	if err != nil {
 		return overviewView{}, fmt.Errorf("queue: %w", err)
 	}
-	currentByTarget, latestByTarget := byTarget(current), byTarget(latest)
-	waiting, inFlight := map[core.Target]int{}, map[core.Target]int{}
-	for _, e := range entries {
-		if e.InFlight() {
-			inFlight[e.Deployment.Target]++
-		} else {
-			waiting[e.Deployment.Target]++
-		}
-	}
+	currentByTarget, latestByTarget, queues := byTarget(current), byTarget(latest), queuesByTarget(entries)
 	view := overviewView{Apps: make([]appSummary, 0, len(h.apps)), freeze: locks.global}
 	for _, app := range h.apps {
-		view.Apps = append(view.Apps, appSummary{
-			App:        app,
-			Current:    currentByTarget[app.Target],
-			Latest:     latestByTarget[app.Target],
-			QueueDepth: waiting[app.Target],
-			InFlight:   inFlight[app.Target],
-			Lock:       locks.apps[app.Name],
-		})
+		s := appSummary{App: app, Current: currentByTarget[app.Target], Activity: latestByTarget[app.Target], Lock: locks.apps[app.Name]}
+		if q := queues[app.Target]; q != nil {
+			s.InFlight, s.QueueDepth = q.inFlightN, q.waitingN
+			switch {
+			case q.inFlight != nil:
+				s.Activity = &q.inFlight.Deployment
+				if s.Gate, err = h.currentGate(ctx, s.Activity.ID); err != nil {
+					return overviewView{}, err
+				}
+			case q.nextWaiting != nil:
+				s.Activity = &q.nextWaiting.Deployment
+				s.Waiting = h.waitReason(*q.nextWaiting, s.Lock, locks.global)
+			}
+		}
+		view.Tiles.InFlight += s.InFlight
+		view.Tiles.Queued += s.QueueDepth
+		if s.Lock != nil {
+			view.Tiles.Locked++
+		}
+		view.Apps = append(view.Apps, s)
+	}
+	slices.SortStableFunc(view.Apps, func(a, b appSummary) int {
+		return cmp.Or(cmp.Compare(a.urgency(), b.urgency()), strings.Compare(a.App.Name, b.App.Name))
+	})
+	if view.Tiles.Failed, err = h.history.CountFailedSince(ctx, h.now().Add(-failedWindow)); err != nil {
+		return overviewView{}, fmt.Errorf("failed deployments: %w", err)
 	}
 	return view, nil
+}
+
+func (h *Handler) currentGate(ctx context.Context, id core.DeploymentID) (*core.GateResult, error) {
+	gates, err := h.history.ListGateResults(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("gates of deployment %d: %w", id, err)
+	}
+	if len(gates) == 0 {
+		return nil, nil
+	}
+	for _, phase := range core.GatePhases() {
+		for i := range gates {
+			if gates[i].Phase == phase && gates[i].Status == core.GatePending {
+				return &gates[i], nil
+			}
+		}
+	}
+	return &gates[len(gates)-1], nil
+}
+
+func (h *Handler) waitReason(e core.QueueEntry, lock, freeze *core.Lock) *waitReason {
+	held := e.Deployment.Kind != core.KindRollback
+	switch {
+	case held && freeze != nil:
+		return &waitReason{Text: "Held by the freeze"}
+	case held && lock != nil:
+		return &waitReason{Text: "Held by app lock"}
+	case e.AvailableAt.After(h.now()):
+		at := e.AvailableAt
+		return &waitReason{Text: "Next attempt", At: &at}
+	}
+	return &waitReason{Text: "Waiting for a worker"}
 }

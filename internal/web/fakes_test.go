@@ -51,6 +51,10 @@ type fakeHistory struct {
 	pages     map[core.DeploymentID]store.DeploymentPage
 	histories map[core.DeploymentID]store.DeploymentHistory
 	current   *core.Deployment
+	currents  []core.Deployment
+	latest    []core.Deployment
+	failed    int
+	since     []time.Time
 	filters   []store.DeploymentFilter
 	bulk      int
 	err       error
@@ -93,6 +97,9 @@ func (f *fakeHistory) CurrentDeployments(context.Context) ([]core.Deployment, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bulk++
+	if f.currents != nil {
+		return f.currents, f.err
+	}
 	if f.current == nil {
 		return nil, f.err
 	}
@@ -103,11 +110,27 @@ func (f *fakeHistory) LatestDeployments(context.Context) ([]core.Deployment, err
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bulk++
+	if f.latest != nil {
+		return f.latest, f.err
+	}
 	newest := f.pages[0].Items
 	if len(newest) == 0 {
 		return nil, f.err
 	}
 	return newest[:1], f.err
+}
+
+func (f *fakeHistory) ListGateResults(_ context.Context, id core.DeploymentID) ([]core.GateResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.histories[id].Gates, f.err
+}
+
+func (f *fakeHistory) CountFailedSince(_ context.Context, since time.Time) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.since = append(f.since, since)
+	return f.failed, f.err
 }
 
 type fakeQueue struct {
