@@ -512,7 +512,7 @@ func configFiles(t *testing.T) []string {
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), overlayPrefix) {
+		if entry.IsDir() && filepath.Dir(name) == "." && strings.HasPrefix(entry.Name(), overlayPrefix) {
 			return fs.SkipDir
 		}
 		if !entry.IsDir() && entry.Name() == "config.yaml" {
