@@ -253,7 +253,7 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `source.ignore_paths` | none | Extra patterns whose changes alone do not deploy ([below](#commits-that-change-nothing-deployable)). |
 | `source.default_ignore_paths` | `true` | `false` drops the built-in patterns. |
 | `source.deployments` | `true` | Report GitHub deployments (environment = app name). |
-| `source.statuses` | `true` | Mirror gate results as commit statuses `doorstep/<app>/<phase>/<gate>`. |
+| `source.statuses` | `true` | Mirror gate results as commit statuses `doorstep/<app>/<phase>/<gate>`; for a promoted app, also post `doorstep/<app>/blocked` on pull requests ([promoted-apps.md](promoted-apps.md#pull-requests-and-blocks)). |
 | `source.status_messages` | `false` | Use gate messages as status descriptions; anyone who can read the repository sees them. |
 | `image.repository` | required | Lowercase, fully qualified, no tag (`ghcr.io/example-user/blog`). Images are tagged with the full commit SHA. |
 | `gitops.repo` | required | Repository Argo CD syncs from. |

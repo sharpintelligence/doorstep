@@ -116,6 +116,16 @@ func notificationLinks(cfg config.Config) (notify.Links, error) {
 	return links, nil
 }
 
+func appURL(cfg config.Config) func(app string) string {
+	base := cfg.Server.PublicBaseURL()
+	if base == "" {
+		return nil
+	}
+	return func(app string) string {
+		return base + "/apps/" + app
+	}
+}
+
 func githubCommitURL(cfg config.Config) (func(repository, sha string) string, error) {
 	api, err := github.ParseBaseURL(cfg.GitHub.APIURL)
 	if err != nil {

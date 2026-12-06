@@ -188,6 +188,37 @@ func TestClientCommitPullRequests(t *testing.T) {
 	}
 }
 
+func TestClientOpenPullRequests(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	fake := f.srv.AddRepo("acme", "homelab", 9)
+	base := fake.Seed("main", "a.txt", "1")
+	first := fake.Commit("renovate/ntfy", "bump ntfy", map[string]string{"a.txt": "2"})
+	second := fake.Commit("renovate/grafana", "bump grafana", map[string]string{"b.txt": "1"})
+	fake.Commit("hotfix", "hotfix", map[string]string{"c.txt": "1"})
+	fake.AddPull(githubtest.PullRequest{Title: "bump ntfy", Head: "renovate/ntfy", Base: "main"})
+	fake.AddPull(githubtest.PullRequest{Title: "bump grafana", Head: "renovate/grafana", Base: "main"})
+	fake.AddPull(githubtest.PullRequest{Title: "release", Head: "hotfix", Base: "release"})
+	fake.AddPull(githubtest.PullRequest{Title: "old", Head: "old", Base: "main", Merged: true, MergeCommitSHA: base})
+	client := f.repoClient(t, "acme", "homelab")
+
+	got, err := client.OpenPullRequests(t.Context(), "acme", "homelab", "main", 10)
+	if err != nil {
+		t.Fatalf("OpenPullRequests: %v", err)
+	}
+	if len(got) != 2 || got[0].Number != 2 || got[0].HeadSHA != second || got[1].Number != 1 || got[1].HeadSHA != first ||
+		got[1].BaseRef != "main" || got[1].State != PullStateOpen {
+		t.Fatalf("OpenPullRequests = %+v, want #2 at %s and #1 at %s", got, second, first)
+	}
+	if got, err := client.OpenPullRequests(t.Context(), "acme", "homelab", "main", 1); err != nil || len(got) != 1 || got[0].Number != 2 {
+		t.Errorf("OpenPullRequests limited to 1 = %+v, %v", got, err)
+	}
+	if _, err := client.OpenPullRequests(t.Context(), "acme", "homelab", "", 10); err == nil {
+		t.Error("OpenPullRequests without a base succeeded")
+	}
+}
+
 func TestClientCompareFiles(t *testing.T) {
 	t.Parallel()
 

@@ -214,6 +214,8 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 			githubApp: githubApp,
 			watcher:   watcher,
 			writer:    writer,
+			blocks:    st,
+			appURL:    appURL(cfg),
 			interval:  cfg.Intake.PollInterval,
 			logger:    logger,
 		})

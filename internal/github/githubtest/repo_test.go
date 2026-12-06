@@ -374,4 +374,16 @@ func TestFakeRepoOrphanBranchTreeAndDeletes(t *testing.T) {
 	if _, err := repo.CreateCommit(ctx, "m", root, nil); err == nil {
 		t.Fatal("CreateCommit with a tree the fake does not store succeeded")
 	}
+
+	fake.Commit("main", "add b", map[string]string{"apps/b.yaml": "b: 1\n"})
+	removed := fake.Remove("main", "drop a", "apps/a.yaml")
+	if head, _ := fake.BranchSHA("main"); head != removed {
+		t.Fatalf("main is at %s, want the removal %s", head, removed)
+	}
+	if _, ok := fake.File("main", "apps/a.yaml"); ok {
+		t.Fatal("Remove kept apps/a.yaml")
+	}
+	if _, ok := fake.File("main", "apps/b.yaml"); !ok {
+		t.Fatal("Remove dropped apps/b.yaml")
+	}
 }

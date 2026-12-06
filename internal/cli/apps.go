@@ -48,6 +48,7 @@ func (w appWiring) promote() promote.App {
 		Branch:      w.deployBranch(),
 		Paths:       w.app.Promote.Paths,
 		IgnorePaths: w.app.Source.IgnorePatterns(),
+		Statuses:    w.app.Source.StatusesEnabled(),
 	}
 }
 

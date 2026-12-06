@@ -34,9 +34,9 @@ Create one App (account or organization **Settings → Developer settings → Gi
   | Permission | Access | Why |
   | --- | --- | --- |
   | Contents | Read and write | write pins to the GitOps repo; for [promoted apps](promoted-apps.md), create `deploy/<app>` branches and write commits to them; read branches and compare commits |
-  | Pull requests | Read and write | `pull_request` deploy mode; read labels for `migrations.labels` |
+  | Pull requests | Read and write | `pull_request` deploy mode; read labels for `migrations.labels`; list open pull requests in the GitOps repo for [promoted apps](promoted-apps.md#pull-requests-and-blocks) |
   | Checks | Read | CI results |
-  | Commit statuses | Read and write | CI results; gate statuses `doorstep/<app>/<phase>/<gate>` |
+  | Commit statuses | Read and write | CI results; gate statuses `doorstep/<app>/<phase>/<gate>`; `doorstep/<app>/blocked` on GitOps pull requests for promoted apps |
   | Deployments | Read and write | GitHub deployments per app |
 
 - **Install** it on each account with **Only select repositories**, selecting just the GitOps and app repositories. Permissions apply to every selected repository, so keep the selection tight.
