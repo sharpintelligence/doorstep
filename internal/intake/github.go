@@ -120,9 +120,9 @@ func (g GitHub) CreateCommitStatus(ctx context.Context, repository, sha string, 
 }
 
 func (g GitHub) client(ctx context.Context, repository string) (*github.Client, string, string, error) {
-	owner, name, err := splitRepository(repository)
-	if err != nil {
-		return nil, "", "", err
+	owner, name, ok := github.SplitRepository(repository)
+	if !ok {
+		return nil, "", "", fmt.Errorf("repository %q must be owner/name", repository)
 	}
 	client, err := g.Clients.RepoClient(ctx, owner, name)
 	if err != nil {

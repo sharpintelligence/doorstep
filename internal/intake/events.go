@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github"
 )
 
 const (
@@ -176,9 +177,9 @@ func parseRepositoryName(fullName string) (repositoryName, error) {
 	if fullName == "" {
 		return repositoryName{}, errors.New("missing repository full_name")
 	}
-	owner, name, err := splitRepository(fullName)
-	if err != nil {
-		return repositoryName{}, err
+	owner, name, ok := github.SplitRepository(fullName)
+	if !ok {
+		return repositoryName{}, fmt.Errorf("repository %q must be owner/name", fullName)
 	}
 	return repositoryName{FullName: fullName, Owner: owner, Name: name}, nil
 }
