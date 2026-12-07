@@ -25,7 +25,7 @@ type App struct {
 
 func (a App) Validate() error {
 	errs := []error{a.Target.Validate()}
-	if _, _, err := splitRepository(a.Repository); err != nil {
+	if _, _, err := github.ParseRepository(a.Repository); err != nil {
 		errs = append(errs, err)
 	}
 	if strings.TrimSpace(a.Branch) == "" {
@@ -88,12 +88,4 @@ func (a App) deployment(c core.TrackedCommit, flag MigrationFlag) core.Deploymen
 		d.Image = core.ImageRef{}
 	}
 	return d
-}
-
-func splitRepository(repository string) (owner, name string, err error) {
-	owner, name, ok := github.SplitRepository(repository)
-	if !ok {
-		return "", "", fmt.Errorf("repository %q must be owner/name", repository)
-	}
-	return owner, name, nil
 }
