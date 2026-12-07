@@ -27,8 +27,13 @@ type GateStatusApp struct {
 	Messages bool
 }
 
+type GateResults interface {
+	ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error)
+}
+
 type GateStatusOptions struct {
 	Repos      RepoClients
+	Results    GateResults
 	Apps       map[string]GateStatusApp
 	Links      Links
 	Logger     *slog.Logger
@@ -40,6 +45,7 @@ type GateStatusOptions struct {
 
 type GateStatuses struct {
 	repos      RepoClients
+	results    GateResults
 	apps       map[string]GateStatusApp
 	links      Links
 	logger     *slog.Logger
@@ -52,11 +58,13 @@ type GateStatuses struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	mu     sync.Mutex
-	wake   *sync.Cond
-	latest map[statusKey]gateStatus
-	order  []statusKey
-	closed bool
+	mu           sync.Mutex
+	wake         *sync.Cond
+	latest       map[statusKey]gateStatus
+	order        []statusKey
+	settled      map[core.DeploymentID]string
+	settledOrder []core.DeploymentID
+	closed       bool
 }
 
 type statusKey struct {
@@ -79,8 +87,12 @@ func NewGateStatuses(opts GateStatusOptions) (*GateStatuses, error) {
 	if opts.Repos == nil {
 		return nil, errors.New("notify: github commit statuses need a repository client source")
 	}
+	if opts.Results == nil {
+		return nil, errors.New("notify: github commit statuses need the gate results")
+	}
 	g := &GateStatuses{
 		repos:      opts.Repos,
+		results:    opts.Results,
 		apps:       make(map[string]GateStatusApp, len(opts.Apps)),
 		links:      opts.Links,
 		logger:     opts.Logger,
@@ -89,6 +101,7 @@ func NewGateStatuses(opts GateStatusOptions) (*GateStatuses, error) {
 		maxPending: opts.MaxPending,
 		done:       make(chan struct{}),
 		latest:     make(map[statusKey]gateStatus),
+		settled:    make(map[core.DeploymentID]string),
 	}
 	for app, settings := range opts.Apps {
 		g.apps[app] = settings
@@ -114,22 +127,72 @@ func NewGateStatuses(opts GateStatusOptions) (*GateStatuses, error) {
 }
 
 func (g *GateStatuses) GateRecorded(ctx context.Context, d core.Deployment, r core.GateResult) error {
-	if st, ok := g.status(d, r); ok {
+	state, ok := commitStatusState(r.Status)
+	if !ok {
+		return nil
+	}
+	description := fixedGateDescription(r.Status)
+	if message := strings.TrimSpace(r.Message); g.apps[d.Target.App].Messages && message != "" {
+		description = message
+	}
+	if st, ok := g.status(d, r, state, description); ok {
 		g.enqueue(ctx, st)
 	}
 	return nil
 }
 
-func (g *GateStatuses) status(d core.Deployment, r core.GateResult) (gateStatus, bool) {
-	app, enabled := g.apps[d.Target.App]
-	if !enabled || d.Commit.Validate() != nil || !r.Phase.Valid() || strings.TrimSpace(r.Name) == "" {
+func (g *GateStatuses) Notify(ctx context.Context, n core.Notification) {
+	d := n.Deployment
+	if d == nil {
+		return
+	}
+	ending, ok := endedAs(n.Kind)
+	if !ok {
+		return
+	}
+	if _, enabled := g.apps[d.Target.App]; !enabled {
+		return
+	}
+	description := "Not evaluated: deployment " + ending
+	g.settle(d.ID, gateStatusDescription(*d, description))
+	results, err := g.results.ListGateResults(ctx, d.ID)
+	if err != nil {
+		g.logger.WarnContext(ctx, "cannot settle pending gate commit statuses",
+			slog.String("sink", GateStatusSinkName),
+			slog.String("app", d.Target.App),
+			slog.Int64("deployment_id", int64(d.ID)),
+			slog.Any("error", err),
+		)
+		return
+	}
+	for _, r := range results {
+		if r.Status != core.GatePending {
+			continue
+		}
+		if st, ok := g.status(*d, r, github.CommitStatusError, description); ok {
+			g.enqueue(ctx, st)
+		}
+	}
+}
+
+func (g *GateStatuses) settle(id core.DeploymentID, description string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if _, seen := g.settled[id]; !seen {
+		if len(g.settledOrder) >= g.maxPending {
+			delete(g.settled, g.settledOrder[0])
+			g.settledOrder = g.settledOrder[1:]
+		}
+		g.settledOrder = append(g.settledOrder, id)
+	}
+	g.settled[id] = description
+}
+
+func (g *GateStatuses) status(d core.Deployment, r core.GateResult, state github.CommitStatusState, description string) (gateStatus, bool) {
+	if _, enabled := g.apps[d.Target.App]; !enabled || d.Commit.Validate() != nil || !r.Phase.Valid() || strings.TrimSpace(r.Name) == "" {
 		return gateStatus{}, false
 	}
 	owner, repo, ok := github.SplitRepository(d.Commit.Repository)
-	if !ok {
-		return gateStatus{}, false
-	}
-	state, ok := commitStatusState(r.Status)
 	if !ok {
 		return gateStatus{}, false
 	}
@@ -143,7 +206,7 @@ func (g *GateStatuses) status(d core.Deployment, r core.GateResult) (gateStatus,
 		request: github.CommitStatusRequest{
 			State:       state,
 			Context:     GateStatusContext(d.Target.App, r.Phase, r.Name),
-			Description: gateStatusDescription(d, r, app.Messages),
+			Description: gateStatusDescription(d, description),
 			TargetURL:   g.links.deployment(&d),
 		},
 	}, true
@@ -156,6 +219,10 @@ func (g *GateStatuses) enqueue(ctx context.Context, st gateStatus) {
 		g.mu.Unlock()
 		g.drop(ctx, st, "mirror is closed")
 		return
+	}
+	if description, settled := g.settled[st.deployment]; settled && st.request.State == github.CommitStatusPending {
+		st.request.State = github.CommitStatusError
+		st.request.Description = description
 	}
 	if _, queued := g.latest[key]; !queued {
 		if len(g.order) >= g.maxPending {
@@ -290,11 +357,7 @@ func commitStatusState(status core.GateStatus) (github.CommitStatusState, bool) 
 	return "", false
 }
 
-func gateStatusDescription(d core.Deployment, r core.GateResult, withMessage bool) string {
-	description := fixedGateDescription(r.Status)
-	if message := strings.TrimSpace(r.Message); withMessage && message != "" {
-		description = message
-	}
+func gateStatusDescription(d core.Deployment, description string) string {
 	if d.Kind == core.KindRollback {
 		description = "Rollback " + deploymentRef(d.ID) + ": " + description
 	}
@@ -302,6 +365,23 @@ func gateStatusDescription(d core.Deployment, r core.GateResult, withMessage boo
 		return description
 	}
 	return string([]rune(description)[:maxStatusDescriptionRunes-1]) + "…"
+}
+
+func endedAs(kind core.NotificationKind) (string, bool) {
+	switch kind {
+	case core.NotificationDeployFailed:
+		return "failed", true
+	case core.NotificationDeployCancelled:
+		return "cancelled", true
+	case core.NotificationDeploySuperseded:
+		return "superseded", true
+	case core.NotificationDeploySkipped:
+		return "skipped", true
+	case core.NotificationDeploySucceeded, core.NotificationDeployRolledBack, core.NotificationDeployQueued,
+		core.NotificationDeployStarted, core.NotificationDeployRetrying, core.NotificationLockChanged, core.NotificationLockReminder:
+		return "", false
+	}
+	return "", false
 }
 
 func fixedGateDescription(status core.GateStatus) string {
