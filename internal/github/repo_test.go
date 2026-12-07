@@ -489,3 +489,26 @@ func TestSplitRepository(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRepository(t *testing.T) {
+	tests := []struct {
+		in          string
+		owner, name string
+		wantErr     string
+	}{
+		{"acme/blog", "acme", "blog", ""},
+		{"acme", "", "", `repository "acme" must be owner/name`},
+		{"acme/blog/extra", "", "", `repository "acme/blog/extra" must be owner/name`},
+		{"", "", "", `repository "" must be owner/name`},
+	}
+	for _, tt := range tests {
+		owner, name, err := ParseRepository(tt.in)
+		gotErr := ""
+		if err != nil {
+			gotErr = err.Error()
+		}
+		if owner != tt.owner || name != tt.name || gotErr != tt.wantErr {
+			t.Errorf("ParseRepository(%q) = %q, %q, %q; want %q, %q, %q", tt.in, owner, name, gotErr, tt.owner, tt.name, tt.wantErr)
+		}
+	}
+}

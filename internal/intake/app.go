@@ -25,8 +25,8 @@ type App struct {
 
 func (a App) Validate() error {
 	errs := []error{a.Target.Validate()}
-	if _, _, ok := github.SplitRepository(a.Repository); !ok {
-		errs = append(errs, fmt.Errorf("repository %q must be owner/name", a.Repository))
+	if _, _, err := github.ParseRepository(a.Repository); err != nil {
+		errs = append(errs, err)
 	}
 	if strings.TrimSpace(a.Branch) == "" {
 		errs = append(errs, errors.New("branch must not be empty"))

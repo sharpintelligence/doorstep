@@ -177,9 +177,9 @@ func parseRepositoryName(fullName string) (repositoryName, error) {
 	if fullName == "" {
 		return repositoryName{}, errors.New("missing repository full_name")
 	}
-	owner, name, ok := github.SplitRepository(fullName)
-	if !ok {
-		return repositoryName{}, fmt.Errorf("repository %q must be owner/name", fullName)
+	owner, name, err := github.ParseRepository(fullName)
+	if err != nil {
+		return repositoryName{}, err
 	}
 	return repositoryName{FullName: fullName, Owner: owner, Name: name}, nil
 }
