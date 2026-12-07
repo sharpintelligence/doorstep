@@ -38,9 +38,9 @@ type branchCommits struct {
 }
 
 func (c branchCommits) OnBranch(ctx context.Context, repository, branch, sha string) (bool, error) {
-	owner, name, ok := github.SplitRepository(repository)
-	if !ok {
-		return false, fmt.Errorf("repository %q must be owner/name", repository)
+	owner, name, err := github.ParseRepository(repository)
+	if err != nil {
+		return false, err
 	}
 	repo, err := c.repos.Repo(ctx, owner, name)
 	if err != nil {
