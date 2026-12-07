@@ -16,6 +16,14 @@ func SplitRepository(repository string) (owner, name string, ok bool) {
 	return owner, name, true
 }
 
+func ParseRepository(repository string) (owner, name string, err error) {
+	owner, name, ok := SplitRepository(repository)
+	if !ok {
+		return "", "", fmt.Errorf("repository %q must be owner/name", repository)
+	}
+	return owner, name, nil
+}
+
 type Repo struct {
 	client *Client
 	owner  string
