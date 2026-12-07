@@ -59,7 +59,7 @@ kubectl -n doorstep create secret generic doorstep \
   --from-literal=slack-webhook-url='https://hooks.slack.com/services/T000/B000/XXXX'
 ```
 
-`database-url` is required; the others are referenced from `config.yaml`. The database role needs `CONNECT`, and `USAGE` and `CREATE` on its schema; doorstep creates and migrates its own tables on start. Notification secrets and registry credentials are re-read on use; the database URL, App key and webhook secret are read at startup, so restart after changing them.
+`database-url` is required; the others are referenced from `config.yaml`. The database role needs `CONNECT`, and `USAGE` and `CREATE` on its schema; doorstep creates and migrates its own tables on start. If Postgres is not accepting connections yet, `doorstep serve` and `doorstep migrate` wait up to 60 seconds for it, logging `waiting for database` at `info` with the attempt and error before each retry, then exit. A wrong password or database name fails at once. Notification secrets and registry credentials are re-read on use; the database URL, App key and webhook secret are read at startup, so restart after changing them.
 
 To take the URL from an operator-generated Secret instead, such as CloudNativePG's `pg-app`, patch the Deployment in your overlay:
 

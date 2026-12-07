@@ -221,13 +221,6 @@ func TestRunErrors(t *testing.T) {
 			wantStderr: []string{"doorstep: read database URL file", "/nonexistent/database-url"},
 		},
 		{
-			name:         "serve with unreachable database",
-			args:         []string{"serve"},
-			env:          map[string]string{config.EnvDatabaseURL: "postgres://doorstep:" + password + "@127.0.0.1:1/doorstep?connect_timeout=1&sslmode=disable"},
-			wantStderr:   []string{"doorstep: open database: connect to database"},
-			forbidStderr: []string{password, "postgres://"},
-		},
-		{
 			name:         "serve with malformed database URL",
 			args:         []string{"serve"},
 			env:          map[string]string{config.EnvDatabaseURL: "postgres://doorstep:" + password + "@localhost:notaport/doorstep"},
@@ -469,6 +462,54 @@ func TestRunErrors(t *testing.T) {
 			}
 			if strings.Contains(stderr.String(), "supersecret") {
 				t.Errorf("stderr leaks key material: %q", stderr.String())
+			}
+		})
+	}
+}
+
+type cancelOnWrite struct {
+	lockedBuffer
+	marker string
+	cancel context.CancelFunc
+}
+
+func (w *cancelOnWrite) Write(p []byte) (int, error) {
+	n, err := w.lockedBuffer.Write(p)
+	if strings.Contains(w.String(), w.marker) {
+		w.cancel()
+	}
+	return n, err
+}
+
+func TestUnreachableDatabaseWaitsUntilStopped(t *testing.T) {
+	t.Parallel()
+
+	const password = "hunter2-very-secret"
+	env := map[string]string{config.EnvDatabaseURL: "postgres://doorstep:" + password + "@127.0.0.1:1/doorstep?connect_timeout=1&sslmode=disable"}
+	for _, args := range [][]string{{"serve"}, {"migrate"}} {
+		t.Run(args[0], func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			stderr := &cancelOnWrite{marker: "waiting for database", cancel: cancel}
+			start := time.Now()
+			code := Run(ctx, args, io.Discard, stderr, envFrom(env))
+			if code != 1 {
+				t.Fatalf("exit code = %d, want 1 (stderr %q)", code, stderr.String())
+			}
+			if elapsed := time.Since(start); elapsed > 5*time.Second {
+				t.Errorf("took %s to stop after cancel", elapsed)
+			}
+			got := stderr.String()
+			for _, want := range []string{"waiting for database", `"attempt":1`, "connection refused", "doorstep: open database: connect to database", "stopped waiting: context canceled"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("stderr %q does not contain %q", got, want)
+				}
+			}
+			for _, forbidden := range []string{password, "postgres://"} {
+				if strings.Contains(got, forbidden) {
+					t.Errorf("stderr leaks %q: %q", forbidden, got)
+				}
 			}
 		})
 	}
