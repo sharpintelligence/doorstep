@@ -40,6 +40,7 @@ type fakeGateResults struct {
 	results map[core.DeploymentID][]core.GateResult
 	err     error
 	calls   int
+	during  func()
 }
 
 func (f *fakeGateResults) set(id core.DeploymentID, results ...core.GateResult) {
@@ -55,6 +56,9 @@ func (f *fakeGateResults) set(id core.DeploymentID, results ...core.GateResult) 
 }
 
 func (f *fakeGateResults) ListGateResults(_ context.Context, id core.DeploymentID) ([]core.GateResult, error) {
+	if f.during != nil {
+		f.during()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -735,6 +739,21 @@ func TestGateStatusesSettleUpdatesAfterTheEnd(t *testing.T) {
 		if got[name] != state {
 			t.Errorf("%s = %q, want %q", name, got[name], state)
 		}
+	}
+}
+
+func TestGateStatusesSettleAGateThatReportsWhileTheResultsAreRead(t *testing.T) {
+	t.Parallel()
+
+	f := newStatusFixture(t)
+	g := f.mirror(t)
+	d := *baseDeployment(42, core.StateCancelled)
+	f.results.during = func() { record(t, g, d, gate("window", core.GatePhaseBefore, core.GatePending, "outside the window")) }
+	g.Notify(t.Context(), ended(core.NotificationDeployCancelled, &d))
+	closeMirror(t, g)
+
+	if got := finalStatuses(f.posted())["doorstep/blog/before/window"]; got != "error: Not evaluated: deployment cancelled" {
+		t.Errorf("window = %q, want the settled error", got)
 	}
 }
 
