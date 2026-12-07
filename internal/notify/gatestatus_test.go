@@ -19,6 +19,7 @@ import (
 type statusFixture struct {
 	srv      *githubtest.Server
 	app      *github.App
+	results  *fakeGateResults
 	observer *recordingObserver
 	logs     *logBuffer
 }
@@ -31,7 +32,33 @@ func newStatusFixture(t *testing.T) *statusFixture {
 	if err != nil {
 		t.Fatalf("github.New: %v", err)
 	}
-	return &statusFixture{srv: srv, app: app, observer: &recordingObserver{}}
+	return &statusFixture{srv: srv, app: app, results: &fakeGateResults{}, observer: &recordingObserver{}}
+}
+
+type fakeGateResults struct {
+	mu      sync.Mutex
+	results map[core.DeploymentID][]core.GateResult
+	err     error
+	calls   int
+}
+
+func (f *fakeGateResults) set(id core.DeploymentID, results ...core.GateResult) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.results == nil {
+		f.results = map[core.DeploymentID][]core.GateResult{}
+	}
+	for i := range results {
+		results[i].DeploymentID = id
+	}
+	f.results[id] = results
+}
+
+func (f *fakeGateResults) ListGateResults(_ context.Context, id core.DeploymentID) ([]core.GateResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	return f.results[id], f.err
 }
 
 func (f *statusFixture) mirror(t *testing.T, mutate ...func(*GateStatusOptions)) *GateStatuses {
@@ -40,6 +67,7 @@ func (f *statusFixture) mirror(t *testing.T, mutate ...func(*GateStatusOptions))
 	f.logs = logs
 	opts := GateStatusOptions{
 		Repos:    f.app,
+		Results:  f.results,
 		Apps:     map[string]GateStatusApp{"blog": {}},
 		Links:    testLinks(),
 		Logger:   logger,
@@ -538,10 +566,202 @@ func TestGateStatusesCloseDeadline(t *testing.T) {
 	}
 }
 
-func TestNewGateStatusesNeedsRepos(t *testing.T) {
+func TestNewGateStatusesNeedsReposAndResults(t *testing.T) {
 	t.Parallel()
 
-	if _, err := NewGateStatuses(GateStatusOptions{}); err == nil {
+	if _, err := NewGateStatuses(GateStatusOptions{Results: &fakeGateResults{}}); err == nil {
 		t.Error("NewGateStatuses without repositories succeeded")
+	}
+	f := newStatusFixture(t)
+	if _, err := NewGateStatuses(GateStatusOptions{Repos: f.app}); err == nil {
+		t.Error("NewGateStatuses without gate results succeeded")
+	}
+}
+
+func ended(kind core.NotificationKind, d *core.Deployment) core.Notification {
+	return core.Notification{Kind: kind, Target: d.Target, Deployment: d}
+}
+
+func finalStatuses(posted []githubtest.Status) map[string]string {
+	final := map[string]string{}
+	for _, st := range posted {
+		final[st.Context] = st.State + ": " + st.Description
+	}
+	return final
+}
+
+func TestGateStatusesSettlePendingGatesWhenDeploymentEnds(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		kind       core.NotificationKind
+		deployment *core.Deployment
+		want       string
+	}{
+		{name: "failed", kind: core.NotificationDeployFailed, deployment: baseDeployment(42, core.StateFailed), want: "error: Not evaluated: deployment failed"},
+		{name: "cancelled", kind: core.NotificationDeployCancelled, deployment: baseDeployment(42, core.StateCancelled), want: "error: Not evaluated: deployment cancelled"},
+		{name: "superseded", kind: core.NotificationDeploySuperseded, deployment: baseDeployment(42, core.StateSuperseded), want: "error: Not evaluated: deployment superseded"},
+		{name: "skipped", kind: core.NotificationDeploySkipped, deployment: baseDeployment(42, core.StateSkipped), want: "error: Not evaluated: deployment skipped"},
+		{name: "succeeded", kind: core.NotificationDeploySucceeded, deployment: baseDeployment(42, core.StateSucceeded), want: "error: Not evaluated: deployment finished"},
+		{
+			name: "rollback failed",
+			kind: core.NotificationDeployFailed,
+			deployment: func() *core.Deployment {
+				d := rollbackDeployment(core.StateFailed)
+				d.Commit.SHA = testSHA
+				return d
+			}(),
+			want: "error: Rollback #43: Not evaluated: deployment failed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newStatusFixture(t)
+			g := f.mirror(t, func(o *GateStatusOptions) { o.Apps = map[string]GateStatusApp{"blog": {Messages: true}} })
+			d := *tt.deployment
+			smoke := gate("staging-smoke", core.GatePhaseStaging, core.GatePending, "running")
+			health := gate("staging-health", core.GatePhaseStaging, core.GatePending, "Progressing")
+			checks := gate("checks", core.GatePhaseBefore, core.GatePassed, "green")
+			soak := gate("soak", core.GatePhaseAfter, core.GatePending, "soaking")
+			for _, r := range []core.GateResult{checks, smoke, health, soak} {
+				r.DeploymentID = d.ID
+				record(t, g, d, r)
+			}
+			smoke.Status, smoke.Message = core.GateFailed, "smoke failed"
+			record(t, g, d, smoke)
+			f.results.set(d.ID, checks, smoke, health, soak)
+
+			g.Notify(t.Context(), ended(tt.kind, &d))
+			closeMirror(t, g)
+
+			got := finalStatuses(f.posted())
+			prefix := ""
+			if d.Kind == core.KindRollback {
+				prefix = "Rollback #43: "
+			}
+			want := map[string]string{
+				"doorstep/blog/before/checks":          "success: " + prefix + "green",
+				"doorstep/blog/staging/staging-smoke":  "failure: " + prefix + "smoke failed",
+				"doorstep/blog/staging/staging-health": tt.want,
+				"doorstep/blog/after/soak":             tt.want,
+			}
+			if len(got) != len(want) {
+				t.Fatalf("final statuses = %v, want %v", got, want)
+			}
+			for name, state := range want {
+				if got[name] != state {
+					t.Errorf("%s = %q, want %q", name, got[name], state)
+				}
+			}
+		})
+	}
+}
+
+func TestGateStatusesSettleOnlyWhenDeploymentEnds(t *testing.T) {
+	t.Parallel()
+
+	for _, kind := range []core.NotificationKind{core.NotificationDeployQueued, core.NotificationDeployStarted, core.NotificationDeployRetrying, core.NotificationLockChanged} {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			f := newStatusFixture(t)
+			g := f.mirror(t)
+			d := *baseDeployment(42, core.StateSyncing)
+			f.results.set(d.ID, gate("health", core.GatePhaseAfter, core.GatePending, ""))
+			g.Notify(t.Context(), ended(kind, &d))
+			g.Notify(t.Context(), core.Notification{Kind: core.NotificationDeployFailed, Target: d.Target})
+			closeMirror(t, g)
+			if f.srv.StatusCalls() != 0 || f.results.calls != 0 {
+				t.Errorf("status calls = %d, result reads = %d, want none", f.srv.StatusCalls(), f.results.calls)
+			}
+		})
+	}
+}
+
+func TestGateStatusesSettleSkipsAppsWithoutStatuses(t *testing.T) {
+	t.Parallel()
+
+	f := newStatusFixture(t)
+	g := f.mirror(t)
+	d := *baseDeployment(42, core.StateFailed)
+	d.Target.App = "other"
+	f.results.set(d.ID, gate("health", core.GatePhaseAfter, core.GatePending, ""))
+	g.Notify(t.Context(), ended(core.NotificationDeployFailed, &d))
+	closeMirror(t, g)
+	if f.srv.StatusCalls() != 0 || f.results.calls != 0 {
+		t.Errorf("status calls = %d, result reads = %d, want none", f.srv.StatusCalls(), f.results.calls)
+	}
+}
+
+func TestGateStatusesSettleWithoutResults(t *testing.T) {
+	t.Parallel()
+
+	f := newStatusFixture(t)
+	f.results.err = errors.New("database is down")
+	g := f.mirror(t)
+	d := *baseDeployment(42, core.StateFailed)
+	g.Notify(t.Context(), ended(core.NotificationDeployFailed, &d))
+	closeMirror(t, g)
+	if f.srv.StatusCalls() != 0 {
+		t.Errorf("status calls = %d, want none", f.srv.StatusCalls())
+	}
+	if f.logs.count(t, "cannot settle pending gate commit statuses", "WARN") != 1 {
+		t.Errorf("logs = %s, want one warning", f.logs.String())
+	}
+}
+
+func TestGateStatusesSettleLeavesAnotherDeploymentsStatuses(t *testing.T) {
+	t.Parallel()
+
+	f := newStatusFixture(t)
+	g := f.mirror(t)
+	first := *baseDeployment(42, core.StateFailed)
+	retry := *baseDeployment(50, core.StateVerifying)
+	health := gate("health", core.GatePhaseAfter, core.GatePending, "")
+	smoke := gate("smoke", core.GatePhaseStaging, core.GatePending, "")
+	record(t, g, first, health)
+	record(t, g, first, smoke)
+	retryHealth := health
+	retryHealth.DeploymentID = retry.ID
+	record(t, g, retry, retryHealth)
+	f.results.set(first.ID, health, smoke)
+
+	g.Notify(t.Context(), ended(core.NotificationDeployFailed, &first))
+	waitFor(t, "statuses delivered", func() bool { return len(finalStatuses(f.posted())) == 2 })
+
+	got := finalStatuses(f.posted())
+	if got["doorstep/blog/after/health"] != "pending: Gate pending" {
+		t.Errorf("health = %q, want the retry's pending status kept", got["doorstep/blog/after/health"])
+	}
+	if got["doorstep/blog/staging/smoke"] != "error: Not evaluated: deployment failed" {
+		t.Errorf("smoke = %q, want the first deployment's pending status settled", got["doorstep/blog/staging/smoke"])
+	}
+
+	f.results.set(retry.ID, retryHealth)
+	g.Notify(t.Context(), ended(core.NotificationDeployCancelled, &retry))
+	closeMirror(t, g)
+	got = finalStatuses(f.posted())
+	if got["doorstep/blog/after/health"] != "error: Not evaluated: deployment cancelled" {
+		t.Errorf("health = %q, want the retry's own pending status settled when it ends", got["doorstep/blog/after/health"])
+	}
+}
+
+func TestGateStatusesSettleAfterRestart(t *testing.T) {
+	t.Parallel()
+
+	f := newStatusFixture(t)
+	g := f.mirror(t)
+	d := *baseDeployment(42, core.StateFailed)
+	f.results.set(d.ID, gate("health", core.GatePhaseAfter, core.GatePending, ""), gate("checks", core.GatePhaseBefore, core.GatePassed, ""))
+	g.Notify(t.Context(), ended(core.NotificationDeployFailed, &d))
+	closeMirror(t, g)
+	posted := f.posted()
+	want := githubtest.Status{
+		Context: "doorstep/blog/after/health", State: "error", Description: "Not evaluated: deployment failed",
+		TargetURL: "https://doorstep.example.com/deployments/42",
+	}
+	if len(posted) != 1 || posted[0] != want {
+		t.Errorf("posted = %+v, want %+v", posted, want)
 	}
 }

@@ -54,7 +54,7 @@ type engineWiring struct {
 }
 
 func newEngine(in engineInput) (engineWiring, error) {
-	statusMirror, err := newGateStatusMirror(in.catalog, in.config, in.githubApp, in.logger, in.recorder)
+	statusMirror, err := newGateStatusMirror(in.catalog, in.config, in.githubApp, in.store, in.logger, in.recorder)
 	if err != nil {
 		return engineWiring{}, err
 	}
@@ -118,7 +118,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 			migrationPaths: in.apps.MigrationPaths,
 			promoted:       promotedChanges{promotions: in.promotions},
 		},
-		Notifier:    in.notifier,
+		Notifier:    engineNotifier(in.notifier, statusMirror),
 		Metrics:     engineMetrics{recorder: in.recorder},
 		Policy:      policy,
 		SyncTimeout: in.apps.SyncTimeout,

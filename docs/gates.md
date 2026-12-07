@@ -22,7 +22,7 @@ Gates decide whether a deployment may continue. **Before** gates must pass befor
 - A gate that errors (Prometheus or GitHub unreachable) stays pending and retries, so a blip never fails a deploy; an outage longer than the timeout does.
 - A rollback re-pins a digest that already passed its gates, so most gates are skipped for it, and the skips are recorded. `health` always runs.
 
-Every result is mirrored to a GitHub commit status `doorstep/<app>/<phase>/<gate>` (for example `doorstep/blog/after/health`) on the deployed commit, unless `source.statuses: false`. Descriptions are fixed (`Gate passed`) because anyone who can read the repository sees them; `source.status_messages: true` posts the gate's message instead. doorstep's own `doorstep/` statuses never count as CI.
+Every result is mirrored to a GitHub commit status `doorstep/<app>/<phase>/<gate>` (for example `doorstep/blog/after/health`) on the deployed commit, unless `source.statuses: false`. Descriptions are fixed (`Gate passed`) because anyone who can read the repository sees them; `source.status_messages: true` posts the gate's message instead. When a deployment ends (failed, cancelled, superseded, skipped or succeeded), every gate status it left pending becomes `error` with `Not evaluated: deployment failed` (or `cancelled`, `superseded`, `skipped`, `finished`), so no status stays pending; gates that finished keep their result, and a status a later deployment of the same commit has since posted is left alone. doorstep's own `doorstep/` statuses never count as CI.
 
 ## Staging gates
 

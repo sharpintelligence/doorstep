@@ -19,10 +19,56 @@ import (
 func TestNewGateStatusMirrorWithoutGitHub(t *testing.T) {
 	t.Parallel()
 
-	mirror, err := newGateStatusMirror(config.Catalog{}, config.Default(), nil, nil, nil)
+	mirror, err := newGateStatusMirror(config.Catalog{}, config.Default(), nil, nil, nil, nil)
 	if err != nil || mirror != nil {
 		t.Errorf("newGateStatusMirror = %v, %v; want nil, nil without a GitHub App", mirror, err)
 	}
+}
+
+type gateResults map[core.DeploymentID][]core.GateResult
+
+func (r gateResults) ListGateResults(_ context.Context, id core.DeploymentID) ([]core.GateResult, error) {
+	return r[id], nil
+}
+
+func TestEngineNotifierSettlesPendingGates(t *testing.T) {
+	t.Parallel()
+
+	srv := githubtest.NewServer(t)
+	srv.Install("example-user", "blog", 1)
+	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
+	if err != nil {
+		t.Fatalf("github.New: %v", err)
+	}
+	cfg := config.Default()
+	cfg.GitHub.APIURL = srv.URL
+	results := gateResults{4: {
+		{DeploymentID: 4, Name: "staging-smoke", Type: "job", Phase: core.GatePhaseStaging, Status: core.GateFailed},
+		{DeploymentID: 4, Name: "staging-health", Type: "health", Phase: core.GatePhaseStaging, Status: core.GatePending},
+	}}
+	mirror, err := newGateStatusMirror(config.File{Apps: []config.App{{Name: "blog"}}}.Catalog(), cfg, app, results, nil, nil)
+	if err != nil || mirror == nil {
+		t.Fatalf("newGateStatusMirror = %v, %v", mirror, err)
+	}
+	dispatcher := &recordingNotifier{}
+	failed := deployNotification("blog", core.NotificationDeployFailed, 4)
+
+	engineNotifier(dispatcher, mirror).Notify(t.Context(), failed)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := mirror.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if len(dispatcher.sent) != 1 || dispatcher.sent[0].Kind != core.NotificationDeployFailed {
+		t.Errorf("dispatcher got %+v, want the failure", dispatcher.sent)
+	}
+	posted := srv.PostedStatuses("example-user", "blog", notifyTestSHA)
+	want := githubtest.Status{Context: "doorstep/blog/staging/staging-health", State: "error", Description: "Not evaluated: deployment failed"}
+	if len(posted) != 1 || posted[0] != want {
+		t.Errorf("statuses = %+v, want %+v", posted, want)
+	}
+	engineNotifier(nil, nil).Notify(t.Context(), failed)
 }
 
 func TestNewGateStatusMirror(t *testing.T) {
@@ -46,7 +92,7 @@ func TestNewGateStatusMirror(t *testing.T) {
 	cfg.Server.PublicURL = "https://doorstep.example.com"
 	m := metrics.New(metrics.Options{})
 
-	mirror, err := newGateStatusMirror(catalog, cfg, app, nil, m.Recorder())
+	mirror, err := newGateStatusMirror(catalog, cfg, app, gateResults{}, nil, m.Recorder())
 	if err != nil || mirror == nil {
 		t.Fatalf("newGateStatusMirror = %v, %v", mirror, err)
 	}
@@ -105,7 +151,7 @@ func TestNewGateStatusMirrorInvalidAPIURL(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.GitHub.APIURL = "ftp://github.example.com"
-	if mirror, err := newGateStatusMirror(config.Catalog{}, cfg, app, nil, nil); err == nil {
+	if mirror, err := newGateStatusMirror(config.Catalog{}, cfg, app, gateResults{}, nil, nil); err == nil {
 		_ = mirror.Close(t.Context())
 		t.Error("invalid GitHub API URL accepted")
 	}
