@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -17,6 +17,8 @@ const (
 	openWaitBaseDelay = 500 * time.Millisecond
 	openWaitMaxDelay  = 5 * time.Second
 )
+
+var transientSQLStates = []string{"57P03", "53300", "08000", "08001", "08003", "08006"}
 
 type Wait struct {
 	Timeout time.Duration
@@ -77,13 +79,16 @@ func (w Wait) open(ctx context.Context, open func(context.Context) (*Store, erro
 
 func transientOpenError(err error) bool {
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		return pgErr.Code == "57P03" || strings.HasPrefix(pgErr.Code, "08")
+		return slices.Contains(transientSQLStates, pgErr.Code)
 	}
 	if errors.Is(err, ErrInvalidDatabaseURL) {
 		return false
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return true
+	}
+	if opErr, ok := errors.AsType[*net.OpError](err); ok && (opErr.Op == "remote error" || opErr.Op == "local error") {
+		return false
 	}
 	_, ok := errors.AsType[net.Error](err)
 	return ok

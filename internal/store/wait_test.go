@@ -3,6 +3,7 @@ package store_test
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,12 +38,20 @@ func TestTransientOpenError(t *testing.T) {
 		{name: "starting up", err: &pgconn.PgError{Code: "57P03"}, want: true},
 		{name: "connection failure", err: &pgconn.PgError{Code: "08006"}, want: true},
 		{name: "connection exception", err: &pgconn.PgError{Code: "08000"}, want: true},
+		{name: "unable to connect", err: &pgconn.PgError{Code: "08001"}, want: true},
+		{name: "connection does not exist", err: &pgconn.PgError{Code: "08003"}, want: true},
+		{name: "too many connections", err: &pgconn.PgError{Code: "53300"}, want: true},
+		{name: "protocol violation", err: &pgconn.PgError{Code: "08P01"}, want: false},
+		{name: "connection rejected", err: &pgconn.PgError{Code: "08004"}, want: false},
 		{name: "bad password", err: &pgconn.PgError{Code: "28P01"}, want: false},
 		{name: "bad authorization", err: &pgconn.PgError{Code: "28000"}, want: false},
 		{name: "unknown database", err: fmt.Errorf("connect to database: %w", &pgconn.PgError{Code: "3D000"}), want: false},
 		{name: "invalid URL", err: store.ErrInvalidDatabaseURL, want: false},
 		{name: "canceled", err: context.Canceled, want: false},
-		{name: "other", err: errors.New("tls: bad certificate"), want: false},
+		{name: "tls remote alert", err: fmt.Errorf("connect to database: %w", &net.OpError{Op: "remote error", Err: tls.AlertError(116)}), want: false},
+		{name: "tls local alert", err: &net.OpError{Op: "local error", Err: tls.AlertError(42)}, want: false},
+		{name: "read reset", err: &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, want: true},
+		{name: "other", err: errors.New("unexpected"), want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
