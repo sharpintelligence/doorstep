@@ -58,12 +58,13 @@ type GateStatuses struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	mu     sync.Mutex
-	wake   *sync.Cond
-	latest map[statusKey]gateStatus
-	order  []statusKey
-	owners map[statusKey]core.DeploymentID
-	closed bool
+	mu           sync.Mutex
+	wake         *sync.Cond
+	latest       map[statusKey]gateStatus
+	order        []statusKey
+	settled      map[core.DeploymentID]string
+	settledOrder []core.DeploymentID
+	closed       bool
 }
 
 type statusKey struct {
@@ -100,7 +101,7 @@ func NewGateStatuses(opts GateStatusOptions) (*GateStatuses, error) {
 		maxPending: opts.MaxPending,
 		done:       make(chan struct{}),
 		latest:     make(map[statusKey]gateStatus),
-		owners:     make(map[statusKey]core.DeploymentID),
+		settled:    make(map[core.DeploymentID]string),
 	}
 	for app, settings := range opts.Apps {
 		g.apps[app] = settings
@@ -135,19 +136,25 @@ func (g *GateStatuses) GateRecorded(ctx context.Context, d core.Deployment, r co
 		description = message
 	}
 	if st, ok := g.status(d, r, state, description); ok {
-		g.enqueue(ctx, st, false)
+		g.enqueue(ctx, st)
 	}
 	return nil
 }
 
 func (g *GateStatuses) Notify(ctx context.Context, n core.Notification) {
 	d := n.Deployment
-	if d == nil || !isTerminal(n.Kind) {
+	if d == nil {
+		return
+	}
+	ending, ok := endedAs(n.Kind)
+	if !ok {
 		return
 	}
 	if _, enabled := g.apps[d.Target.App]; !enabled {
 		return
 	}
+	description := "Not evaluated: deployment " + ending
+	g.settle(d.ID, gateStatusDescription(*d, description))
 	results, err := g.results.ListGateResults(ctx, d.ID)
 	if err != nil {
 		g.logger.WarnContext(ctx, "cannot settle pending gate commit statuses",
@@ -158,16 +165,27 @@ func (g *GateStatuses) Notify(ctx context.Context, n core.Notification) {
 		)
 		return
 	}
-	description := "Not evaluated: deployment " + endedAs(n.Kind)
 	for _, r := range results {
 		if r.Status != core.GatePending {
 			continue
 		}
 		if st, ok := g.status(*d, r, github.CommitStatusError, description); ok {
-			g.enqueue(ctx, st, true)
+			g.enqueue(ctx, st)
 		}
 	}
-	g.release(*d, results)
+}
+
+func (g *GateStatuses) settle(id core.DeploymentID, description string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if _, seen := g.settled[id]; !seen {
+		if len(g.settledOrder) >= g.maxPending {
+			delete(g.settled, g.settledOrder[0])
+			g.settledOrder = g.settledOrder[1:]
+		}
+		g.settledOrder = append(g.settledOrder, id)
+	}
+	g.settled[id] = description
 }
 
 func (g *GateStatuses) status(d core.Deployment, r core.GateResult, state github.CommitStatusState, description string) (gateStatus, bool) {
@@ -194,15 +212,7 @@ func (g *GateStatuses) status(d core.Deployment, r core.GateResult, state github
 	}, true
 }
 
-func gateStatusKey(d core.Deployment, r core.GateResult) statusKey {
-	return statusKey{
-		repository: strings.ToLower(d.Commit.Repository),
-		sha:        d.Commit.SHA,
-		context:    GateStatusContext(d.Target.App, r.Phase, r.Name),
-	}
-}
-
-func (g *GateStatuses) enqueue(ctx context.Context, st gateStatus, settle bool) {
+func (g *GateStatuses) enqueue(ctx context.Context, st gateStatus) {
 	key := statusKey{repository: strings.ToLower(st.repository), sha: st.sha, context: st.request.Context}
 	g.mu.Lock()
 	if g.closed {
@@ -210,9 +220,9 @@ func (g *GateStatuses) enqueue(ctx context.Context, st gateStatus, settle bool) 
 		g.drop(ctx, st, "mirror is closed")
 		return
 	}
-	if owner, owned := g.owners[key]; settle && owned && owner != st.deployment {
-		g.mu.Unlock()
-		return
+	if description, settled := g.settled[st.deployment]; settled && st.request.State == github.CommitStatusPending {
+		st.request.State = github.CommitStatusError
+		st.request.Description = description
 	}
 	if _, queued := g.latest[key]; !queued {
 		if len(g.order) >= g.maxPending {
@@ -223,30 +233,8 @@ func (g *GateStatuses) enqueue(ctx context.Context, st gateStatus, settle bool) 
 		g.order = append(g.order, key)
 	}
 	g.latest[key] = st
-	g.own(key, st.deployment)
 	g.wake.Signal()
 	g.mu.Unlock()
-}
-
-func (g *GateStatuses) own(key statusKey, deployment core.DeploymentID) {
-	if _, owned := g.owners[key]; !owned && len(g.owners) >= g.maxPending {
-		for evict := range g.owners {
-			delete(g.owners, evict)
-			break
-		}
-	}
-	g.owners[key] = deployment
-}
-
-func (g *GateStatuses) release(d core.Deployment, results []core.GateResult) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	for _, r := range results {
-		key := gateStatusKey(d, r)
-		if g.owners[key] == d.ID {
-			delete(g.owners, key)
-		}
-	}
 }
 
 func (g *GateStatuses) Close(ctx context.Context) error {
@@ -379,21 +367,21 @@ func gateStatusDescription(d core.Deployment, description string) string {
 	return string([]rune(description)[:maxStatusDescriptionRunes-1]) + "…"
 }
 
-func endedAs(kind core.NotificationKind) string {
+func endedAs(kind core.NotificationKind) (string, bool) {
 	switch kind {
 	case core.NotificationDeployFailed:
-		return "failed"
+		return "failed", true
 	case core.NotificationDeployCancelled:
-		return "cancelled"
+		return "cancelled", true
 	case core.NotificationDeploySuperseded:
-		return "superseded"
+		return "superseded", true
 	case core.NotificationDeploySkipped:
-		return "skipped"
+		return "skipped", true
 	case core.NotificationDeploySucceeded, core.NotificationDeployRolledBack, core.NotificationDeployQueued,
 		core.NotificationDeployStarted, core.NotificationDeployRetrying, core.NotificationLockChanged, core.NotificationLockReminder:
-		return "finished"
+		return "", false
 	}
-	return "finished"
+	return "", false
 }
 
 func fixedGateDescription(status core.GateStatus) string {

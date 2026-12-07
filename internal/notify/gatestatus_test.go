@@ -603,7 +603,6 @@ func TestGateStatusesSettlePendingGatesWhenDeploymentEnds(t *testing.T) {
 		{name: "cancelled", kind: core.NotificationDeployCancelled, deployment: baseDeployment(42, core.StateCancelled), want: "error: Not evaluated: deployment cancelled"},
 		{name: "superseded", kind: core.NotificationDeploySuperseded, deployment: baseDeployment(42, core.StateSuperseded), want: "error: Not evaluated: deployment superseded"},
 		{name: "skipped", kind: core.NotificationDeploySkipped, deployment: baseDeployment(42, core.StateSkipped), want: "error: Not evaluated: deployment skipped"},
-		{name: "succeeded", kind: core.NotificationDeploySucceeded, deployment: baseDeployment(42, core.StateSucceeded), want: "error: Not evaluated: deployment finished"},
 		{
 			name: "rollback failed",
 			kind: core.NotificationDeployFailed,
@@ -659,10 +658,10 @@ func TestGateStatusesSettlePendingGatesWhenDeploymentEnds(t *testing.T) {
 	}
 }
 
-func TestGateStatusesSettleOnlyWhenDeploymentEnds(t *testing.T) {
+func TestGateStatusesSettleOnlyWhenDeploymentStopsShort(t *testing.T) {
 	t.Parallel()
 
-	for _, kind := range []core.NotificationKind{core.NotificationDeployQueued, core.NotificationDeployStarted, core.NotificationDeployRetrying, core.NotificationLockChanged} {
+	for _, kind := range []core.NotificationKind{core.NotificationDeployQueued, core.NotificationDeployStarted, core.NotificationDeployRetrying, core.NotificationDeploySucceeded, core.NotificationDeployRolledBack, core.NotificationLockChanged} {
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
 			f := newStatusFixture(t)
@@ -711,39 +710,48 @@ func TestGateStatusesSettleWithoutResults(t *testing.T) {
 	}
 }
 
-func TestGateStatusesSettleLeavesAnotherDeploymentsStatuses(t *testing.T) {
+func TestGateStatusesSettleUpdatesAfterTheEnd(t *testing.T) {
 	t.Parallel()
 
 	f := newStatusFixture(t)
 	g := f.mirror(t)
-	first := *baseDeployment(42, core.StateFailed)
-	retry := *baseDeployment(50, core.StateVerifying)
-	health := gate("health", core.GatePhaseAfter, core.GatePending, "")
-	smoke := gate("smoke", core.GatePhaseStaging, core.GatePending, "")
-	record(t, g, first, health)
-	record(t, g, first, smoke)
-	retryHealth := health
-	retryHealth.DeploymentID = retry.ID
-	record(t, g, retry, retryHealth)
-	f.results.set(first.ID, health, smoke)
+	d := *baseDeployment(42, core.StateCancelled)
+	g.Notify(t.Context(), ended(core.NotificationDeployCancelled, &d))
 
-	g.Notify(t.Context(), ended(core.NotificationDeployFailed, &first))
-	waitFor(t, "statuses delivered", func() bool { return len(finalStatuses(f.posted())) == 2 })
+	record(t, g, d, gate("window", core.GatePhaseBefore, core.GatePending, "outside the window"))
+	record(t, g, d, gate("checks", core.GatePhaseBefore, core.GatePending, "waiting"))
+	record(t, g, d, gate("checks", core.GatePhaseBefore, core.GatePassed, "green"))
+	closeMirror(t, g)
 
 	got := finalStatuses(f.posted())
-	if got["doorstep/blog/after/health"] != "pending: Gate pending" {
-		t.Errorf("health = %q, want the retry's pending status kept", got["doorstep/blog/after/health"])
+	want := map[string]string{
+		"doorstep/blog/before/window": "error: Not evaluated: deployment cancelled",
+		"doorstep/blog/before/checks": "success: Gate passed",
 	}
-	if got["doorstep/blog/staging/smoke"] != "error: Not evaluated: deployment failed" {
-		t.Errorf("smoke = %q, want the first deployment's pending status settled", got["doorstep/blog/staging/smoke"])
+	if len(got) != len(want) {
+		t.Fatalf("final statuses = %v, want %v", got, want)
 	}
+	for name, state := range want {
+		if got[name] != state {
+			t.Errorf("%s = %q, want %q", name, got[name], state)
+		}
+	}
+}
 
-	f.results.set(retry.ID, retryHealth)
-	g.Notify(t.Context(), ended(core.NotificationDeployCancelled, &retry))
+func TestGateStatusesRememberABoundedNumberOfEndedDeployments(t *testing.T) {
+	t.Parallel()
+
+	f := newStatusFixture(t)
+	g := f.mirror(t, func(o *GateStatusOptions) { o.MaxPending = 1 })
+	first := *baseDeployment(42, core.StateFailed)
+	second := *baseDeployment(43, core.StateFailed)
+	g.Notify(t.Context(), ended(core.NotificationDeployFailed, &first))
+	g.Notify(t.Context(), ended(core.NotificationDeployFailed, &second))
+	record(t, g, first, gate("health", core.GatePhaseAfter, core.GatePending, ""))
 	closeMirror(t, g)
-	got = finalStatuses(f.posted())
-	if got["doorstep/blog/after/health"] != "error: Not evaluated: deployment cancelled" {
-		t.Errorf("health = %q, want the retry's own pending status settled when it ends", got["doorstep/blog/after/health"])
+
+	if got := finalStatuses(f.posted())["doorstep/blog/after/health"]; got != "pending: Gate pending" {
+		t.Errorf("health = %q, want the forgotten deployment's status posted as recorded", got)
 	}
 }
 
