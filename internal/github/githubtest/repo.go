@@ -20,6 +20,7 @@ const (
 	maxContentsSize   = 1 << 20
 	maxComparePerPage = 250
 	base64LineLength  = 60
+	emptyTreeSHA      = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 )
 
 type Commit struct {
@@ -41,11 +42,12 @@ type PullRequest struct {
 }
 
 type fakeCommit struct {
-	sha     string
-	message string
-	parents []string
-	files   map[string][]byte
-	seq     int
+	sha       string
+	message   string
+	parents   []string
+	files     map[string][]byte
+	seq       int
+	committed time.Time
 }
 
 type fakePull struct {
@@ -76,6 +78,8 @@ type Repo struct {
 	seq             int
 	branches        map[string]string
 	commits         map[string]*fakeCommit
+	trees           map[string]*fakeTree
+	blobs           map[string][]byte
 	pulls           []*fakePull
 	onRequest       func(method, path string)
 	putRejection    *rejection
@@ -92,6 +96,8 @@ func (s *Server) AddRepo(owner, name string, installationID int64) *Repo {
 		defaultBranch: "main",
 		branches:      make(map[string]string),
 		commits:       make(map[string]*fakeCommit),
+		trees:         make(map[string]*fakeTree),
+		blobs:         make(map[string][]byte),
 	}
 	s.mu.Lock()
 	if s.fakeRepos == nil {
@@ -128,6 +134,22 @@ func (r *Repo) Commit(branch, message string, files map[string]string) string {
 		tree[path] = []byte(content)
 	}
 	c := r.newCommitLocked(message, parents, tree)
+	r.branches[branch] = c.sha
+	return c.sha
+}
+
+func (r *Repo) Remove(branch, message string, paths ...string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	head, ok := r.branches[branch]
+	if !ok {
+		head = r.branches[r.defaultBranch]
+	}
+	tree := maps.Clone(r.commits[head].files)
+	for _, path := range paths {
+		delete(tree, path)
+	}
+	c := r.newCommitLocked(message, []string{head}, tree)
 	r.branches[branch] = c.sha
 	return c.sha
 }
@@ -293,9 +315,14 @@ func (s *Server) routeFakeRepos() {
 	routes := map[string]func(*Repo, http.ResponseWriter, *http.Request){
 		"GET /repos/{owner}/{repo}/contents/{path...}":           (*Repo).handleGetContents,
 		"PUT /repos/{owner}/{repo}/contents/{path...}":           (*Repo).handlePutContents,
+		"DELETE /repos/{owner}/{repo}/contents/{path...}":        (*Repo).handleDeleteContents,
 		"POST /repos/{owner}/{repo}/git/refs":                    (*Repo).handleCreateRef,
 		"DELETE /repos/{owner}/{repo}/git/refs/{ref...}":         (*Repo).handleDeleteRef,
 		"PATCH /repos/{owner}/{repo}/git/refs/{ref...}":          (*Repo).handleUpdateRef,
+		"GET /repos/{owner}/{repo}/git/commits/{sha}":            (*Repo).handleGetGitCommit,
+		"POST /repos/{owner}/{repo}/git/commits":                 (*Repo).handleCreateGitCommit,
+		"GET /repos/{owner}/{repo}/git/trees/{ref...}":           (*Repo).handleGetTree,
+		"POST /repos/{owner}/{repo}/git/trees":                   (*Repo).handleCreateTree,
 		"GET /repos/{owner}/{repo}/commits":                      (*Repo).handleListCommits,
 		"GET /repos/{owner}/{repo}/commits/{sha}":                (*Repo).handleGetCommit,
 		"GET /repos/{owner}/{repo}/commits/{sha}/pulls":          (*Repo).handleCommitPulls,
@@ -439,6 +466,60 @@ func (r *Repo) handlePutContents(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+func (r *Repo) handleDeleteContents(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		Message string `json:"message"`
+		SHA     string `json:"sha"`
+		Branch  string `json:"branch"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "Problems parsing JSON")
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	branch := body.Branch
+	if branch == "" {
+		branch = r.defaultBranch
+	}
+	head, ok := r.branches[branch]
+	if !ok {
+		WriteError(w, http.StatusNotFound, "Branch "+branch+" not found")
+		return
+	}
+	path := req.PathValue("path")
+	existing, exists := r.commits[head].files[path]
+	switch {
+	case !exists:
+		WriteError(w, http.StatusNotFound, "Not Found")
+		return
+	case body.SHA != blobSHA(existing):
+		WriteError(w, http.StatusConflict, path+" does not match "+body.SHA)
+		return
+	case body.Message == "":
+		WriteError(w, http.StatusUnprocessableEntity, "Invalid request.\n\n\"message\" wasn't supplied.")
+		return
+	}
+	tree := maps.Clone(r.commits[head].files)
+	delete(tree, path)
+	c := r.newCommitLocked(body.Message, []string{head}, tree)
+	r.branches[branch] = c.sha
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"content": nil,
+		"commit":  map[string]string{"sha": c.sha, "message": c.message},
+	})
+}
+
+func parentDirs(path string) func(func(string) bool) {
+	return func(yield func(string) bool) {
+		for i := range len(path) {
+			if path[i] == '/' && !yield(path[:i]) {
+				return
+			}
+		}
+	}
+}
+
 func (r *Repo) handleGetRef(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -496,16 +577,16 @@ func (r *Repo) handleUpdateRef(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	branch, ok := strings.CutPrefix(req.PathValue("ref"), "heads/")
-	_, exists := r.branches[branch]
+	head, exists := r.branches[branch]
 	switch {
-	case !body.Force:
-		WriteError(w, http.StatusUnprocessableEntity, "Update is not a fast forward")
-		return
 	case !ok || !exists:
 		WriteError(w, http.StatusUnprocessableEntity, "Reference does not exist")
 		return
 	case r.commits[body.SHA] == nil:
 		WriteError(w, http.StatusUnprocessableEntity, "Object does not exist")
+		return
+	case !body.Force && !r.isAncestorLocked(head, body.SHA):
+		WriteError(w, http.StatusUnprocessableEntity, "Update is not a fast forward")
 		return
 	}
 	r.branches[branch] = body.SHA
@@ -643,7 +724,25 @@ func (r *Repo) handleGetCommit(w http.ResponseWriter, req *http.Request) {
 		WriteError(w, http.StatusUnprocessableEntity, "No commit found for SHA: "+req.PathValue("sha"))
 		return
 	}
-	WriteJSON(w, http.StatusOK, commitJSON(c))
+	out := commitJSON(c)
+	out["files"] = r.commitFilesLocked(c)
+	WriteJSON(w, http.StatusOK, out)
+}
+
+func (r *Repo) commitFilesLocked(c *fakeCommit) []any {
+	var before map[string][]byte
+	if len(c.parents) > 0 {
+		if parent, ok := r.commits[c.parents[0]]; ok {
+			before = parent.files
+		}
+	}
+	files := []any{}
+	for _, name := range slices.Sorted(maps.Keys(unionKeys(before, c.files))) {
+		if !sameFile(before, c.files, name) {
+			files = append(files, map[string]string{"filename": name})
+		}
+	}
+	return files
 }
 
 func (r *Repo) handleCommitPulls(w http.ResponseWriter, req *http.Request) {
@@ -969,7 +1068,14 @@ func (r *Repo) headLocked(p *fakePull) string {
 
 func (r *Repo) newCommitLocked(message string, parents []string, files map[string][]byte) *fakeCommit {
 	r.seq++
-	c := &fakeCommit{sha: objectID(fmt.Appendf(nil, "commit %d\x00%s\x00%s", r.seq, strings.Join(parents, ","), message)), message: message, parents: parents, files: files, seq: r.seq}
+	c := &fakeCommit{
+		sha:       objectID(fmt.Appendf(nil, "commit %d\x00%s\x00%s", r.seq, strings.Join(parents, ","), message)),
+		message:   message,
+		parents:   parents,
+		files:     files,
+		seq:       r.seq,
+		committed: time.Now(),
+	}
 	r.commits[c.sha] = c
 	return c
 }
@@ -1028,17 +1134,26 @@ func (r *Repo) mergeBaseLocked(a, b string) *fakeCommit {
 }
 
 func (r *Repo) touchesLocked(c *fakeCommit, path string) bool {
-	content, present := c.files[path]
 	if len(c.parents) == 0 {
-		return present
+		return slices.ContainsFunc(slices.Collect(maps.Keys(c.files)), func(name string) bool { return under(name, path) })
 	}
 	for _, parent := range c.parents {
-		before, had := r.commits[parent].files[path]
-		if had == present && bytes.Equal(before, content) {
+		same := true
+		for name := range unionKeys(r.commits[parent].files, c.files) {
+			if under(name, path) && !sameFile(r.commits[parent].files, c.files, name) {
+				same = false
+				break
+			}
+		}
+		if same {
 			return false
 		}
 	}
 	return true
+}
+
+func under(name, path string) bool {
+	return name == path || strings.HasPrefix(name, path+"/")
 }
 
 func (r *Repo) changedFilesLocked(base, head string) []string {

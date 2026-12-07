@@ -1,17 +1,24 @@
 package queue_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/logging/logtest"
 	"github.com/sharpintelligence/doorstep/internal/queue"
+	"github.com/sharpintelligence/doorstep/internal/store"
 	"github.com/sharpintelligence/doorstep/internal/store/storetest"
 )
 
@@ -138,6 +145,155 @@ func TestQueueBatchesPerApp(t *testing.T) {
 	depth, err := q.Depth(ctx)
 	if err != nil || depth != 4 {
 		t.Errorf("Depth = %d, %v; want 4", depth, err)
+	}
+}
+
+func TestQueueClaimsOneAppPerSharedApplication(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	shared := map[string][]string{"prometheus": {"grafana"}, "grafana": {"prometheus"}}
+	q := queue.New(queue.Options{Store: st, Shared: func(app string) (string, []string) { return "argocd/monitoring", shared[app] }})
+	ctx := t.Context()
+	for _, app := range []string{"prometheus", "grafana", "web"} {
+		if _, err := q.Enqueue(ctx, deployment(t, app), queue.EnqueueOptions{}); err != nil {
+			t.Fatalf("Enqueue(%s): %v", app, err)
+		}
+	}
+	var claimed []string
+	for {
+		c, ok, err := q.Claim(ctx, "w1")
+		if err != nil {
+			t.Fatalf("Claim: %v", err)
+		}
+		if !ok {
+			break
+		}
+		claimed = append(claimed, c.Deployment.Target.App)
+	}
+	if want := []string{"prometheus", "web"}; !slices.Equal(claimed, want) {
+		t.Errorf("claimed %v, want %v", claimed, want)
+	}
+}
+
+func TestQueueAppEntriesShowAWaitForAnAppSharingTheApplication(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	shared := map[string][]string{"prometheus": {"grafana"}, "grafana": {"prometheus"}}
+	q := queue.New(queue.Options{Store: st, Shared: func(app string) (string, []string) { return "argocd/monitoring", shared[app] }})
+	ctx := t.Context()
+	for _, app := range []string{"prometheus", "grafana"} {
+		if _, err := q.Enqueue(ctx, deployment(t, app), queue.EnqueueOptions{}); err != nil {
+			t.Fatalf("Enqueue(%s): %v", app, err)
+		}
+	}
+	c, ok, err := q.Claim(ctx, "w1")
+	if err != nil || !ok {
+		t.Fatalf("Claim = %v, %v", ok, err)
+	}
+	entries, err := q.AppEntries(ctx, "grafana")
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("Entries = %v, %v; want one entry", entries, err)
+	}
+	want := core.QueueWait{Reason: core.WaitSharedApplication, App: "prometheus", DeploymentID: c.Deployment.ID, ArgoCDApplication: "argocd/monitoring"}
+	if got := entries[0].WaitingFor; got == nil || *got != want {
+		t.Errorf("WaitingFor = %+v, want %+v", got, want)
+	}
+	all, err := q.Entries(ctx, "")
+	if err != nil || len(all) != 2 || all[0].WaitingFor != nil || all[1].WaitingFor != nil {
+		t.Errorf("Entries = %+v, %v; want both entries without waits", all, err)
+	}
+}
+
+func TestQueueAppEntriesWithoutWaitsWhenTheLookupFails(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	var logs bytes.Buffer
+	q := queue.New(queue.Options{
+		Store:  st,
+		Shared: func(string) (string, []string) { return "argocd/monitoring", []string{"bad\x00name"} },
+		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	if _, err := q.Enqueue(t.Context(), deployment(t, "grafana"), queue.EnqueueOptions{}); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	entries, err := q.AppEntries(t.Context(), "grafana")
+	if err != nil || len(entries) != 1 || entries[0].WaitingFor != nil {
+		t.Fatalf("AppEntries = %+v, %v; want one entry without a wait", entries, err)
+	}
+	if !strings.Contains(logs.String(), "queue shown without wait reasons") {
+		t.Errorf("failed lookup not logged: %s", logs.String())
+	}
+}
+
+func TestQueueDeploymentWait(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	q := queue.New(queue.Options{Store: st})
+	ctx := t.Context()
+	first, err := q.Enqueue(ctx, deployment(t, "web"), queue.EnqueueOptions{})
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	second, err := q.Enqueue(ctx, deployment(t, "web"), queue.EnqueueOptions{})
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if w := q.DeploymentWait(ctx, first.Deployment); w != nil {
+		t.Errorf("DeploymentWait before the freeze = %+v, want none", *w)
+	}
+	expires := time.Now().Add(time.Hour).Truncate(time.Second)
+	if _, _, err := st.AcquireFreeze(ctx, core.LockRequest{Owner: "alice", Reason: "release", ExpiresAt: &expires}); err != nil {
+		t.Fatalf("AcquireFreeze: %v", err)
+	}
+	w := q.DeploymentWait(ctx, first.Deployment)
+	if w == nil || w.Reason != core.WaitGlobalFreeze || w.Lock.Owner != "alice" || w.Lock.ExpiresAt == nil || !w.Lock.ExpiresAt.Equal(expires) {
+		t.Fatalf("DeploymentWait = %+v, want the global freeze by alice until %s", w, expires)
+	}
+	if w := q.DeploymentWait(ctx, second.Deployment); w != nil {
+		t.Errorf("DeploymentWait of the second deploy = %+v, want none", *w)
+	}
+	done := first.Deployment
+	done.State = core.StateSucceeded
+	if w := q.DeploymentWait(ctx, done); w != nil {
+		t.Errorf("DeploymentWait of a finished deploy = %+v, want none", *w)
+	}
+}
+
+func TestQueueDeploymentWaitLooksUpOnlyTheHead(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	var mu sync.Mutex
+	lookups := 0
+	q := queue.New(queue.Options{Store: st, Shared: func(string) (string, []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		lookups++
+		return "argocd/monitoring", []string{"prometheus"}
+	}})
+	ctx := t.Context()
+	var queued []core.Deployment
+	for _, app := range []string{"grafana", "grafana", "prometheus"} {
+		got, err := q.Enqueue(ctx, deployment(t, app), queue.EnqueueOptions{})
+		if err != nil {
+			t.Fatalf("Enqueue(%s): %v", app, err)
+		}
+		queued = append(queued, got.Deployment)
+	}
+	count := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return lookups
+	}
+	if w := q.DeploymentWait(ctx, queued[1]); w != nil || count() != 0 {
+		t.Errorf("DeploymentWait of the second deploy = %+v after %d lookups, want none after none", w, count())
+	}
+	if w := q.DeploymentWait(ctx, queued[0]); w != nil || count() != 1 {
+		t.Errorf("DeploymentWait of the head = %+v after %d lookups, want none after one", w, count())
 	}
 }
 
@@ -278,8 +434,9 @@ func TestRunnerEndToEnd(t *testing.T) {
 func TestRunnerRecoversCrashedWorker(t *testing.T) {
 	t.Parallel()
 
-	st := storetest.Open(t)
-	q := queue.New(queue.Options{Store: st, Lease: time.Second})
+	st, databaseURL := storetest.OpenWithURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	q := queue.New(queue.Options{Store: st, Lease: time.Minute})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
@@ -290,41 +447,107 @@ func TestRunnerRecoversCrashedWorker(t *testing.T) {
 	if _, ok, err := q.Claim(ctx, "crashed"); err != nil || !ok {
 		t.Fatalf("Claim = %v, %v", ok, err)
 	}
+	if _, ok, err := q.Claim(ctx, "survivor"); err != nil || ok {
+		t.Fatalf("Claim before the lease expired = %v, %v, want no claim", ok, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE queue_entries SET lease_expires_at = now() - interval '1 second' WHERE deployment_id = $1", r.Deployment.ID); err != nil {
+		t.Fatalf("expire the lease: %v", err)
+	}
 
-	var mu sync.Mutex
-	var got queue.Claimed
-	handled := make(chan struct{})
+	handled := make(chan queue.Claimed, 1)
 	runner := queue.NewRunner(queue.RunnerOptions{
 		Source:       q,
 		WorkerID:     "survivor",
-		PollInterval: 100 * time.Millisecond,
+		PollInterval: time.Hour,
 	})
 	done := make(chan error, 1)
 	go func() {
 		done <- runner.Run(ctx, func(ctx context.Context, c queue.Claimed) (queue.Result, error) {
-			mu.Lock()
-			got = c
-			mu.Unlock()
 			if err := q.Complete(ctx, c.Deployment.ID, "survivor"); err != nil {
 				return queue.Result{}, err
 			}
-			close(handled)
+			handled <- c
 			return queue.Result{}, nil
 		})
 	}()
+	var got queue.Claimed
 	select {
-	case <-handled:
-	case <-time.After(15 * time.Second):
+	case got = <-handled:
+	case err := <-done:
+		t.Fatalf("Run returned before the survivor took over the expired lease: %v", err)
+	case <-time.After(10 * time.Second):
 		t.Fatal("survivor never took over the expired lease")
 	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("Run = %v", err)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if got.Deployment.ID != r.Deployment.ID || got.Attempt != 2 {
-		t.Errorf("survivor handled %d at attempt %d, want %d at attempt 2", got.Deployment.ID, got.Attempt, r.Deployment.ID)
+	if got.Deployment.ID != r.Deployment.ID || got.Attempt != 2 || got.PreviousHolder != "crashed" {
+		t.Errorf("survivor handled %d at attempt %d from %q, want %d at attempt 2 from crashed", got.Deployment.ID, got.Attempt, got.PreviousHolder, r.Deployment.ID)
+	}
+}
+
+func TestQueueLogsClaimsAndHandovers(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	logger, logs := logtest.New()
+	q := queue.New(queue.Options{Store: st, Lease: time.Minute, Logger: logger})
+	ctx := t.Context()
+	r, err := q.Enqueue(ctx, deployment(t, "web"), queue.EnqueueOptions{})
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	id := r.Deployment.ID
+	claimAndRelease := func(worker string) {
+		t.Helper()
+		if _, ok, err := q.Claim(ctx, worker); err != nil || !ok {
+			t.Fatalf("Claim(%s) = %v, %v", worker, ok, err)
+		}
+		if err := q.Release(ctx, id, worker, 0); err != nil {
+			t.Fatalf("Release(%s): %v", worker, err)
+		}
+	}
+	claimAndRelease("old-pod")
+	claimAndRelease("old-pod")
+	if _, err := st.TransitionDeployment(ctx, store.Transition{ID: id, From: core.StateQueued, To: core.StateResolving, Actor: "test"}); err != nil {
+		t.Fatalf("TransitionDeployment: %v", err)
+	}
+	claimAndRelease("new-pod")
+	claimAndRelease("new-pod")
+	claimAndRelease("old-pod")
+	claimAndRelease("new-pod")
+
+	claimed := logs.Find("deployment claimed")
+	if len(claimed) != 1 || claimed[0].Attrs["holder"] != "old-pod" || claimed[0].Attrs["app"] != "web" || claimed[0].Attrs["state"] != "queued" {
+		t.Errorf("deployment claimed records = %+v, want one by old-pod", claimed)
+	}
+	var resumed, switches []logtest.Record
+	for _, r := range logs.Find("deployment resumed") {
+		if r.Level == slog.LevelInfo {
+			resumed = append(resumed, r)
+		} else {
+			switches = append(switches, r)
+		}
+	}
+	if len(resumed) != 1 {
+		t.Fatalf("deployment resumed records at INFO = %+v, want one", resumed)
+	}
+	if len(switches) != 2 || switches[0].Level != slog.LevelDebug || switches[0].Attrs["holder"] != "old-pod" || switches[1].Attrs["holder"] != "new-pod" {
+		t.Errorf("later switches between replicas = %+v, want two at DEBUG", switches)
+	}
+	want := map[string]string{
+		"deployment_id":   strconv.FormatInt(int64(id), 10),
+		"app":             "web",
+		"state":           "resolving",
+		"holder":          "new-pod",
+		"previous_holder": "old-pod",
+		"attempt":         "3",
+	}
+	for k, v := range want {
+		if got := resumed[0].Attrs[k]; got != v {
+			t.Errorf("deployment resumed %s = %q, want %q", k, got, v)
+		}
 	}
 }
 

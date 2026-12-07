@@ -7,10 +7,17 @@ doorstep ships a kustomize base. You write an overlay that sets the namespace, p
 | `deploy/kustomize/base` | ServiceAccount, read-only RBAC on Argo CD Applications, ConfigMap, Deployment, Service (`http` 8080, `metrics` 9090) |
 | `components/registry-credentials` | mounts the `doorstep-registry` Secret for private images |
 | `components/job-gate` | `get` on Jobs, for the [`job` gate](gates.md#job) |
+| `components/backup-gate` | a role that starts backups from a CronJob or CloudNativePG cluster, for the [`backup` gate](gates.md#backup); bind it per namespace |
 | `components/pod-diagnostics` | a pod-reading role and `DOORSTEP_KUBE_POD_DIAGNOSTICS=true`; bind it per namespace |
 | `components/pod-diagnostics-cluster-wide` | the same binding in every namespace |
+| `components/staging-safety` | the [safety profile](staging.md#safety-profile) for a staging overlay: default-deny NetworkPolicies, no service account tokens, CronJobs suspended, `ClusterIP` Services |
+| `components/staging-cnpg` | a staging `Cluster` recovered from the production backups with `barmanObjectStore`, and its NetworkPolicy; see [staging](staging.md#cloning-the-database) |
+| `components/staging-cnpg-plugin` | the same with the Barman Cloud plugin |
+| `components/staged-doorstep` | a staged copy of doorstep: `DOORSTEP_STAGED=true`, a staging database, no Secrets, cluster RBAC or service account token; see [self-hosting](self-hosting.md#staging-doorsteps-own-deploys) |
 | `examples/homelab` | namespace, config, registry credentials, pod diagnostics |
+| `examples/staging` | a staging overlay with the safety profile, and the staging AppProject ([staging.md](staging.md#safety-profile)) |
 | `examples/self-hosted` | doorstep deploying itself ([self-hosting.md](self-hosting.md)) |
+| `examples/self-hosted-staging` | the staging overlay and ApplicationSet for those self-deploys |
 
 The base creates no Namespace, Secret, Postgres, Ingress or ServiceMonitor, and must be used from an overlay that sets `namespace:`.
 
@@ -28,10 +35,10 @@ Create one App (account or organization **Settings → Developer settings → Gi
 
   | Permission | Access | Why |
   | --- | --- | --- |
-  | Contents | Read and write | write pins to the GitOps repo; read branches and compare commits |
-  | Pull requests | Read and write | `pull_request` deploy mode; read labels for `migrations.labels` |
+  | Contents | Read and write | write pins to the GitOps repo; for [promoted apps](promoted-apps.md), create `deploy/<app>` branches and write commits to them; read branches and compare commits |
+  | Pull requests | Read and write | `pull_request` deploy mode; read labels for `migrations.labels`; list open pull requests in the GitOps repo for [promoted apps](promoted-apps.md#pull-requests-and-blocks) |
   | Checks | Read | CI results |
-  | Commit statuses | Read and write | CI results; gate statuses `doorstep/<app>/<phase>/<gate>` |
+  | Commit statuses | Read and write | CI results; gate statuses `doorstep/<app>/<phase>/<gate>`; `doorstep/<app>/blocked` on GitOps pull requests for promoted apps |
   | Deployments | Read and write | GitHub deployments per app |
 
 - **Install** it on each account with **Only select repositories**, selecting just the GitOps and app repositories. Permissions apply to every selected repository, so keep the selection tight.
@@ -152,6 +159,24 @@ subjects:
     namespace: doorstep
 ```
 
+A `backup` gate with `cronjob` or `cnpg` needs `components/backup-gate` plus a RoleBinding to `doorstep-backup-runner` in the namespace of each CronJob or cluster it names. The role can read CronJobs and CloudNativePG clusters, create Jobs and Backups, and list and delete Backups there, which doorstep uses only to [prune its own older Backups](gates.md#backup). Creating a Job is as powerful as running a pod with that namespace's ServiceAccounts and Secrets, so bind it only where a backup lives:
+
+```yaml kubernetes
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: doorstep-backup-runner
+  namespace: blog
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: doorstep-backup-runner
+subjects:
+  - kind: ServiceAccount
+    name: doorstep
+    namespace: doorstep
+```
+
 ## Exposing it
 
 Route only the `http` port. GitHub needs just `POST /webhooks/github`, which authenticates every delivery by signature; the UI, API and `/auth/` can stay on an internal ingress. Never expose the `metrics` port.
@@ -196,7 +221,7 @@ Merge a pull request in one of your apps. Its deploy should appear on the app's 
 
 ## Upgrading
 
-Bump the base and component `?ref=` and the image digest together. Migrations run on start and the previous release keeps working on the migrated schema, so a rolling update and reverting the digest by one release are safe. Going back further needs a database backup. To let doorstep upgrade itself instead, see [self-hosting.md](self-hosting.md).
+Bump the base and component `?ref=` and the image digest together, in one commit. Migrations run on start and the previous release keeps working on the migrated schema, so a rolling update and reverting the digest by one release are safe. Going back further needs a database backup. To let doorstep upgrade itself instead, see [self-hosting.md](self-hosting.md): with `gitops.pin_source_ref` it writes the `?ref=` and the digest for you on every deploy. An install that already self-hosts without it can switch by adding `pin_source_ref: true` to its app and checking that every doorstep `resources` and `components` URL has a `?ref=`; the next deploy pins them to its commit.
 
 The startup probe allows 300 seconds for connecting and migrating; raise its `failureThreshold` in your overlay if a migration needs longer.
 

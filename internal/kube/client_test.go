@@ -68,6 +68,79 @@ func TestClientGetSendsCredentialsAndDecodes(t *testing.T) {
 	}
 }
 
+func TestClientCreatePostsJSONAndDecodes(t *testing.T) {
+	t.Parallel()
+
+	bodies := make(chan []byte, 1)
+	srv := newAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies <- body
+		writeJSON(w, http.StatusCreated, `{"metadata":{"name":"backup","uid":"u-1"}}`)
+	}, nil)
+	client, err := New(Config{Server: srv.URL, CAData: srv.ca.pem, Token: StaticToken("t0ken")}, Options{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	in := map[string]any{"metadata": map[string]string{"name": "backup"}}
+	var out struct {
+		Metadata struct {
+			UID string `json:"uid"`
+		} `json:"metadata"`
+	}
+	if err := client.Create(t.Context(), "/apis/batch/v1/namespaces/db/jobs", in, &out); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if out.Metadata.UID != "u-1" {
+		t.Errorf("uid = %q", out.Metadata.UID)
+	}
+	reqs := srv.received()
+	if len(reqs) != 1 {
+		t.Fatalf("requests = %d, want 1", len(reqs))
+	}
+	req := reqs[0]
+	if req.Method != http.MethodPost || req.URL.Path != "/apis/batch/v1/namespaces/db/jobs" {
+		t.Errorf("request = %s %s", req.Method, req.URL.Path)
+	}
+	if got := req.Header.Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q", got)
+	}
+	if got := req.Header.Get("Authorization"); got != "Bearer t0ken" {
+		t.Errorf("Authorization = %q", got)
+	}
+	if got := string(<-bodies); got != `{"metadata":{"name":"backup"}}` {
+		t.Errorf("body = %s", got)
+	}
+}
+
+func TestClientDeleteSendsOptions(t *testing.T) {
+	t.Parallel()
+
+	bodies := make(chan []byte, 1)
+	srv := newAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies <- body
+		writeJSON(w, http.StatusOK, `{"metadata":{"name":"backup"}}`)
+	}, nil)
+	client, err := New(Config{Server: srv.URL, CAData: srv.ca.pem, Token: StaticToken("t0ken")}, Options{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	options := map[string]any{"preconditions": map[string]string{"uid": "u-1"}}
+	if err := client.Delete(t.Context(), "/apis/postgresql.cnpg.io/v1/namespaces/db/backups/old", options); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	reqs := srv.received()
+	if len(reqs) != 1 {
+		t.Fatalf("requests = %d, want 1", len(reqs))
+	}
+	if req := reqs[0]; req.Method != http.MethodDelete || req.URL.Path != "/apis/postgresql.cnpg.io/v1/namespaces/db/backups/old" {
+		t.Errorf("request = %s %s", req.Method, req.URL.Path)
+	}
+	if got := string(<-bodies); got != `{"preconditions":{"uid":"u-1"}}` {
+		t.Errorf("body = %s", got)
+	}
+}
+
 func TestClientServerPathPrefix(t *testing.T) {
 	t.Parallel()
 
@@ -268,6 +341,7 @@ func TestClientStatusErrors(t *testing.T) {
 		},
 		{name: "unauthorized", status: http.StatusUnauthorized, body: `{"kind":"Status","code":401,"message":"Unauthorized"}`, wantIs: ErrForbidden, wantMessage: "Unauthorized"},
 		{name: "gone", status: http.StatusGone, body: `{"kind":"Status","reason":"Expired","code":410,"message":"too old"}`, wantIs: ErrGone, wantMessage: "too old", wantReason: "Expired"},
+		{name: "already exists", status: http.StatusConflict, body: `{"kind":"Status","reason":"AlreadyExists","code":409,"message":"jobs.batch \"backup\" already exists"}`, wantIs: ErrAlreadyExists, wantMessage: `jobs.batch "backup" already exists`, wantReason: "AlreadyExists"},
 		{name: "plain text server error", status: http.StatusInternalServerError, body: "boom"},
 		{name: "long message is cut", status: http.StatusBadRequest, body: `{"message":"` + long + `"}`, wantMessage: long[:maxErrorMessageBytes] + "…"},
 	}
@@ -290,7 +364,7 @@ func TestClientStatusErrors(t *testing.T) {
 			if statusErr.Code != tt.status || statusErr.Message != tt.wantMessage || statusErr.Reason != tt.wantReason {
 				t.Fatalf("StatusError = %+v", statusErr)
 			}
-			for _, sentinel := range []error{ErrNotFound, ErrForbidden, ErrGone} {
+			for _, sentinel := range []error{ErrNotFound, ErrForbidden, ErrGone, ErrAlreadyExists} {
 				if got, want := errors.Is(err, sentinel), tt.wantIs != nil && errors.Is(sentinel, tt.wantIs); got != want {
 					t.Errorf("errors.Is(%v) = %v, want %v", sentinel, got, want)
 				}
@@ -314,20 +388,23 @@ func TestStatusHelpers(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		code                   int
-		notFound, forbid, gone bool
+		code                           int
+		reason                         string
+		notFound, forbid, gone, exists bool
 	}{
 		{code: http.StatusNotFound, notFound: true},
 		{code: http.StatusUnauthorized, forbid: true},
 		{code: http.StatusForbidden, forbid: true},
 		{code: http.StatusGone, gone: true},
+		{code: http.StatusConflict, reason: "AlreadyExists", exists: true},
+		{code: http.StatusConflict, reason: "Conflict"},
 		{code: http.StatusInternalServerError},
 	}
 	for _, tt := range tests {
-		t.Run(http.StatusText(tt.code), func(t *testing.T) {
+		t.Run(http.StatusText(tt.code)+tt.reason, func(t *testing.T) {
 			t.Parallel()
-			err := error(&StatusError{Code: tt.code})
-			if IsNotFound(err) != tt.notFound || IsForbidden(err) != tt.forbid || IsGone(err) != tt.gone {
+			err := error(&StatusError{Code: tt.code, Reason: tt.reason})
+			if IsNotFound(err) != tt.notFound || IsForbidden(err) != tt.forbid || IsGone(err) != tt.gone || IsAlreadyExists(err) != tt.exists {
 				t.Fatalf("helpers disagree for %d", tt.code)
 			}
 		})

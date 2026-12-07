@@ -33,8 +33,17 @@ func (e *Engine) Cancelled(ctx context.Context, ids ...core.DeploymentID) {
 		e.notify(ctx, core.NotificationDeployCancelled, d, "")
 		if d.StartedAt != nil {
 			e.abandon(ctx, d)
+			e.unstageStopped(ctx, d)
 		}
 	}
+}
+
+func (e *Engine) Skipped(ctx context.Context, id core.DeploymentID, reason string) {
+	d, ok := e.load(ctx, id, "skipped")
+	if !ok || d.State != core.StateSkipped {
+		return
+	}
+	e.notify(ctx, core.NotificationDeploySkipped, d, reason)
 }
 
 func (e *Engine) announceSuperseded(ctx context.Context, id core.DeploymentID) {

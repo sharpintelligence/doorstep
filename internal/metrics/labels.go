@@ -11,11 +11,12 @@ const (
 	OutcomeRollbackFailed Outcome = "rollback_failed"
 	OutcomeCancelled      Outcome = "cancelled"
 	OutcomeSuperseded     Outcome = "superseded"
+	OutcomeSkipped        Outcome = "skipped"
 )
 
 func (o Outcome) label() string {
 	switch o {
-	case OutcomeSucceeded, OutcomeFailed, OutcomeRolledBack, OutcomeRollbackFailed, OutcomeCancelled, OutcomeSuperseded:
+	case OutcomeSucceeded, OutcomeFailed, OutcomeRolledBack, OutcomeRollbackFailed, OutcomeCancelled, OutcomeSuperseded, OutcomeSkipped:
 		return string(o)
 	default:
 		return unknownLabel
@@ -100,7 +101,6 @@ const (
 	GateKindArgoCD   GateKind = "argocd"
 	GateKindSoak     GateKind = "soak"
 	GateKindMetrics  GateKind = "metrics"
-	GateKindManual   GateKind = "manual"
 	GateKindSchedule GateKind = "schedule"
 	GateKindExternal GateKind = "external"
 	GateKindBackup   GateKind = "backup"
@@ -109,7 +109,7 @@ const (
 
 func (k GateKind) label() string {
 	switch k {
-	case GateKindCI, GateKindLock, GateKindArgoCD, GateKindSoak, GateKindMetrics, GateKindManual, GateKindSchedule, GateKindExternal, GateKindBackup, GateKindJob:
+	case GateKindCI, GateKindLock, GateKindArgoCD, GateKindSoak, GateKindMetrics, GateKindSchedule, GateKindExternal, GateKindBackup, GateKindJob:
 		return string(k)
 	default:
 		return unknownLabel
@@ -211,11 +211,11 @@ func (r PollResult) label() string {
 }
 
 var (
-	allOutcomes = []Outcome{OutcomeSucceeded, OutcomeFailed, OutcomeRolledBack, OutcomeRollbackFailed, OutcomeCancelled, OutcomeSuperseded}
+	allOutcomes = []Outcome{OutcomeSucceeded, OutcomeFailed, OutcomeRolledBack, OutcomeRollbackFailed, OutcomeCancelled, OutcomeSuperseded, OutcomeSkipped}
 	allReasons  = []RollbackReason{RollbackReasonGateFailed, RollbackReasonSyncFailed, RollbackReasonManual}
 	allPhases   = []Phase{PhaseDeploy, PhaseRollback}
 	allResults  = []GateResult{GateResultPassed, GateResultFailed, GateResultError}
-	allGates    = []GateKind{GateKindCI, GateKindLock, GateKindArgoCD, GateKindSoak, GateKindMetrics, GateKindManual, GateKindSchedule, GateKindBackup, GateKindJob}
+	allGates    = []GateKind{GateKindCI, GateKindLock, GateKindArgoCD, GateKindSoak, GateKindMetrics, GateKindSchedule, GateKindExternal, GateKindBackup, GateKindJob}
 
 	allNotificationTypes   = []NotificationType{NotificationSlack, NotificationWebhook, NotificationGitHub}
 	allNotificationResults = []NotificationResult{NotificationSent, NotificationFailed, NotificationDropped}

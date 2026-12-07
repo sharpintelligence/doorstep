@@ -11,10 +11,10 @@ func TestRecorderPrimeApp(t *testing.T) {
 		metric     string
 		wantSeries int
 	}{
-		{name: "deployment durations per outcome", apps: []string{"web"}, metric: "doorstep_deployment_duration_seconds", wantSeries: 6},
+		{name: "deployment durations per outcome", apps: []string{"web"}, metric: "doorstep_deployment_duration_seconds", wantSeries: 7},
 		{name: "gate durations for every combination", apps: []string{"web"}, metric: "doorstep_gate_evaluation_duration_seconds", wantSeries: len(allGates) * len(allPhases) * len(allResults)},
-		{name: "several apps", apps: []string{"web", "api"}, metric: "doorstep_deployment_duration_seconds", wantSeries: 12},
-		{name: "priming twice changes nothing", apps: []string{"web", "web"}, metric: "doorstep_deployment_duration_seconds", wantSeries: 6},
+		{name: "several apps", apps: []string{"web", "api"}, metric: "doorstep_deployment_duration_seconds", wantSeries: 14},
+		{name: "priming twice changes nothing", apps: []string{"web", "web"}, metric: "doorstep_deployment_duration_seconds", wantSeries: 7},
 		{name: "nothing primed", metric: "doorstep_deployment_duration_seconds"},
 	}
 

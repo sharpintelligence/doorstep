@@ -17,6 +17,8 @@ const (
 	historyLimit  = 25
 	auditLimit    = 50
 	lockEventsMax = 50
+	blocksMax     = 200
+	heldMax       = 5
 )
 
 type App struct {
@@ -26,6 +28,7 @@ type App struct {
 	Branch            string
 	GitOpsRepository  string
 	ArgoCDApplication string
+	Promoted          bool
 }
 
 type Options struct {
@@ -33,15 +36,16 @@ type Options struct {
 	Now          func() time.Time
 	Apps         []App
 	History      History
-	Skipped      SkippedCommits
 	Queue        Queue
 	Locks        Locks
 	LockEvents   LockEvents
+	BlockList    BlockList
 	Rollbacks    Rollbacks
 	Blocks       Blocks
 	Deploys      Deploys
 	Audit        Audit
 	Tokens       Tokens
+	Promotions   Promotions
 	RequireLogin func(http.Handler) http.Handler
 	SignIn       bool
 	CommitURL    func(repository, sha string) string
@@ -54,15 +58,16 @@ type Handler struct {
 	apps         []App
 	byName       map[string]App
 	history      History
-	skipped      SkippedCommits
 	queue        Queue
 	locks        Locks
 	lockEvents   LockEvents
+	blockList    BlockList
 	rollbacks    Rollbacks
 	blocks       Blocks
 	deploys      Deploys
 	audit        Audit
 	tokens       Tokens
+	promotions   Promotions
 	requireLogin func(http.Handler) http.Handler
 	signIn       bool
 	commitURL    func(repository, sha string) string
@@ -78,10 +83,10 @@ func New(opts Options) (*Handler, error) {
 		present bool
 	}{
 		{"history", opts.History != nil},
-		{"skipped commits", opts.Skipped != nil},
 		{"queue", opts.Queue != nil},
 		{"locks", opts.Locks != nil},
 		{"lock events", opts.LockEvents != nil},
+		{"block list", opts.BlockList != nil},
 		{"rollbacks", opts.Rollbacks != nil},
 		{"blocks", opts.Blocks != nil},
 		{"audit", opts.Audit != nil},
@@ -98,15 +103,16 @@ func New(opts Options) (*Handler, error) {
 		now:          opts.Now,
 		byName:       make(map[string]App, len(opts.Apps)),
 		history:      opts.History,
-		skipped:      opts.Skipped,
 		queue:        opts.Queue,
 		locks:        opts.Locks,
 		lockEvents:   opts.LockEvents,
+		blockList:    opts.BlockList,
 		rollbacks:    opts.Rollbacks,
 		blocks:       opts.Blocks,
 		deploys:      opts.Deploys,
 		audit:        opts.Audit,
 		tokens:       opts.Tokens,
+		promotions:   opts.Promotions,
 		requireLogin: opts.RequireLogin,
 		signIn:       opts.SignIn,
 		commitURL:    opts.CommitURL,
@@ -164,6 +170,8 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /apps/{app}/unblock", role: core.RoleDeployer, handler: h.unblock},
 		{pattern: "POST /apps/{app}/lock", role: core.RoleDeployer, handler: h.lockApp},
 		{pattern: "POST /apps/{app}/unlock", role: core.RoleDeployer, handler: h.unlockApp},
+		{pattern: "POST /locks/app", role: core.RoleDeployer, handler: h.lockFromLocks},
+		{pattern: "POST /blocks", role: core.RoleDeployer, handler: h.blockFromLocks},
 		{pattern: "POST /locks/global", role: core.RoleDeployer, handler: h.lockGlobal},
 		{pattern: "POST /locks/global/release", role: core.RoleDeployer, handler: h.unlockGlobal},
 		{pattern: "POST /tokens", role: core.RoleAdmin, handler: h.createToken},

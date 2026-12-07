@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/intake"
 	"github.com/sharpintelligence/doorstep/internal/store"
@@ -22,6 +23,8 @@ type fakeCommits struct {
 	trackErr  map[core.Target]error
 	settleErr error
 	openCalls [][]core.FollowedBranch
+
+	skippedDeploys []core.Deployment
 }
 
 func newFakeCommits() *fakeCommits {
@@ -108,7 +111,10 @@ func (f *fakeCommits) Settle(ctx context.Context, id core.TrackedCommitID, eval 
 	}
 	if skipped, ok := errors.AsType[*core.SkippedError](err); ok {
 		skippedAt := eval.ReadAt
+		f.skippedDeploys = append(f.skippedDeploys, skipped.Deployment)
+		deploymentID := core.DeploymentID(1000 + len(f.skippedDeploys))
 		row.SkippedAt, row.SkipReason = &skippedAt, core.CleanSkipReason(skipped.Reason)
+		row.DeploymentID, row.EnqueuedAt = &deploymentID, &skippedAt
 		f.rows[id-1] = row
 		return row, false, nil
 	}
@@ -141,6 +147,12 @@ func (f *fakeCommits) get(id core.TrackedCommitID) core.TrackedCommit {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.rows[id-1]
+}
+
+func (f *fakeCommits) skipped() []core.Deployment {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.skippedDeploys)
 }
 
 func (f *fakeCommits) count() int {
@@ -187,8 +199,21 @@ func (q *fakeQueue) fail(err error) {
 type fakeBlocks struct {
 	mu      sync.Mutex
 	blocked map[string]core.Block
+	content []core.Block
 	err     error
 	calls   int
+}
+
+func (f *fakeBlocks) ActiveContentBlocks(_ context.Context, t core.Target) ([]core.Block, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.Block
+	for _, b := range f.content {
+		if b.Target == t {
+			out = append(out, b)
+		}
+	}
+	return out, f.err
 }
 
 func (f *fakeBlocks) Blocked(_ context.Context, t core.Target, commit core.Commit) (core.Block, bool, error) {
@@ -341,23 +366,11 @@ func (f *fakeBranches) fail(err error) {
 	f.err = err
 }
 
-type tickingClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func newTickingClock() *tickingClock {
-	return &tickingClock{now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
-}
-
-func (c *tickingClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(time.Second)
-	return c.now
-}
-
 var errBoom = errors.New("boom")
+
+func newTickingClock() *clocktest.Clock {
+	return clocktest.NewTicking(time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC), time.Second)
+}
 
 type reevaluation struct {
 	repository string

@@ -111,13 +111,18 @@ func TestPagesRender(t *testing.T) {
 			name: "overview",
 			path: "/",
 			want: []string{
-				`<a href="/apps/blog">blog</a>`,
+				`<a class="app-name" href="/apps/blog">blog</a><span class="sub">acme/blog · main</span>`,
 				`href="https://github.example/acme/blog/commit/` + shaApp + `"`,
-				"1 waiting, 1 in flight",
-				"All apps are locked by user:oidc:bob",
-				`hx-get="/" hx-select="#live" hx-swap="outerHTML" hx-trigger="every 5s"`,
-				`<time datetime="2026-11-24T11:50:00Z">10 minutes ago</time>`,
-				`<span class="badge ok">succeeded</span>`,
+				"<td>1 waiting</td>",
+				chipHTML(roleRun, iconArc, "syncing") + ` <a href="/deployments/9">#9</a>`,
+				`<span class="sub detail">After gate soak: pending</span>`,
+				`<strong>All deploys are frozen</strong> by user:oidc:bob: release &lt;script&gt;`,
+				`hx-get="/" hx-select="#live" hx-select-oob="#status:innerHTML,#freeze:innerHTML,#nav-active:innerHTML" hx-swap="outerHTML" hx-trigger="every 5s"`,
+				`<time datetime="2026-11-24T11:50:00Z">10 minutes ago <span class="abs">2026-11-24 11:50 UTC</span></time>`,
+				`<p id="status" class="status" aria-live="polite">Deploys are frozen. 1 deploy in flight, 1 waiting. 1 app locked.</p>`,
+				chipHTML(roleLock, iconLock, "frozen"),
+				chipHTML(roleNeutral, iconUser, "viewer"),
+				`<svg class="sprite" aria-hidden="true" focusable="false">`,
 			},
 			reject: []string{hostile},
 		},
@@ -127,18 +132,19 @@ func TestPagesRender(t *testing.T) {
 			principal: deployer,
 			want: []string{
 				`href="https://github.example/acme/homelab/commit/` + shaPin + `"`,
-				`<code>HEAD</code>`,
 				`<a href="/apps/blog?before=7">Older deployments</a>`,
 				`rollback of <a href="/deployments/6">#6</a>`,
-				`<span class="badge warn" title="label db-migration on #4">migration</span>`,
-				`<span class="badge active">in flight</span>`,
-				"urgent",
+				`<div class="app-note">` + chipHTML(roleWait, iconAlert, "not safely reversible") + ` label db-migration on #4</div>`,
+				`<div class="app-note">Running now</div>`,
+				chipHTML(roleRun, iconArc, "syncing") + ` <a href="/deployments/9">#9</a>`,
+				chipHTML(roleLock, iconLock, "locked"),
+				chipHTML(roleWait, iconAlert, "urgent"),
 				`action="/apps/blog/deployments"`,
 				`action="/apps/blog/block"`,
 				`action="/apps/blog/unblock"`,
 				`name="ref" value="` + string(digestB) + `"`,
 				`action="/apps/blog/unlock"`,
-				`name="to_deployment_id" value="8"`,
+				`<select id="rollback_to" name="to_deployment_id" aria-describedby="rollback_hint">`,
 				"blog is locked by user:oidc:carol: db work",
 				`hx-get="/apps/blog"`,
 			},
@@ -165,9 +171,9 @@ func TestPagesRender(t *testing.T) {
 				"&lt;script&gt;alert(1)&lt;/script&gt;",
 				`<a href="https://ci.example/run/1" rel="noopener noreferrer">logs_url</a>`,
 				"&lt;b&gt;x&lt;/b&gt;",
-				"before gates", "after gates",
-				`<span class="badge bad">failed</span>`,
-				`<span class="badge active">pending</span>`,
+				`<h2 id="before-heading">Before gates <span class="gate-summary">1 failed</span></h2>`, `<h2 id="after-heading">After gates <span class="gate-summary">1 pending</span></h2>`,
+				chipHTML(roleFail, iconX, "failed"),
+				chipHTML(roleWait, iconClock, "pending"),
 				"Only the newest events are shown",
 				`href="https://github.example/acme/homelab/commit/` + shaPin + `"`,
 				`<dt>Argo CD revision</dt><dd><code>HEAD</code></dd>`,
@@ -177,44 +183,45 @@ func TestPagesRender(t *testing.T) {
 				`hx-trigger="every 5s"`,
 				"label db-migration on #4",
 			},
-			reject: []string{hostile, `href="javascript:`, ">url</a>", "<h2>Attempts</h2>", `class="badge active">retry`},
+			reject: []string{hostile, `href="javascript:`, ">url</a>", "Sync attempts", `#icon-retry"/></svg>retry`},
 		},
 		{
 			name: "failed deployment with retries shows each attempt and the final decision",
 			path: "/deployments/10",
 			want: []string{
-				"<h2>Attempts</h2>", "Attempt 1 of 3", "Attempt 2 of 3", "Attempt 3 of 3 (final)",
-				`<span class="badge active">transient</span>`, `<span class="badge muted">unknown</span>`, `<span class="badge bad">version</span>`,
+				`<h2 id="attempts-heading">Sync attempts</h2>`, "Attempt 1 of 3", "Attempt 2 of 3", "Attempt 3 of 3 (final)",
+				chipHTML(roleRun, iconRetry, "transient"), chipHTML(roleNeutral, iconAlert, "unknown"), chipHTML(roleFail, iconX, "version"),
 				"transient: image pull failing on node pi-3",
 				"Sync result", "degraded",
 				"Retrying as attempt 2 after 1m0s", "Retrying as attempt 3 after 2m0s",
-				"Decision: retries_exhausted", `<span class="badge bad">rollback eligible</span>`,
+				"Decision: retries_exhausted", chipHTML(roleFail, iconAlert, "rollback eligible"),
 				`<th scope="row">image_pull</th><td>pi-3</td><td>2</td><td>ImagePullBackOff</td><td></td><td>back-off pulling image</td>`,
 				`<td>137</td>`,
-				"<caption>Findings for attempt 1</caption>",
+				`<div class="table-scroll" role="region" aria-labelledby="findings-1" tabindex="0">`,
+				`<caption id="findings-1">Findings for attempt 1</caption>`,
 				"<li><code>pi-3</code></li>", "<li>pi-3 pulled nothing for 9m</li>",
 				"Pods were not inspected",
-				`<span class="badge active">retry</span>`,
+				chipHTML(roleRun, iconRetry, "retry"),
 			},
 		},
 		{
 			name:      "hostile diagnosis text is escaped and never linked",
 			path:      "/deployments/11",
 			principal: deployer,
-			want:      []string{"<h2>Attempts</h2>", "&lt;script&gt;alert(1)&lt;/script&gt;", "javascript:alert(1)"},
+			want:      []string{"Sync attempts", "&lt;script&gt;alert(1)&lt;/script&gt;", "javascript:alert(1)"},
 			reject:    []string{hostile, `href="javascript:`, `href="https://evil.example`, "<details>"},
 		},
 		{
 			name:   "finished deployment does not poll",
 			path:   "/deployments/7",
-			want:   []string{`<span class="badge ok">succeeded</span>`, `<div id="live">`},
+			want:   []string{chipHTML(roleOK, iconCheck, "succeeded"), `<div id="live">`},
 			reject: []string{"hx-get", "hx-trigger", `action="/deployments/7/cancel"`},
 		},
 		{
 			name:      "locks",
 			path:      "/locks",
 			principal: deployer,
-			want:      []string{"All apps are locked by user:oidc:bob: release &lt;script&gt;", `action="/locks/global/release"`, `action="/apps/blog/unlock"`, "db work", "locked"},
+			want:      []string{`<p class="freeze-reason">release &lt;script&gt;alert(1)&lt;/script&gt;</p>`, `action="/locks/global/release"`, `action="/apps/blog/unlock"`, "db work", "locked"},
 			reject:    []string{hostile, `action="/locks/global"`},
 		},
 		{
@@ -299,10 +306,10 @@ func TestNoticesAreFixedMessages(t *testing.T) {
 		query string
 		want  string
 	}{
-		{query: "?notice=deploy_queued", want: `<p class="notice" role="status">Deploy queued.</p>`},
+		{query: "?notice=deploy_queued", want: `<p class="notice">Deploy queued.</p>`},
 		{query: "?notice=" + hostile, want: ""},
-		{query: "?notice=blocked", want: `<p class="notice" role="status">Version blocked. It will not be deployed automatically until it is unblocked.</p>`},
-		{query: "?notice=block_exists", want: `<p class="notice" role="status">This version was already blocked.</p>`},
+		{query: "?notice=blocked", want: `<p class="notice">Version blocked. It will not be deployed automatically until it is unblocked.</p>`},
+		{query: "?notice=block_exists", want: `<p class="notice">This version was already blocked.</p>`},
 		{query: "?notice=unknown", want: ""},
 	}
 	for _, tt := range tests {
@@ -419,8 +426,28 @@ func TestLinksWithoutCommitURL(t *testing.T) {
 var (
 	detailsPattern     = regexp.MustCompile(`(?s)<details\b[^>]*>.*?</details>`)
 	destructivePattern = regexp.MustCompile(`action="[^"]*/(rollback|block|unblock|unlock|release|revoke|cancel)"`)
-	livePattern        = regexp.MustCompile(`(?s)<div id="live"[^>]*>.*?</div>`)
 )
+
+var divPattern = regexp.MustCompile(`<div\b|</div>`)
+
+func liveRegion(html string) string {
+	start := strings.Index(html, `<div id="live"`)
+	if start < 0 {
+		return ""
+	}
+	depth := 0
+	for _, m := range divPattern.FindAllStringIndex(html[start:], -1) {
+		if html[start+m[0]+1] == '/' {
+			depth--
+		} else {
+			depth++
+		}
+		if depth == 0 {
+			return html[start : start+m[1]]
+		}
+	}
+	return ""
+}
 
 func pageAs(t *testing.T, f *fakes, path string, principal auth.Principal) string {
 	t.Helper()
@@ -483,8 +510,8 @@ func TestDestructiveActionsNeedASecondStep(t *testing.T) {
 			t.Errorf("no %s form found; the test is not looking at the pages", action)
 		}
 	}
-	if rollbackForms < 3 {
-		t.Errorf("found %d rollback forms, want the app form and one per successful deployment", rollbackForms)
+	if rollbackForms != 2 {
+		t.Errorf("found %d rollback forms, want one on each app page", rollbackForms)
 	}
 }
 
@@ -500,12 +527,12 @@ func TestStateDependentActionsAreRefreshed(t *testing.T) {
 	}{
 		{
 			name: "locked app", fakes: richFakes, path: "/apps/blog",
-			inLive:  []string{`action="/apps/blog/unlock"`, `action="/apps/blog/unblock"`, `name="to_deployment_id" value="8"`},
-			outside: []string{`action="/apps/blog/deployments"`, `id="rollback_reason"`, `action="/apps/blog/block"`},
+			inLive:  []string{`action="/apps/blog/unblock"`},
+			outside: []string{`action="/apps/blog/deployments"`, `id="rollback_to"`, `id="rollback_reason"`, `action="/apps/blog/block"`, `action="/apps/blog/unlock"`},
 		},
 		{
 			name: "unlocked app", fakes: unlockedFakes, path: "/apps/blog",
-			inLive: []string{`action="/apps/blog/lock"`},
+			outside: []string{`action="/apps/blog/lock"`},
 		},
 		{
 			name: "running deployment", fakes: richFakes, path: "/deployments/9",
@@ -524,7 +551,7 @@ func TestStateDependentActionsAreRefreshed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			html := pageAs(t, tt.fakes(), tt.path, deployer)
-			live := livePattern.FindString(html)
+			live := liveRegion(html)
 			for _, want := range tt.inLive {
 				if !strings.Contains(live, want) {
 					t.Errorf("%s is not in the refreshed region", want)
@@ -551,19 +578,19 @@ func TestOverviewQueriesDoNotGrowWithApps(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	if !slices.Equal(f.queue.apps, []string{""}) {
-		t.Errorf("queue reads = %q, want one read of every app", f.queue.apps)
+	if !slices.Equal(f.queue.apps, []string{""}) || len(f.queue.appApps) != 0 {
+		t.Errorf("queue reads = %q and with waits %q, want one read of every app without waits", f.queue.apps, f.queue.appApps)
 	}
-	if f.history.bulk != 2 || len(f.history.filters) != 0 {
-		t.Errorf("history reads = %d bulk and %d per app, want 2 bulk and none per app", f.history.bulk, len(f.history.filters))
+	if f.history.bulk != 2 || len(f.history.filters) != 0 || len(f.history.since) != 1 {
+		t.Errorf("history reads = %d bulk, %d failure counts and %d per app, want 2 bulk, 1 count and none per app", f.history.bulk, len(f.history.since), len(f.history.filters))
 	}
 	html := rec.Body.String()
 	for _, name := range []string{"shop", "wiki", "mail"} {
-		if !strings.Contains(html, `<a href="/apps/`+name+`">`+name+`</a>`) {
+		if !strings.Contains(html, `<a class="app-name" href="/apps/`+name+`">`+name+`</a>`) {
 			t.Errorf("overview does not list %s", name)
 		}
 	}
-	if strings.Count(html, "0 waiting") != 3 || !strings.Contains(html, "1 waiting, 1 in flight") {
+	if strings.Count(html, `<td><span class="muted">none</span></td>`) != 3 || !strings.Contains(html, "<td>1 waiting</td>") {
 		t.Errorf("queue counts are not per app:\n%s", html)
 	}
 }

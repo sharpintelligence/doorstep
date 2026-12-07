@@ -420,6 +420,36 @@ func TestClusterRolesAreReadOnly(t *testing.T) {
 	}
 }
 
+func TestBackupRunnerRoleIsNarrow(t *testing.T) {
+	t.Parallel()
+
+	file := "components/backup-gate/rbac.yaml"
+	if documents := readDocuments(t, file); len(documents) != 1 {
+		t.Errorf("%s holds %d documents, want only the ClusterRole; it is bound per namespace", file, len(documents))
+	}
+	want := []map[string][]string{
+		{"apiGroups": {"batch"}, "resources": {"cronjobs"}, "verbs": {"get"}},
+		{"apiGroups": {"batch"}, "resources": {"jobs"}, "verbs": {"get", "create"}},
+		{"apiGroups": {"postgresql.cnpg.io"}, "resources": {"clusters"}, "verbs": {"get"}},
+		{"apiGroups": {"postgresql.cnpg.io"}, "resources": {"backups"}, "verbs": {"get", "list", "create", "delete"}},
+	}
+	rules := findDocument(t, file, "ClusterRole", "doorstep-backup-runner").lookup(t, "rules").([]any)
+	if len(rules) != len(want) {
+		t.Fatalf("got %d rules, want %d", len(rules), len(want))
+	}
+	for i, item := range rules {
+		rule := item.(map[string]any)
+		if len(rule) != len(want[i]) {
+			t.Errorf("rule %d has keys %v, want only %v", i, rule, want[i])
+		}
+		for key, values := range want[i] {
+			if got := namesFromStrings(rule[key]); !slices.Equal(got, values) {
+				t.Errorf("rule %d %s = %v, want %v", i, key, got, values)
+			}
+		}
+	}
+}
+
 func namesFromStrings(value any) []string {
 	list, _ := value.([]any)
 	var out []string
@@ -437,6 +467,9 @@ func TestImagesArePinnedByDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	overlays = slices.DeleteFunc(overlays, func(name string) bool {
+		return strings.HasPrefix(name, "examples/self-hosted-staging/")
+	})
 	files = append(files, overlays...)
 	if len(overlays) == 0 {
 		t.Fatal("no example overlays found")
@@ -481,6 +514,9 @@ func configFiles(t *testing.T) []string {
 	err := filepath.WalkDir(".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if entry.IsDir() && filepath.Dir(name) == "." && strings.HasPrefix(entry.Name(), overlayPrefix) {
+			return fs.SkipDir
 		}
 		if !entry.IsDir() && entry.Name() == "config.yaml" {
 			files = append(files, name)
@@ -594,6 +630,7 @@ func TestSelfHostedExampleManagesItsOwnImage(t *testing.T) {
 		{"required checks", strings.Join(self.Source.RequiredChecks, ","), "check,lint-manifests,image"},
 		{"pin strategy", self.Pin.Strategy(), config.PinKustomize},
 		{"pinned image", self.Pin.Kustomize.Image, doorstepImage},
+		{"source ref pinned", self.GitOps.PinSourceRef, true},
 		{"migration trailer", self.Migrations != nil && self.Migrations.TrailerEnabled() && len(self.Migrations.Labels) == 0, true},
 		{"automatic rollback", self.AutoRollback, true},
 	}
@@ -604,6 +641,9 @@ func TestSelfHostedExampleManagesItsOwnImage(t *testing.T) {
 	}
 	if timeout := self.ArgoCD.Timeout(); timeout < 5*time.Minute+time.Minute {
 		t.Errorf("sync timeout %s does not cover the 300 s startup probe", timeout)
+	}
+	if self.Staging.Enabled {
+		t.Error("examples/self-hosted enables staging: a new copy would fail every deploy until the staging setup exists")
 	}
 	var gates []string
 	for _, gate := range self.Gates.After {
@@ -623,5 +663,119 @@ func TestSelfHostedExampleManagesItsOwnImage(t *testing.T) {
 	}
 	if len(digests) != 1 || !regexp.MustCompile(digestPattern).MatchString(digests[0]) {
 		t.Errorf("images entries for %s = %v, want exactly one with a digest doorstep can pin", self.Pin.Kustomize.Image, digests)
+	}
+}
+
+func TestStagingCNPGComponentsRecoverWithoutWriting(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		component string
+		kinds     []string
+		source    func(t *testing.T, external map[string]any)
+	}{
+		{
+			name:      "barmanObjectStore",
+			component: "staging-cnpg",
+			kinds:     []string{"Cluster", "NetworkPolicy", "NetworkPolicy"},
+			source: func(t *testing.T, external map[string]any) {
+				t.Helper()
+				store, ok := external["barmanObjectStore"].(map[string]any)
+				if !ok {
+					t.Fatalf("external cluster %v has no barmanObjectStore", external)
+				}
+				credentials := store["s3Credentials"].(map[string]any)
+				for _, key := range []string{"accessKeyId", "secretAccessKey"} {
+					if name := credentials[key].(map[string]any)["name"]; name != "staging-backup-reader" {
+						t.Errorf("%s secret = %v, want staging-backup-reader", key, name)
+					}
+				}
+			},
+		},
+		{
+			name:      "Barman Cloud plugin",
+			component: "staging-cnpg-plugin",
+			kinds:     []string{"Cluster", "NetworkPolicy", "NetworkPolicy", "ObjectStore"},
+			source: func(t *testing.T, external map[string]any) {
+				t.Helper()
+				plugin, ok := external["plugin"].(map[string]any)
+				if !ok {
+					t.Fatalf("external cluster %v has no plugin", external)
+				}
+				if got := plugin["name"]; got != "barman-cloud.cloudnative-pg.io" {
+					t.Errorf("plugin = %v", got)
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := writeOverlay(t, map[string]any{
+				"apiVersion": "kustomize.config.k8s.io/v1beta1",
+				"kind":       "Kustomization",
+				"namespace":  "blog-stage-1-abc123",
+				"components": []string{"../components/" + tt.component},
+			})
+			documents := render(t, dir)
+
+			var kinds []string
+			for _, doc := range documents {
+				kinds = append(kinds, doc["kind"].(string))
+			}
+			slices.Sort(kinds)
+			if !slices.Equal(kinds, tt.kinds) {
+				t.Fatalf("kinds = %v, want %v: nothing may back up or archive from staging", kinds, tt.kinds)
+			}
+
+			cluster := renderedOfKind(documents, "Cluster")[0]
+			spec := cluster.lookup(t, "spec").(map[string]any)
+			for _, forbidden := range []string{"backup", "plugins", "replica"} {
+				if _, ok := spec[forbidden]; ok {
+					t.Errorf("cluster sets %s", forbidden)
+				}
+			}
+			recovery := cluster.lookup(t, "spec", "bootstrap", "recovery").(map[string]any)
+			if _, ok := recovery["recoveryTarget"]; ok {
+				t.Error("recovery sets a target, so it would stop before the end of the WAL")
+			}
+			var external map[string]any
+			for _, item := range spec["externalClusters"].([]any) {
+				if m := item.(map[string]any); m["name"] == recovery["source"] {
+					external = m
+				}
+			}
+			if external == nil {
+				t.Fatalf("recovery source %v names no external cluster", recovery["source"])
+			}
+			tt.source(t, external)
+
+			var policy document
+			for _, candidate := range renderedOfKind(documents, "NetworkPolicy") {
+				if candidate.lookup(t, "metadata", "name") == "staging-cnpg" {
+					policy = candidate
+				}
+			}
+			if got := policy.lookup(t, "metadata", "namespace"); got != "blog-stage-1-abc123" {
+				t.Errorf("policy namespace = %v", got)
+			}
+			selector := policy.lookup(t, "spec", "podSelector", "matchExpressions", 0).(map[string]any)
+			if selector["key"] != "cnpg.io/cluster" || selector["operator"] != "Exists" {
+				t.Errorf("policy selects %v, want the pods labelled cnpg.io/cluster", selector)
+			}
+			if got := policy.lookup(t, "spec", "ingress", 0, "ports", 0, "port"); got != 8000 {
+				t.Errorf("operator ingress port = %v, want 8000", got)
+			}
+			if got := policy.lookup(t, "spec", "ingress", 0, "from", 0, "namespaceSelector", "matchLabels", "kubernetes.io/metadata.name"); got != "cnpg-system" {
+				t.Errorf("operator namespace = %v", got)
+			}
+			if got := len(policy.lookup(t, "spec", "ingress", 0, "ports").([]any)); got != 2 {
+				t.Errorf("operator ingress ports = %d, want 8000 and 5432", got)
+			}
+			if got := len(policy.lookup(t, "spec", "egress").([]any)); got != 4 {
+				t.Errorf("egress rules = %d, want peers, DNS, API server and object store", got)
+			}
+		})
 	}
 }

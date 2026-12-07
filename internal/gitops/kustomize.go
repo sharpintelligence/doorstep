@@ -87,7 +87,7 @@ func (k kustomizeEditor) splice(src []byte, docs []*yaml.Node, value string) ([]
 		return nil, 0, err
 	}
 	if digest != nil {
-		out, err := replaceScalar(src, digest, value)
+		out, err := replaceScalar(src, digest, value, safeScalar)
 		return out, 0, err
 	}
 	if entry.Style&yaml.FlowStyle != 0 {

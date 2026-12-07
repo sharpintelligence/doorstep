@@ -72,44 +72,41 @@ type Options struct {
 	Blocks        BlockService
 	Deploys       DeployService
 	GateReports   GateReporter
-	Skipped       SkippedCommits
-	AppSources    AppSource
+	Promotions    Promotions
 	KnownApp      KnownApp
 	Authenticator Authenticator
 	Middleware    func(http.Handler) http.Handler
 }
 
 type api struct {
-	logger    *slog.Logger
-	history   History
-	queue     QueueReader
-	apps      AppCatalog
-	locks     LockService
-	rollbacks RollbackService
-	blocks    BlockService
-	deploys   DeployService
-	reports   GateReporter
-	skipped   SkippedCommits
-	sources   AppSource
-	known     KnownApp
-	auth      Authenticator
+	logger     *slog.Logger
+	history    History
+	queue      QueueReader
+	apps       AppCatalog
+	locks      LockService
+	rollbacks  RollbackService
+	blocks     BlockService
+	deploys    DeployService
+	reports    GateReporter
+	promotions Promotions
+	known      KnownApp
+	auth       Authenticator
 }
 
 func New(opts Options) http.Handler {
 	a := &api{
-		logger:    opts.Logger,
-		history:   opts.History,
-		queue:     opts.Queue,
-		apps:      opts.Apps,
-		locks:     opts.Locks,
-		rollbacks: opts.Rollbacks,
-		blocks:    opts.Blocks,
-		deploys:   opts.Deploys,
-		reports:   opts.GateReports,
-		skipped:   opts.Skipped,
-		sources:   opts.AppSources,
-		known:     opts.KnownApp,
-		auth:      opts.Authenticator,
+		logger:     opts.Logger,
+		history:    opts.History,
+		queue:      opts.Queue,
+		apps:       opts.Apps,
+		locks:      opts.Locks,
+		rollbacks:  opts.Rollbacks,
+		blocks:     opts.Blocks,
+		deploys:    opts.Deploys,
+		reports:    opts.GateReports,
+		promotions: opts.Promotions,
+		known:      opts.KnownApp,
+		auth:       opts.Authenticator,
 	}
 	if a.logger == nil {
 		a.logger = slog.New(slog.DiscardHandler)
@@ -118,9 +115,6 @@ func New(opts Options) http.Handler {
 	mux := http.NewServeMux()
 	if a.history != nil {
 		a.registerHistory(mux)
-	}
-	if a.skipped != nil && a.sources != nil {
-		a.registerSkipped(mux)
 	}
 	if a.queue != nil && a.apps != nil {
 		a.registerQueue(mux)
@@ -139,6 +133,9 @@ func New(opts Options) http.Handler {
 	}
 	if a.deploysEnabled() {
 		a.registerDeploys(mux)
+	}
+	if a.promotions != nil {
+		a.registerPromotions(mux)
 	}
 	mux.HandleFunc(Prefix, func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, codeNotFound, "no such API endpoint")

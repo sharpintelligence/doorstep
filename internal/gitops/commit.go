@@ -2,14 +2,17 @@ package gitops
 
 import (
 	"context"
+	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 )
 
+const commitWriteTimeout = 30 * time.Second
+
 func (w *Writer) pinCommit(ctx context.Context, repo *github.Repo, req Request) (Result, error) {
 	t := req.Target
-	desired := t.desiredValue(req.Digest)
+	desired := req.desired()
 	var result Result
 	err := w.retryConflicts(ctx, "commit to "+t.Branch, func() error {
 		file, current, err := w.load(ctx, repo, t, t.Branch)
@@ -25,8 +28,8 @@ func (w *Writer) pinCommit(ctx context.Context, repo *github.Repo, req Request) 
 				return err
 			}
 		}
-		previous := t.digestOf(current)
-		edited, err := writeValue(editorFor(t), file.Content, desired)
+		previous := t.digestOf(current.value)
+		edited, err := writePin(t, file.Content, desired)
 		if err != nil {
 			return err
 		}
@@ -34,7 +37,9 @@ func (w *Writer) pinCommit(ctx context.Context, repo *github.Repo, req Request) 
 		if err != nil {
 			return err
 		}
-		sha, err := repo.PutFile(ctx, github.PutFileRequest{
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitWriteTimeout)
+		defer cancel()
+		sha, err := repo.PutFile(writeCtx, github.PutFileRequest{
 			Path:    file.Path,
 			Branch:  t.Branch,
 			Message: subject + "\n\n" + body,

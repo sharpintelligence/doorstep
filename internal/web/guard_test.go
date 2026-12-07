@@ -27,6 +27,8 @@ var wantRoutes = map[string]core.Role{
 	"POST /apps/{app}/unblock":      core.RoleDeployer,
 	"POST /apps/{app}/lock":         core.RoleDeployer,
 	"POST /apps/{app}/unlock":       core.RoleDeployer,
+	"POST /locks/app":               core.RoleDeployer,
+	"POST /blocks":                  core.RoleDeployer,
 	"POST /locks/global":            core.RoleDeployer,
 	"POST /locks/global/release":    core.RoleDeployer,
 	"POST /tokens":                  core.RoleAdmin,
@@ -49,6 +51,8 @@ var routePaths = map[string]string{
 	"POST /apps/{app}/unblock":      "/apps/blog/unblock",
 	"POST /apps/{app}/lock":         "/apps/blog/lock",
 	"POST /apps/{app}/unlock":       "/apps/blog/unlock",
+	"POST /locks/app":               "/locks/app",
+	"POST /blocks":                  "/blocks",
 	"POST /locks/global":            "/locks/global",
 	"POST /locks/global/release":    "/locks/global/release",
 	"POST /tokens":                  "/tokens",
@@ -266,7 +270,6 @@ func TestNewValidatesOptions(t *testing.T) {
 		want   string
 	}{
 		{name: "no history", mutate: func(o *Options) { o.History = nil }, want: "history is required"},
-		{name: "no skipped commits", mutate: func(o *Options) { o.Skipped = nil }, want: "skipped commits is required"},
 		{name: "no tokens", mutate: func(o *Options) { o.Tokens = nil }, want: "tokens is required"},
 		{name: "no login wrapper", mutate: func(o *Options) { o.RequireLogin = nil }, want: "require login is required"},
 		{name: "duplicate app", mutate: func(o *Options) { o.Apps = []App{blogApp, blogApp} }, want: "duplicate app"},

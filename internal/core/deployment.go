@@ -56,12 +56,14 @@ type Deployment struct {
 	PinCommitSHA     string
 	GitOpsRepository string
 	ArgoCDRevision   string
+	ContentVersion   string
 	ParentID         *DeploymentID
 	RollbackOfID     *DeploymentID
 	SupersededByID   *DeploymentID
 	FailureReason    string
 	Migration        bool
 	MigrationReason  string
+	SkipReason       string
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	StartedAt        *time.Time
@@ -69,7 +71,10 @@ type Deployment struct {
 }
 
 func (d Deployment) Validate() error {
-	errs := []error{d.Target.Validate(), d.Commit.Validate(), d.Image.Validate()}
+	errs := []error{d.Target.Validate(), d.Commit.Validate()}
+	if !d.Promoted() {
+		errs = append(errs, d.Image.Validate())
+	}
 	if !d.Kind.Valid() {
 		errs = append(errs, fmt.Errorf("unknown deployment kind %q", d.Kind))
 	}
@@ -88,6 +93,9 @@ func (d Deployment) Validate() error {
 	if d.PinCommitSHA != "" {
 		errs = append(errs, prefixError("pin commit", ValidateCommitSHA(d.PinCommitSHA)))
 	}
+	if d.ContentVersion != "" {
+		errs = append(errs, ValidateContentVersion(d.ContentVersion))
+	}
 	errs = append(errs, validateMigration(d.Migration, d.MigrationReason))
 	switch d.Kind {
 	case KindRollback:
@@ -102,9 +110,25 @@ func (d Deployment) Validate() error {
 	return errors.Join(errs...)
 }
 
+func (d Deployment) Promoted() bool {
+	return d.Image == ImageRef{}
+}
+
 func prefixError(prefix string, err error) error {
 	if err == nil {
 		return nil
 	}
 	return fmt.Errorf("%s: %w", prefix, err)
+}
+
+func (d Deployment) SameVersion(o Deployment) bool {
+	switch {
+	case d.Promoted() != o.Promoted():
+		return false
+	case !d.Promoted():
+		return d.Digest == o.Digest
+	case d.ContentVersion != "" && o.ContentVersion != "":
+		return d.ContentVersion == o.ContentVersion
+	}
+	return d.Commit.SHA == o.Commit.SHA
 }

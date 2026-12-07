@@ -113,7 +113,9 @@ func TestCatalogCheckSecrets(t *testing.T) {
 		{Name: "ops", Type: NotifySlack, WebhookURLEnv: "SLACK_URL"},
 		{Name: "hook", Type: NotifyWebhook, URLFile: "/run/secrets/hook-url", SecretEnv: "HOOK_SECRET"},
 		{Name: "public", Type: NotifyWebhook, URL: "https://hooks.example.com"},
+		{Name: "ntfy", Type: NotifyWebhook, URLEnv: "NTFY_URL", Headers: []Header{{Name: "Authorization", ValueFile: "/run/secrets/ntfy-token"}}},
 	}}
+	ntfyToken := map[string]string{"/run/secrets/ntfy-token": "Bearer " + secretValue}
 
 	tests := []struct {
 		name    string
@@ -123,8 +125,14 @@ func TestCatalogCheckSecrets(t *testing.T) {
 	}{
 		{
 			name:  "all resolved",
-			env:   map[string]string{"SLACK_URL": secretValue, "HOOK_SECRET": secretValue},
-			files: map[string]string{"/run/secrets/hook-url": "https://hooks.example.com/" + secretValue},
+			env:   map[string]string{"SLACK_URL": secretValue, "HOOK_SECRET": secretValue, "NTFY_URL": "https://ntfy.example.com/" + secretValue},
+			files: map[string]string{"/run/secrets/hook-url": "https://hooks.example.com/" + secretValue, "/run/secrets/ntfy-token": "Bearer " + secretValue},
+		},
+		{
+			name:    "secret header over plain http",
+			env:     map[string]string{"SLACK_URL": secretValue, "HOOK_SECRET": secretValue, "NTFY_URL": "http://ntfy.example.com/" + secretValue},
+			files:   map[string]string{"/run/secrets/hook-url": "https://hooks.example.com/" + secretValue, "/run/secrets/ntfy-token": "Bearer " + secretValue},
+			wantErr: []string{"notification ntfy url: plain http would send the headers from value_env or value_file unencrypted"},
 		},
 		{
 			name: "every failure reported",
@@ -137,7 +145,8 @@ func TestCatalogCheckSecrets(t *testing.T) {
 		},
 		{
 			name:    "one missing",
-			env:     map[string]string{"SLACK_URL": secretValue, "HOOK_SECRET": secretValue + "\n"},
+			env:     map[string]string{"SLACK_URL": secretValue, "HOOK_SECRET": secretValue + "\n", "NTFY_URL": "http://127.0.0.1/" + secretValue},
+			files:   ntfyToken,
 			wantErr: []string{"notification hook url"},
 		},
 	}

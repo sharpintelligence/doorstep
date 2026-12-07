@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "id": "00112233445566778899aabbccddeeff",
+  "type": "deploy.skipped",
+  "occurred_at": "2026-11-23T10:30:00Z",
+  "app": "blog",
+  "environment": "prod",
+  "actor": "doorstep",
+  "message": "No code changes since #41, which is already running. 1 file changed: README.md.",
+  "deployment": {
+    "id": 42,
+    "kind": "deploy",
+    "state": "skipped",
+    "source": "webhook",
+    "requested_by": "alice",
+    "commit": {
+      "repository": "example-user/blog",
+      "sha": "0123456789abcdef0123456789abcdef01234567"
+    },
+    "image": "ghcr.io/example-user/blog:0123456789abcdef0123456789abcdef01234567",
+    "finished_at": "2026-11-23T10:30:00Z",
+    "url": "https://doorstep.example.com/deployments/42"
+  }
+}

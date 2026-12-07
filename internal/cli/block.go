@@ -45,7 +45,8 @@ func newBlockCommand(lookupEnv LookupEnv) *cobra.Command {
 		Use:   "block <app> <digest|commit> --reason <reason>",
 		Short: "Stop a version of an app from being deployed automatically",
 		Long: "Stop a version of an app from being deployed automatically. A digest block stops deploys that resolve to that image digest; " +
-			"a commit block stops the commit from being queued. Rollbacks are never blocked. doorstep rollback blocks the version it replaces on its own.",
+			"a commit block stops the commit from being queued. For a promoted app, blocking a commit holds back its change: every later merge that leaves " +
+			"the files it changed as they are in that commit. Rollbacks are never blocked. doorstep rollback blocks the version it replaces on its own.",
 		Example: "  doorstep block blog sha256:4f1c... --reason \"leaks memory\"\n" +
 			"  doorstep block blog 0123456789abcdef0123456789abcdef01234567 --reason \"bad migration\"",
 		Args: cobra.ExactArgs(2),
@@ -150,7 +151,7 @@ func writeBlockTable(out io.Writer, app string, blocks []blockInfo) error {
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "ID\tDIGEST\tCOMMIT\tBY\tSINCE\tIN GIT\tREASON")
+	_, _ = fmt.Fprintln(w, "ID\tDIGEST\tCOMMIT\tFILES\tBY\tSINCE\tIN GIT\tREASON")
 	for _, b := range blocks {
 		digest, commit, inGit := "-", "-", "no"
 		if b.Digest != "" {
@@ -162,8 +163,8 @@ func writeBlockTable(out io.Writer, app string, blocks []blockInfo) error {
 		if b.RecordedInGit {
 			inGit = "yes"
 		}
-		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			b.ID, digest, commit, printable(b.CreatedBy), b.CreatedAt.UTC().Format(time.RFC3339), inGit, printable(b.Reason))
+		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			b.ID, digest, commit, valueOrDash(b.files()), printable(b.CreatedBy), b.CreatedAt.UTC().Format(time.RFC3339), inGit, printable(b.Reason))
 	}
 	return w.Flush()
 }

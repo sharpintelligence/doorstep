@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +52,11 @@ type fakeHistory struct {
 	pages     map[core.DeploymentID]store.DeploymentPage
 	histories map[core.DeploymentID]store.DeploymentHistory
 	current   *core.Deployment
+	currents  []core.Deployment
+	latest    []core.Deployment
+	failed    int
+	gateReads int
+	since     []time.Time
 	filters   []store.DeploymentFilter
 	bulk      int
 	err       error
@@ -64,6 +70,15 @@ func (f *fakeHistory) ListDeployments(_ context.Context, filter store.Deployment
 		return store.DeploymentPage{}, f.err
 	}
 	page := f.pages[filter.Before]
+	if len(filter.States) > 0 {
+		var matching []core.Deployment
+		for _, d := range page.Items {
+			if slices.Contains(filter.States, d.State) {
+				matching = append(matching, d)
+			}
+		}
+		page = store.DeploymentPage{Items: matching}
+	}
 	if filter.Limit > 0 && len(page.Items) > filter.Limit {
 		page.Items = page.Items[:filter.Limit]
 	}
@@ -93,6 +108,9 @@ func (f *fakeHistory) CurrentDeployments(context.Context) ([]core.Deployment, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bulk++
+	if f.currents != nil {
+		return f.currents, f.err
+	}
 	if f.current == nil {
 		return nil, f.err
 	}
@@ -103,6 +121,9 @@ func (f *fakeHistory) LatestDeployments(context.Context) ([]core.Deployment, err
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bulk++
+	if f.latest != nil {
+		return f.latest, f.err
+	}
 	newest := f.pages[0].Items
 	if len(newest) == 0 {
 		return nil, f.err
@@ -110,34 +131,32 @@ func (f *fakeHistory) LatestDeployments(context.Context) ([]core.Deployment, err
 	return newest[:1], f.err
 }
 
-type fakeSkipped struct {
-	mu      sync.Mutex
-	commits []core.TrackedCommit
-	filters []store.SkippedCommitFilter
-	err     error
-}
-
-func (f *fakeSkipped) ListSkippedCommits(_ context.Context, filter store.SkippedCommitFilter) ([]core.TrackedCommit, error) {
+func (f *fakeHistory) ListGateResultsFor(_ context.Context, ids []core.DeploymentID) (map[core.DeploymentID][]core.GateResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.filters = append(f.filters, filter)
-	if f.err != nil {
-		return nil, f.err
-	}
-	var out []core.TrackedCommit
-	for _, c := range f.commits {
-		if c.SkippedAt == nil || (!filter.Since.IsZero() && c.SkippedAt.Before(filter.Since)) || (!filter.Until.IsZero() && !c.SkippedAt.Before(filter.Until)) {
-			continue
+	f.gateReads++
+	out := map[core.DeploymentID][]core.GateResult{}
+	for _, id := range ids {
+		if gates := f.histories[id].Gates; gates != nil {
+			out[id] = gates
 		}
-		out = append(out, c)
 	}
-	return out, nil
+	return out, f.err
+}
+
+func (f *fakeHistory) CountFailedSince(_ context.Context, since time.Time) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.since = append(f.since, since)
+	return f.failed, f.err
 }
 
 type fakeQueue struct {
 	mu      sync.Mutex
 	entries []core.QueueEntry
 	apps    []string
+	appApps []string
+	waits   map[core.DeploymentID]*core.QueueWait
 }
 
 func (f *fakeQueue) Entries(_ context.Context, app string) ([]core.QueueEntry, error) {
@@ -145,6 +164,19 @@ func (f *fakeQueue) Entries(_ context.Context, app string) ([]core.QueueEntry, e
 	defer f.mu.Unlock()
 	f.apps = append(f.apps, app)
 	return f.entries, nil
+}
+
+func (f *fakeQueue) AppEntries(_ context.Context, app string) ([]core.QueueEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.appApps = append(f.appApps, app)
+	return f.entries, nil
+}
+
+func (f *fakeQueue) DeploymentWait(_ context.Context, d core.Deployment) *core.QueueWait {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.waits[d.ID]
 }
 
 type fakeLocks struct {
@@ -156,6 +188,8 @@ type fakeLocks struct {
 	unlocks   []string
 	lockErr   error
 	unlockErr error
+	listErr   error
+	lists     int
 }
 
 func (f *fakeLocks) Lock(_ context.Context, req locks.Request) (core.Lock, error) {
@@ -174,7 +208,10 @@ func (f *fakeLocks) Unlock(_ context.Context, target *core.Target, actor core.Ac
 }
 
 func (f *fakeLocks) List(context.Context) ([]core.Lock, error) {
-	return f.locks, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lists++
+	return f.locks, f.listErr
 }
 
 func (f *fakeLocks) ListLockEvents(_ context.Context, limit int) ([]core.LockEvent, error) {
@@ -191,6 +228,15 @@ type fakeRollbacks struct {
 	blockReqs   []rollback.BlockRequest
 	blockExists bool
 	blockErr    error
+	otherBlocks []core.Block
+	blockLists  int
+	blockCounts int
+	listErr     error
+	pins        bool
+}
+
+func (f *fakeRollbacks) Eligible(current *core.Deployment, to core.Deployment, blocks []core.Block) bool {
+	return rollback.Eligible(f.pins, current, to, blocks)
 }
 
 func (f *fakeRollbacks) Rollback(_ context.Context, req rollback.Request) (rollback.Result, error) {
@@ -207,6 +253,24 @@ func (f *fakeRollbacks) Rollback(_ context.Context, req rollback.Request) (rollb
 
 func (f *fakeRollbacks) ListBlocks(context.Context, core.Target) ([]core.Block, error) {
 	return f.blocks, nil
+}
+
+func (f *fakeRollbacks) ListActiveBlocks(_ context.Context, limit int) (store.ActiveBlocks, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.blockLists++
+	all := append(append([]core.Block(nil), f.blocks...), f.otherBlocks...)
+	return store.ActiveBlocks{Items: all[:min(limit, len(all))], Total: len(all)}, f.listErr
+}
+
+func (f *fakeRollbacks) CountActiveBlocks(context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.blockCounts++
+	if f.listErr != nil {
+		return 0, f.listErr
+	}
+	return len(f.blocks) + len(f.otherBlocks), nil
 }
 
 func (f *fakeRollbacks) Block(_ context.Context, req rollback.BlockRequest) (core.Block, bool, error) {
@@ -300,7 +364,6 @@ func (f *fakeTokens) Revoke(_ context.Context, name string, _ auth.Requester) er
 
 type fakes struct {
 	history   *fakeHistory
-	skipped   *fakeSkipped
 	queue     *fakeQueue
 	locks     *fakeLocks
 	rollbacks *fakeRollbacks
@@ -312,7 +375,6 @@ type fakes struct {
 func newFakes() *fakes {
 	return &fakes{
 		history:   &fakeHistory{pages: map[core.DeploymentID]store.DeploymentPage{}, histories: map[core.DeploymentID]store.DeploymentHistory{}},
-		skipped:   &fakeSkipped{},
 		queue:     &fakeQueue{},
 		locks:     &fakeLocks{},
 		rollbacks: &fakeRollbacks{},
@@ -338,10 +400,10 @@ func (f *fakes) options(logs io.Writer) Options {
 		Now:          func() time.Time { return testNow },
 		Apps:         []App{blogApp},
 		History:      f.history,
-		Skipped:      f.skipped,
 		Queue:        f.queue,
 		Locks:        f.locks,
 		LockEvents:   f.locks,
+		BlockList:    f.rollbacks,
 		Rollbacks:    f.rollbacks,
 		Blocks:       f.rollbacks,
 		Deploys:      f.deploys,

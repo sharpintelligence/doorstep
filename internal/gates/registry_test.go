@@ -3,9 +3,13 @@ package gates_test
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -295,4 +299,53 @@ apps:
 	if p, ok := empty["api"]; !ok || len(p.Before) != 0 || len(p.After) != 0 {
 		t.Errorf("plans = %+v, want an empty plan for api", empty)
 	}
+}
+
+func TestEveryRegisteredGateKindIsPrimed(t *testing.T) {
+	t.Parallel()
+
+	r := gates.NewRegistry()
+	f := newBuiltinFakes()
+	backup := newBackupFixture(t)
+	registrations := map[string]error{
+		"builtins":   gates.RegisterBuiltins(r, f.deps()),
+		"prometheus": gates.RegisterPrometheus(r, gates.Prometheus{}),
+		"job":        gates.RegisterJobGate(r, gates.JobGateDeps{Jobs: &fakeJobs{}, Applications: f.apps}),
+		"external":   gates.RegisterExternal(r, newFakeReports()),
+		"backup":     gates.RegisterBackup(r, backup.deps),
+	}
+	for name, err := range registrations {
+		if err != nil {
+			t.Fatalf("register %s: %v", name, err)
+		}
+	}
+	m := metrics.New(metrics.Options{})
+	m.Recorder().PrimeApp("web")
+	primed := primedGateKinds(t, m.Gatherer())
+	if kinds := gates.RegisteredKinds(r); !slices.Equal(kinds, primed) {
+		t.Errorf("registered gate kinds = %v, primed gate kinds = %v; they must match", kinds, primed)
+	}
+}
+
+func primedGateKinds(t *testing.T, g prometheus.Gatherer) []metrics.GateKind {
+	t.Helper()
+
+	families, err := g.Gather()
+	if err != nil {
+		t.Fatalf("gather metrics: %v", err)
+	}
+	seen := map[metrics.GateKind]bool{}
+	for _, family := range families {
+		if family.GetName() != "doorstep_gate_evaluation_duration_seconds" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "gate" {
+					seen[metrics.GateKind(label.GetValue())] = true
+				}
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
 }

@@ -49,26 +49,12 @@ type SchemaAhead struct {
 	MinBinarySchema int64
 }
 
-type migrateOptions struct {
-	sessionLock bool
-}
-
-type MigrateOption func(*migrateOptions)
-
-func WithoutSessionLock() MigrateOption {
-	return func(o *migrateOptions) { o.sessionLock = false }
-}
-
-func (s *Store) Migrate(ctx context.Context, logger *slog.Logger, opts ...MigrateOption) (applied []AppliedMigration, err error) {
+func (s *Store) Migrate(ctx context.Context, logger *slog.Logger) (applied []AppliedMigration, err error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	settings := migrateOptions{sessionLock: true}
-	for _, opt := range opts {
-		opt(&settings)
-	}
 
-	provider, closeProvider, err := s.migrationProvider(ctx, logger, settings.sessionLock)
+	provider, closeProvider, err := s.migrationProvider(ctx, logger, true)
 	if err != nil {
 		return nil, err
 	}

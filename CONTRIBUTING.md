@@ -17,7 +17,7 @@ CI also runs `just lint-manifests`, `just vuln` and an image build. `just deadco
 `just test` runs `go test -race -shuffle=on -count=1 ./...`. Postgres tests read `DOORSTEP_TEST_DATABASE_URL` and skip without it; `DOORSTEP_TEST_REQUIRE_DATABASE=true` makes them fail instead, as in CI:
 
 ```sh
-container=$(docker run -d --rm -e POSTGRES_PASSWORD=doorstep -p 127.0.0.1:0:5432 postgres:18-alpine)
+container=$(docker run -d --rm -e POSTGRES_PASSWORD=doorstep -p 127.0.0.1:0:5432 postgres:18-alpine -c max_locks_per_transaction=512 -c max_connections=500)
 port=$(docker port "$container" 5432 | cut -d: -f2)
 export DOORSTEP_TEST_DATABASE_URL="postgres://postgres:doorstep@127.0.0.1:$port/postgres?sslmode=disable"
 export DOORSTEP_TEST_REQUIRE_DATABASE=true
@@ -25,7 +25,7 @@ just test
 docker stop "$container"
 ```
 
-Each test gets its own schema (`storetest.Open(t)`), so they run in parallel. Tests never call real GitHub, registries, clusters or identity providers: use the fakes in `internal/github/githubtest`, `internal/registry/registrytest` and `internal/argocd/argocdtest`. `internal/cli/engine_integration_test.go` runs the real server end to end against them.
+Each test gets its own schema (`storetest.Open(t)`), so they run in parallel; `max_locks_per_transaction=512` keeps Postgres from failing with `out of shared memory` when many schemas migrate and drop at once. Tests never call real GitHub, registries, clusters or identity providers: use the fakes in `internal/github/githubtest`, `internal/registry/registrytest` and `internal/argocd/argocdtest`. `internal/cli/engine_integration_test.go` runs the real server end to end against them.
 
 Tests also check non-Go files: `docs/docs_test.go` (links resolve; `docs/configuration.md` lists every setting, flag and environment variable) and `deploy/kustomize/manifests_test.go` (the manifests match the code and stay locked down).
 
@@ -46,7 +46,7 @@ doorstep upgrades itself with a rolling update, so the previous release must kee
 - **Contract** in a later one, after the expand is deployed: drops, renames, type changes, `NOT NULL`. Put these in `NNNNN_contract_description.sql`, which must raise the floor: `UPDATE schema_compatibility SET min_binary_schema = <newest migration of the release deployed before it>;`. `just check` rejects destructive statements anywhere else.
 - Check what the test cannot see: values or JSON shapes old code cannot parse, unique indexes behind `ON CONFLICT`, large backfills that lock tables.
 - Name constraints and indexes explicitly, and index every foreign key.
-- A pull request that adds a migration needs a `Doorstep-Migration: true` line in a commit message, kept in the squash message, so the self-hosted install flags the release. The `migration-trailer` CI job checks it.
+- The self-hosted install flags any release that changes `internal/store/migrations/` (`migrations.paths`), so its backup gate runs and automatic rollback is withheld. A `Doorstep-Migration: true` line in a commit message is an optional extra signal; nothing requires it.
 
 ## Decisions
 
@@ -54,7 +54,7 @@ Write an ADR for a decision that is expensive to reverse ([process](docs/decisio
 
 ## Pull requests
 
-One focused change with an imperative subject; `just check` passes; behaviour changes come with tests and docs. Pull requests are squash merged, and merging to `main` deploys the project's own install. Maintainers track work in [beads](https://github.com/gastownhall/beads) (`bd`); contributors use GitHub Issues and leave `.beads/` alone.
+One focused change with an imperative subject; `just check` passes; behaviour changes come with tests and docs. Pull requests are squash merged, and merging to `main` deploys the project's own install. Maintainers track work in [beads](https://github.com/gastownhall/beads) (`bd`); contributors use GitHub Issues and leave `.beads/` alone. In a fresh clone, maintainers run `bd bootstrap` to pull issues from the Dolt remote and `bd hooks install` to add beads' git hooks to the untracked `.git/hooks`.
 
 ## Releasing
 

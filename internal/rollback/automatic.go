@@ -123,13 +123,25 @@ func (r AutomaticRequest) validate() error {
 }
 
 func (s *Service) automaticOnce(ctx context.Context, req AutomaticRequest) (AutomaticResult, error) {
+	prepared, err := s.prepareContent(ctx, req.Deployment.Target, func(r Repository) (core.Deployment, core.Deployment, bool) {
+		plan, err := s.planAutomatic(ctx, r, req.Deployment)
+		if err != nil || plan.Outcome != OutcomeQueued {
+			return core.Deployment{}, core.Deployment{}, false
+		}
+		return req.Deployment, *plan.To, true
+	})
+	if err != nil {
+		s.logger.WarnContext(ctx, "reading the content of an automatic rollback failed; blocking only the failing commit",
+			slog.String("app", req.Deployment.Target.String()), slog.Int64("failed_id", int64(req.Deployment.ID)), slog.String("error", err.Error()))
+		prepared = &contentPlan{bad: req.Deployment.ID}
+	}
 	var result AutomaticResult
-	err := s.repo.InTx(ctx, func(tx Repository) error {
+	err = s.repo.InTx(ctx, func(tx Repository) error {
 		bad := req.Deployment
 		if err := tx.LockTarget(ctx, bad.Target); err != nil {
 			return err
 		}
-		plan, err := planAutomatic(ctx, tx, bad)
+		plan, err := s.planAutomatic(ctx, tx, bad)
 		if err != nil {
 			return err
 		}
@@ -141,6 +153,13 @@ func (s *Service) automaticOnce(ctx context.Context, req AutomaticRequest) (Auto
 
 		actor := req.Actor.String()
 		to := *plan.To
+		content, err := s.planFor(prepared, bad, to)
+		if errors.Is(err, core.ErrStateConflict) && prepared != nil && !prepared.known {
+			content, err = contentPlan{}, nil
+		}
+		if err != nil {
+			return err
+		}
 		rb, _, err := tx.EnqueueDeployment(ctx, core.Deployment{
 			Target:       bad.Target,
 			Kind:         core.KindRollback,
@@ -159,7 +178,7 @@ func (s *Service) automaticOnce(ctx context.Context, req AutomaticRequest) (Auto
 		if err != nil {
 			return err
 		}
-		block, cancelled, err := blockReplaced(ctx, tx, blockFor(bad.Target, req.Reason, req.Actor, bad, to), rb.ID)
+		block, cancelled, err := blockReplaced(ctx, tx, blockFor(bad.Target, req.Reason, req.Actor, bad, to, content), rb.ID)
 		if err != nil {
 			return err
 		}
@@ -176,7 +195,7 @@ func (s *Service) automaticOnce(ctx context.Context, req AutomaticRequest) (Auto
 	return result, err
 }
 
-func planAutomatic(ctx context.Context, tx Repository, bad core.Deployment) (Plan, error) {
+func (s *Service) planAutomatic(ctx context.Context, tx Repository, bad core.Deployment) (Plan, error) {
 	err := openRollback(ctx, tx, bad.Target)
 	if _, ok := errors.AsType[*core.RollbackInProgressError](err); ok {
 		return Plan{Outcome: OutcomeRollbackInProgress}, nil
@@ -184,14 +203,14 @@ func planAutomatic(ctx context.Context, tx Repository, bad core.Deployment) (Pla
 	if err != nil {
 		return Plan{}, err
 	}
-	to, err := tx.LastSuccessfulDeployment(ctx, bad.Target, "")
+	to, err := s.lastSuccessful(ctx, tx, bad)
 	if errors.Is(err, core.ErrNotFound) {
 		return Plan{Outcome: OutcomeNoTarget}, nil
 	}
 	if err != nil {
 		return Plan{}, err
 	}
-	if to.Digest == bad.Digest {
+	if s.sameVersion(bad, to) {
 		return Plan{Outcome: OutcomeSameVersion, To: &to}, nil
 	}
 	crossed, err := tx.MigrationsBetween(ctx, bad.Target, to, bad)

@@ -17,9 +17,15 @@ const (
 var ErrCommitNotFound = errors.New("commit not found")
 
 type CommitRange struct {
-	Status  Comparison
-	Total   int
-	Commits []CommitInfo
+	Status         Comparison
+	Total          int
+	Commits        []CommitInfo
+	Files          []ChangedFile
+	FilesTruncated bool
+}
+
+func (r CommitRange) Changes() FileComparison {
+	return FileComparison{Status: r.Status, Files: r.Files, Truncated: r.FilesTruncated}
 }
 
 type ChangedFile struct {
@@ -33,11 +39,33 @@ type FileComparison struct {
 	Truncated bool
 }
 
+type CommitChanges struct {
+	Files     []ChangedFile
+	Truncated bool
+}
+
 type CommitPullRequest struct {
 	Number  int
+	URL     string
 	Merged  bool
 	BaseRef string
 	Labels  []string
+}
+
+type fileResponse struct {
+	Filename         string `json:"filename"`
+	PreviousFilename string `json:"previous_filename"`
+}
+
+func changedFiles(in []fileResponse) ([]ChangedFile, bool, error) {
+	var out []ChangedFile
+	for _, f := range in {
+		if f.Filename == "" {
+			return nil, false, errors.New("a changed file has no name")
+		}
+		out = append(out, ChangedFile{Path: f.Filename, PreviousPath: f.PreviousFilename})
+	}
+	return out, len(in) >= MaxCompareFiles, nil
 }
 
 type commitResponse struct {
@@ -68,6 +96,7 @@ func (c *Client) CommitRange(ctx context.Context, owner, repo, base, head string
 		Status       Comparison       `json:"status"`
 		TotalCommits int              `json:"total_commits"`
 		Commits      []commitResponse `json:"commits"`
+		Files        []fileResponse   `json:"files"`
 	}
 	path += "?" + url.Values{"per_page": {strconv.Itoa(limit)}}.Encode()
 	if err := c.Do(ctx, http.MethodGet, path, nil, &out); err != nil {
@@ -81,7 +110,11 @@ func (c *Client) CommitRange(ctx context.Context, owner, repo, base, head string
 	default:
 		return CommitRange{}, fmt.Errorf("compare %s...%s in %s/%s: unexpected status %q", base, head, owner, repo, out.Status)
 	}
-	r := CommitRange{Status: out.Status, Total: max(out.TotalCommits, len(out.Commits))}
+	files, truncated, err := changedFiles(out.Files)
+	if err != nil {
+		return CommitRange{}, fmt.Errorf("compare %s...%s in %s/%s: %w", base, head, owner, repo, err)
+	}
+	r := CommitRange{Status: out.Status, Total: max(out.TotalCommits, len(out.Commits)), Files: files, FilesTruncated: truncated}
 	for _, commit := range out.Commits[:min(len(out.Commits), limit)] {
 		if !commitSHAPattern.MatchString(commit.SHA) {
 			return CommitRange{}, fmt.Errorf("compare %s...%s in %s/%s: %w: %q", base, head, owner, repo, ErrInvalidCommitSHA, commit.SHA)
@@ -102,11 +135,8 @@ func (c *Client) CompareFiles(ctx context.Context, owner, repo, base, head strin
 		}
 	}
 	var out struct {
-		Status Comparison `json:"status"`
-		Files  []struct {
-			Filename         string `json:"filename"`
-			PreviousFilename string `json:"previous_filename"`
-		} `json:"files"`
+		Status Comparison     `json:"status"`
+		Files  []fileResponse `json:"files"`
 	}
 	path += "?" + url.Values{"per_page": {"1"}}.Encode()
 	if err := c.Do(ctx, http.MethodGet, path, nil, &out); err != nil {
@@ -120,14 +150,11 @@ func (c *Client) CompareFiles(ctx context.Context, owner, repo, base, head strin
 	default:
 		return FileComparison{}, fmt.Errorf("compare files %s...%s in %s/%s: unexpected status %q", base, head, owner, repo, out.Status)
 	}
-	r := FileComparison{Status: out.Status, Truncated: len(out.Files) >= MaxCompareFiles}
-	for _, f := range out.Files {
-		if f.Filename == "" {
-			return FileComparison{}, fmt.Errorf("compare files %s...%s in %s/%s: a changed file has no name", base, head, owner, repo)
-		}
-		r.Files = append(r.Files, ChangedFile{Path: f.Filename, PreviousPath: f.PreviousFilename})
+	files, truncated, err := changedFiles(out.Files)
+	if err != nil {
+		return FileComparison{}, fmt.Errorf("compare files %s...%s in %s/%s: %w", base, head, owner, repo, err)
 	}
-	return r, nil
+	return FileComparison{Status: out.Status, Files: files, Truncated: truncated}, nil
 }
 
 func (c *Client) Commit(ctx context.Context, owner, repo, sha string) (CommitInfo, error) {
@@ -148,6 +175,32 @@ func (c *Client) Commit(ctx context.Context, owner, repo, sha string) (CommitInf
 	return out.info(), nil
 }
 
+func (c *Client) CommitFiles(ctx context.Context, owner, repo, sha string) (CommitChanges, error) {
+	path, err := commitPath(owner, repo, sha)
+	if err != nil {
+		return CommitChanges{}, err
+	}
+	var out struct {
+		SHA   string         `json:"sha"`
+		Files []fileResponse `json:"files"`
+	}
+	path += "?" + url.Values{"per_page": {strconv.Itoa(MaxCompareFiles)}}.Encode()
+	if err := c.Do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		if hasStatus(err, http.StatusNotFound) || hasStatus(err, http.StatusUnprocessableEntity) {
+			return CommitChanges{}, fmt.Errorf("files of commit %s in %s/%s: %w: %w", sha, owner, repo, ErrCommitNotFound, err)
+		}
+		return CommitChanges{}, fmt.Errorf("files of commit %s in %s/%s: %w", sha, owner, repo, err)
+	}
+	if out.SHA != sha {
+		return CommitChanges{}, fmt.Errorf("files of commit %s in %s/%s: response names commit %q", sha, owner, repo, out.SHA)
+	}
+	files, truncated, err := changedFiles(out.Files)
+	if err != nil {
+		return CommitChanges{}, fmt.Errorf("files of commit %s in %s/%s: %w", sha, owner, repo, err)
+	}
+	return CommitChanges{Files: files, Truncated: truncated}, nil
+}
+
 func (c *Client) CommitPullRequests(ctx context.Context, owner, repo, sha string) ([]CommitPullRequest, error) {
 	path, err := commitPath(owner, repo, sha, "pulls")
 	if err != nil {
@@ -155,6 +208,7 @@ func (c *Client) CommitPullRequests(ctx context.Context, owner, repo, sha string
 	}
 	var out []struct {
 		Number   int     `json:"number"`
+		HTMLURL  string  `json:"html_url"`
 		Merged   bool    `json:"merged"`
 		MergedAt *string `json:"merged_at"`
 		Base     struct {
@@ -173,7 +227,7 @@ func (c *Client) CommitPullRequests(ctx context.Context, owner, repo, sha string
 	}
 	pulls := make([]CommitPullRequest, 0, len(out))
 	for _, p := range out {
-		pr := CommitPullRequest{Number: p.Number, Merged: p.Merged || p.MergedAt != nil, BaseRef: p.Base.Ref}
+		pr := CommitPullRequest{Number: p.Number, URL: p.HTMLURL, Merged: p.Merged || p.MergedAt != nil, BaseRef: p.Base.Ref}
 		for _, l := range p.Labels {
 			pr.Labels = append(pr.Labels, l.Name)
 		}

@@ -24,6 +24,8 @@ const (
 	permissionHint         = "grant the GitHub App 'Deployments: Read and write' on the repository, or set apps[].source.deployments: false; see docs/install.md"
 )
 
+var errNoGitHubDeployment = errors.New("no github deployment to update")
+
 type RepoClients interface {
 	RepoClient(ctx context.Context, owner, repo string) (*github.Client, error)
 }
@@ -97,7 +99,7 @@ func (g *GitHub) Accepts(n core.Notification) bool {
 	if n.Deployment.Commit.Validate() != nil {
 		return false
 	}
-	_, _, ok := splitRepository(n.Deployment.Commit.Repository)
+	_, _, ok := github.SplitRepository(n.Deployment.Commit.Repository)
 	return ok
 }
 
@@ -112,7 +114,7 @@ func (g *GitHub) report(ctx context.Context, n core.Notification) error {
 	}
 	d := n.Deployment
 	repository := d.Commit.Repository
-	owner, repo, ok := splitRepository(repository)
+	owner, repo, ok := github.SplitRepository(repository)
 	if !ok {
 		return permanent(fmt.Errorf("%w: %q", github.ErrInvalidRepository, repository))
 	}
@@ -122,6 +124,9 @@ func (g *GitHub) report(ctx context.Context, n core.Notification) error {
 	}
 	key := cacheKey(repository, d.ID)
 	id, err := g.deploymentID(ctx, client, owner, repo, key, n)
+	if errors.Is(err, errNoGitHubDeployment) {
+		return nil
+	}
 	if err != nil {
 		return g.classify(ctx, repository, err)
 	}
@@ -159,6 +164,9 @@ func (g *GitHub) deploymentID(ctx context.Context, client *github.Client, owner,
 			g.remember(key, e.ID)
 			return e.ID, nil
 		}
+	}
+	if n.Kind == core.NotificationDeploySkipped {
+		return 0, errNoGitHubDeployment
 	}
 	payload := githubPayload{DoorstepDeploymentID: int64(d.ID), Kind: string(d.Kind)}
 	if rollbackOf, ok := rollbackOfID(n); ok {
@@ -264,14 +272,6 @@ func hasAPIStatus(err error, status int) bool {
 	return ok && apiErr.StatusCode == status
 }
 
-func splitRepository(repository string) (string, string, bool) {
-	owner, repo, ok := strings.Cut(repository, "/")
-	if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
-		return "", "", false
-	}
-	return owner, repo, true
-}
-
 func githubState(kind core.NotificationKind) (github.DeploymentState, bool) {
 	switch kind {
 	case core.NotificationDeployQueued:
@@ -282,7 +282,7 @@ func githubState(kind core.NotificationKind) (github.DeploymentState, bool) {
 		return github.DeploymentSuccess, true
 	case core.NotificationDeployFailed:
 		return github.DeploymentFailure, true
-	case core.NotificationDeployCancelled, core.NotificationDeploySuperseded:
+	case core.NotificationDeployCancelled, core.NotificationDeploySuperseded, core.NotificationDeploySkipped:
 		return github.DeploymentInactive, true
 	case core.NotificationDeployRetrying, core.NotificationLockChanged, core.NotificationLockReminder:
 		return "", false
@@ -293,7 +293,7 @@ func githubState(kind core.NotificationKind) (github.DeploymentState, bool) {
 func isTerminal(kind core.NotificationKind) bool {
 	switch kind {
 	case core.NotificationDeploySucceeded, core.NotificationDeployRolledBack, core.NotificationDeployFailed,
-		core.NotificationDeployCancelled, core.NotificationDeploySuperseded:
+		core.NotificationDeployCancelled, core.NotificationDeploySuperseded, core.NotificationDeploySkipped:
 		return true
 	case core.NotificationDeployQueued, core.NotificationDeployStarted, core.NotificationDeployRetrying, core.NotificationLockChanged, core.NotificationLockReminder:
 		return false
@@ -337,6 +337,8 @@ func statusDescription(n core.Notification) string {
 			return "Superseded by " + deploymentRef(*d.SupersededByID)
 		}
 		return "Superseded"
+	case core.NotificationDeploySkipped:
+		return "Skipped: no code changes"
 	case core.NotificationDeployRetrying, core.NotificationLockChanged, core.NotificationLockReminder:
 		return ""
 	}

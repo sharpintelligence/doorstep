@@ -17,6 +17,8 @@ const (
 
 	MergeableBehind = "behind"
 	MergeableDirty  = "dirty"
+
+	maxPullsPerPage = 100
 )
 
 type PullRequest struct {
@@ -207,6 +209,33 @@ func (r *Repo) UpdatePullRequestBranch(ctx context.Context, number int, expected
 		return fmt.Errorf("update branch of pull request #%d in %s: %w", number, r.FullName(), err)
 	}
 	return nil
+}
+
+func (c *Client) OpenPullRequests(ctx context.Context, owner, repo, base string, limit int) ([]PullRequest, error) {
+	if err := validateRef(base); err != nil {
+		return nil, err
+	}
+	p, err := repoPath(owner, repo, "pulls")
+	if err != nil {
+		return nil, err
+	}
+	limit = min(max(limit, 1), maxPullsPerPage)
+	query := url.Values{
+		"state":     {PullStateOpen},
+		"base":      {base},
+		"sort":      {"updated"},
+		"direction": {"desc"},
+		"per_page":  {strconv.Itoa(limit)},
+	}
+	var out []pullResponse
+	if err := c.Do(ctx, http.MethodGet, p+"?"+query.Encode(), nil, &out); err != nil {
+		return nil, fmt.Errorf("list open pull requests into %s in %s/%s: %w", base, owner, repo, err)
+	}
+	pulls := make([]PullRequest, 0, min(len(out), limit))
+	for _, pr := range out[:min(len(out), limit)] {
+		pulls = append(pulls, pr.toPullRequest())
+	}
+	return pulls, nil
 }
 
 func (r *Repo) pullEndpoint(number int) string {

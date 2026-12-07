@@ -1,7 +1,6 @@
 package gates_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/gates"
+	"github.com/sharpintelligence/doorstep/internal/logging/logtest"
 	"github.com/sharpintelligence/doorstep/internal/metrics"
 )
 
@@ -23,30 +24,13 @@ func (f gateFunc) Evaluate(ctx context.Context, req gates.Request) (gates.Evalua
 	return f(ctx, req)
 }
 
-type fakeClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func newClock() *fakeClock {
-	return &fakeClock{now: time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)}
-}
-
-func (c *fakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
+func newClock() *clocktest.Clock {
+	return clocktest.New(time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC))
 }
 
 type fakeStore struct {
 	mu        sync.Mutex
-	clock     *fakeClock
+	clock     *clocktest.Clock
 	rows      map[string]core.GateResult
 	order     []string
 	records   []core.GateResult
@@ -55,7 +39,7 @@ type fakeStore struct {
 	refuse    func(core.GateResult) error
 }
 
-func newStore(clock *fakeClock) *fakeStore {
+func newStore(clock *clocktest.Clock) *fakeStore {
 	return &fakeStore{clock: clock, rows: map[string]core.GateResult{}}
 }
 
@@ -237,41 +221,25 @@ func bind(name string, phase core.GatePhase, g gates.Gate) gates.Binding {
 }
 
 type harness struct {
-	clock    *fakeClock
+	clock    *clocktest.Clock
 	store    *fakeStore
 	metrics  *fakeMetrics
 	observer *recordingObserver
-	logs     *syncBuffer
+	logs     *logtest.Recorder
 	eval     *gates.Evaluator
-}
-
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }
 
 func newHarness(t *testing.T, plan gates.Plan, mutate ...func(*gates.Options)) *harness {
 	t.Helper()
-	h := &harness{clock: newClock(), metrics: &fakeMetrics{}, observer: &recordingObserver{}, logs: &syncBuffer{}}
+	logger, logs := logtest.New()
+	h := &harness{clock: newClock(), metrics: &fakeMetrics{}, observer: &recordingObserver{}, logs: logs}
 	h.store = newStore(h.clock)
 	opts := gates.Options{
 		Store:     h.store,
 		Plans:     map[string]gates.Plan{"web": plan},
 		Metrics:   h.metrics,
 		Observers: []gates.Observer{h.observer},
-		Logger:    slog.New(slog.NewTextHandler(h.logs, nil)),
+		Logger:    logger,
 		Now:       h.clock.Now,
 	}
 	for _, m := range mutate {

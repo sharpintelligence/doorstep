@@ -230,7 +230,7 @@ func slackColor(n core.Notification) string {
 		return colorFailure
 	case core.NotificationDeployRolledBack, core.NotificationDeployRetrying:
 		return colorWarning
-	case core.NotificationDeployCancelled, core.NotificationDeploySuperseded:
+	case core.NotificationDeployCancelled, core.NotificationDeploySuperseded, core.NotificationDeploySkipped:
 		return colorNeutral
 	case core.NotificationLockChanged:
 		if n.LockChange == core.LockReleased {

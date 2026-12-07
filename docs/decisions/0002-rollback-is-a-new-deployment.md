@@ -1,7 +1,7 @@
 # 0002: A rollback is a new deployment
 
 - Status: Accepted
-- Date: 2026-11-23
+- Date: 2026-12-05
 
 ## Context
 
@@ -11,7 +11,7 @@
 
 A rollback is its own deployment row, not a phase of the deployment it reverts.
 
-- It has `kind = rollback`, `rollback_of_id` pointing at the reverted deployment, and the previous digest as its image. It is queued at a higher priority than deploys, so it is next for its target.
+- It has `kind = rollback`, `rollback_of_id` pointing at the reverted deployment, and the previous digest as its image, or for a promoted app the target's promoted `main` commit ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)). It is queued at a higher priority than deploys, so it is next for its target.
 - It moves through the deploy states: `queued → resolving → pinning → syncing → verifying → succeeded`, or `failed`/`cancelled`. The engine skips the CI and soak gates for it but still waits for synced and healthy.
 - The reverted deployment ends in an ordinary terminal state. A deploy whose gates fail after pinning ends `failed`; the engine fails it, deletes its queue entry and enqueues the rollback in one transaction. A deploy still in flight when an operator rolls back is `cancelled`, and the rollback takes over its lock.
 - There are no `rolling_back`, `rolled_back` or `rollback_failed` states; terminal states have no outgoing transitions. "Was this rolled back, and did it work" is a read: the latest deployment whose `rollback_of_id` names it, and its state.
@@ -29,7 +29,7 @@ Keeps deploy and rollback in one record, but needs a second copy of the pin, syn
 
 ## Consequences
 
-- `core.State` and the `deployments` check list nine states: `queued`, `resolving`, `pinning`, `syncing`, `verifying`, `succeeded`, `failed`, `cancelled`, `superseded`. Active states are `resolving`, `pinning`, `syncing` and `verifying`.
+- `core.State` and the `deployments` check list the states `queued`, `resolving`, `pinning`, `syncing`, `verifying`, `succeeded`, `failed`, `cancelled` and `superseded`, plus `skipped` ([ADR 0024](0024-skip-commits-that-change-nothing-deployable.md)) and `staging` ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)). Active states are `resolving`, `staging`, `pinning`, `syncing` and `verifying`. Rollbacks never stage, so they keep the path above.
 - The queue claims only deployments that are `queued` or active, so an entry left by a terminal deployment is never handed out.
 - UI, API and notifications show a rollback as a `rollback` deployment linked to the one it reverts.
 - Retrying a rollback is a new rollback deployment with `parent_id` set, like any retry.

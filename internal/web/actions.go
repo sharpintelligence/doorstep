@@ -44,6 +44,21 @@ func appPath(app App) string {
 	return "/apps/" + url.PathEscape(app.Name)
 }
 
+func returnPath(r *http.Request, fallback string) string {
+	if r.PostFormValue("return") == locksPath {
+		return locksPath
+	}
+	return fallback
+}
+
+func (h *Handler) renderFailure(w http.ResponseWriter, r *http.Request, app App, status int, message string) {
+	if returnPath(r, "") == locksPath {
+		h.renderLocks(w, r, status, message, locksForm{})
+		return
+	}
+	h.renderApp(w, r, app, 0, status, message, appForm{})
+}
+
 func deploymentPath(id core.DeploymentID) string {
 	return "/deployments/" + strconv.FormatInt(int64(id), 10)
 }
@@ -61,6 +76,7 @@ func (h *Handler) deploy(w http.ResponseWriter, r *http.Request) {
 		CommitSHA:    strings.TrimSpace(r.PostFormValue("commit_sha")),
 		Urgent:       r.PostFormValue("urgent") != "",
 		DeployReason: r.PostFormValue("reason"),
+		Failed:       "deploy",
 	}
 	result, err := h.deploys.Deploy(r.Context(), deploys.Request{
 		Target:    app.Target,
@@ -150,7 +166,8 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	form := appForm{RollbackReason: r.PostFormValue("reason")}
+	toRaw := strings.TrimSpace(r.PostFormValue("to_deployment_id"))
+	form := appForm{RollbackTo: toRaw, RollbackReason: r.PostFormValue("reason"), Failed: "rollback"}
 	req := rollback.Request{
 		Target:           app.Target,
 		Reason:           form.RollbackReason,
@@ -158,7 +175,6 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 		Actor:            principal.Actor,
 		Role:             principal.Role,
 	}
-	toRaw := strings.TrimSpace(r.PostFormValue("to_deployment_id"))
 	if toRaw != "" {
 		to, err := parseID(toRaw)
 		if err != nil {
@@ -174,7 +190,9 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 	}
 	if crossing, ok := errors.AsType[*core.MigrationRollbackError](err); ok {
 		view := confirmMigrationView{App: app, To: crossing.To, Migrations: crossing.Migrations, ToDeploymentID: toRaw, Reason: form.RollbackReason}
-		h.render(w, r, http.StatusConflict, "confirm_migration", h.newPage(r, "Confirm rollback", "apps", view))
+		p := h.newPage(r, "Confirm rollback of "+app.Name, "apps", view)
+		p.Crumbs = []crumb{{Text: "Apps", URL: "/"}, {Text: app.Name, URL: "/apps/" + url.PathEscape(app.Name)}}
+		h.render(w, r, http.StatusConflict, "confirm_migration", p)
 		return
 	}
 	status, message := rollbackError(err)
@@ -204,6 +222,41 @@ func rollbackError(err error) (int, string) {
 	}
 }
 
+func parseBlockRef(raw string) (core.BlockRef, bool) {
+	ref, err := core.ParseBlockRef(raw)
+	return ref, err == nil
+}
+
+type blockOutcome struct {
+	status  int
+	message string
+	notice  string
+}
+
+func (h *Handler) takeBlock(r *http.Request, principal auth.Principal, app App, form appForm) (blockOutcome, error) {
+	ref, valid := parseBlockRef(strings.ToLower(strings.TrimSpace(form.BlockRef)))
+	if !valid {
+		return blockOutcome{status: http.StatusBadRequest, message: "Not blocked: name a sha256 digest or a full commit SHA."}, nil
+	}
+	_, created, err := h.blocks.Block(r.Context(), rollback.BlockRequest{
+		Target: app.Target,
+		Ref:    ref,
+		Reason: form.BlockReason,
+		Actor:  principal.Actor,
+		Role:   principal.Role,
+	})
+	switch {
+	case errors.Is(err, core.ErrInvalidBlock):
+		return blockOutcome{status: http.StatusBadRequest, message: "Not blocked: " + err.Error()}, nil
+	case err != nil:
+		return blockOutcome{}, err
+	case created:
+		return blockOutcome{notice: "blocked"}, nil
+	default:
+		return blockOutcome{notice: "block_exists"}, nil
+	}
+}
+
 func (h *Handler) block(w http.ResponseWriter, r *http.Request) {
 	app, ok := h.lookupApp(w, r)
 	if !ok {
@@ -213,28 +266,42 @@ func (h *Handler) block(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	values := appForm{BlockRef: r.PostFormValue("ref"), BlockReason: r.PostFormValue("reason")}
-	ref, err := core.ParseBlockRef(strings.ToLower(strings.TrimSpace(values.BlockRef)))
-	if err != nil {
-		h.renderApp(w, r, app, 0, http.StatusBadRequest, "Not blocked: name a sha256 digest or a full commit SHA.", values)
-		return
-	}
-	_, created, err := h.blocks.Block(r.Context(), rollback.BlockRequest{
-		Target: app.Target,
-		Ref:    ref,
-		Reason: values.BlockReason,
-		Actor:  principal.Actor,
-		Role:   principal.Role,
-	})
+	values := appForm{BlockRef: r.PostFormValue("ref"), BlockReason: r.PostFormValue("reason"), Failed: "block"}
+	out, err := h.takeBlock(r, principal, app, values)
 	switch {
-	case errors.Is(err, core.ErrInvalidBlock):
-		h.renderApp(w, r, app, 0, http.StatusBadRequest, "Not blocked: "+err.Error(), values)
 	case err != nil:
 		h.internalError(w, r, err)
-	case created:
-		seeOther(w, appPath(app), "blocked")
+	case out.status != 0:
+		h.renderApp(w, r, app, 0, out.status, out.message, values)
 	default:
-		seeOther(w, appPath(app), "block_exists")
+		seeOther(w, appPath(app), out.notice)
+	}
+}
+
+func (h *Handler) blockFromLocks(w http.ResponseWriter, r *http.Request) {
+	principal, ok := h.formPrincipal(w, r)
+	if !ok {
+		return
+	}
+	form := locksForm{
+		Failed:      "block",
+		BlockApp:    r.PostFormValue("app"),
+		BlockRef:    r.PostFormValue("ref"),
+		BlockReason: r.PostFormValue("reason"),
+	}
+	app, known := h.byName[form.BlockApp]
+	if !known {
+		h.renderLocks(w, r, http.StatusBadRequest, "Not blocked: choose one of the configured apps.", form)
+		return
+	}
+	out, err := h.takeBlock(r, principal, app, appForm{BlockRef: form.BlockRef, BlockReason: form.BlockReason})
+	switch {
+	case err != nil:
+		h.internalError(w, r, err)
+	case out.status != 0:
+		h.renderLocks(w, r, out.status, out.message, form)
+	default:
+		seeOther(w, locksPath, out.notice)
 	}
 }
 
@@ -249,17 +316,17 @@ func (h *Handler) unblock(w http.ResponseWriter, r *http.Request) {
 	}
 	ref, err := core.ParseBlockRef(strings.TrimSpace(r.PostFormValue("ref")))
 	if err != nil {
-		h.renderApp(w, r, app, 0, http.StatusBadRequest, "Not unblocked: name a sha256 digest or a full commit SHA.", appForm{})
+		h.renderFailure(w, r, app, http.StatusBadRequest, "Not unblocked: name a sha256 digest or a full commit SHA.")
 		return
 	}
 	_, err = h.blocks.Unblock(r.Context(), app.Target, ref, principal.Actor, principal.Role)
 	switch {
 	case err == nil:
-		seeOther(w, appPath(app), "unblocked")
+		seeOther(w, returnPath(r, appPath(app)), "unblocked")
 	case errors.Is(err, core.ErrNotFound):
-		h.renderApp(w, r, app, 0, http.StatusNotFound, "Not unblocked: "+ref.String()+" is not blocked for "+app.Name+".", appForm{})
+		h.renderFailure(w, r, app, http.StatusNotFound, "Not unblocked: "+ref.String()+" is not blocked for "+app.Name+".")
 	case errors.Is(err, core.ErrInvalidBlock):
-		h.renderApp(w, r, app, 0, http.StatusBadRequest, "Not unblocked: "+err.Error(), appForm{})
+		h.renderFailure(w, r, app, http.StatusBadRequest, "Not unblocked: "+err.Error())
 	default:
 		h.internalError(w, r, err)
 	}
@@ -292,6 +359,22 @@ func lockError(err error) (int, string) {
 	}
 }
 
+func (h *Handler) takeLock(r *http.Request, principal auth.Principal, app App) (lockForm, int, string, error) {
+	target := app.Target
+	req, form, message := lockRequest(r, principal, &target)
+	if message != "" {
+		return form, http.StatusBadRequest, message, nil
+	}
+	if _, err := h.locks.Lock(r.Context(), req); err != nil {
+		status, message := lockError(err)
+		if status == http.StatusInternalServerError {
+			return form, 0, "", err
+		}
+		return form, status, message, nil
+	}
+	return form, 0, "", nil
+}
+
 func (h *Handler) lockApp(w http.ResponseWriter, r *http.Request) {
 	app, ok := h.lookupApp(w, r)
 	if !ok {
@@ -301,23 +384,38 @@ func (h *Handler) lockApp(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	target := app.Target
-	req, form, message := lockRequest(r, principal, &target)
-	values := appForm{LockReason: form.Reason, LockExpiresIn: form.ExpiresIn}
-	if message != "" {
-		h.renderApp(w, r, app, 0, http.StatusBadRequest, message, values)
+	form, status, message, err := h.takeLock(r, principal, app)
+	switch {
+	case err != nil:
+		h.internalError(w, r, err)
+	case status != 0:
+		h.renderApp(w, r, app, 0, status, message, appForm{LockReason: form.Reason, LockExpiresIn: form.ExpiresIn, Failed: "lock"})
+	default:
+		seeOther(w, appPath(app), "locked")
+	}
+}
+
+func (h *Handler) lockFromLocks(w http.ResponseWriter, r *http.Request) {
+	principal, ok := h.formPrincipal(w, r)
+	if !ok {
 		return
 	}
-	if _, err := h.locks.Lock(r.Context(), req); err != nil {
-		status, message := lockError(err)
-		if status == http.StatusInternalServerError {
-			h.internalError(w, r, err)
-			return
-		}
-		h.renderApp(w, r, app, 0, status, message, values)
+	name := r.PostFormValue("app")
+	app, known := h.byName[name]
+	if !known {
+		form := locksForm{Failed: "lock", LockApp: name, AppLock: lockForm{Reason: r.PostFormValue("reason"), ExpiresIn: strings.TrimSpace(r.PostFormValue("expires_in"))}}
+		h.renderLocks(w, r, http.StatusBadRequest, "Not locked: choose one of the configured apps.", form)
 		return
 	}
-	seeOther(w, appPath(app), "locked")
+	form, status, message, err := h.takeLock(r, principal, app)
+	switch {
+	case err != nil:
+		h.internalError(w, r, err)
+	case status != 0:
+		h.renderLocks(w, r, status, message, locksForm{Failed: "lock", LockApp: name, AppLock: form})
+	default:
+		seeOther(w, locksPath, "locked")
+	}
 }
 
 func (h *Handler) unlockApp(w http.ResponseWriter, r *http.Request) {
@@ -333,9 +431,9 @@ func (h *Handler) unlockApp(w http.ResponseWriter, r *http.Request) {
 	_, err := h.locks.Unlock(r.Context(), &target, principal.Actor, principal.Role)
 	switch {
 	case err == nil:
-		seeOther(w, appPath(app), "unlocked")
+		seeOther(w, returnPath(r, appPath(app)), "unlocked")
 	case errors.Is(err, core.ErrNotFound):
-		h.renderApp(w, r, app, 0, http.StatusNotFound, "Not unlocked: "+app.Name+" is not locked.", appForm{})
+		h.renderFailure(w, r, app, http.StatusNotFound, "Not unlocked: "+app.Name+" is not locked.")
 	default:
 		h.internalError(w, r, err)
 	}
@@ -348,7 +446,7 @@ func (h *Handler) lockGlobal(w http.ResponseWriter, r *http.Request) {
 	}
 	req, form, message := lockRequest(r, principal, nil)
 	if message != "" {
-		h.renderLocks(w, r, http.StatusBadRequest, message, form)
+		h.renderLocks(w, r, http.StatusBadRequest, message, locksForm{Failed: "global", Global: form})
 		return
 	}
 	if _, err := h.locks.Lock(r.Context(), req); err != nil {
@@ -357,10 +455,10 @@ func (h *Handler) lockGlobal(w http.ResponseWriter, r *http.Request) {
 			h.internalError(w, r, err)
 			return
 		}
-		h.renderLocks(w, r, status, message, form)
+		h.renderLocks(w, r, status, message, locksForm{Failed: "global", Global: form})
 		return
 	}
-	seeOther(w, "/locks", "global_locked")
+	seeOther(w, locksPath, "global_locked")
 }
 
 func (h *Handler) unlockGlobal(w http.ResponseWriter, r *http.Request) {
@@ -371,9 +469,9 @@ func (h *Handler) unlockGlobal(w http.ResponseWriter, r *http.Request) {
 	_, err := h.locks.Unlock(r.Context(), nil, principal.Actor, principal.Role)
 	switch {
 	case err == nil:
-		seeOther(w, "/locks", "global_unlocked")
+		seeOther(w, locksPath, "global_unlocked")
 	case errors.Is(err, core.ErrNotFound):
-		h.renderLocks(w, r, http.StatusNotFound, "Not unlocked: there is no global lock.", lockForm{})
+		h.renderLocks(w, r, http.StatusNotFound, "Not unlocked: there is no global lock.", locksForm{})
 	default:
 		h.internalError(w, r, err)
 	}
