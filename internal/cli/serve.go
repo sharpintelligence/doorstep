@@ -151,7 +151,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		return err
 	}
 
-	st, err := openStore(ctx, cfg.Database)
+	st, err := waitForStore(ctx, cfg.Database, logger)
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/spf13/pflag"
@@ -87,11 +88,21 @@ func resolveConfig(changed func(name string) bool, overrides config.Config, file
 }
 
 func openStore(ctx context.Context, db config.Database) (*store.Store, error) {
+	return openDatabase(ctx, db, store.Open)
+}
+
+func waitForStore(ctx context.Context, db config.Database, logger *slog.Logger) (*store.Store, error) {
+	return openDatabase(ctx, db, func(ctx context.Context, connString string) (*store.Store, error) {
+		return store.OpenWaiting(ctx, connString, store.Wait{Logger: logger})
+	})
+}
+
+func openDatabase(ctx context.Context, db config.Database, open func(context.Context, string) (*store.Store, error)) (*store.Store, error) {
 	connString, err := db.ConnString(os.ReadFile)
 	if err != nil {
 		return nil, err
 	}
-	st, err := store.Open(ctx, connString)
+	st, err := open(ctx, connString)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}

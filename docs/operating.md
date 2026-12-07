@@ -172,6 +172,7 @@ Staging cannot cover this: Argo CD's install is cluster-scoped, so a staging cop
 
 | Symptom | Cause and fix |
 | --- | --- |
+| `waiting for database` at startup, then `open database: ... gave up after` | Postgres was unreachable or still starting for 60 seconds. Check that it is running and that its Service and NetworkPolicy let doorstep reach it; the pod restarts and tries again. |
 | A merge does not deploy | Check its CI against `required_checks`; a red head blocks everything until a green commit follows. Check for a freeze, a block, or a `skipped` deployment in the app's history, whose reason says what changed. To deploy it anyway, `doorstep deploy <app> <sha>`. |
 | Deploy waits in `resolving`, then fails after 15 minutes | The image `<repository>:<full sha>` is not in the registry yet, or credentials are wrong. Try `doorstep image resolve`. |
 | `ErrPinNotFound` | No `images` entry named `pin.kustomize.image`, or nothing at `pin.yaml.path`. Add it, even as `digest: ""`. With `gitops.pin_source_ref`, also no remote entry of `source.repo` with a `?ref=` in `resources` or `components`. |

@@ -77,7 +77,7 @@ func migrate(ctx context.Context, stdout, logOutput io.Writer, cfg config.Config
 	if err != nil {
 		return err
 	}
-	st, err := openStore(ctx, cfg.Database)
+	st, err := waitForStore(ctx, cfg.Database, logger)
 	if err != nil {
 		return err
 	}
