@@ -2,8 +2,8 @@ package deployable
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -11,7 +11,21 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/pathglob"
 )
 
-const shortSHALength = 7
+var BuiltinIgnorePaths = []string{
+	"**/*.md",
+	"**/*.markdown",
+	"docs/**",
+	"LICENSE",
+	"LICENSE.*",
+	"NOTICE",
+	"CODEOWNERS",
+	".github/CODEOWNERS",
+	".github/ISSUE_TEMPLATE/**",
+	".github/PULL_REQUEST_TEMPLATE*",
+	".gitignore",
+	".gitattributes",
+	".editorconfig",
+}
 
 type Baselines interface {
 	DeployBaseline(ctx context.Context, t core.Target) (core.Deployment, bool, error)
@@ -20,25 +34,27 @@ type Baselines interface {
 type Compare func(ctx context.Context, repository, base, head string) (github.FileComparison, error)
 
 type Request struct {
-	Target      core.Target
-	Commit      core.Commit
-	IgnorePaths []string
-	Baselines   Baselines
-	Compare     Compare
-	Logger      *slog.Logger
+	Target         core.Target
+	Commit         core.Commit
+	IgnorePaths    []string
+	MigrationPaths []string
+	Baselines      Baselines
+	Compare        Compare
+	Logger         *slog.Logger
 }
 
 type Skip struct {
 	Baseline core.Deployment
-	Files    int
+	Paths    []string
+	Builtin  bool
+}
+
+func (s Skip) Files() int {
+	return len(s.Paths)
 }
 
 func (s Skip) Reason() string {
-	return core.CleanSkipReason(fmt.Sprintf("only ignored paths changed since %s (%d files)", shortSHA(s.Baseline.Commit.SHA), s.Files))
-}
-
-func shortSHA(sha string) string {
-	return sha[:min(len(sha), shortSHALength)]
+	return Reason(s.Baseline.ID, s.Paths, s.Builtin)
 }
 
 func Check(ctx context.Context, r Request) (Skip, bool) {
@@ -67,10 +83,33 @@ func Check(ctx context.Context, r Request) (Skip, bool) {
 			"baseline", baseline.Commit.SHA, "comparison", string(cmp.Status), "files", len(cmp.Files), "truncated", cmp.Truncated)
 		return Skip{}, false
 	}
-	if !onlyIgnored(r.IgnorePaths, cmp.Files) {
+	if touchesAny(r.MigrationPaths, cmp.Files) || !onlyIgnored(r.IgnorePaths, cmp.Files) {
 		return Skip{}, false
 	}
-	return Skip{Baseline: baseline, Files: len(cmp.Files)}, true
+	paths := make([]string, 0, len(cmp.Files))
+	for _, f := range cmp.Files {
+		paths = append(paths, f.Path)
+	}
+	builtin := containsAll(r.IgnorePaths, BuiltinIgnorePaths) && onlyIgnored(BuiltinIgnorePaths, cmp.Files)
+	return Skip{Baseline: baseline, Paths: paths, Builtin: builtin}, true
+}
+
+func containsAll(have, want []string) bool {
+	for _, w := range want {
+		if !slices.Contains(have, w) {
+			return false
+		}
+	}
+	return true
+}
+
+func touchesAny(patterns []string, files []github.ChangedFile) bool {
+	for _, f := range files {
+		if pathglob.MatchAny(patterns, f.Path) || (f.PreviousPath != "" && pathglob.MatchAny(patterns, f.PreviousPath)) {
+			return true
+		}
+	}
+	return false
 }
 
 func onlyIgnored(patterns []string, files []github.ChangedFile) bool {

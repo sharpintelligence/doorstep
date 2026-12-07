@@ -666,7 +666,11 @@ func skipCommit(t *testing.T, c core.TrackedCommit, reason string) func(tx *stor
 		if _, err := enqueueDeployment(t, c)(tx); err != nil {
 			return 0, err
 		}
-		return 0, fmt.Errorf("decided: %w", &core.SkippedError{Reason: reason})
+		d := newDeployment(c.Target.App)
+		d.Source, d.RequestedBy = core.SourceWebhook, "octocat"
+		d.Commit = c.Commit
+		d.Image.Tag = c.Commit.SHA
+		return 0, fmt.Errorf("decided: %w", &core.SkippedError{Reason: reason, Deployment: d})
 	}
 }
 
@@ -680,16 +684,31 @@ func TestSettleTrackedCommitSkipsCommit(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("SettleTrackedCommit = %v, %v, want no error and not enqueued", ok, err)
 	}
-	if got.Open() || got.SkippedAt == nil || got.SkipReason != "no deployable changes since x" || got.EnqueuedAt != nil || got.DeploymentID != nil || got.ChecksState != core.ChecksSuccess {
-		t.Errorf("tracked commit = %+v, want it skipped with the evaluation saved", got)
+	if got.Open() || got.SkippedAt == nil || got.SkipReason != "no deployable changes since x" || got.EnqueuedAt == nil || got.DeploymentID == nil || got.ChecksState != core.ChecksSuccess {
+		t.Errorf("tracked commit = %+v, want it skipped, linked and with the evaluation saved", got)
 	}
-	if n := queryInt(t, st, "SELECT count(*) FROM deployments"); n != 0 {
-		t.Errorf("%d deployments left after a skip, want 0", n)
+	if n := queryInt(t, st, "SELECT count(*) FROM deployments"); n != 1 {
+		t.Errorf("%d deployments after a skip, want only the skipped one", n)
+	}
+	if n := queryInt(t, st, "SELECT count(*) FROM queue_entries"); n != 0 {
+		t.Errorf("%d queue entries after a skip, want 0", n)
+	}
+	h, err := st.GetDeploymentHistory(t.Context(), *got.DeploymentID)
+	if err != nil {
+		t.Fatalf("DeploymentHistory: %v", err)
+	}
+	d := h.Deployment
+	if d.State != core.StateSkipped || d.Kind != core.KindDeploy || d.Source != core.SourceWebhook || d.RequestedBy != "octocat" ||
+		d.Commit != c.Commit || d.Image.Tag != c.Commit.SHA || d.FinishedAt == nil || d.StartedAt != nil || d.SupersededByID != nil {
+		t.Errorf("skipped deployment = %+v", d)
+	}
+	if len(h.Events) != 2 || h.Events[1].To != core.StateSkipped || h.Events[1].From != core.StateQueued || h.Events[1].Message != got.SkipReason {
+		t.Errorf("events = %+v, want queued then skipped with the reason", h.Events)
 	}
 	if stored := mustGetTracked(t, st, c.ID); stored.SkippedAt == nil || stored.SkipReason != got.SkipReason {
 		t.Errorf("stored commit = %+v, want the skip persisted", stored)
 	}
-	if again, ok := mustSettle(t, st, c, evaluation(core.ChecksSuccess, evaluatedAt.Add(time.Minute))); ok || again.EnqueuedAt != nil {
+	if again, ok := mustSettle(t, st, c, evaluation(core.ChecksSuccess, evaluatedAt.Add(time.Minute))); ok || again.DeploymentID == nil || *again.DeploymentID != *got.DeploymentID {
 		t.Errorf("settling a skipped commit = %+v, %v, want it left alone", again, ok)
 	}
 	open, err := st.OpenTrackedCommits(t.Context(), []core.FollowedBranch{followed("blog", "Acme/blog", "main")}, 10)
@@ -947,82 +966,5 @@ func TestTrackedCommitStaysClosedWhenItsDeploymentIsDeleted(t *testing.T) {
 	}
 	if _, ok, err := st.SettleTrackedCommit(t.Context(), c.ID, evaluation(core.ChecksSuccess, evaluatedAt.Add(time.Hour)), refuseEnqueue(t)); err != nil || ok {
 		t.Errorf("SettleTrackedCommit = %v, %v, want no new deployment", ok, err)
-	}
-}
-
-func mustSkipAt(t *testing.T, st *store.Store, c core.TrackedCommit, at time.Time) core.TrackedCommit {
-	t.Helper()
-	if _, _, err := st.SettleTrackedCommit(t.Context(), c.ID, evaluation(core.ChecksSuccess, evaluatedAt), skipCommit(t, c, "docs only")); err != nil {
-		t.Fatalf("SettleTrackedCommit(%d): %v", c.ID, err)
-	}
-	mustExec(t, st, "UPDATE tracked_commits SET skipped_at = $2 WHERE id = $1", c.ID, at)
-	return mustGetTracked(t, st, c.ID)
-}
-
-func TestListSkippedCommits(t *testing.T) {
-	t.Parallel()
-
-	st := storetest.Open(t)
-	at := func(minutes int) time.Time { return evaluatedAt.Add(time.Duration(minutes) * time.Minute) }
-	oldest := mustSkipAt(t, st, mustTrack(t, st, newTrackedCommit("blog", shaOf('a'))), at(1))
-	middle := mustSkipAt(t, st, mustTrack(t, st, newTrackedCommit("blog", shaOf('b'))), at(2))
-	newest := mustSkipAt(t, st, mustTrack(t, st, newTrackedCommit("blog", shaOf('c'))), at(3))
-	mustEnqueueCommit(t, st, mustTrack(t, st, newTrackedCommit("blog", shaOf('d'))))
-	mustTrack(t, st, newTrackedCommit("blog", shaOf('e')))
-	mustSkipAt(t, st, mustTrack(t, st, newTrackedCommit("api", shaOf('f'))), at(2))
-	release := newTrackedCommit("blog", shaOf('1'))
-	release.Branch = "release"
-	released := mustSkipAt(t, st, mustTrack(t, st, release), at(2))
-
-	blog := followed("blog", "acme/BLOG", "main")
-	tests := []struct {
-		name   string
-		filter store.SkippedCommitFilter
-		want   []core.TrackedCommitID
-	}{
-		{name: "newest first", filter: store.SkippedCommitFilter{Branch: blog}, want: []core.TrackedCommitID{newest.ID, middle.ID, oldest.ID}},
-		{name: "limit", filter: store.SkippedCommitFilter{Branch: blog, Limit: 2}, want: []core.TrackedCommitID{newest.ID, middle.ID}},
-		{name: "since is inclusive", filter: store.SkippedCommitFilter{Branch: blog, Since: at(2)}, want: []core.TrackedCommitID{newest.ID, middle.ID}},
-		{name: "until is exclusive", filter: store.SkippedCommitFilter{Branch: blog, Until: at(2)}, want: []core.TrackedCommitID{oldest.ID}},
-		{name: "window", filter: store.SkippedCommitFilter{Branch: blog, Since: at(2), Until: at(3)}, want: []core.TrackedCommitID{middle.ID}},
-		{name: "other branch", filter: store.SkippedCommitFilter{Branch: followed("blog", "Acme/blog", "release")}, want: []core.TrackedCommitID{released.ID}},
-		{name: "other repository", filter: store.SkippedCommitFilter{Branch: followed("blog", "Acme/blog-v2", "main")}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got, err := st.ListSkippedCommits(t.Context(), tt.filter)
-			if err != nil {
-				t.Fatalf("ListSkippedCommits: %v", err)
-			}
-			if ids := trackedIDs(got); !slices.Equal(ids, tt.want) && len(ids)+len(tt.want) > 0 {
-				t.Errorf("ListSkippedCommits = %v, want %v", ids, tt.want)
-			}
-		})
-	}
-
-	got, err := st.ListSkippedCommits(t.Context(), store.SkippedCommitFilter{Branch: blog, Limit: 1})
-	if err != nil || len(got) != 1 {
-		t.Fatalf("ListSkippedCommits = %v, %v", got, err)
-	}
-	if c := got[0]; c.SkipReason != "docs only" || c.PushedBy != "octocat" || c.SkippedAt == nil || !c.SkippedAt.Equal(at(3)) || c.Commit.SHA != shaOf('c') {
-		t.Errorf("skipped commit = %+v", c)
-	}
-}
-
-func TestListSkippedCommitsRejectsInvalidFilters(t *testing.T) {
-	t.Parallel()
-
-	st := storetest.Open(t)
-	blog := followed("blog", "Acme/blog", "main")
-	for name, f := range map[string]store.SkippedCommitFilter{
-		"no target":     {Branch: core.FollowedBranch{Repository: "Acme/blog", Branch: "main"}},
-		"no repository": {Branch: followed("blog", " ", "main")},
-		"no branch":     {Branch: followed("blog", "Acme/blog", "")},
-		"empty window":  {Branch: blog, Since: evaluatedAt, Until: evaluatedAt},
-	} {
-		if _, err := st.ListSkippedCommits(t.Context(), f); err == nil {
-			t.Errorf("ListSkippedCommits accepted a filter with %s", name)
-		}
 	}
 }

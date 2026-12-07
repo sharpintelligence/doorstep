@@ -74,7 +74,12 @@ func (a *api) getDeployment(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, newDeploymentDetail(h))
+	detail := newDeploymentDetail(h)
+	if a.queue != nil {
+		detail.WaitingFor = newQueueWait(a.queue.DeploymentWait(r.Context(), h.Deployment))
+	}
+	detail.PullRequest = a.mergedPullRequest(r.Context(), h.Deployment)
+	writeJSON(w, http.StatusOK, detail)
 }
 
 func parseListFilter(app string, q url.Values) (store.DeploymentFilter, error) {

@@ -14,7 +14,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/engine"
 )
 
-const withheldSuffix = "; automatic rollback withheld: release contains database migrations; roll back with --confirm-migration-rollback"
+const withheldSuffix = "; automatic rollback withheld: release flagged as not safely reversible; roll back with --confirm-migration-rollback"
 
 type autoRollbackEvent struct {
 	Outcome                engine.RollbackOutcome `json:"outcome"`
@@ -338,7 +338,7 @@ func TestHandleAutomaticRollbackOutcomes(t *testing.T) {
 			name:        "withheld for migrations",
 			plan:        engine.RollbackPlan{Outcome: engine.RollbackWithheldMigrations, To: &to, Migrations: []core.DeploymentID{44}},
 			gateMessage: "checkout broken",
-			wantMessage: "automatic rollback withheld: release contains database migrations (deployment 44); roll back with --confirm-migration-rollback",
+			wantMessage: "automatic rollback withheld: release flagged as not safely reversible (deployment 44); roll back with --confirm-migration-rollback",
 			wantData:    autoRollbackEvent{Outcome: engine.RollbackWithheldMigrations, ToDeploymentID: &to.ID, Digest: digestOld, MigrationDeploymentIDs: []core.DeploymentID{44}},
 			withheld:    true,
 		},
@@ -346,7 +346,7 @@ func TestHandleAutomaticRollbackOutcomes(t *testing.T) {
 			name:        "withheld keeps the hint after a long reason",
 			plan:        engine.RollbackPlan{Outcome: engine.RollbackWithheldMigrations, To: &to, Migrations: []core.DeploymentID{44, 46}},
 			gateMessage: strings.Repeat("é", 600),
-			wantMessage: "automatic rollback withheld: release contains database migrations (deployments 44, 46); roll back with --confirm-migration-rollback",
+			wantMessage: "automatic rollback withheld: release flagged as not safely reversible (deployments 44, 46); roll back with --confirm-migration-rollback",
 			wantData:    autoRollbackEvent{Outcome: engine.RollbackWithheldMigrations, ToDeploymentID: &to.ID, Digest: digestOld, MigrationDeploymentIDs: []core.DeploymentID{44, 46}},
 			withheld:    true,
 		},
@@ -361,7 +361,7 @@ func TestHandleAutomaticRollbackOutcomes(t *testing.T) {
 			name:        "same version",
 			plan:        engine.RollbackPlan{Outcome: engine.RollbackSameVersion, To: &to},
 			gateMessage: "checkout broken",
-			wantMessage: "automatic rollback skipped: this digest is the last one that succeeded",
+			wantMessage: "automatic rollback skipped: this version is the last one that succeeded",
 			wantData:    autoRollbackEvent{Outcome: engine.RollbackSameVersion, ToDeploymentID: &to.ID, Digest: digestOld},
 		},
 		{

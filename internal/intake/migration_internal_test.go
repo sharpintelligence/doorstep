@@ -146,7 +146,7 @@ func TestDetectMigration(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := detectMigration(tt.policy, "main", tt.commits, tt.pulls)
+			got := flagFor(commitReasons(tt.policy, "main", tt.commits, tt.pulls))
 			if got.Flagged != tt.want.Flagged {
 				t.Fatalf("detectMigration = %+v, want %+v", got, tt.want)
 			}
@@ -166,9 +166,8 @@ func TestDetectMigration(t *testing.T) {
 func TestTooManyCommits(t *testing.T) {
 	t.Parallel()
 
-	got := tooManyCommits(52)
-	if !got.Flagged || got.Reason != "52 commits since the last release, too many to inspect" {
-		t.Errorf("tooManyCommits(52) = %+v", got)
+	if got := tooManyCommits(52); got != "52 commits since the last release, too many to inspect" {
+		t.Errorf("tooManyCommits(52) = %q", got)
 	}
 }
 
@@ -182,7 +181,10 @@ func TestMigrationPolicyValidate(t *testing.T) {
 	}{
 		{name: "labels", policy: MigrationPolicy{Labels: []string{"db"}}},
 		{name: "trailer", policy: MigrationPolicy{Trailer: true}},
-		{name: "nothing", policy: MigrationPolicy{}, wantErr: "at least one label or the trailer"},
+		{name: "paths", policy: MigrationPolicy{Paths: []string{"db/migrations/**"}}},
+		{name: "nothing", policy: MigrationPolicy{}, wantErr: "at least one label, path or the trailer"},
+		{name: "invalid path", policy: MigrationPolicy{Paths: []string{"/db/**"}}, wantErr: "migration path 0"},
+		{name: "too many paths", policy: MigrationPolicy{Paths: make([]string, 51)}, wantErr: "more than 50"},
 		{name: "blank label", policy: MigrationPolicy{Labels: []string{" "}}, wantErr: "must not be empty"},
 		{name: "too many labels", policy: MigrationPolicy{Labels: make([]string, 11)}, wantErr: "more than 10"},
 	}

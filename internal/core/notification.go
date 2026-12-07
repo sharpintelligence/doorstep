@@ -20,6 +20,7 @@ const (
 	NotificationDeployRolledBack NotificationKind = "deploy.rolled_back"
 	NotificationDeployCancelled  NotificationKind = "deploy.cancelled"
 	NotificationDeploySuperseded NotificationKind = "deploy.superseded"
+	NotificationDeploySkipped    NotificationKind = "deploy.skipped"
 	NotificationLockChanged      NotificationKind = "lock.changed"
 	NotificationLockReminder     NotificationKind = "lock.reminder"
 )
@@ -34,6 +35,7 @@ func NotificationKinds() []NotificationKind {
 		NotificationDeployRolledBack,
 		NotificationDeployCancelled,
 		NotificationDeploySuperseded,
+		NotificationDeploySkipped,
 		NotificationLockChanged,
 		NotificationLockReminder,
 	}

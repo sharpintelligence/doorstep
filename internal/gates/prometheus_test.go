@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/gates"
@@ -158,7 +159,7 @@ func promGate(mutate ...func(*config.Gate)) config.Gate {
 	return g
 }
 
-func buildPrometheusGate(t *testing.T, q gates.MetricsQuerier, clock *fakeClock, g config.Gate) gates.Gate {
+func buildPrometheusGate(t *testing.T, q gates.MetricsQuerier, clock *clocktest.Clock, g config.Gate) gates.Gate {
 	t.Helper()
 	r := gates.NewRegistry()
 	if err := gates.RegisterPrometheus(r, gates.Prometheus{Servers: map[string]gates.MetricsQuerier{"main": q}, Now: clock.Now}); err != nil {
@@ -171,7 +172,7 @@ func buildPrometheusGate(t *testing.T, q gates.MetricsQuerier, clock *fakeClock,
 	return plan.After[0].Gate
 }
 
-func promDeployment(clock *fakeClock) core.Deployment {
+func promDeployment(clock *clocktest.Clock) core.Deployment {
 	d := deployment(core.KindDeploy)
 	d.CreatedAt = clock.Now().Add(-10 * time.Minute)
 	started := clock.Now().Add(-5 * time.Minute)
@@ -191,7 +192,7 @@ type promStep struct {
 	wantSame    bool
 }
 
-func runPromSteps(t *testing.T, g config.Gate, d func(*fakeClock) core.Deployment, steps []promStep) (*fakeProm, gates.Evaluation) {
+func runPromSteps(t *testing.T, g config.Gate, d func(*clocktest.Clock) core.Deployment, steps []promStep) (*fakeProm, gates.Evaluation) {
 	t.Helper()
 	clock := newClock()
 	fake, client := newFakeProm(t)
@@ -460,7 +461,7 @@ func TestPrometheusGateBaseline(t *testing.T) {
 	tests := []struct {
 		name       string
 		gate       config.Gate
-		deployment func(*fakeClock) core.Deployment
+		deployment func(*clocktest.Clock) core.Deployment
 		steps      []promStep
 	}{
 		{
@@ -549,7 +550,7 @@ func TestPrometheusGateBaseline(t *testing.T) {
 		{
 			name: "baseline anchored at creation without a start time",
 			gate: baseline(config.Baseline{Ratio: 0.5, Window: new(config.Duration(time.Hour))}),
-			deployment: func(c *fakeClock) core.Deployment {
+			deployment: func(c *clocktest.Clock) core.Deployment {
 				d := promDeployment(c)
 				d.StartedAt = nil
 				return d

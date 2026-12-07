@@ -49,7 +49,6 @@ func TestCreateAPIToken(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			st := storetest.Open(t)
-			before := time.Now()
 			created := mustCreateToken(t, st, tt.token)
 			if created.ID == 0 || created.Name != tt.token.Name || created.Role != tt.token.Role || created.CreatedBy != "cli:root" {
 				t.Errorf("created = %+v", created)
@@ -63,8 +62,8 @@ func TestCreateAPIToken(t *testing.T) {
 			case tt.wantExpiry != 0 && created.ExpiresAt == nil:
 				t.Error("ExpiresAt = nil")
 			case tt.wantExpiry != 0:
-				if d := created.ExpiresAt.Sub(before); d < tt.wantExpiry-time.Minute || d > tt.wantExpiry+time.Minute {
-					t.Errorf("ExpiresAt is %v from now, want about %v", d, tt.wantExpiry)
+				if d := created.ExpiresAt.Sub(created.CreatedAt); d != tt.wantExpiry {
+					t.Errorf("ExpiresAt is %v after CreatedAt, want %v", d, tt.wantExpiry)
 				}
 			}
 			found, err := st.FindAPITokenByHash(t.Context(), tt.token.Hash)

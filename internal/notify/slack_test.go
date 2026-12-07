@@ -172,7 +172,7 @@ func TestSlackAccepts(t *testing.T) {
 		t.Fatalf("NewSlack: %v", err)
 	}
 	for _, s := range samples() {
-		wantDefault := s.n.Kind != core.NotificationDeployQueued && s.n.Kind != core.NotificationDeployCancelled && s.n.Kind != core.NotificationDeploySuperseded
+		wantDefault := s.n.Kind != core.NotificationDeployQueued && s.n.Kind != core.NotificationDeployCancelled && s.n.Kind != core.NotificationDeploySuperseded && s.n.Kind != core.NotificationDeploySkipped
 		if got := defaults.Accepts(s.n); got != wantDefault {
 			t.Errorf("default Accepts(%s) = %v, want %v", s.name, got, wantDefault)
 		}

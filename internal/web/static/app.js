@@ -45,6 +45,20 @@
     }
   });
 
+  document.addEventListener("htmx:oobBeforeSwap", function (event) {
+    var detail = event.detail;
+    if (!detail || !detail.target) {
+      return;
+    }
+    var target = detail.target;
+    if (target.id === "status" && target.textContent === detail.fragment.textContent) {
+      detail.shouldSwap = false;
+    }
+    if (target.id === "freeze" && target.contains(document.activeElement)) {
+      detail.shouldSwap = false;
+    }
+  });
+
   document.addEventListener("htmx:responseError", function (event) {
     var xhr = event.detail && event.detail.xhr;
     if (xhr && xhr.status === 401) {

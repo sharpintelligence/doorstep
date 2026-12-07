@@ -2,6 +2,7 @@ package intake_test
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -251,8 +252,18 @@ func TestSkipDecision(t *testing.T) {
 			if (row.SkippedAt != nil) != tt.wantSkipped || row.Open() {
 				t.Errorf("tracked commit = %+v, want skipped %v and closed", row, tt.wantSkipped)
 			}
-			if tt.wantSkipped && !strings.HasPrefix(row.SkipReason, "only ignored paths changed since "+shaBase[:7]) {
+			if tt.wantSkipped && !strings.HasPrefix(row.SkipReason, "No code changes since #7, which is already running. ") {
 				t.Errorf("skip reason = %q", row.SkipReason)
+			}
+			if tt.wantSkipped {
+				skipped := h.commits.skipped()
+				want := core.Deployment{
+					Target: app.Target, Kind: core.KindDeploy, Source: core.SourceWebhook, RequestedBy: row.PushedBy,
+					Commit: row.Commit, Image: core.ImageRef{Repository: app.ImageRepository, Tag: shaA},
+				}
+				if len(skipped) != 1 || !reflect.DeepEqual(skipped[0], want) || row.DeploymentID == nil || row.EnqueuedAt == nil {
+					t.Errorf("skipped deployments = %+v, tracked commit = %+v, want %+v linked", skipped, row, want)
+				}
 			}
 			if got := h.observer.skipped(); len(got) != boolCount(tt.wantSkipped) {
 				t.Errorf("observed skips %v, want %d", got, boolCount(tt.wantSkipped))
@@ -341,6 +352,22 @@ func TestSkipDoesNotDetectMigrations(t *testing.T) {
 	}
 	if ranges, commits, pulls := h.migrations.counts(); ranges+commits+pulls != 0 {
 		t.Errorf("migration detection read GitHub %d times for a skipped commit", ranges+commits+pulls)
+	}
+}
+
+func TestChangeToMigrationPathIsNeverSkipped(t *testing.T) {
+	t.Parallel()
+
+	app := defaultIgnoreApp("prod")
+	app.Migrations = &intake.MigrationPolicy{Paths: []string{"db/migrations/**"}}
+	h := newSkipHarness(t, app)
+	h.deployed(app.Target, shaBase)
+	h.checks.set("example-user/blog", shaA, green("test"))
+	h.changes.set(shaBase, shaA, github.ComparisonAhead, changed("db/migrations/README.md")...)
+
+	r := h.push(t, push(shaA))
+	if len(r) != 1 || r[0].Skipped || !r[0].Enqueued {
+		t.Fatalf("HandlePush = %+v, want the commit enqueued", r)
 	}
 }
 

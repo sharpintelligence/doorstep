@@ -94,6 +94,11 @@ func (s *Store) SaveGateReport(ctx context.Context, r core.GateReport, audit cor
 		if saveErr != nil || !changed {
 			return saveErr
 		}
+		if stored.Status.Terminal() {
+			if err := tx.wakeQueue(ctx, nil, &r.DeploymentID); err != nil {
+				return err
+			}
+		}
 		return tx.RecordAudit(ctx, audit)
 	})
 	var pgErr *pgconn.PgError

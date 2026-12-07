@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ type batchEnv struct {
 	shas  map[string]string
 	apps  map[string]string
 	limit int
+	peers store.Shared
 }
 
 func newBatchEnv(t *testing.T, limit int) *batchEnv {
@@ -74,6 +76,7 @@ func (e *batchEnv) rollback(name, app, of string) {
 	d.Source = core.SourceSystem
 	target := e.ids[of]
 	d.RollbackOfID = &target
+	e.apps[name] = app
 	e.record(name, mustCreate(e.t, e.st, d, int(core.PriorityRollback)))
 }
 
@@ -84,7 +87,8 @@ func (e *batchEnv) exec(sql, name string) {
 
 func (e *batchEnv) claim(want string, wantSuperseded ...string) {
 	e.t.Helper()
-	got, ok, err := e.st.ClaimBatch(e.t.Context(), "w1", testLease, func(core.Target) int { return e.limit })
+	before := dbNow(e.t, e.st)
+	got, ok, err := e.st.ClaimBatch(e.t.Context(), "w1", testLease, func(core.Target) int { return e.limit }, e.peers)
 	if err != nil {
 		e.t.Fatalf("ClaimBatch: %v", err)
 	}
@@ -100,7 +104,7 @@ func (e *batchEnv) claim(want string, wantSuperseded ...string) {
 	if got.Deployment.ID != e.ids[want] {
 		e.t.Fatalf("ClaimBatch returned %s, want %s", e.names[got.Deployment.ID], want)
 	}
-	if got.Claim.Attempt < 1 || got.Claim.LeaseExpiresAt.Before(time.Now().Add(testLease/2)) {
+	if got.Claim.Attempt < 1 || got.Claim.LeaseExpiresAt.Before(before.Add(testLease/2)) {
 		e.t.Errorf("claim = %+v, want a live lease", got.Claim)
 	}
 	var superseded []string
@@ -388,6 +392,513 @@ func TestClaimBatch(t *testing.T) {
 	}
 }
 
+func sharing(apps ...string) store.Shared {
+	return func(t core.Target) store.SharedApplication {
+		if !slices.Contains(apps, t.App) {
+			return store.SharedApplication{Key: "argocd/" + t.App}
+		}
+		shared := store.SharedApplication{Key: "argocd/monitoring"}
+		for _, app := range apps {
+			if app != t.App {
+				shared.Peers = append(shared.Peers, core.Target{App: app, Environment: t.Environment})
+			}
+		}
+		return shared
+	}
+}
+
+const stageEntry = "UPDATE deployments SET state = 'staging', started_at = now() WHERE id = $1"
+
+func (e *batchEnv) holdStaging(name string) {
+	e.t.Helper()
+	if _, _, err := e.st.RecordGateResult(e.t.Context(), core.GateResult{
+		DeploymentID: e.ids[name], Name: core.StagingLockGate, Type: "lock", Phase: core.GatePhaseStaging,
+		Status: core.GatePending, Message: "frozen",
+	}); err != nil {
+		e.t.Fatalf("RecordGateResult(%s): %v", name, err)
+	}
+}
+
+func (e *batchEnv) claimWithout(app string) (store.SkipReason, bool) {
+	e.t.Helper()
+	appID := queryInt(e.t, e.st, "SELECT id FROM apps WHERE name = $1", app)
+	d, ok, err := store.ClaimSharedExcluding(e.t.Context(), e.st, "w1", testLease, []store.AppID{store.AppID(appID)}, e.peers)
+	if ok {
+		e.t.Fatalf("claim without %s returned %s, want a rejection", app, e.names[d.ID])
+	}
+	return store.ClaimRejectReason(err)
+}
+
+func TestClaimBatchSerialisesAppsSharingAnApplication(t *testing.T) {
+	t.Parallel()
+
+	const normal = core.PriorityNormal
+	tests := []struct {
+		name string
+		run  func(e *batchEnv)
+	}{
+		{
+			name: "an in-flight deploy holds the other apps",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.exec(startEntry, "p1")
+				if err := e.st.ReleaseQueueEntry(e.t.Context(), e.ids["p1"], "w1", time.Hour); err != nil {
+					e.t.Fatalf("ReleaseQueueEntry: %v", err)
+				}
+				e.deploy("g1", "grafana", normal)
+				e.claim("")
+				e.deploy("w1", "web", normal)
+				e.claim("w1")
+				e.finish("w1")
+				e.finish("p1")
+				e.claim("g1")
+			},
+		},
+		{
+			name: "a claimed queued deploy holds the other apps",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.deploy("g1", "grafana", normal)
+				e.claim("p1")
+				e.claim("")
+				e.exec(completeEntry, "p1")
+				e.claim("g1")
+			},
+		},
+		{
+			name: "a deploy held in queued does not hold the other apps",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.deploy("g1", "grafana", normal)
+				e.exec(delayEntry, "p1")
+				e.claim("g1")
+			},
+		},
+		{
+			name: "a queued rollback goes before the other apps",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.finish("p1")
+				e.deploy("g1", "grafana", normal)
+				e.rollback("r1", "prometheus", "p1")
+				if reason, rejected := e.claimWithout("prometheus"); !rejected || reason != store.SkipShared {
+					e.t.Fatalf("claim of g1 = %q, %v; want rejected as shared", reason, rejected)
+				}
+				e.claim("r1")
+				e.exec(completeEntry, "r1")
+				e.claim("g1")
+			},
+		},
+		{
+			name: "a rollback held by a gate does not hold the other apps",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.finish("p1")
+				e.deploy("g1", "grafana", normal)
+				e.rollback("r1", "prometheus", "p1")
+				e.exec(delayEntry, "r1")
+				e.claim("g1")
+			},
+		},
+		{
+			name: "queued rollbacks run oldest first",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.deploy("g1", "grafana", normal)
+				e.finish("p1")
+				e.finish("g1")
+				e.rollback("r1", "prometheus", "p1")
+				e.rollback("r2", "grafana", "g1")
+				if reason, rejected := e.claimWithout("prometheus"); !rejected || reason != store.SkipShared {
+					e.t.Fatalf("claim of r2 = %q, %v; want rejected as shared", reason, rejected)
+				}
+				e.claim("r1")
+				e.exec(completeEntry, "r1")
+				e.claim("r2")
+			},
+		},
+		{
+			name: "a deploy in staging holds the other apps",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.exec(stageEntry, "p1")
+				if err := e.st.ReleaseQueueEntry(e.t.Context(), e.ids["p1"], "w1", time.Hour); err != nil {
+					e.t.Fatalf("ReleaseQueueEntry: %v", err)
+				}
+				e.deploy("g1", "grafana", normal)
+				e.claim("")
+				e.finish("p1")
+				e.claim("g1")
+			},
+		},
+		{
+			name: "a deploy held in staging by a freeze does not hold the other apps",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.exec(stageEntry, "p1")
+				e.holdStaging("p1")
+				if err := e.st.ReleaseQueueEntry(e.t.Context(), e.ids["p1"], "w1", time.Hour); err != nil {
+					e.t.Fatalf("ReleaseQueueEntry: %v", err)
+				}
+				e.deploy("g1", "grafana", normal)
+				e.claim("g1")
+			},
+		},
+		{
+			name: "a deploy held in staging by a freeze does not hold the other apps while its handler holds the lease",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.exec(stageEntry, "p1")
+				e.holdStaging("p1")
+				e.deploy("g1", "grafana", normal)
+				got, ok, err := e.st.ClaimBatch(e.t.Context(), "w2", testLease, nil, e.peers)
+				if err != nil || !ok || got.Deployment.ID != e.ids["g1"] {
+					e.t.Fatalf("ClaimBatch = %d, %v, %v; want g1 beside the leased, held p1", got.Deployment.ID, ok, err)
+				}
+			},
+		},
+		{
+			name: "deploys already in flight resume",
+			run: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.deploy("g1", "grafana", normal)
+				e.exec(startEntry, "p1")
+				e.exec(startEntry, "g1")
+				e.claim("p1")
+				e.exec(completeEntry, "p1")
+				e.claim("g1")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newBatchEnv(t, 10)
+			e.peers = sharing("prometheus", "grafana")
+			tt.run(e)
+		})
+	}
+}
+
+func (e *batchEnv) waits() map[string]string {
+	e.t.Helper()
+	entries, err := e.st.QueueEntries(e.t.Context(), "")
+	if err != nil {
+		e.t.Fatalf("QueueEntries: %v", err)
+	}
+	if err := e.st.FillWaits(e.t.Context(), entries, e.peers); err != nil {
+		e.t.Fatalf("FillWaits: %v", err)
+	}
+	waits := map[string]string{}
+	for _, entry := range entries {
+		w := entry.WaitingFor
+		if w == nil {
+			continue
+		}
+		name := e.names[entry.Deployment.ID]
+		switch w.Reason {
+		case core.WaitSharedApplication:
+			holder := e.names[w.DeploymentID]
+			if w.App != e.apps[holder] || w.ArgoCDApplication != "argocd/monitoring" {
+				e.t.Errorf("wait of %s = %+v, want %s of argocd/monitoring", name, *w, e.apps[holder])
+			}
+			waits[name] = holder
+		case core.WaitAppLocked, core.WaitGlobalFreeze:
+			locked := e.apps[name]
+			if w.Lock.Global {
+				locked = ""
+			}
+			if w.App != locked {
+				e.t.Errorf("wait of %s names app %q, want %q", name, w.App, locked)
+			}
+			waits[name] = string(w.Reason) + ":" + w.Lock.Owner
+		case core.WaitGatePending:
+			if w.RetryAt == nil || !w.RetryAt.Equal(entry.AvailableAt) || w.GateMessage != "outside the deploy window" {
+				e.t.Errorf("wait of %s = %+v, want a retry at %s with the gate message", name, *w, entry.AvailableAt)
+			}
+			waits[name] = string(w.Reason) + ":" + w.Gate
+		default:
+			e.t.Errorf("wait of %s has reason %q", name, w.Reason)
+		}
+	}
+	return waits
+}
+
+func (e *batchEnv) freeze(app, owner string, expiresIn time.Duration) {
+	e.t.Helper()
+	req := core.LockRequest{Owner: owner, Reason: "release"}
+	if app != "" {
+		req.Target = appTarget(app)
+	}
+	if expiresIn > 0 {
+		req.ExpiresIn = &expiresIn
+	}
+	mustFreeze(e.t, e.st, req)
+}
+
+func (e *batchEnv) beforeGate(name string, status core.GateStatus) {
+	e.t.Helper()
+	mustRecord(e.t, e.st, core.GateResult{
+		DeploymentID: e.ids[name], Name: "window", Type: "schedule", Phase: core.GatePhaseBefore, Status: status, Message: "outside the deploy window",
+	})
+}
+
+func TestFillWaits(t *testing.T) {
+	t.Parallel()
+
+	const normal = core.PriorityNormal
+	tests := []struct {
+		name  string
+		setup func(e *batchEnv)
+		want  map[string]string
+	}{
+		{
+			name: "a claimed deploy holds the next deploy of the other app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.deploy("g1", "grafana", normal)
+				e.deploy("g2", "grafana", normal)
+				e.claim("p1")
+			},
+			want: map[string]string{"g1": "p1"},
+		},
+		{
+			name: "an in-flight deploy holds the other app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.exec(startEntry, "p1")
+				e.deploy("g1", "grafana", normal)
+			},
+			want: map[string]string{"g1": "p1"},
+		},
+		{
+			name: "a queued rollback holds the other app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.finish("p1")
+				e.deploy("g1", "grafana", normal)
+				e.rollback("r1", "prometheus", "p1")
+			},
+			want: map[string]string{"g1": "r1"},
+		},
+		{
+			name: "queued deploys of both apps wait on nothing",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.deploy("g1", "grafana", normal)
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "a deploy delayed without a pending before gate shows no wait",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.beforeGate("g1", core.GatePassed)
+				e.exec(delayEntry, "g1")
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "a pending before gate outranks a shared Application",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.beforeGate("g1", core.GatePending)
+				e.exec(delayEntry, "g1")
+			},
+			want: map[string]string{"g1": "gate_pending:window"},
+		},
+		{
+			name: "a pending before gate due for its retry shows the shared wait",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.beforeGate("g1", core.GatePending)
+			},
+			want: map[string]string{"g1": "p1"},
+		},
+		{
+			name: "a deploy behind one held back by a gate waits for its own app",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.deploy("g2", "grafana", core.PriorityUrgent)
+				e.exec(delayEntry, "g2")
+				prometheus := store.AppID(queryInt(e.t, e.st, "SELECT id FROM apps WHERE name = 'prometheus'"))
+				if d, ok, err := store.ClaimExcluding(e.t.Context(), e.st, "w2", testLease, []store.AppID{prometheus}); ok || err != nil {
+					e.t.Fatalf("claim of grafana = %s, %v, %v; want nothing while g2 waits for its gate", e.names[d.ID], ok, err)
+				}
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "an app that shares nothing does not wait",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("w1", "web", normal)
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "an app lock outranks a pending gate and a shared Application",
+			setup: func(e *batchEnv) {
+				e.deploy("p1", "prometheus", normal)
+				e.claim("p1")
+				e.deploy("g1", "grafana", normal)
+				e.beforeGate("g1", core.GatePending)
+				e.exec(delayEntry, "g1")
+				e.freeze("grafana", "alice", 0)
+			},
+			want: map[string]string{"g1": "app_locked:alice"},
+		},
+		{
+			name: "a global freeze holds every app",
+			setup: func(e *batchEnv) {
+				e.deploy("w1", "web", normal)
+				e.deploy("w2", "web", normal)
+				e.freeze("", "bob", time.Hour)
+			},
+			want: map[string]string{"w1": "global_freeze:bob"},
+		},
+		{
+			name: "a global freeze outranks a pending gate",
+			setup: func(e *batchEnv) {
+				e.deploy("w1", "web", normal)
+				e.beforeGate("w1", core.GatePending)
+				e.exec(delayEntry, "w1")
+				e.freeze("", "bob", 0)
+			},
+			want: map[string]string{"w1": "global_freeze:bob"},
+		},
+		{
+			name: "the lock without an expiry binds",
+			setup: func(e *batchEnv) {
+				e.deploy("w1", "web", normal)
+				e.freeze("web", "alice", 0)
+				e.freeze("", "bob", time.Hour)
+			},
+			want: map[string]string{"w1": "app_locked:alice"},
+		},
+		{
+			name: "the lock expiring last binds",
+			setup: func(e *batchEnv) {
+				e.deploy("w1", "web", normal)
+				e.freeze("web", "alice", time.Hour)
+				e.freeze("", "bob", 2*time.Hour)
+			},
+			want: map[string]string{"w1": "global_freeze:bob"},
+		},
+		{
+			name: "a rollback is never held by a lock",
+			setup: func(e *batchEnv) {
+				e.deploy("w0", "web", normal)
+				e.finish("w0")
+				e.rollback("r1", "web", "w0")
+				e.freeze("web", "alice", 0)
+			},
+			want: map[string]string{},
+		},
+		{
+			name: "an in-flight deploy of the locked app shows no wait",
+			setup: func(e *batchEnv) {
+				e.deploy("w1", "web", normal)
+				e.deploy("w2", "web", normal)
+				e.exec(startEntry, "w1")
+				e.freeze("web", "alice", 0)
+			},
+			want: map[string]string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newBatchEnv(t, 10)
+			e.peers = sharing("prometheus", "grafana")
+			tt.setup(e)
+			if got := e.waits(); !maps.Equal(got, tt.want) {
+				t.Errorf("waits = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFillWaitsWithoutSharedApplications(t *testing.T) {
+	t.Parallel()
+
+	e := newBatchEnv(t, 10)
+	e.deploy("w1", "web", core.PriorityNormal)
+	e.freeze("web", "alice", 0)
+	if got, want := e.waits(), map[string]string{"w1": "app_locked:alice"}; !maps.Equal(got, want) {
+		t.Errorf("waits = %v, want %v", got, want)
+	}
+}
+
+func TestClaimBatchWaitsForAClaimOfAnAppSharingTheApplication(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		first, second store.Shared
+	}{
+		{name: "same configuration", first: sharing("prometheus", "grafana"), second: sharing("prometheus", "grafana")},
+		{name: "second replica knows another app", first: sharing("prometheus", "grafana"), second: sharing("prometheus", "grafana", "alertmanager")},
+		{name: "first replica knows only its own app", first: sharing("prometheus"), second: sharing("prometheus", "grafana")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			st := storetest.Open(t)
+			prometheus := mustCreate(t, st, deploymentOf("prometheus", randomSHA(t)), 0)
+			mustCreate(t, st, deploymentOf("grafana", randomSHA(t)), 0)
+			type claimed struct {
+				ok  bool
+				err error
+			}
+			second := make(chan claimed, 1)
+			err := st.InTx(t.Context(), func(tx *store.Store) error {
+				got, ok, err := tx.ClaimBatch(t.Context(), "w1", testLease, nil, tt.first)
+				if err != nil || !ok || got.Deployment.ID != prometheus.ID {
+					t.Fatalf("ClaimBatch = %d, %v, %v; want deployment %d", got.Deployment.ID, ok, err, prometheus.ID)
+				}
+				go func() {
+					_, ok, err := st.ClaimBatch(t.Context(), "w2", testLease, nil, tt.second)
+					second <- claimed{ok: ok, err: err}
+				}()
+				deadline := time.Now().Add(10 * time.Second)
+				for {
+					n, err := store.SharedApplicationWaiters(t.Context(), st)
+					if err != nil {
+						t.Fatalf("SharedApplicationWaiters: %v", err)
+					}
+					if n > 0 {
+						return nil
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("the second claim did not wait for the first")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			})
+			if err != nil {
+				t.Fatalf("InTx: %v", err)
+			}
+			if got := <-second; got.err != nil || got.ok {
+				t.Errorf("second ClaimBatch = %v, %v; want nothing while prometheus is claimed", got.ok, got.err)
+			}
+		})
+	}
+}
+
 func TestClaimBatchUsesTheTargetLimit(t *testing.T) {
 	t.Parallel()
 
@@ -405,7 +916,7 @@ func TestClaimBatchUsesTheTargetLimit(t *testing.T) {
 	}
 	want := map[string]core.DeploymentID{"web": web[1], "api": api[2]}
 	for range 2 {
-		got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, limit)
+		got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, limit, nil)
 		if err != nil || !ok {
 			t.Fatalf("ClaimBatch = %v, %v", ok, err)
 		}
@@ -432,11 +943,11 @@ func TestClaimBatchRejectsInvalidArguments(t *testing.T) {
 		{name: "zero lease", worker: "w1", lease: 0},
 	}
 	for _, tt := range tests {
-		if _, ok, err := st.ClaimBatch(t.Context(), tt.worker, tt.lease, nil); err == nil || ok {
+		if _, ok, err := st.ClaimBatch(t.Context(), tt.worker, tt.lease, nil, nil); err == nil || ok {
 			t.Errorf("%s: ClaimBatch = %v, %v; want error", tt.name, ok, err)
 		}
 	}
-	got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, nil)
+	got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, nil, nil)
 	if err != nil || !ok || len(got.Superseded) != 0 {
 		t.Errorf("ClaimBatch with nil limit = %+v, %v, %v", got, ok, err)
 	}
@@ -464,7 +975,7 @@ func TestClaimBatchConcurrent(t *testing.T) {
 	for w := range workers {
 		wg.Go(func() {
 			<-start
-			got, ok, err := st.ClaimBatch(t.Context(), fmt.Sprintf("worker-%d", w), testLease, func(core.Target) int { return 10 })
+			got, ok, err := st.ClaimBatch(t.Context(), fmt.Sprintf("worker-%d", w), testLease, func(core.Target) int { return 10 }, nil)
 			if err != nil {
 				t.Errorf("ClaimBatch: %v", err)
 				return

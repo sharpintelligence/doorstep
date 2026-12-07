@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -28,6 +29,7 @@ type WebhookOptions struct {
 	Name       string
 	URL        func() (string, error)
 	Secret     func() (string, error)
+	Headers    []WebhookHeader
 	Kinds      []core.NotificationKind
 	Links      Links
 	HTTPClient *http.Client
@@ -36,10 +38,16 @@ type WebhookOptions struct {
 	Now        func() time.Time
 }
 
+type WebhookHeader struct {
+	Name  string
+	Value func() (string, error)
+}
+
 type Webhook struct {
 	name      string
 	url       func() (string, error)
 	secret    func() (string, error)
+	headers   []WebhookHeader
 	kinds     kindSet
 	links     Links
 	sender    httpSender
@@ -62,6 +70,7 @@ func NewWebhook(opts WebhookOptions) (*Webhook, error) {
 		name:      opts.Name,
 		url:       opts.URL,
 		secret:    opts.Secret,
+		headers:   slices.Clone(opts.Headers),
 		kinds:     kinds,
 		links:     opts.Links,
 		sender:    newHTTPSender(opts.HTTPClient, opts.Now),
@@ -91,12 +100,18 @@ func (w *Webhook) Prepare(n core.Notification) Delivery {
 		if err != nil {
 			return fmt.Errorf("read webhook URL: %w", err)
 		}
-		header := http.Header{
-			"Content-Type": {"application/json"},
-			"User-Agent":   {w.userAgent},
-			HeaderEvent:    {n.Kind.String()},
-			HeaderDelivery: {id},
+		header := http.Header{}
+		for _, h := range w.headers {
+			value, err := h.Value()
+			if err != nil {
+				return fmt.Errorf("read webhook header %s: %w", h.Name, err)
+			}
+			header.Set(h.Name, value)
 		}
+		header.Set("Content-Type", "application/json")
+		header.Set("User-Agent", w.userAgent)
+		header.Set(HeaderEvent, n.Kind.String())
+		header.Set(HeaderDelivery, id)
 		if w.secret != nil {
 			secret, err := w.secret()
 			if err != nil {

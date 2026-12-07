@@ -10,27 +10,37 @@
 <script src="{{asset "app.js"}}" defer></script>
 </head>
 <body{{with .CSRF}} hx-headers="{{csrfHeaders .}}"{{end}}>
+{{template "icons"}}
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
+<div class="bar">
 <a class="brand" href="/">doorstep</a>
 {{if .SignedIn}}
-<nav aria-label="Main">
+<nav class="primary" aria-label="Main">
 <ul>
 <li><a href="/"{{if eq .Nav "apps"}} aria-current="page"{{end}}>Apps</a></li>
-<li><a href="/locks"{{if eq .Nav "locks"}} aria-current="page"{{end}}>Locks</a></li>
+<li><a href="/locks"{{if eq .Nav "locks"}} aria-current="page"{{end}}>Locks and blocks<span id="nav-active">{{template "navActive" .}}</span></a></li>
 <li><a href="/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>Audit</a></li>
 {{if .IsAdmin}}<li><a href="/tokens"{{if eq .Nav "tokens"}} aria-current="page"{{end}}>Tokens</a></li>{{end}}
 </ul>
 </nav>
 <div class="who">
-<span>{{.ActorName}}</span> <span class="badge muted">{{.Principal.Role}}</span>
+<span>{{.ActorName}}</span> {{template "chip" roleChip .Principal.Role}}
 {{if .Session}}<form method="post" action="/auth/logout" class="inline">{{template "csrf" .}}<button type="submit" class="link">Sign out</button></form>{{end}}
 </div>
 {{end}}
+</div>
 </header>
+{{if .SignedIn}}<div id="freeze">{{template "freeze" .}}</div>{{end}}
 <main id="main" tabindex="-1">
-{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
-{{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}
+<div class="page-head">
+{{with .Crumbs}}<nav class="crumbs" aria-label="Breadcrumb"><ol>{{range .}}<li>{{if .URL}}<a href="{{.URL}}">{{.Text}}</a>{{else if .Current}}<span aria-current="page">{{.Text}}</span>{{else}}{{.Text}}{{end}}</li>{{end}}</ol></nav>{{end}}
+<h1>{{.Title}}</h1>
+{{block "meta" .}}{{end}}
+{{with .Status}}<p id="status" class="status" aria-live="polite">{{.}}</p>{{end}}
+</div>
+{{with .Notice}}<p class="notice">{{.}}</p>{{end}}
+{{with .Error}}<p id="form-error" class="error" role="alert">{{.}}</p>{{end}}
 {{template "content" .}}
 </main>
 <footer><p>doorstep {{.Build.Version}}</p></footer>
@@ -38,14 +48,18 @@
 </html>
 {{end}}
 
+{{define "freeze"}}{{with .Freeze}}<section class="freeze" aria-label="Freeze notice"><p>{{template "chip" flagChip "frozen"}} <strong>All deploys are frozen</strong> by {{.Owner}}{{with .Reason}}: {{.}}{{end}}. Since {{template "time" .CreatedAt}}{{with .ExpiresAt}}, expires {{template "time" .}}{{end}}. Rollbacks still run.</p>{{if ne $.Nav "locks"}}<a href="/locks#global">Details</a>{{end}}</section>{{end}}{{end}}
+
 {{define "csrf"}}<input type="hidden" name="csrf_token" value="{{.CSRF}}">{{end}}
 
-{{define "live"}}{{with .Live}} hx-get="{{.}}" hx-select="#live" hx-swap="outerHTML" hx-trigger="every 5s"{{end}}{{end}}
+{{define "navActive"}}{{with .Active}}<span class="badge" aria-hidden="true">{{.}}</span><span class="visually-hidden">, {{.}} active</span>{{end}}{{end}}
 
-{{define "time"}}<time datetime="{{isoTime .}}">{{relTime .}}</time>{{end}}
+{{define "live"}}{{with .Live}} hx-get="{{.}}" hx-select="#live" hx-select-oob="#status:innerHTML,#freeze:innerHTML,#nav-active:innerHTML" hx-swap="outerHTML" hx-trigger="every 5s"{{end}}{{end}}
 
-{{define "state"}}<span class="{{stateClass .}}">{{.}}</span>{{end}}
+{{define "time"}}<time datetime="{{isoTime .}}">{{relTime .}} <span class="abs">{{absTime .}}</span></time>{{end}}
 
 {{define "link"}}{{if .URL}}<a href="{{.URL}}" rel="noopener noreferrer"><code>{{.Text}}</code></a>{{else}}<code>{{.Text}}</code>{{end}}{{end}}
+
+{{define "wait"}}{{if eq .Reason "shared_argocd_application"}}waiting for {{.App}} deployment <a href="/deployments/{{.DeploymentID}}">#{{.DeploymentID}}</a>, which shares Argo CD Application <code>{{.ArgoCDApplication}}</code>{{else if eq .Reason "app_locked"}}waiting for the <a href="/locks">lock</a> on {{.App}} held by {{template "lock" .Lock}}{{else if eq .Reason "global_freeze"}}waiting for the <a href="/locks">global freeze</a> held by {{template "lock" .Lock}}{{else if eq .Reason "gate_pending"}}waiting for before gate <code>{{.Gate}}</code>{{with .GateMessage}}: {{.}}{{end}}{{with .RetryAt}}, retried {{template "time" .}}{{end}}{{else}}{{.}}{{end}}{{end}}
 
 {{define "lock"}}{{.Owner}}{{with .Reason}}: {{.}}{{end}}, since {{template "time" .CreatedAt}}{{with .ExpiresAt}}, expires {{template "time" .}}{{end}}{{end}}

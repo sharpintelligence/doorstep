@@ -13,6 +13,7 @@ type Queue interface {
 
 type Blocks interface {
 	Blocked(ctx context.Context, t core.Target, commit core.Commit) (core.Block, bool, error)
+	ActiveContentBlocks(ctx context.Context, t core.Target) ([]core.Block, error)
 }
 
 type EnqueueFunc func(ctx context.Context, q Queue, b Blocks) (core.DeploymentID, error)
@@ -38,6 +39,8 @@ type MigrationSource interface {
 	Range(ctx context.Context, repository, base, head string, limit int) (github.CommitRange, error)
 	Commit(ctx context.Context, repository, sha string) (github.CommitInfo, error)
 	PullRequests(ctx context.Context, repository, sha string) ([]github.CommitPullRequest, error)
+	CommitFiles(ctx context.Context, repository, sha string) (github.CommitChanges, error)
+	PathCommits(ctx context.Context, repository, ref, path string, limit int) ([]github.CommitInfo, error)
 }
 
 type ChangeSource interface {
@@ -48,4 +51,13 @@ type Baselines interface {
 	LastDeployCommit(ctx context.Context, t core.Target) (core.Commit, bool, error)
 	DeployBaseline(ctx context.Context, t core.Target) (core.Deployment, bool, error)
 	UnreleasedMigrations(ctx context.Context, t core.Target) ([]core.DeploymentID, error)
+}
+
+type Candidates interface {
+	Candidate(ctx context.Context, t core.Target, sha string) (bool, error)
+	Content(ctx context.Context, t core.Target, sha string) (core.Content, error)
+}
+
+type Deployments interface {
+	Unfinished(ctx context.Context, t core.Target) (bool, error)
 }

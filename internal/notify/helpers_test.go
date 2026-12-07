@@ -132,6 +132,13 @@ func samples() []sample {
 	cancelled := withDeployment(core.NotificationDeployCancelled, finished(baseDeployment(42, core.StateCancelled)), nil)
 	cancelled.Actor = "carol"
 	cancelled.Message = "Cancelled from the UI"
+	skippedDeploy := baseDeployment(42, core.StateSkipped)
+	skippedDeploy.StartedAt = nil
+	skippedDeploy.FinishedAt = new(testTime)
+	skippedDeploy.Digest, skippedDeploy.PreviousDigest = "", ""
+	skipped := withDeployment(core.NotificationDeploySkipped, skippedDeploy, nil)
+	skipped.Actor = "doorstep"
+	skipped.Message = "No code changes since #41, which is already running. 1 file changed: README.md."
 
 	return []sample{
 		{"deploy-queued", withDeployment(core.NotificationDeployQueued, queued, nil)},
@@ -146,6 +153,7 @@ func samples() []sample {
 		{"rollback-failed", withDeployment(core.NotificationDeployFailed, rollbackFailed, failed)},
 		{"deploy-cancelled", cancelled},
 		{"deploy-superseded", withDeployment(core.NotificationDeploySuperseded, superseded, nil)},
+		{"deploy-skipped", skipped},
 		{"lock-acquired", withLock(core.NotificationLockChanged, core.LockAcquired, "")},
 		{"lock-released", withLock(core.NotificationLockChanged, core.LockReleased, "carol")},
 		{"lock-reminder", withLock(core.NotificationLockReminder, "", "")},

@@ -1450,12 +1450,12 @@ func TestRunAgainstNewerDatabaseInCompatibilityMode(t *testing.T) {
 	const warning = "database schema is newer than this binary; running in one-release compatibility mode"
 	stdout, stderr := run(0, "migrate")
 	assertLines(t, stdout, `^no pending migrations$`)
-	if entry := findMessage(parseLogs(t, stderr), warning); entry == nil || entry["level"] != "WARN" || entry["database_version"] != float64(99999) || entry["min_binary_schema"] != float64(12) {
+	if entry := findMessage(parseLogs(t, stderr), warning); entry == nil || entry["level"] != "WARN" || entry["database_version"] != float64(99999) || entry["min_binary_schema"] != float64(20) {
 		t.Errorf("migrate logged %v, want the compatibility warning", entry)
 	}
 
 	status := []string{
-		`^database schema version 99999 is newer than this binary \(\d+\); running in one-release compatibility mode \(oldest supported binary schema 12\)$`,
+		`^database schema version 99999 is newer than this binary \(\d+\); running in one-release compatibility mode \(oldest supported binary schema 20\)$`,
 		`^VERSION\s+STATE\s+APPLIED AT\s+NAME$`,
 	}
 	for _, v := range migrationVersionsOf(t) {

@@ -1,32 +1,39 @@
 {{define "content"}}
-<h1>API tokens</h1>
+<div class="tokens-layout">
+<section class="tokens-list" aria-labelledby="tokens-heading">
+<h2 id="tokens-heading">Tokens <span class="count">{{len .Content.Tokens}}</span></h2>
 {{if .Content.Tokens}}
+<div class="table-scroll" role="region" aria-labelledby="tokens-caption" tabindex="0">
 <table>
-<caption>Tokens for the API and CLI; only their hashes are stored</caption>
-<thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Created</th><th scope="col">Expires</th><th scope="col">Last used</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+<caption id="tokens-caption">Tokens for the API and CLI; only their hashes are stored</caption>
+<thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Last used</th><th scope="col">Created</th><th scope="col">Expires</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody>
 {{range .Content.Tokens}}
 <tr>
-<th scope="row">{{.Name}}</th>
-<td>{{.Role}}</td>
-<td>{{if .RevokedAt}}<span class="badge muted">revoked</span>{{else if .Expired}}<span class="badge muted">expired</span>{{else}}<span class="badge ok">active</span>{{end}}</td>
+<th scope="row"><code>{{.Name}}</code></th>
+<td>{{template "chip" roleChip .Role}}</td>
+<td>{{if .RevokedAt}}{{template "chip" flagChip "revoked"}}{{else if .Expired}}{{template "chip" flagChip "expired"}}{{else}}{{template "chip" flagChip "active"}}{{end}}</td>
+<td>{{with .LastUsedAt}}{{template "time" .}}{{else}}<span class="muted">never</span>{{end}}</td>
 <td>{{.CreatedBy}}, {{template "time" .CreatedAt}}</td>
 <td>{{with .ExpiresAt}}{{template "time" .}}{{else}}never{{end}}</td>
-<td>{{with .LastUsedAt}}{{template "time" .}}{{else}}never{{end}}</td>
-<td>{{if not .RevokedAt}}<details class="row-action"><summary>Revoke</summary><form method="post" action="/tokens/{{pathEscape .Name}}/revoke">{{template "csrf" $}}<p class="hint">Anything that uses {{.Name}} stops working at once. A revoked token cannot be restored.</p><button type="submit" class="danger">Revoke {{.Name}}</button></form></details>{{end}}</td>
+<td class="actions">{{if not .RevokedAt}}<details class="row-action"><summary>Revoke</summary><form method="post" action="/tokens/{{pathEscape .Name}}/revoke">{{template "csrf" $}}<p class="hint">Anything that uses {{.Name}} stops working at once. A revoked token cannot be restored.</p><button type="submit" class="danger">Revoke {{.Name}}</button></form></details>{{end}}</td>
 </tr>
 {{end}}
 </tbody>
 </table>
+</div>
 {{else}}
-<p class="muted">No API tokens yet.</p>
+<p class="muted">No API tokens yet. Create one for each machine that calls the API.</p>
 {{end}}
+</section>
 
+<aside class="tokens-rail" aria-labelledby="create-token-heading">
 <form method="post" action="/tokens" class="card">
-<h2>Create a token</h2>
+<h2 id="create-token-heading">Create a token</h2>
 {{template "csrf" .}}
 <label for="token_name">Name</label>
-<input id="token_name" name="name" required maxlength="63" pattern="[a-z0-9][a-z0-9._-]*" autocomplete="off" value="{{.Content.Form.Name}}">
+<input id="token_name" name="name" required maxlength="63" pattern="[a-z0-9][a-z0-9._-]*" autocomplete="off" aria-describedby="{{describedBy "token_name_hint" (and $.Error .Content.Form.Name "form-error")}}" value="{{.Content.Form.Name}}">
+<p id="token_name_hint" class="hint">Lowercase letters, digits, dots, dashes and underscores, starting with a letter or digit, such as ci or renovate.</p>
 <label for="token_role">Role</label>
 <select id="token_role" name="role">
 {{range .Content.Roles}}<option value="{{.}}"{{if eq . $.Content.Form.Role}} selected{{end}}>{{.}}</option>{{end}}
@@ -34,5 +41,8 @@
 <label for="token_expires_in">Expires in (optional, such as 720h)</label>
 <input id="token_expires_in" name="expires_in" maxlength="20" value="{{.Content.Form.ExpiresIn}}">
 <button type="submit">Create token</button>
+<p class="hint">The token is shown once, on the next page.</p>
 </form>
+</aside>
+</div>
 {{end}}

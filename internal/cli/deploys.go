@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -28,6 +27,7 @@ func deployApps(catalog config.Catalog) []deploys.App {
 			Repository:      string(a.Source.Repo),
 			Branch:          a.Source.Branch,
 			ImageRepository: a.Image.Repository,
+			Promoted:        a.Promoted(),
 		})
 	}
 	return apps
@@ -38,8 +38,8 @@ type branchCommits struct {
 }
 
 func (c branchCommits) OnBranch(ctx context.Context, repository, branch, sha string) (bool, error) {
-	owner, name, ok := strings.Cut(repository, "/")
-	if !ok || owner == "" || name == "" {
+	owner, name, ok := github.SplitRepository(repository)
+	if !ok {
 		return false, fmt.Errorf("repository %q must be owner/name", repository)
 	}
 	repo, err := c.repos.Repo(ctx, owner, name)

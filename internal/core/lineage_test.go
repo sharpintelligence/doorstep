@@ -46,7 +46,7 @@ func TestLineageValidate(t *testing.T) {
 func TestTerminalStates(t *testing.T) {
 	t.Parallel()
 
-	want := []State{StateSucceeded, StateFailed, StateCancelled, StateSuperseded}
+	want := []State{StateSucceeded, StateFailed, StateCancelled, StateSuperseded, StateSkipped}
 	if got := TerminalStates(); !slices.Equal(got, want) {
 		t.Errorf("TerminalStates() = %v, want %v", got, want)
 	}

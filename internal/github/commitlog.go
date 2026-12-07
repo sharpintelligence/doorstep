@@ -8,7 +8,7 @@ import (
 	"strconv"
 )
 
-const maxCommitsPerPage = 100
+const MaxPathCommits = 100
 
 type CommitInfo struct {
 	SHA     string
@@ -16,29 +16,35 @@ type CommitInfo struct {
 }
 
 func (r *Repo) ListCommits(ctx context.Context, ref, path string, limit int) ([]CommitInfo, error) {
+	return r.client.PathCommits(ctx, r.owner, r.name, ref, path, limit)
+}
+
+func (c *Client) PathCommits(ctx context.Context, owner, repo, ref, path string, limit int) ([]CommitInfo, error) {
 	if err := validateRef(ref); err != nil {
 		return nil, err
 	}
 	if err := validatePath(path); err != nil {
 		return nil, err
 	}
-	if limit < 1 || limit > maxCommitsPerPage {
-		return nil, fmt.Errorf("list commits: limit %d must be between 1 and %d", limit, maxCommitsPerPage)
+	if limit < 1 || limit > MaxPathCommits {
+		return nil, fmt.Errorf("list commits: limit %d must be between 1 and %d", limit, MaxPathCommits)
+	}
+	endpoint, err := repoPath(owner, repo, "commits")
+	if err != nil {
+		return nil, err
 	}
 	query := url.Values{"sha": {ref}, "path": {path}, "per_page": {strconv.Itoa(limit)}}
-	var out []struct {
-		SHA    string `json:"sha"`
-		Commit struct {
-			Message string `json:"message"`
-		} `json:"commit"`
-	}
-	if err := r.do(ctx, http.MethodGet, r.endpoint("commits"), query, nil, &out); err != nil {
-		return nil, fmt.Errorf("list commits of %s on %s in %s: %w", path, ref, r.FullName(), err)
+	var out []commitResponse
+	if err := c.Do(ctx, http.MethodGet, endpoint+"?"+query.Encode(), nil, &out); err != nil {
+		if hasStatus(err, http.StatusNotFound) || hasStatus(err, http.StatusUnprocessableEntity) {
+			return nil, fmt.Errorf("list commits of %s on %s in %s/%s: %w: %w", path, ref, owner, repo, ErrCommitNotFound, err)
+		}
+		return nil, fmt.Errorf("list commits of %s on %s in %s/%s: %w", path, ref, owner, repo, err)
 	}
 	out = out[:min(len(out), limit)]
 	commits := make([]CommitInfo, 0, len(out))
-	for _, c := range out {
-		commits = append(commits, CommitInfo{SHA: c.SHA, Message: c.Commit.Message})
+	for _, commit := range out {
+		commits = append(commits, commit.info())
 	}
 	return commits, nil
 }

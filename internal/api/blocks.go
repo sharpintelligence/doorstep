@@ -25,12 +25,19 @@ type blockCommit struct {
 	SHA        string `json:"sha"`
 }
 
+type blockFile struct {
+	Path    string `json:"path"`
+	Blob    string `json:"blob,omitempty"`
+	Deleted bool   `json:"deleted,omitempty"`
+}
+
 type blockResponse struct {
 	ID            core.BlockID       `json:"id"`
 	App           string             `json:"app"`
 	Environment   string             `json:"environment"`
 	Digest        core.Digest        `json:"digest,omitempty"`
 	Commit        *blockCommit       `json:"commit,omitempty"`
+	Files         []blockFile        `json:"files,omitempty"`
 	Reason        string             `json:"reason"`
 	CreatedBy     string             `json:"created_by"`
 	DeploymentID  *core.DeploymentID `json:"deployment_id,omitempty"`
@@ -70,6 +77,9 @@ func newBlockResponse(b core.Block) blockResponse {
 	}
 	if b.Commit.SHA != "" {
 		resp.Commit = &blockCommit{Repository: b.Commit.Repository, SHA: b.Commit.SHA}
+	}
+	for _, f := range b.Files {
+		resp.Files = append(resp.Files, blockFile{Path: f.Path, Blob: f.Blob, Deleted: f.Blob == ""})
 	}
 	return resp
 }

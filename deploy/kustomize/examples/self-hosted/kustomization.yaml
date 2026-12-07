@@ -4,6 +4,10 @@ namespace: doorstep
 resources:
   - namespace.yaml
   - ../../base
+  - backup-rolebinding.yaml
+components:
+  - ../../components/backup-gate
+  - ../../components/job-gate
 images:
   - name: ghcr.io/sharpintelligence/doorstep
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

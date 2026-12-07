@@ -89,6 +89,7 @@ apps:
       repo: example-user/homelab
       branch: deploy
       path: apps/shop
+      pin_source_ref: true
     pin:
       kustomize:
         image: shop
@@ -116,6 +117,7 @@ apps:
 				Dir:             "apps/shop",
 				ImageRepository: "ghcr.io/example-user/shop",
 				Kustomize:       &gitops.KustomizeImage{Name: "shop"},
+				SourceRef:       &gitops.SourceRef{Host: "github.com", Repository: "example-user/shop"},
 				Mode:            gitops.ModePullRequest,
 			},
 			wantArgoCD: argocd.Application{
@@ -229,7 +231,7 @@ apps:
 			if got := w.intake(); !reflect.DeepEqual(got, tt.wantIntake) {
 				t.Errorf("intake() = %+v, want %+v", got, tt.wantIntake)
 			}
-			got := w.gitops()
+			got := w.gitops("github.com")
 			if !reflect.DeepEqual(got, tt.wantGitOps) {
 				t.Errorf("gitops() = %+v, want %+v", got, tt.wantGitOps)
 			}
@@ -260,6 +262,12 @@ apps:
 			if _, ok := apps.SyncTimeout(core.AppTarget("other")); ok {
 				t.Errorf("SyncTimeout(unknown) reports a configured app")
 			}
+			if got, want := apps.PinsSourceRef(target), tt.wantGitOps.SourceRef != nil; got != want {
+				t.Errorf("PinsSourceRef() = %t, want %t", got, want)
+			}
+			if apps.PinsSourceRef(core.AppTarget("other")) {
+				t.Errorf("PinsSourceRef(unknown) = true")
+			}
 		})
 	}
 }
@@ -286,6 +294,12 @@ apps:
     gitops:
       repo: example-user/homelab
       path: apps/shop
+  - name: ntfy
+    source:
+      repo: example-user/homelab
+    promote:
+      paths: [kubernetes/apps/ntfy]
+    auto_rollback: true
 `)
 	apps := newCatalogApps(catalog)
 	tests := []struct {
@@ -295,6 +309,7 @@ apps:
 	}{
 		{name: "opted in", target: core.AppTarget("blog"), want: true},
 		{name: "default is off", target: core.AppTarget("shop")},
+		{name: "promoted app opted in", target: core.AppTarget("ntfy"), want: true},
 		{name: "unknown app", target: core.AppTarget("wiki")},
 		{name: "other environment", target: core.Target{App: "blog", Environment: "staging"}},
 	}
@@ -305,5 +320,78 @@ apps:
 				t.Errorf("AutoRollback(%s) = %t, want %t", tt.target, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestCatalogAppsSharedApplication(t *testing.T) {
+	t.Parallel()
+
+	apps := newCatalogApps(loadCatalog(t, `
+apps:
+  - name: prometheus
+    source:
+      repo: example-user/prometheus
+    image:
+      repository: ghcr.io/example-user/prometheus
+    gitops:
+      repo: example-user/homelab
+      path: apps/monitoring
+      branch: main
+    pin:
+      yaml:
+        file: values.yaml
+        path: prometheus.image.digest
+    argocd:
+      application: monitoring
+  - name: grafana
+    source:
+      repo: example-user/grafana
+    image:
+      repository: ghcr.io/example-user/grafana
+    gitops:
+      repo: example-user/homelab
+      path: apps/monitoring
+    pin:
+      yaml:
+        file: values.yaml
+        path: grafana.image.digest
+    argocd:
+      application: monitoring
+  - name: alertmanager
+    source:
+      repo: example-user/alertmanager
+    image:
+      repository: ghcr.io/example-user/alertmanager
+    gitops:
+      repo: example-user/homelab
+      path: apps/alertmanager
+    argocd:
+      application: monitoring
+      namespace: other
+  - name: monitoring
+    source:
+      repo: example-user/monitoring
+    image:
+      repository: ghcr.io/example-user/monitoring
+    gitops:
+      repo: example-user/homelab
+      path: apps/stack
+`))
+	tests := []struct {
+		app         string
+		application string
+		peers       []string
+	}{
+		{app: "prometheus", application: "argocd/monitoring", peers: []string{"grafana", "monitoring"}},
+		{app: "grafana", application: "argocd/monitoring", peers: []string{"monitoring", "prometheus"}},
+		{app: "monitoring", application: "argocd/monitoring", peers: []string{"grafana", "prometheus"}},
+		{app: "alertmanager", application: "other/monitoring"},
+		{app: "unknown"},
+	}
+	for _, tt := range tests {
+		application, peers := apps.SharedApplication(tt.app)
+		if application != tt.application || !reflect.DeepEqual(peers, tt.peers) {
+			t.Errorf("SharedApplication(%s) = %q, %v; want %q, %v", tt.app, application, peers, tt.application, tt.peers)
+		}
 	}
 }

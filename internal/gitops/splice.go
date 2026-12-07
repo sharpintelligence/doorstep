@@ -13,6 +13,7 @@ import (
 var (
 	byteOrderMark = []byte("\xef\xbb\xbf")
 	safeScalar    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$`)
+	safeURL       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+?=&%~-]*$`)
 )
 
 func lineStart(src []byte, line int) (int, error) {
@@ -118,11 +119,11 @@ func endsPlain(src []byte, end int) bool {
 	return end == len(src) || strings.IndexByte(" \t\r\n,]}", src[end]) >= 0
 }
 
-func replaceScalar(src []byte, node *yaml.Node, value string) ([]byte, error) {
+func replaceScalar(src []byte, node *yaml.Node, value string, safe *regexp.Regexp) ([]byte, error) {
 	if err := checkEditable(node); err != nil {
 		return nil, err
 	}
-	if !safeScalar.MatchString(value) {
+	if !safe.MatchString(value) {
 		return nil, fmt.Errorf("%w: %q cannot be written without escaping", ErrUnsupportedYAML, value)
 	}
 	start, end, err := scalarSpan(src, node)

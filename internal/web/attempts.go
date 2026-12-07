@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -169,17 +168,4 @@ func withDiagnosis(attempt attemptView, d *diagnosisData) attemptView {
 		attempt.Findings = append(attempt.Findings, findingView(f))
 	}
 	return attempt
-}
-
-func verdictClass(verdict string) string {
-	switch strings.ToLower(verdict) {
-	case "version":
-		return "badge bad"
-	case "configuration":
-		return "badge warn"
-	case "transient":
-		return "badge active"
-	default:
-		return "badge muted"
-	}
 }

@@ -81,6 +81,13 @@ func TestDeploymentsCommand(t *testing.T) {
 			wantStdout: "no deployments found for blog\n",
 		},
 		{
+			name:       "skipped state",
+			args:       []string{"deployments", "blog", "--state", "skipped"},
+			body:       `{"items":[]}`,
+			wantQuery:  url.Values{"state": {"skipped"}, "limit": {"50"}},
+			wantStdout: "no deployments found for blog\n",
+		},
+		{
 			name:       "environment with reserved characters is one parameter",
 			args:       []string{"deployments", "blog", "--environment", "a&limit=1"},
 			body:       `{"items":[]}`,
@@ -215,7 +222,7 @@ func TestDeploymentDetailTable(t *testing.T) {
 		"  gitops:           acme/gitops@" + goodGitOpsSHA,
 		"  retry of:         41",
 		"  superseded by:    43",
-		"  migration:        yes: label db-migration",
+		"  flagged:          not safely reversible: label db-migration",
 		"checks  before  required_checks  passed   2026-11-23T12:00:40Z  all [2J green",
 		"errors  after   prometheus       running  -                     -",
 		"2026-11-23T12:01:00Z  transition  queued -> running   engine  -",

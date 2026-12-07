@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
@@ -143,24 +144,7 @@ type githubFixture struct {
 	srv   *githubtest.Server
 	api   *fakeDeploymentsAPI
 	app   *github.App
-	clock *testClock
-}
-
-type testClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *testClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *testClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
+	clock *clocktest.Clock
 }
 
 func newGitHubFixture(t *testing.T) *githubFixture {
@@ -173,7 +157,7 @@ func newGitHubFixture(t *testing.T) *githubFixture {
 	if err != nil {
 		t.Fatalf("github.New: %v", err)
 	}
-	return &githubFixture{srv: srv, api: api, app: app, clock: &testClock{now: testTime}}
+	return &githubFixture{srv: srv, api: api, app: app, clock: clocktest.New(testTime)}
 }
 
 func (f *githubFixture) sink(t *testing.T) *GitHub {
@@ -284,6 +268,41 @@ func TestGitHubSinkRollback(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("statuses =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestGitHubSinkEndsAQueuedDeploymentAsSkipped(t *testing.T) {
+	t.Parallel()
+
+	f := newGitHubFixture(t)
+	sink := f.sink(t)
+	for _, name := range []string{"deploy-queued", "deploy-skipped"} {
+		if err := deliver(t, sink, sampleNamed(t, name)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	deployments, statuses, _, creates := f.api.snapshot()
+	if creates != 1 || len(deployments) != 1 || len(statuses) != 2 {
+		t.Fatalf("creates = %d, deployments = %d, statuses = %+v", creates, len(deployments), statuses)
+	}
+	if last := statuses[1]; last.State != "inactive" || last.Description != "Skipped: no code changes" || last.deploymentID != deployments[0].ID {
+		t.Errorf("skipped status = %+v", last)
+	}
+	if sink.cacheLen() != 0 {
+		t.Errorf("cache holds %d entries after a terminal status", sink.cacheLen())
+	}
+}
+
+func TestGitHubSinkCreatesNoDeploymentForAnIntakeSkip(t *testing.T) {
+	t.Parallel()
+
+	f := newGitHubFixture(t)
+	if err := deliver(t, f.sink(t), sampleNamed(t, "deploy-skipped")); err != nil {
+		t.Fatalf("deliver: %v", err)
+	}
+	deployments, statuses, lists, creates := f.api.snapshot()
+	if creates != 0 || len(deployments) != 0 || len(statuses) != 0 || lists != 1 {
+		t.Errorf("creates = %d, lists = %d, deployments = %+v, statuses = %+v; want one lookup and nothing created", creates, lists, deployments, statuses)
 	}
 }
 
@@ -542,6 +561,7 @@ func TestGitHubState(t *testing.T) {
 		core.NotificationDeployFailed:     github.DeploymentFailure,
 		core.NotificationDeployCancelled:  github.DeploymentInactive,
 		core.NotificationDeploySuperseded: github.DeploymentInactive,
+		core.NotificationDeploySkipped:    github.DeploymentInactive,
 	}
 	for _, kind := range core.NotificationKinds() {
 		got, ok := githubState(kind)

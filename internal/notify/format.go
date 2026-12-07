@@ -142,6 +142,8 @@ func outcome(n core.Notification) string {
 			text += " by " + deploymentRef(*n.Deployment.SupersededByID)
 		}
 		return text
+	case core.NotificationDeploySkipped:
+		return deploymentNoun(n.Deployment) + " skipped: no code changes"
 	case core.NotificationLockChanged:
 		return lockChange(n)
 	case core.NotificationLockReminder:

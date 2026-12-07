@@ -24,15 +24,19 @@ type Observer interface {
 }
 
 type Options struct {
-	Repository Repository
-	Observer   Observer
-	Logger     *slog.Logger
+	Repository    Repository
+	Contents      Contents
+	Observer      Observer
+	PinsSourceRef func(core.Target) bool
+	Logger        *slog.Logger
 }
 
 type Service struct {
-	repo     Repository
-	observer Observer
-	logger   *slog.Logger
+	repo          Repository
+	contents      Contents
+	observer      Observer
+	pinsSourceRef func(core.Target) bool
+	logger        *slog.Logger
 }
 
 type Request struct {
@@ -66,9 +70,12 @@ func New(opts Options) (*Service, error) {
 	if opts.Repository == nil {
 		return nil, errors.New("rollback: repository is required")
 	}
-	s := &Service{repo: opts.Repository, observer: opts.Observer, logger: opts.Logger}
+	s := &Service{repo: opts.Repository, contents: opts.Contents, observer: opts.Observer, pinsSourceRef: opts.PinsSourceRef, logger: opts.Logger}
 	if s.observer == nil {
 		s.observer = nopObserver{}
+	}
+	if s.pinsSourceRef == nil {
+		s.pinsSourceRef = func(core.Target) bool { return false }
 	}
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
@@ -132,8 +139,19 @@ func (r Request) validate() error {
 }
 
 func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error) {
+	prepared, err := s.prepareContent(ctx, req.Target, func(r Repository) (core.Deployment, core.Deployment, bool) {
+		bad, err := r.CurrentDeployment(ctx, req.Target)
+		if err != nil {
+			return core.Deployment{}, core.Deployment{}, false
+		}
+		to, err := s.selectTarget(ctx, r, req, bad)
+		return bad, to, err == nil
+	})
+	if err != nil {
+		return Result{}, err
+	}
 	var result Result
-	err := s.repo.InTx(ctx, func(tx Repository) error {
+	err = s.repo.InTx(ctx, func(tx Repository) error {
 		if err := tx.LockTarget(ctx, req.Target); err != nil {
 			return err
 		}
@@ -147,7 +165,11 @@ func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error)
 		if err != nil {
 			return err
 		}
-		to, err := selectTarget(ctx, tx, req, bad)
+		to, err := s.selectTarget(ctx, tx, req, bad)
+		if err != nil {
+			return err
+		}
+		plan, err := s.planFor(prepared, bad, to)
 		if err != nil {
 			return err
 		}
@@ -189,7 +211,7 @@ func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error)
 		if err != nil {
 			return err
 		}
-		recorded, ids, err := blockReplaced(ctx, tx, blockFor(req.Target, reason, req.Actor, bad, to), rb.ID)
+		recorded, ids, err := blockReplaced(ctx, tx, blockFor(req.Target, reason, req.Actor, bad, to, plan), rb.ID)
 		if err != nil {
 			return err
 		}
@@ -246,11 +268,23 @@ func openRollback(ctx context.Context, tx Repository, t core.Target) error {
 	return nil
 }
 
-func selectTarget(ctx context.Context, tx Repository, req Request, bad core.Deployment) (core.Deployment, error) {
+func (s *Service) version(d core.Deployment) core.Version {
+	return versionOf(s.pinsSourceRef(d.Target), d)
+}
+
+func (s *Service) successFilter(t core.Target, exclude core.Version) store.SuccessFilter {
+	return store.SuccessFilter{Exclude: exclude, CommitBlocks: s.pinsSourceRef(t)}
+}
+
+func (s *Service) selectTarget(ctx context.Context, tx Repository, req Request, bad core.Deployment) (core.Deployment, error) {
+	if bad.Promoted() {
+		return selectPromotedTarget(ctx, tx, req, bad)
+	}
+	running := s.version(bad)
 	if req.ToDeployment == nil && req.ToDigest == "" {
-		to, err := tx.LastSuccessfulDeployment(ctx, req.Target, bad.Digest)
+		to, err := tx.LastSuccessfulDeployment(ctx, req.Target, s.successFilter(req.Target, running))
 		if errors.Is(err, core.ErrNotFound) {
-			return core.Deployment{}, fmt.Errorf("%w: no earlier successful deployment of %s with another unblocked digest", core.ErrNoRollbackTarget, req.Target)
+			return core.Deployment{}, fmt.Errorf("%w: no earlier successful deployment of %s with another unblocked version", core.ErrNoRollbackTarget, req.Target)
 		}
 		return to, err
 	}
@@ -289,10 +323,10 @@ func selectTarget(ctx context.Context, tx Repository, req Request, bad core.Depl
 		return core.Deployment{}, fmt.Errorf("%w: deployment %d is %s; only a succeeded deployment can be rolled back to", core.ErrInvalidRollback, to.ID, to.State)
 	case to.Digest == "":
 		return core.Deployment{}, fmt.Errorf("%w: deployment %d has no digest", core.ErrInvalidRollback, to.ID)
-	case to.ID == bad.ID, to.Digest == bad.Digest:
-		return core.Deployment{}, fmt.Errorf("%w: %s is what deployment %d runs; pick an earlier version", core.ErrInvalidRollback, to.Digest, bad.ID)
+	case to.ID == bad.ID, running.Matches(to):
+		return core.Deployment{}, fmt.Errorf("%w: %s is what deployment %d runs; pick an earlier version", core.ErrInvalidRollback, s.version(to), bad.ID)
 	}
-	block, found, err := tx.ActiveBlock(ctx, req.Target, core.BlockRef{Digest: to.Digest})
+	block, found, err := tx.ActiveBlock(ctx, req.Target, blockRef(s.pinsSourceRef(req.Target), to))
 	if err != nil {
 		return core.Deployment{}, err
 	}
@@ -302,7 +336,10 @@ func selectTarget(ctx context.Context, tx Repository, req Request, bad core.Depl
 	return to, nil
 }
 
-func blockFor(t core.Target, reason string, actor core.Actor, bad, to core.Deployment) core.Block {
+func blockFor(t core.Target, reason string, actor core.Actor, bad, to core.Deployment, plan contentPlan) core.Block {
+	if bad.Promoted() {
+		return contentBlockFor(t, reason, actor, bad, to, plan)
+	}
 	b := core.Block{
 		Target:       t,
 		Digest:       bad.Digest,
@@ -312,6 +349,9 @@ func blockFor(t core.Target, reason string, actor core.Actor, bad, to core.Deplo
 	}
 	if bad.Commit.SHA != to.Commit.SHA {
 		b.Commit = bad.Commit
+	}
+	if bad.Digest == to.Digest {
+		b.Digest = ""
 	}
 	return b
 }
@@ -389,27 +429,38 @@ func (s *Service) Block(ctx context.Context, req BlockRequest) (core.Block, bool
 	if err := errors.Join(errs...); err != nil {
 		return core.Block{}, false, fmt.Errorf("%w: %w", core.ErrInvalidBlock, err)
 	}
+	want := core.Block{
+		Target:    req.Target,
+		Digest:    req.Ref.Digest,
+		Commit:    core.Commit{SHA: req.Ref.CommitSHA},
+		Reason:    req.Reason,
+		CreatedBy: req.Actor.String(),
+	}
+	if s.promoted(req.Target) {
+		var err error
+		if want, err = s.contentBlock(ctx, req); err != nil {
+			return core.Block{}, false, err
+		}
+	}
 	var (
 		block   core.Block
 		created bool
 	)
 	err := s.repo.InTx(ctx, func(tx Repository) error {
 		var err error
-		block, created, err = tx.CreateBlock(ctx, core.Block{
-			Target:    req.Target,
-			Digest:    req.Ref.Digest,
-			Commit:    core.Commit{SHA: req.Ref.CommitSHA},
-			Reason:    req.Reason,
-			CreatedBy: req.Actor.String(),
-		})
+		block, created, err = tx.CreateBlock(ctx, want)
 		if err != nil || !created {
 			return err
 		}
-		entry, err := auditEntry(core.AuditBlockCreate, req.Target, req.Actor, req.Role, map[string]any{
+		detail := map[string]any{
 			"block_id": block.ID,
 			"ref":      req.Ref.String(),
 			"reason":   req.Reason,
-		})
+		}
+		if len(block.Files) > 0 {
+			detail["files"] = core.BlockFilePaths(block.Files)
+		}
+		entry, err := auditEntry(core.AuditBlockCreate, req.Target, req.Actor, req.Role, detail)
 		if err != nil {
 			return err
 		}

@@ -1,0 +1,51 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: doorstep-staging-smoke
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: smoke
+          image: docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
+          env:
+            - name: DOORSTEP_URL
+              value: http://doorstep:8080
+            - name: DOORSTEP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: doorstep-staging-smoke-token
+                  key: token
+          command:
+            - sh
+            - -euc
+            - |
+              wget -q -O /dev/null "$DOORSTEP_URL/healthz"
+              wget -q -O /dev/null "$DOORSTEP_URL/readyz"
+              wget -q -O /dev/null --header "Authorization: Bearer $DOORSTEP_TOKEN" "$DOORSTEP_URL/"
+              wget -q -O /dev/null --header "Authorization: Bearer $DOORSTEP_TOKEN" "$DOORSTEP_URL/api/v1/apps/doorstep/deployments?limit=1"
+              echo "smoke: health, UI and API answer from the restored database"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

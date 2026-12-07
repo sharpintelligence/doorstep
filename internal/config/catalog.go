@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/deployable"
 )
 
 const (
@@ -50,6 +51,11 @@ func (c Catalog) SecretRefs() []SecretRef {
 		if secret, ok := n.SigningSecret(); ok {
 			refs = append(refs, secret)
 		}
+		for _, h := range n.Headers {
+			if h.secret() {
+				refs = append(refs, n.HeaderValue(h))
+			}
+		}
 	}
 	for _, s := range c.Prometheus {
 		if token, ok := s.BearerToken(); ok {
@@ -60,7 +66,7 @@ func (c Catalog) SecretRefs() []SecretRef {
 		}
 	}
 	for _, a := range c.Apps {
-		for _, g := range slices.Concat(a.Gates.Before, a.Gates.After) {
+		for _, g := range a.Gates.All() {
 			endpoint, ok := g.WebhookEndpoint(a.Name)
 			if ok && endpoint.Value == "" {
 				refs = append(refs, endpoint)
@@ -94,13 +100,35 @@ type App struct {
 	Image        Image       `yaml:"image"`
 	GitOps       GitOps      `yaml:"gitops"`
 	Pin          Pin         `yaml:"pin"`
+	Promote      *Promote    `yaml:"promote"`
 	Deploy       Deploy      `yaml:"deploy"`
 	ArgoCD       ArgoCD      `yaml:"argocd"`
 	Gates        Gates       `yaml:"gates"`
+	Staging      Staging     `yaml:"staging"`
 	Notify       []string    `yaml:"notify"`
 	Migrations   *Migrations `yaml:"migrations"`
 	Retry        *Retry      `yaml:"retry"`
 	AutoRollback bool        `yaml:"auto_rollback"`
+}
+
+const (
+	MaxPromotePaths = 20
+	WorkflowsPath   = ".github/workflows"
+)
+
+type Promote struct {
+	Paths []string `yaml:"paths"`
+}
+
+func (a App) Promoted() bool {
+	return a.Promote != nil
+}
+
+func (a App) GitOpsRepo() RepoName {
+	if a.Promoted() {
+		return a.Source.Repo
+	}
+	return a.GitOps.Repo
 }
 
 const (
@@ -153,11 +181,13 @@ const (
 	MigrationTrailer        = "Doorstep-Migration"
 	MaxMigrationLabels      = 10
 	MaxMigrationLabelLength = 50
+	MaxMigrationPaths       = 50
 )
 
 type Migrations struct {
 	Labels  []string `yaml:"labels"`
 	Trailer *bool    `yaml:"trailer"`
+	Paths   []string `yaml:"paths"`
 }
 
 func (m Migrations) TrailerEnabled() bool {
@@ -177,21 +207,7 @@ type Source struct {
 
 const MaxIgnorePaths = 50
 
-var BuiltinIgnorePaths = []string{
-	"**/*.md",
-	"**/*.markdown",
-	"docs/**",
-	"LICENSE",
-	"LICENSE.*",
-	"NOTICE",
-	"CODEOWNERS",
-	".github/CODEOWNERS",
-	".github/ISSUE_TEMPLATE/**",
-	".github/PULL_REQUEST_TEMPLATE*",
-	".gitignore",
-	".gitattributes",
-	".editorconfig",
-}
+var BuiltinIgnorePaths = deployable.BuiltinIgnorePaths
 
 func (s Source) DefaultIgnorePathsEnabled() bool {
 	return s.DefaultIgnorePaths == nil || *s.DefaultIgnorePaths
@@ -223,9 +239,10 @@ type Image struct {
 }
 
 type GitOps struct {
-	Repo   RepoName `yaml:"repo"`
-	Branch string   `yaml:"branch"`
-	Path   string   `yaml:"path"`
+	Repo         RepoName `yaml:"repo"`
+	Branch       string   `yaml:"branch"`
+	Path         string   `yaml:"path"`
+	PinSourceRef bool     `yaml:"pin_source_ref"`
 }
 
 type PinStrategy string
@@ -307,6 +324,28 @@ func (a ArgoCD) Timeout() time.Duration {
 	return a.SyncTimeout.Std()
 }
 
+const (
+	DefaultStagingBranch  = "doorstep-staging"
+	PromotedStagingBranch = "doorstep-staging-promoted"
+	DefaultStagingTimeout = 30 * time.Minute
+	StagingHealthGate     = "staging-health"
+	StagingLockGate       = core.StagingLockGate
+)
+
+type Staging struct {
+	Enabled bool      `yaml:"enabled"`
+	Branch  string    `yaml:"branch"`
+	Path    string    `yaml:"path"`
+	Timeout *Duration `yaml:"timeout"`
+}
+
+func (s Staging) TimeoutOrDefault() time.Duration {
+	if s.Timeout == nil {
+		return DefaultStagingTimeout
+	}
+	return s.Timeout.Std()
+}
+
 type GateType string
 
 const (
@@ -332,18 +371,25 @@ const (
 	DefaultTimeoutAllowance    = 10 * time.Minute
 	DefaultExternalGateTimeout = 24 * time.Hour
 	DefaultBackupTimeout       = 30 * time.Minute
+	DefaultBackupKeep          = 3
 )
 
 type GatePhase string
 
 const (
-	PhaseBefore GatePhase = "before"
-	PhaseAfter  GatePhase = "after"
+	PhaseBefore  GatePhase = "before"
+	PhaseStaging GatePhase = "staging"
+	PhaseAfter   GatePhase = "after"
 )
 
 type Gates struct {
-	Before []Gate `yaml:"before"`
-	After  []Gate `yaml:"after"`
+	Before  []Gate `yaml:"before"`
+	Staging []Gate `yaml:"staging"`
+	After   []Gate `yaml:"after"`
+}
+
+func (g Gates) All() []Gate {
+	return slices.Concat(g.Before, g.Staging, g.After)
 }
 
 type Gate struct {
@@ -366,7 +412,46 @@ type Gate struct {
 	Reporters        []string     `yaml:"reporters"`
 	When             GateWhen     `yaml:"when"`
 	Webhook          *GateWebhook `yaml:"webhook"`
+	CronJob          string       `yaml:"cronjob"`
+	CNPG             string       `yaml:"cnpg"`
+	Keep             *int         `yaml:"keep"`
 	Job              *JobGate     `yaml:"job"`
+}
+
+type BackupSourceKind string
+
+const (
+	BackupCronJob BackupSourceKind = "cronjob"
+	BackupCNPG    BackupSourceKind = "cnpg"
+)
+
+type BackupSource struct {
+	Kind      BackupSourceKind
+	Namespace string
+	Name      string
+}
+
+func (s BackupSource) String() string {
+	return s.Namespace + "/" + s.Name
+}
+
+func (g Gate) BackupSource() (BackupSource, bool) {
+	kind, ref := BackupCronJob, g.CronJob
+	if ref == "" {
+		kind, ref = BackupCNPG, g.CNPG
+	}
+	namespace, name, ok := strings.Cut(ref, "/")
+	if !ok {
+		return BackupSource{}, false
+	}
+	return BackupSource{Kind: kind, Namespace: namespace, Name: name}, true
+}
+
+func (g Gate) BackupKeep() int {
+	if g.Keep == nil {
+		return DefaultBackupKeep
+	}
+	return *g.Keep
 }
 
 type GateWebhook struct {
@@ -412,7 +497,7 @@ type Window struct {
 }
 
 type gateSpec struct {
-	phase               GatePhase
+	phases              []GatePhase
 	allowsTimeout       bool
 	defaultTimeout      func(Gate) time.Duration
 	requiresDuration    bool
@@ -420,21 +505,24 @@ type gateSpec struct {
 	allowsRollbackOptIn bool
 	prometheus          bool
 	allowsReporters     bool
-	webhook             bool
+	backup              bool
 	requiresJob         bool
 }
 
 func gateSpecs() map[GateType]gateSpec {
+	before := []GatePhase{PhaseBefore}
+	after := []GatePhase{PhaseAfter}
+	afterOrStaging := []GatePhase{PhaseStaging, PhaseAfter}
 	return map[GateType]gateSpec{
-		GateChecks:     {phase: PhaseBefore, allowsTimeout: true, defaultTimeout: fixedTimeout(30 * time.Minute)},
-		GateLock:       {phase: PhaseBefore},
-		GateSchedule:   {phase: PhaseBefore, requiresWindows: true},
-		GateHealth:     {phase: PhaseAfter, allowsTimeout: true, defaultTimeout: fixedTimeout(10 * time.Minute)},
-		GateSoak:       {phase: PhaseAfter, allowsTimeout: true, defaultTimeout: soakTimeout, requiresDuration: true},
-		GatePrometheus: {phase: PhaseAfter, allowsTimeout: true, defaultTimeout: prometheusTimeout, prometheus: true},
-		GateExternal:   {allowsTimeout: true, defaultTimeout: fixedTimeout(DefaultExternalGateTimeout), allowsRollbackOptIn: true, allowsReporters: true},
-		GateBackup:     {phase: PhaseBefore, allowsTimeout: true, defaultTimeout: fixedTimeout(DefaultBackupTimeout), allowsRollbackOptIn: true, webhook: true},
-		GateJob:        {phase: PhaseAfter, allowsTimeout: true, defaultTimeout: fixedTimeout(10 * time.Minute), requiresJob: true},
+		GateChecks:     {phases: before, allowsTimeout: true, defaultTimeout: fixedTimeout(30 * time.Minute)},
+		GateLock:       {phases: before},
+		GateSchedule:   {phases: before, requiresWindows: true},
+		GateHealth:     {phases: afterOrStaging, allowsTimeout: true, defaultTimeout: fixedTimeout(10 * time.Minute)},
+		GateSoak:       {phases: afterOrStaging, allowsTimeout: true, defaultTimeout: soakTimeout, requiresDuration: true},
+		GatePrometheus: {phases: after, allowsTimeout: true, defaultTimeout: prometheusTimeout, prometheus: true},
+		GateExternal:   {phases: []GatePhase{PhaseBefore, PhaseStaging, PhaseAfter}, allowsTimeout: true, defaultTimeout: fixedTimeout(DefaultExternalGateTimeout), allowsRollbackOptIn: true, allowsReporters: true},
+		GateBackup:     {phases: before, allowsTimeout: true, defaultTimeout: fixedTimeout(DefaultBackupTimeout), allowsRollbackOptIn: true, backup: true},
+		GateJob:        {phases: afterOrStaging, allowsTimeout: true, defaultTimeout: fixedTimeout(10 * time.Minute), requiresJob: true},
 	}
 }
 
@@ -463,6 +551,8 @@ type Notification struct {
 	URLFile        string           `yaml:"url_file"`
 	SecretEnv      string           `yaml:"secret_env"`
 	SecretFile     string           `yaml:"secret_file"`
+	Headers        []Header         `yaml:"headers"`
+	AllowHTTPAuth  bool             `yaml:"allow_http_auth"`
 	Events         []string         `yaml:"events"`
 }
 
@@ -502,19 +592,28 @@ func (a App) withDefaults() App {
 	if a.Source.Statuses != nil {
 		a.Source.Statuses = new(*a.Source.Statuses)
 	}
-	a.GitOps.Branch = orDefault(a.GitOps.Branch, DefaultBranch)
-	a.GitOps.Path = cleanRelative(a.GitOps.Path)
-	a.Pin = a.Pin.withDefaults(a.Image.Repository)
-	a.Deploy.Mode = orDefault(a.Deploy.Mode, DeployCommit)
+	if a.Promote != nil {
+		paths := make([]string, len(a.Promote.Paths))
+		for i, p := range a.Promote.Paths {
+			paths[i] = cleanRelative(p)
+		}
+		a.Promote = &Promote{Paths: paths}
+	} else {
+		a.GitOps.Branch = orDefault(a.GitOps.Branch, DefaultBranch)
+		a.GitOps.Path = cleanRelative(a.GitOps.Path)
+		a.Pin = a.Pin.withDefaults(a.Image.Repository)
+		a.Deploy.Mode = orDefault(a.Deploy.Mode, DeployCommit)
+	}
 	maxBatch := a.Deploy.BatchLimit()
 	a.Deploy.MaxBatch = &maxBatch
 	a.ArgoCD.Application = orDefault(a.ArgoCD.Application, a.Name)
 	a.ArgoCD.Namespace = orDefault(a.ArgoCD.Namespace, DefaultArgoCDNamespace)
 	a.ArgoCD.SyncTimeout = new(Duration(a.ArgoCD.Timeout()))
-	a.Gates = a.Gates.withDefaults()
+	a.Gates = a.Gates.withDefaults(a.Staging.Enabled)
+	a.Staging = a.Staging.withDefaults(a.Promoted())
 	a.Notify = slices.Clone(a.Notify)
 	if a.Migrations != nil {
-		m := Migrations{Labels: slices.Clone(a.Migrations.Labels), Trailer: new(a.Migrations.TrailerEnabled())}
+		m := Migrations{Labels: slices.Clone(a.Migrations.Labels), Trailer: new(a.Migrations.TrailerEnabled()), Paths: slices.Clone(a.Migrations.Paths)}
 		a.Migrations = &m
 	}
 	if a.Retry != nil {
@@ -559,17 +658,36 @@ func (p Pin) withDefaults(repository string) Pin {
 	return out
 }
 
-func (g Gates) withDefaults() Gates {
+func (s Staging) withDefaults(promoted bool) Staging {
+	branch := DefaultStagingBranch
+	if promoted {
+		branch = PromotedStagingBranch
+	}
+	s.Branch = orDefault(s.Branch, branch)
+	s.Path = cleanRelative(s.Path)
+	s.Timeout = new(Duration(s.TimeoutOrDefault()))
+	return s
+}
+
+func (g Gates) withDefaults(staging bool) Gates {
 	specs := gateSpecs()
+	var stagingFallback []Gate
+	if staging {
+		stagingFallback = []Gate{{Type: GateHealth, Name: StagingHealthGate}}
+	}
 	return Gates{
-		Before: gatesWithDefaults(g.Before, []Gate{{Type: GateChecks}}, specs),
-		After:  gatesWithDefaults(g.After, []Gate{{Type: GateHealth}}, specs),
+		Before:  gatesWithDefaults(g.Before, []Gate{{Type: GateChecks}}, PhaseBefore, specs),
+		Staging: gatesWithDefaults(g.Staging, stagingFallback, PhaseStaging, specs),
+		After:   gatesWithDefaults(g.After, []Gate{{Type: GateHealth}}, PhaseAfter, specs),
 	}
 }
 
-func gatesWithDefaults(gates, fallback []Gate, specs map[GateType]gateSpec) []Gate {
+func gatesWithDefaults(gates, fallback []Gate, phase GatePhase, specs map[GateType]gateSpec) []Gate {
 	if gates == nil {
 		gates = fallback
+	}
+	if gates == nil {
+		return nil
 	}
 	out := make([]Gate, 0, len(gates))
 	for _, g := range gates {
@@ -580,7 +698,7 @@ func gatesWithDefaults(gates, fallback []Gate, specs map[GateType]gateSpec) []Ga
 		} else {
 			g = g.withCopiedPointers()
 		}
-		if known && spec.defaultTimeout != nil && g.Timeout == nil {
+		if known && spec.defaultTimeout != nil && g.Timeout == nil && phase != PhaseStaging {
 			timeout := Duration(spec.defaultTimeout(g))
 			g.Timeout = &timeout
 		} else if g.Timeout != nil {
@@ -591,8 +709,11 @@ func gatesWithDefaults(gates, fallback []Gate, specs map[GateType]gateSpec) []Ga
 			g.Timezone = orDefault(g.Timezone, DefaultScheduleZone)
 		}
 		g.Reporters = slices.Clone(g.Reporters)
-		if known && spec.webhook {
+		if known && spec.backup {
 			g.When = orDefault(g.When, GateWhenMigration)
+		}
+		if known && spec.backup && g.CNPG != "" && g.Keep == nil {
+			g.Keep = new(DefaultBackupKeep)
 		}
 		if g.Webhook != nil {
 			webhook := *g.Webhook
@@ -647,6 +768,17 @@ func (p Pin) target(gitops GitOps) (string, bool) {
 		path.Join(gitops.Path, file),
 		key,
 	}, "\x00"), true
+}
+
+func (a App) pinFile() (string, bool) {
+	switch a.Pin.Strategy() {
+	case PinKustomize:
+		return path.Join(a.GitOps.Path, "kustomization.yaml"), true
+	case PinYAML:
+		return path.Join(a.GitOps.Path, a.Pin.YAML.File), true
+	default:
+		return "", false
+	}
 }
 
 func (a App) kustomizationDir() (string, bool) {

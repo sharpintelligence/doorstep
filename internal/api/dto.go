@@ -21,6 +21,8 @@ type deploymentDetail struct {
 	Gates           []gate       `json:"gates"`
 	Rollbacks       []deployment `json:"rollbacks"`
 	Retries         []deployment `json:"retries"`
+	WaitingFor      *queueWait   `json:"waiting_for,omitempty"`
+	PullRequest     *pullRequest `json:"pull_request,omitempty"`
 }
 
 type deployment struct {
@@ -32,6 +34,7 @@ type deployment struct {
 	Trigger         trigger            `json:"trigger"`
 	Commit          commit             `json:"commit"`
 	Image           image              `json:"image"`
+	ContentVersion  string             `json:"content_version,omitempty"`
 	GitOps          gitops             `json:"gitops"`
 	ArgoCD          argocd             `json:"argocd"`
 	ParentID        *core.DeploymentID `json:"parent_id,omitempty"`
@@ -40,6 +43,7 @@ type deployment struct {
 	FailureReason   string             `json:"failure_reason,omitempty"`
 	Migration       bool               `json:"migration,omitempty"`
 	MigrationReason string             `json:"migration_reason,omitempty"`
+	SkipReason      string             `json:"skip_reason,omitempty"`
 	CreatedAt       time.Time          `json:"created_at"`
 	UpdatedAt       time.Time          `json:"updated_at"`
 	StartedAt       *time.Time         `json:"started_at,omitempty"`
@@ -156,6 +160,7 @@ func newDeployment(d core.Deployment) deployment {
 		Trigger:         trigger{Source: d.Source, RequestedBy: d.RequestedBy},
 		Commit:          commit{Repository: d.Commit.Repository, SHA: d.Commit.SHA},
 		Image:           image{Repository: d.Image.Repository, Tag: d.Image.Tag, Digest: d.Digest, PreviousDigest: d.PreviousDigest},
+		ContentVersion:  d.ContentVersion,
 		GitOps:          gitops{Repository: d.GitOpsRepository, CommitSHA: d.PinCommitSHA},
 		ArgoCD:          argocd{Revision: d.ArgoCDRevision},
 		ParentID:        d.ParentID,
@@ -164,6 +169,7 @@ func newDeployment(d core.Deployment) deployment {
 		FailureReason:   d.FailureReason,
 		Migration:       d.Migration,
 		MigrationReason: d.MigrationReason,
+		SkipReason:      d.SkipReason,
 		CreatedAt:       d.CreatedAt.UTC(),
 		UpdatedAt:       d.UpdatedAt.UTC(),
 		StartedAt:       utc(d.StartedAt),

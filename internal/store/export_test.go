@@ -36,7 +36,12 @@ func QueryRowsSQL(ctx context.Context, s *Store, sql string, args ...any) ([]str
 }
 
 func ClaimExcluding(ctx context.Context, s *Store, workerID string, lease time.Duration, excluded []AppID) (core.Deployment, bool, error) {
-	r, err := s.claimOnce(ctx, workerID, lease, excluded, nil)
+	r, err := s.claimOnce(ctx, workerID, lease, excluded, nil, nil)
+	return r.deployment, r.found, err
+}
+
+func ClaimSharedExcluding(ctx context.Context, s *Store, workerID string, lease time.Duration, excluded []AppID, shared Shared) (core.Deployment, bool, error) {
+	r, err := s.claimOnce(ctx, workerID, lease, excluded, nil, shared)
 	return r.deployment, r.found, err
 }
 
@@ -53,3 +58,19 @@ func GlobalFreezeWaiters(ctx context.Context, s *Store) (int, error) {
 	err := s.db.QueryRow(ctx, globalFreezeWaitersSQL).Scan(&n)
 	return n, err
 }
+
+const sharedApplicationWaitersSQL = `
+SELECT count(*)
+FROM pg_locks
+WHERE locktype = 'advisory'
+  AND NOT granted
+  AND objsubid = 2
+  AND classid::integer = hashtext('doorstep:shared-application:' || current_schema())`
+
+func SharedApplicationWaiters(ctx context.Context, s *Store) (int, error) {
+	var n int
+	err := s.db.QueryRow(ctx, sharedApplicationWaitersSQL).Scan(&n)
+	return n, err
+}
+
+const CountFailedSinceSQL = countFailedSinceSQL
