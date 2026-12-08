@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -311,10 +312,11 @@ func TestTrackCommitHeadCheckError(t *testing.T) {
 	}
 }
 
-func TestTrackCommitChecksTheHeadUnderTheAppLock(t *testing.T) {
+func TestTrackCommitDoesNotHoldTheAppLockWhileCheckingTheHead(t *testing.T) {
 	t.Parallel()
 
 	st := storetest.Open(t)
+	mustTrack(t, st, newTrackedCommit("blog", shaOf('a')))
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	slowHead := func(ctx context.Context) (bool, error) {
@@ -324,38 +326,74 @@ func TestTrackCommitChecksTheHeadUnderTheAppLock(t *testing.T) {
 	}
 
 	var (
-		wg      sync.WaitGroup
-		errs    [2]error
-		newerAt time.Time
+		wg  sync.WaitGroup
+		err error
 	)
 	wg.Go(func() {
-		_, _, errs[0] = st.TrackCommit(t.Context(), newTrackedCommit("blog", shaOf('a')), slowHead)
+		_, _, err = st.TrackCommit(t.Context(), newTrackedCommit("blog", shaOf('b')), slowHead)
 	})
 	<-entered
-	wg.Go(func() {
-		_, _, errs[1] = st.TrackCommit(t.Context(), newTrackedCommit("blog", shaOf('b')), isHead(true))
-		newerAt = time.Now()
+
+	lockCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	lockErr := st.InTx(lockCtx, func(tx *store.Store) error {
+		return store.QueryRowSQL(lockCtx, tx, "SELECT id FROM apps WHERE name = 'blog' FOR NO KEY UPDATE").Scan(new(int64))
 	})
-	time.Sleep(200 * time.Millisecond)
-	releasedAt := time.Now()
 	close(release)
 	wg.Wait()
 
-	for _, err := range errs {
-		if err != nil {
-			t.Fatalf("concurrent TrackCommit: %v", err)
+	if lockErr != nil {
+		t.Errorf("taking the app lock during a slow head check: %v", lockErr)
+	}
+	if err != nil {
+		t.Fatalf("TrackCommit: %v", err)
+	}
+}
+
+func TestTrackCommitChecksTheHeadAgainWhenTheBranchMovedMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	older := mustTrack(t, st, newTrackedCommit("blog", shaOf('a')))
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var checks atomic.Int32
+	head := func(ctx context.Context) (bool, error) {
+		if checks.Add(1) > 1 {
+			return false, nil
 		}
+		close(entered)
+		<-release
+		return true, ctx.Err()
 	}
-	if newerAt.Before(releasedAt) {
-		t.Error("the newer push was tracked while the older push held the app lock")
+
+	var (
+		wg      sync.WaitGroup
+		outcome core.TrackOutcome
+		err     error
+	)
+	wg.Go(func() {
+		_, outcome, err = st.TrackCommit(t.Context(), newTrackedCommit("blog", shaOf('b')), head)
+	})
+	<-entered
+	newest := mustTrack(t, st, newTrackedCommit("blog", shaOf('c')))
+	close(release)
+	wg.Wait()
+
+	if err != nil || outcome != core.TrackStale {
+		t.Fatalf("TrackCommit of a push overtaken during its head check = %s, %v, want %s", outcome, err, core.TrackStale)
 	}
-	commits, err := st.TrackedCommits(t.Context(), "acme/blog", shaOf('b'))
-	if err != nil || len(commits) != 1 || !commits[0].Open() {
-		t.Fatalf("newer push = %+v, %v, want it open", commits, err)
+	if n := checks.Load(); n != 2 {
+		t.Errorf("head checked %d times, want 2", n)
 	}
-	older, err := st.TrackedCommits(t.Context(), "acme/blog", shaOf('a'))
-	if err != nil || len(older) != 1 || older[0].SupersededByID == nil || *older[0].SupersededByID != commits[0].ID {
-		t.Errorf("older push = %+v, %v, want superseded by the newer push", older, err)
+	if got := mustGetTracked(t, st, newest.ID); !got.Open() {
+		t.Errorf("the overtaken push closed the newer head: %+v", got)
+	}
+	if got := mustGetTracked(t, st, older.ID); got.SupersededByID == nil || *got.SupersededByID != newest.ID {
+		t.Errorf("older push = %+v, want superseded by the newest", got)
+	}
+	if n := queryInt(t, st, "SELECT count(*) FROM tracked_commits"); n != 2 {
+		t.Errorf("tracked_commits has %d rows, want 2", n)
 	}
 }
 
