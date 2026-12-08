@@ -792,3 +792,96 @@ func TestGateStatusesSettleAfterRestart(t *testing.T) {
 		t.Errorf("posted = %+v, want %+v", posted, want)
 	}
 }
+
+func TestGateStatusesSettleEnded(t *testing.T) {
+	t.Parallel()
+
+	f := newStatusFixture(t)
+	g := f.mirror(t)
+	failed := *baseDeployment(42, core.StateFailed)
+	cancelled := *baseDeployment(43, core.StateCancelled)
+	verifying := *baseDeployment(44, core.StateVerifying)
+	succeeded := *baseDeployment(45, core.StateSucceeded)
+	other := *baseDeployment(46, core.StateFailed)
+	other.Target.App = "other"
+	f.results.set(failed.ID, gate("health", core.GatePhaseAfter, core.GatePending, ""), gate("checks", core.GatePhaseBefore, core.GatePassed, ""))
+	f.results.set(cancelled.ID, gate("window", core.GatePhaseBefore, core.GatePending, ""))
+	f.results.set(verifying.ID, gate("soak", core.GatePhaseAfter, core.GatePending, ""))
+	f.results.set(succeeded.ID, gate("e2e", core.GatePhaseAfter, core.GatePending, ""))
+	f.results.set(other.ID, gate("lock", core.GatePhaseBefore, core.GatePending, ""))
+	all := []core.Deployment{failed, cancelled, verifying, succeeded, other}
+
+	if got := g.SettleEnded(t.Context(), all, 10); got != 2 {
+		t.Errorf("SettleEnded = %d, want 2", got)
+	}
+	if got := g.SettleEnded(t.Context(), all, 10); got != 2 {
+		t.Errorf("SettleEnded again = %d, want 2", got)
+	}
+	record(t, g, failed, gate("health", core.GatePhaseAfter, core.GatePending, ""))
+	closeMirror(t, g)
+
+	if f.results.calls != 4 {
+		t.Errorf("result reads = %d, want one per ended deployment of an app with statuses, per sweep", f.results.calls)
+	}
+	posted := f.posted()
+	for _, st := range posted {
+		if st.State != "error" {
+			t.Errorf("posted %+v, want only errors", st)
+		}
+	}
+	got := finalStatuses(posted)
+	want := map[string]string{
+		"doorstep/blog/after/health":  "error: Not evaluated: deployment failed",
+		"doorstep/blog/before/window": "error: Not evaluated: deployment cancelled",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("final statuses = %v, want %v", got, want)
+	}
+	for name, state := range want {
+		if got[name] != state {
+			t.Errorf("%s = %q, want %q", name, got[name], state)
+		}
+	}
+}
+
+func TestGateStatusesSettleEndedWithinBudget(t *testing.T) {
+	t.Parallel()
+
+	f := newStatusFixture(t)
+	g := f.mirror(t)
+	first := *baseDeployment(42, core.StateFailed)
+	second := *baseDeployment(43, core.StateSkipped)
+	f.results.set(first.ID,
+		gate("health", core.GatePhaseAfter, core.GatePending, ""),
+		gate("soak", core.GatePhaseAfter, core.GatePending, ""),
+		gate("e2e", core.GatePhaseAfter, core.GatePending, ""),
+	)
+	f.results.set(second.ID, gate("window", core.GatePhaseBefore, core.GatePending, ""))
+
+	if got := g.SettleEnded(t.Context(), []core.Deployment{first, second}, 2); got != 2 {
+		t.Errorf("SettleEnded = %d, want the budget of 2", got)
+	}
+	closeMirror(t, g)
+	if f.srv.StatusCalls() != 2 || f.results.calls != 1 {
+		t.Errorf("status calls = %d, result reads = %d, want 2 and 1", f.srv.StatusCalls(), f.results.calls)
+	}
+}
+
+func TestGateStatusesSettleEndedStopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+
+	f := newStatusFixture(t)
+	g := f.mirror(t)
+	d := *baseDeployment(42, core.StateFailed)
+	f.results.set(d.ID, gate("health", core.GatePhaseAfter, core.GatePending, ""))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if got := g.SettleEnded(ctx, []core.Deployment{d}, 10); got != 0 {
+		t.Errorf("SettleEnded = %d, want 0", got)
+	}
+	closeMirror(t, g)
+	if f.srv.StatusCalls() != 0 || f.results.calls != 0 {
+		t.Errorf("status calls = %d, result reads = %d, want none", f.srv.StatusCalls(), f.results.calls)
+	}
+}

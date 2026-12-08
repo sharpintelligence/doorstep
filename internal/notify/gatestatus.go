@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -142,19 +143,33 @@ func (g *GateStatuses) GateRecorded(ctx context.Context, d core.Deployment, r co
 }
 
 func (g *GateStatuses) Notify(ctx context.Context, n core.Notification) {
-	d := n.Deployment
-	if d == nil {
+	if n.Deployment == nil {
 		return
 	}
-	ending, ok := endedAs(n.Kind)
-	if !ok {
-		return
+	if ending, ok := endedAs(n.Kind); ok {
+		g.settlePending(ctx, *n.Deployment, ending, math.MaxInt)
 	}
+}
+
+func (g *GateStatuses) SettleEnded(ctx context.Context, deployments []core.Deployment, maxStatuses int) int {
+	settled := 0
+	for _, d := range deployments {
+		if ctx.Err() != nil || settled >= maxStatuses {
+			break
+		}
+		if ending, ok := endedIn(d.State); ok {
+			settled += g.settlePending(ctx, d, ending, maxStatuses-settled)
+		}
+	}
+	return settled
+}
+
+func (g *GateStatuses) settlePending(ctx context.Context, d core.Deployment, ending string, limit int) int {
 	if _, enabled := g.apps[d.Target.App]; !enabled {
-		return
+		return 0
 	}
 	description := "Not evaluated: deployment " + ending
-	g.settle(d.ID, gateStatusDescription(*d, description))
+	g.settle(d.ID, gateStatusDescription(d, description))
 	results, err := g.results.ListGateResults(ctx, d.ID)
 	if err != nil {
 		g.logger.WarnContext(ctx, "cannot settle pending gate commit statuses",
@@ -163,16 +178,22 @@ func (g *GateStatuses) Notify(ctx context.Context, n core.Notification) {
 			slog.Int64("deployment_id", int64(d.ID)),
 			slog.Any("error", err),
 		)
-		return
+		return 0
 	}
+	settled := 0
 	for _, r := range results {
+		if settled >= limit {
+			break
+		}
 		if r.Status != core.GatePending {
 			continue
 		}
-		if st, ok := g.status(*d, r, github.CommitStatusError, description); ok {
+		if st, ok := g.status(d, r, github.CommitStatusError, description); ok {
 			g.enqueue(ctx, st)
+			settled++
 		}
 	}
+	return settled
 }
 
 func (g *GateStatuses) settle(id core.DeploymentID, description string) {
@@ -379,6 +400,16 @@ func endedAs(kind core.NotificationKind) (string, bool) {
 		return "skipped", true
 	case core.NotificationDeploySucceeded, core.NotificationDeployRolledBack, core.NotificationDeployQueued,
 		core.NotificationDeployStarted, core.NotificationDeployRetrying, core.NotificationLockChanged, core.NotificationLockReminder:
+		return "", false
+	}
+	return "", false
+}
+
+func endedIn(state core.State) (string, bool) {
+	switch state {
+	case core.StateFailed, core.StateCancelled, core.StateSuperseded, core.StateSkipped:
+		return string(state), true
+	case core.StateQueued, core.StateResolving, core.StateStaging, core.StatePinning, core.StateSyncing, core.StateVerifying, core.StateSucceeded:
 		return "", false
 	}
 	return "", false

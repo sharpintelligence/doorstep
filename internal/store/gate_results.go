@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -60,6 +61,19 @@ SELECT ` + gateResultColumns + `
 FROM gate_results
 WHERE deployment_id = ANY($1::bigint[])
 ORDER BY deployment_id, id`
+
+const endedWithPendingGatesSQL = `SELECT` + deploymentColumns + deploymentTables + `
+WHERE d.id IN (SELECT deployment_id FROM gate_results WHERE status = 'pending')
+  AND d.state IN ('failed', 'cancelled', 'superseded', 'skipped')
+  AND d.finished_at > now() - $1::interval
+  AND NOT EXISTS (
+      SELECT 1
+      FROM deployments n
+      JOIN apps na ON na.id = n.app_id
+      WHERE na.name = a.name AND n.commit_sha = d.commit_sha AND n.id > d.id
+  )
+ORDER BY d.finished_at DESC, d.id DESC
+LIMIT $2`
 
 type gateEventData struct {
 	Gate   string          `json:"gate"`
@@ -160,6 +174,14 @@ func (s *Store) ListGateResultsFor(ctx context.Context, ids []core.DeploymentID)
 		out[r.DeploymentID] = append(out[r.DeploymentID], r)
 	}
 	return out, nil
+}
+
+func (s *Store) EndedWithPendingGates(ctx context.Context, within time.Duration, limit int) ([]core.Deployment, error) {
+	items, err := s.queryDeployments(ctx, endedWithPendingGatesSQL, within, limit)
+	if err != nil {
+		return nil, fmt.Errorf("ended deployments with pending gates: %w", err)
+	}
+	return items, nil
 }
 
 func validateGateResult(r core.GateResult) (json.RawMessage, error) {

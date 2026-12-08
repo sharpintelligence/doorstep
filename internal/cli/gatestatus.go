@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -31,6 +32,39 @@ func newGateStatusMirror(catalog config.Catalog, cfg config.Config, githubApp *g
 		opts.Observer = metricsObserver{recorder: recorder}
 	}
 	return notify.NewGateStatuses(opts)
+}
+
+const (
+	settleEndedWithin      = 7 * 24 * time.Hour
+	settleEndedDeployments = 50
+	settleEndedStatuses    = 200
+)
+
+type endedDeployments interface {
+	EndedWithPendingGates(ctx context.Context, within time.Duration, limit int) ([]core.Deployment, error)
+}
+
+func settleEndedAtStart(mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) func(context.Context) error {
+	return func(ctx context.Context) error {
+		settleEnded(ctx, mirror, ended, logger)
+		<-ctx.Done()
+		return nil
+	}
+}
+
+func settleEnded(ctx context.Context, mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) {
+	deployments, err := ended.EndedWithPendingGates(ctx, settleEndedWithin, settleEndedDeployments)
+	if err != nil {
+		if ctx.Err() == nil {
+			logger.WarnContext(ctx, "cannot find ended deployments with pending gate commit statuses", slog.Any("error", err))
+		}
+		return
+	}
+	settled := mirror.SettleEnded(ctx, deployments, settleEndedStatuses)
+	logger.InfoContext(ctx, "settled pending gate commit statuses of ended deployments",
+		slog.Int("deployments", len(deployments)),
+		slog.Int("statuses", settled),
+	)
 }
 
 func engineNotifier(notifier notify.Notifier, mirror *notify.GateStatuses) engine.Notifier {

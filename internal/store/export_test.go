@@ -75,6 +75,8 @@ func SharedApplicationWaiters(ctx context.Context, s *Store) (int, error) {
 
 const CountFailedSinceSQL = countFailedSinceSQL
 
+const EndedWithPendingGatesSQL = endedWithPendingGatesSQL
+
 func OpenWith(ctx context.Context, w Wait, open func(context.Context) (*Store, error)) (*Store, error) {
 	return w.open(ctx, open)
 }
