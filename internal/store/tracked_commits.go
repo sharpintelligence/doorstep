@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -69,6 +70,16 @@ UPDATE tracked_commits
 SET checks_state = $2, checks = $3, evaluated_at = $4
 WHERE id = $1 AND (evaluated_at IS NULL OR evaluated_at < $4)`
 
+const trackFingerprintSQL = `
+SELECT coalesce(max(id), 0)::bigint,
+       coalesce(array_agg(id ORDER BY id) FILTER (WHERE enqueued_at IS NULL AND superseded_by_id IS NULL AND skipped_at IS NULL), '{}')::bigint[]
+FROM tracked_commits
+WHERE app_id = $1`
+
+const trackCommitAttempts = 5
+
+var errBranchMoved = errors.New("branch changed while its head was checked")
+
 const lockTrackedCommitAppSQL = `
 SELECT a.id
 FROM apps a
@@ -104,25 +115,49 @@ func (s *Store) TrackCommit(ctx context.Context, c core.TrackedCommit, isHead fu
 		return core.TrackedCommit{}, "", errors.New("track commit: a branch head check is required")
 	}
 
+	appID, err := s.EnsureApp(ctx, c.Target)
+	if err != nil {
+		return core.TrackedCommit{}, "", fmt.Errorf("track commit %s for %s: %w", c.Commit.SHA, c.Target, err)
+	}
+	for range trackCommitAttempts {
+		before, err := s.trackFingerprint(ctx, appID)
+		if err != nil {
+			return core.TrackedCommit{}, "", fmt.Errorf("track commit %s for %s: %w", c.Commit.SHA, c.Target, err)
+		}
+		head, err := isHead(ctx)
+		if err != nil {
+			return core.TrackedCommit{}, "", fmt.Errorf("track commit %s for %s: check branch head: %w", c.Commit.SHA, c.Target, err)
+		}
+		if !head {
+			return core.TrackedCommit{}, core.TrackStale, nil
+		}
+		tracked, outcome, err := s.trackHead(ctx, appID, c, before)
+		if errors.Is(err, errBranchMoved) {
+			continue
+		}
+		if err != nil {
+			return core.TrackedCommit{}, "", fmt.Errorf("track commit %s for %s: %w", c.Commit.SHA, c.Target, err)
+		}
+		return tracked, outcome, nil
+	}
+	return core.TrackedCommit{}, "", fmt.Errorf("track commit %s for %s: branch kept changing during %d head checks", c.Commit.SHA, c.Target, trackCommitAttempts)
+}
+
+func (s *Store) trackHead(ctx context.Context, appID AppID, c core.TrackedCommit, before trackFingerprint) (core.TrackedCommit, core.TrackOutcome, error) {
 	var (
 		tracked core.TrackedCommit
 		outcome core.TrackOutcome
 	)
 	err := s.InTx(ctx, func(tx *Store) error {
-		appID, err := tx.EnsureApp(ctx, c.Target)
-		if err != nil {
-			return err
-		}
 		if _, err := tx.db.Exec(ctx, lockAppSQL, appID); err != nil {
 			return fmt.Errorf("lock app %s: %w", c.Target, err)
 		}
-		head, err := isHead(ctx)
+		after, err := tx.trackFingerprint(ctx, appID)
 		if err != nil {
-			return fmt.Errorf("check branch head: %w", err)
+			return err
 		}
-		if !head {
-			outcome = core.TrackStale
-			return nil
+		if !after.equal(before) {
+			return errBranchMoved
 		}
 		id, trackOutcome, err := tx.insertOrReopen(ctx, appID, c)
 		if err != nil {
@@ -135,10 +170,24 @@ func (s *Store) TrackCommit(ctx context.Context, c core.TrackedCommit, isHead fu
 		tracked, err = tx.GetTrackedCommit(ctx, id)
 		return err
 	})
-	if err != nil {
-		return core.TrackedCommit{}, "", fmt.Errorf("track commit %s for %s: %w", c.Commit.SHA, c.Target, err)
+	return tracked, outcome, err
+}
+
+type trackFingerprint struct {
+	lastID int64
+	open   []int64
+}
+
+func (f trackFingerprint) equal(o trackFingerprint) bool {
+	return f.lastID == o.lastID && slices.Equal(f.open, o.open)
+}
+
+func (s *Store) trackFingerprint(ctx context.Context, appID AppID) (trackFingerprint, error) {
+	var f trackFingerprint
+	if err := s.db.QueryRow(ctx, trackFingerprintSQL, appID).Scan(&f.lastID, &f.open); err != nil {
+		return trackFingerprint{}, fmt.Errorf("read tracked commits of app %d: %w", appID, err)
 	}
-	return tracked, outcome, nil
+	return f, nil
 }
 
 func (s *Store) insertOrReopen(ctx context.Context, appID AppID, c core.TrackedCommit) (core.TrackedCommitID, core.TrackOutcome, error) {
