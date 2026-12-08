@@ -457,7 +457,7 @@ func (f *fakeRepo) PendingBlockTrailers(context.Context, core.Target) (core.Bloc
 	return f.trailers, f.fail("PendingBlockTrailers")
 }
 
-func (f *fakeRepo) MarkBlocksMirrored(_ context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit) error {
+func (f *fakeRepo) MarkBlocksMirrored(_ context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit, _ core.DeploymentID, _ string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.state.mirrored = append(f.state.mirrored, mirrorCall{target: t, trailers: trailers, commit: commit})

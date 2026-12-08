@@ -611,6 +611,7 @@ type mirrorCall struct {
 }
 
 type fakeBlocks struct {
+	store      *fakeStore
 	mu         sync.Mutex
 	blocked    *core.Block
 	blockedErr error
@@ -652,7 +653,10 @@ func (b *fakeBlocks) PendingTrailers(context.Context, core.Target) (core.BlockTr
 	return b.trailers, b.trailerErr
 }
 
-func (b *fakeBlocks) MarkMirrored(_ context.Context, _ core.Target, trailers core.BlockTrailers, commit core.Commit) error {
+func (b *fakeBlocks) MarkMirrored(_ context.Context, _ core.Target, trailers core.BlockTrailers, commit core.Commit, id core.DeploymentID, leaseHolder string) error {
+	if err := b.store.holdsLease(id, leaseHolder); err != nil {
+		return err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.mirrored = append(b.mirrored, mirrorCall{trailers: trailers, commit: commit})
@@ -819,7 +823,7 @@ func newHarness() *harness {
 		pins:     &fakePins{},
 		sync:     &fakeSync{},
 		gates:    &fakeGates{store: st},
-		blocks:   &fakeBlocks{},
+		blocks:   &fakeBlocks{store: st},
 		notifier: &fakeNotifier{},
 		metrics:  &fakeMetrics{},
 		policy:   &fakePolicy{},

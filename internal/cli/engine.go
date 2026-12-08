@@ -337,7 +337,7 @@ func (p pinWriter) Pin(ctx context.Context, req engine.PinRequest) (engine.PinRe
 	if err != nil {
 		return engine.PinResult{}, classifyPinError(err)
 	}
-	return engine.PinResult{Commit: res.Commit, Previous: res.Previous, Changed: res.Changed}, nil
+	return engine.PinResult{Commit: res.Commit, Previous: res.Previous, Changed: res.Changed, Carried: res.Carried}, nil
 }
 
 func (p pinWriter) Abandon(ctx context.Context, req engine.PinRequest) error {

@@ -73,6 +73,7 @@ type Result struct {
 	Commit      core.Commit
 	Previous    core.Digest
 	Changed     bool
+	Carried     core.BlockTrailers
 	PullRequest int
 }
 

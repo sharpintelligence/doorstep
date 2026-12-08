@@ -99,7 +99,7 @@ func TestContentBlocks(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(trailers.BlockedCommits, []core.Commit{bad}) || len(trailers.Blocks) != 0 || len(trailers.UnblockedCommits) != 0 {
 		t.Fatalf("PendingBlockTrailers() = %+v, %v; want a block of %s", trailers, err, bad.SHA)
 	}
-	if err := st.MarkBlocksMirrored(t.Context(), ntfyProd, trailers, core.Commit{Repository: "acme/homelab", SHA: pinSHA}); err != nil {
+	if err := st.MarkBlocksMirrored(t.Context(), ntfyProd, trailers, core.Commit{Repository: "acme/homelab", SHA: pinSHA}, 0, ""); err != nil {
 		t.Fatalf("MarkBlocksMirrored: %v", err)
 	}
 	if trailers, err := st.PendingBlockTrailers(t.Context(), ntfyProd); err != nil || !trailers.IsZero() {
@@ -112,7 +112,7 @@ func TestContentBlocks(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(trailers.UnblockedCommits, []core.Commit{bad}) || len(trailers.BlockedCommits) != 0 {
 		t.Fatalf("PendingBlockTrailers() after clearing = %+v, %v; want an unblock of %s", trailers, err, bad.SHA)
 	}
-	if err := st.MarkBlocksMirrored(t.Context(), ntfyProd, trailers, core.Commit{Repository: "acme/homelab", SHA: secondPinSHA}); err != nil {
+	if err := st.MarkBlocksMirrored(t.Context(), ntfyProd, trailers, core.Commit{Repository: "acme/homelab", SHA: secondPinSHA}, 0, ""); err != nil {
 		t.Fatalf("MarkBlocksMirrored unblock: %v", err)
 	}
 	blocks, err := st.ListBlocks(t.Context(), ntfyProd, true)

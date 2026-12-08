@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -327,7 +328,7 @@ func TestPinPullRequestMergedElsewhere(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Pin() error = %v", err)
 	}
-	if got != (Result{}) {
+	if !reflect.DeepEqual(got, Result{}) {
 		t.Fatalf("Pin() = %+v, want no commit attributed to this deployment", got)
 	}
 	pulls := f.repo.Pulls()

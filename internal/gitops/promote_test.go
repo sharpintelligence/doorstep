@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -108,6 +109,38 @@ func TestPromoteWritesAForwardCommit(t *testing.T) {
 	}
 	if restored.Previous.SHA != f.main {
 		t.Errorf("Previous after a restore = %s, want %s", restored.Previous.SHA, f.main)
+	}
+}
+
+func TestPromoteReportsTheTrailersOfACommitItAlreadyWrote(t *testing.T) {
+	t.Parallel()
+
+	f := newPromoteFixture(t)
+	since := time.Now()
+	blocked := core.Commit{Repository: "acme/gitops", SHA: f.main}
+	request := func(id core.DeploymentID, since time.Time) PromoteRequest {
+		req := f.request(id, since)
+		req.Blocks = []core.Commit{blocked}
+		return req
+	}
+	want := core.BlockTrailers{BlockedCommits: []core.Commit{blocked}}
+
+	first, err := f.writer.Promote(t.Context(), request(4, since))
+	if err != nil || !first.Changed || !first.Carried.IsZero() {
+		t.Fatalf("first Promote() = %+v, %v; want a new commit with nothing to report", first, err)
+	}
+	again, err := f.writer.Promote(t.Context(), request(4, since))
+	if err != nil || again.Changed || again.Commit != first.Commit || !reflect.DeepEqual(again.Carried, want) {
+		t.Fatalf("second Promote() = %+v, %v; want the first commit carrying %+v", again, err, want)
+	}
+
+	other, err := f.writer.Promote(t.Context(), request(5, since))
+	if err != nil || !other.Changed || !other.Carried.IsZero() {
+		t.Fatalf("Promote() of another deployment = %+v, %v; want a new commit with nothing to report", other, err)
+	}
+	restored, err := f.writer.Promote(t.Context(), request(5, since.Add(time.Hour)))
+	if err != nil || !restored.Changed || !restored.Carried.IsZero() {
+		t.Fatalf("Promote() after a restore = %+v, %v; want a new commit with nothing to report", restored, err)
 	}
 }
 

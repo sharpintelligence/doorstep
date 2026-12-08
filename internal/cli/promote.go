@@ -125,7 +125,7 @@ func (p promoter) Promote(ctx context.Context, req engine.PromoteRequest) (engin
 	if err != nil {
 		return engine.PinResult{}, classifyPromoteError(err)
 	}
-	return engine.PinResult{Commit: res.Commit, Changed: res.Changed}, nil
+	return engine.PinResult{Commit: res.Commit, Changed: res.Changed, Carried: res.Carried}, nil
 }
 
 func (p promoter) Head(ctx context.Context, d core.Deployment) (string, error) {

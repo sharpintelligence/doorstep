@@ -112,7 +112,7 @@ func TestPostgresRollback(t *testing.T) {
 		t.Fatalf("PendingTrailers = %+v, %v", trailers, err)
 	}
 	pin := core.Commit{Repository: "acme/gitops", SHA: sha5}
-	if err := svc.MarkMirrored(t.Context(), blog, trailers, pin); err != nil {
+	if err := svc.MarkMirrored(t.Context(), blog, trailers, pin, 0, ""); err != nil {
 		t.Fatalf("MarkMirrored: %v", err)
 	}
 	if trailers, err := svc.PendingTrailers(t.Context(), blog); err != nil || !trailers.IsZero() {

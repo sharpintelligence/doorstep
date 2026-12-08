@@ -126,6 +126,10 @@ func (t Trailers) Format() (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
+func (t Trailers) blockTrailers() core.BlockTrailers {
+	return core.BlockTrailers{Blocks: t.Blocks, Unblocks: t.Unblocks, BlockedCommits: t.BlockCommits, UnblockedCommits: t.UnblockCommits}
+}
+
 func ParseMessage(message string) Trailers {
 	message = strings.TrimRight(strings.ReplaceAll(message, "\r\n", "\n"), " \t\n")
 	if i := strings.LastIndex(message, "\n\n"); i >= 0 {

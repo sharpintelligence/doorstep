@@ -475,7 +475,7 @@ func TestPendingBlockTrailersAndMarkMirrored(t *testing.T) {
 	}
 	mark := func(t *testing.T, trailers core.BlockTrailers, sha string) {
 		t.Helper()
-		if err := st.MarkBlocksMirrored(t.Context(), blogProd, trailers, core.Commit{Repository: "acme/gitops", SHA: sha}); err != nil {
+		if err := st.MarkBlocksMirrored(t.Context(), blogProd, trailers, core.Commit{Repository: "acme/gitops", SHA: sha}, 0, ""); err != nil {
 			t.Fatalf("MarkBlocksMirrored: %v", err)
 		}
 	}
@@ -533,14 +533,46 @@ func TestPendingBlockTrailersAndMarkMirrored(t *testing.T) {
 	mark(t, trailers, secondPinSHA)
 	assertPending(t, nil, []core.Digest{thirdDigest})
 
-	if err := st.MarkBlocksMirrored(t.Context(), blogProd, core.BlockTrailers{}, core.Commit{SHA: pinSHA}); err != nil {
+	if err := st.MarkBlocksMirrored(t.Context(), blogProd, core.BlockTrailers{}, core.Commit{SHA: pinSHA}, 0, ""); err != nil {
 		t.Errorf("MarkBlocksMirrored(nothing) = %v", err)
 	}
-	if err := st.MarkBlocksMirrored(t.Context(), blogProd, trailers, core.Commit{SHA: "main"}); err == nil {
+	if err := st.MarkBlocksMirrored(t.Context(), blogProd, trailers, core.Commit{SHA: "main"}, 0, ""); err == nil {
 		t.Error("MarkBlocksMirrored(bad sha) succeeded")
 	}
-	if err := st.MarkBlocksMirrored(t.Context(), blogProd, core.BlockTrailers{Blocks: []core.Digest{"x"}}, core.Commit{SHA: pinSHA}); err == nil {
+	if err := st.MarkBlocksMirrored(t.Context(), blogProd, core.BlockTrailers{Blocks: []core.Digest{"x"}}, core.Commit{SHA: pinSHA}, 0, ""); err == nil {
 		t.Error("MarkBlocksMirrored(bad digest) succeeded")
+	}
+}
+
+func TestMarkBlocksMirroredNeedsTheLeaseOfItsHolder(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustEnqueue(t, st, newDeployment("blog"), core.PriorityNormal)
+	mustBlock(t, st, newBlock(testDigest, ""))
+	trailers := core.BlockTrailers{Blocks: []core.Digest{testDigest}}
+	pin := core.Commit{Repository: "acme/gitops", SHA: pinSHA}
+	mirrored := func() int {
+		return queryInt(t, st, "SELECT count(*) FROM blocks WHERE block_commit_sha = $1", pinSHA)
+	}
+
+	mustClaimAs(t, st, "a", d.ID)
+	mustExec(t, st, expireLease, d.ID)
+	if err := st.MarkBlocksMirrored(t.Context(), blogProd, trailers, pin, d.ID, "a"); !errors.Is(err, core.ErrLeaseLost) {
+		t.Fatalf("MarkBlocksMirrored after the lease expired = %v, want ErrLeaseLost", err)
+	}
+	mustClaimAs(t, st, "b", d.ID)
+	if err := st.MarkBlocksMirrored(t.Context(), blogProd, trailers, pin, d.ID, "a"); !errors.Is(err, core.ErrLeaseLost) {
+		t.Fatalf("MarkBlocksMirrored by the previous holder = %v, want ErrLeaseLost", err)
+	}
+	if n := mirrored(); n != 0 {
+		t.Fatalf("refused call mirrored %d blocks", n)
+	}
+	if err := st.MarkBlocksMirrored(t.Context(), blogProd, trailers, pin, d.ID, "b"); err != nil {
+		t.Fatalf("MarkBlocksMirrored by the holder: %v", err)
+	}
+	if n := mirrored(); n != 1 {
+		t.Fatalf("holder mirrored %d blocks, want 1", n)
 	}
 }
 

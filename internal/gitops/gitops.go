@@ -167,7 +167,7 @@ func (w *Writer) alreadyPinned(ctx context.Context, repo *github.Repo, req Reque
 	var result Result
 	for _, c := range commits {
 		if c.trailers.Deployment == req.Deployment {
-			return Result{Commit: core.Commit{Repository: repo.FullName(), SHA: c.sha}, Previous: c.trailers.PreviousDigest}, nil
+			return Result{Commit: core.Commit{Repository: repo.FullName(), SHA: c.sha}, Previous: c.trailers.PreviousDigest, Carried: c.trailers.blockTrailers()}, nil
 		}
 		if result.Commit.SHA == "" {
 			result.Commit = core.Commit{Repository: repo.FullName(), SHA: c.sha}

@@ -27,7 +27,7 @@ type Repository interface {
 	MarkBlocksRestored(ctx context.Context, t core.Target) error
 	CommitEverBlocked(ctx context.Context, t core.Target, sha string) (bool, error)
 	PendingBlockTrailers(ctx context.Context, t core.Target) (core.BlockTrailers, error)
-	MarkBlocksMirrored(ctx context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit) error
+	MarkBlocksMirrored(ctx context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit, id core.DeploymentID, leaseHolder string) error
 
 	RecordAudit(ctx context.Context, e core.AuditEntry) error
 

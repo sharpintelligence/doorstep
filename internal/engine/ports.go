@@ -47,6 +47,7 @@ type PinResult struct {
 	Commit   core.Commit
 	Previous core.Digest
 	Changed  bool
+	Carried  core.BlockTrailers
 }
 
 type PromoteRequest struct {
@@ -109,7 +110,7 @@ type BlockList interface {
 	Blocked(ctx context.Context, t core.Target, commit core.Commit, digest core.Digest) (core.Block, bool, error)
 	Holding(ctx context.Context, t core.Target, content core.Content) (core.Block, bool, error)
 	PendingTrailers(ctx context.Context, t core.Target) (core.BlockTrailers, error)
-	MarkMirrored(ctx context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit) error
+	MarkMirrored(ctx context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit, id core.DeploymentID, leaseHolder string) error
 }
 
 type RollbackTrigger string

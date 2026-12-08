@@ -530,8 +530,8 @@ func (s *Service) PendingTrailers(ctx context.Context, t core.Target) (core.Bloc
 	return s.repo.PendingBlockTrailers(ctx, t)
 }
 
-func (s *Service) MarkMirrored(ctx context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit) error {
-	return s.repo.MarkBlocksMirrored(ctx, t, trailers, commit)
+func (s *Service) MarkMirrored(ctx context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit, id core.DeploymentID, leaseHolder string) error {
+	return s.repo.MarkBlocksMirrored(ctx, t, trailers, commit, id, leaseHolder)
 }
 
 func auditEntry(action core.AuditAction, t core.Target, actor core.Actor, role core.Role, detail map[string]any) (core.AuditEntry, error) {

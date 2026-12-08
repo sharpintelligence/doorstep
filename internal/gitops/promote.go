@@ -84,6 +84,7 @@ type PromoteResult struct {
 	Commit   core.Commit
 	Previous core.Commit
 	Changed  bool
+	Carried  core.BlockTrailers
 }
 
 func (r PromoteRequest) Validate() error {
@@ -190,7 +191,7 @@ func (w *Writer) Promote(ctx context.Context, req PromoteRequest) (PromoteResult
 			return err
 		}
 		if head.writtenFor(req) {
-			result = PromoteResult{Commit: core.Commit{Repository: repo.FullName(), SHA: head.SHA}}
+			result = PromoteResult{Commit: core.Commit{Repository: repo.FullName(), SHA: head.SHA}, Carried: head.Trailers.blockTrailers()}
 			return nil
 		}
 		if head.Foreign && !req.BuildOnForeign {

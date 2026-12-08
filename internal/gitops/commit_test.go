@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -59,6 +60,27 @@ func TestPinCommitWriteCompletesWhenCallerCancelsMidRequest(t *testing.T) {
 	}
 	if ctx.Err() == nil {
 		t.Fatal("caller context was not cancelled")
+	}
+}
+
+func TestPinAlreadyWrittenReportsTheTrailersItCarries(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, Options{})
+	f.repo.Seed("main", kustomizationPath, kustomization(""))
+	req := deployRequest()
+	req.Blocks = []core.Digest{digestC}
+	first, err := f.writer.Pin(t.Context(), req)
+	if err != nil || !first.Changed {
+		t.Fatalf("first Pin() = %+v, %v", first, err)
+	}
+
+	again, err := f.writer.Pin(t.Context(), req)
+	if err != nil {
+		t.Fatalf("second Pin() error = %v", err)
+	}
+	if again.Changed || again.Commit != first.Commit || !reflect.DeepEqual(again.Carried, core.BlockTrailers{Blocks: []core.Digest{digestC}}) {
+		t.Fatalf("second Pin() = %+v, want the first commit with its block trailer", again)
 	}
 }
 
@@ -215,7 +237,7 @@ func TestPinCommitAlreadyCurrent(t *testing.T) {
 			if tt.wantCommit {
 				want.Commit = core.Commit{Repository: "acme/gitops", SHA: sha}
 			}
-			if got != want {
+			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("Pin() = %+v, want %+v", got, want)
 			}
 			if f.mainSHA(t) != head {
