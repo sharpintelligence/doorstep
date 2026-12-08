@@ -38,6 +38,10 @@ func (s Signal) crash() bool {
 	return s == SignalCrashLoop || s == SignalOOMKilled
 }
 
+func (s Signal) slow() bool {
+	return s == SignalNotReady || s == SignalContainerCreating
+}
+
 type Finding struct {
 	Signal   Signal `json:"signal"`
 	Node     string `json:"node,omitempty"`
@@ -89,14 +93,11 @@ func Classify(in Input) Diagnosis {
 		return d
 	}
 
-	current, previous := splitPods(in.Pods, f.Deployment)
+	current, previous, matched := splitPods(in.Pods, f.Deployment)
 	findings := podFindings(current)
 	fromPods := len(findings) > 0
 	if !fromPods {
 		findings = textFindings(*sync)
-	}
-	if sync.Reason == core.SyncReasonStayedDegraded && !fromPods {
-		findings = slices.DeleteFunc(findings, func(f Finding) bool { return f.Signal == SignalNotReady })
 	}
 	d.Findings = capFindings(findings)
 	d.Nodes = nodesOf(findings)
@@ -114,7 +115,11 @@ func Classify(in Input) Diagnosis {
 	}
 
 	verdict, evidence := judge(findings, previous, in)
-	if blame := versionBlame(in, fromPods); verdict == core.FailureUnknown && blame != "" {
+	slow := !slices.ContainsFunc(findings, func(f Finding) bool { return !f.Signal.slow() })
+	if sync.Reason == core.SyncReasonStayedDegraded && slow {
+		verdict, evidence = core.FailureUnknown, []string{"pods that never become ready do not show whether the node or the release is at fault"}
+	}
+	if blame := versionBlame(in, fromPods && matched && !slow); verdict == core.FailureUnknown && blame != "" {
 		verdict, evidence = core.FailureVersion, []string{blame}
 	}
 	d.Verdict = verdict
@@ -265,7 +270,7 @@ func crashNodesOf(findings []Finding) []string {
 	return nodes
 }
 
-func splitPods(pods []core.PodStatus, d core.Deployment) ([]core.PodStatus, []core.PodStatus) {
+func splitPods(pods []core.PodStatus, d core.Deployment) ([]core.PodStatus, []core.PodStatus, bool) {
 	var current, previous, unmatched []core.PodStatus
 	for _, p := range pods {
 		switch {
@@ -278,9 +283,9 @@ func splitPods(pods []core.PodStatus, d core.Deployment) ([]core.PodStatus, []co
 		}
 	}
 	if len(current) == 0 {
-		current = unmatched
+		return unmatched, previous, false
 	}
-	return current, previous
+	return current, previous, true
 }
 
 func podFindings(pods []core.PodStatus) []Finding {

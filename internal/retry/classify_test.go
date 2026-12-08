@@ -232,7 +232,7 @@ func TestClassify(t *testing.T) {
 			name:        "stayed degraded past the progress deadline is not a transient sign",
 			in:          retry.Input{Failure: stayedDegraded(`application health is Degraded; Deployment blog: Deployment "blog" exceeded its progress deadline`, nil)},
 			wantVerdict: core.FailureUnknown,
-			wantSignals: []retry.Signal{},
+			wantSignals: []retry.Signal{retry.SignalNotReady},
 		},
 		{
 			name:        "stayed degraded past the progress deadline again is the version",
@@ -259,10 +259,48 @@ func TestClassify(t *testing.T) {
 			wantEvidence: "pods fail",
 		},
 		{
-			name:         "stayed degraded on a promoted app with a crash loop is the version",
-			in:           retry.Input{Failure: stayedDegraded("x", promoted), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
+			name:        "stayed degraded on a promoted app with a crash loop is unknown on the first attempt",
+			in:          retry.Input{Failure: stayedDegraded("x", promoted), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
+			wantVerdict: core.FailureUnknown,
+		},
+		{
+			name:         "stayed degraded on a promoted app with a crash loop is the version when an earlier attempt stayed degraded",
+			in:           retry.Input{Failure: secondAttempt(stayedDegraded("x", promoted)), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true, Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
 			wantVerdict:  core.FailureVersion,
-			wantEvidence: "pods fail",
+			wantEvidence: "earlier attempt",
+		},
+		{
+			name:        "stayed degraded with only pods of other images crash-looping is unknown on the first attempt",
+			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("db", "pi-1", digestOther, crashing(1))}, PodsInspected: true},
+			wantVerdict: core.FailureUnknown,
+			wantSignals: []retry.Signal{retry.SignalCrashLoop},
+		},
+		{
+			name:        "stayed degraded with only pods of other images crash-looping is the version when an earlier attempt stayed degraded",
+			in:          retry.Input{Failure: secondAttempt(stayedDegraded("x", nil)), Pods: []core.PodStatus{pod("db", "pi-1", digestOther, crashing(1))}, PodsInspected: true, Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict: core.FailureVersion,
+		},
+		{
+			name:        "stayed degraded with new pods that never become ready is unknown on the first attempt",
+			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew)}, PodsInspected: true},
+			wantVerdict: core.FailureUnknown,
+			wantSignals: []retry.Signal{retry.SignalNotReady},
+		},
+		{
+			name:        "stayed degraded with new pods that never become ready is the version when an earlier attempt stayed degraded",
+			in:          retry.Input{Failure: secondAttempt(stayedDegraded("x", nil)), Pods: []core.PodStatus{pod("a", "pi-1", digestNew)}, PodsInspected: true, Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict: core.FailureVersion,
+		},
+		{
+			name:        "stayed degraded with containers stuck creating is unknown on the first attempt",
+			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, waiting("ContainerCreating"))}, PodsInspected: true},
+			wantVerdict: core.FailureUnknown,
+			wantSignals: []retry.Signal{retry.SignalContainerCreating},
+		},
+		{
+			name:        "stayed degraded with unschedulable pods is transient",
+			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "", digestNew, pending)}, PodsInspected: true},
+			wantVerdict: core.FailureTransient,
 		},
 		{
 			name:        "stayed degraded with failing image pulls is transient",
