@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -154,5 +158,112 @@ func TestNewGateStatusMirrorInvalidAPIURL(t *testing.T) {
 	if mirror, err := newGateStatusMirror(config.Catalog{}, cfg, app, gateResults{}, nil, nil); err == nil {
 		_ = mirror.Close(t.Context())
 		t.Error("invalid GitHub API URL accepted")
+	}
+}
+
+type endedStore struct {
+	pending []core.PendingGates
+	err     error
+	within  time.Duration
+	limit   int
+}
+
+func (s *endedStore) EndedWithPendingGates(_ context.Context, within time.Duration, limit int) ([]core.PendingGates, error) {
+	s.within, s.limit = within, limit
+	return s.pending, s.err
+}
+
+func failedWithPending(id core.DeploymentID, results ...core.GateResult) core.PendingGates {
+	d := *deployNotification("blog", core.NotificationDeployFailed, id).Deployment
+	d.State = core.StateFailed
+	return core.PendingGates{Deployment: d, Results: results}
+}
+
+func TestSettleEnded(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		store   *endedStore
+		want    []githubtest.Status
+		wantLog string
+	}{
+		{
+			name: "settles pending gates",
+			store: &endedStore{pending: []core.PendingGates{
+				failedWithPending(4, core.GateResult{DeploymentID: 4, Name: "staging-health", Type: "health", Phase: core.GatePhaseStaging, Status: core.GatePending}),
+				failedWithPending(5, core.GateResult{DeploymentID: 5, Name: "soak", Type: "soak", Phase: core.GatePhaseAfter, Status: core.GatePending}),
+			}},
+			want: []githubtest.Status{
+				{Context: "doorstep/blog/staging/staging-health", State: "error", Description: "Not evaluated: deployment failed"},
+				{Context: "doorstep/blog/after/soak", State: "error", Description: "Not evaluated: deployment failed"},
+			},
+			wantLog: `msg="settled pending gate commit statuses of ended deployments" deployments=2 statuses=2`,
+		},
+		{
+			name:    "store fails",
+			store:   &endedStore{err: errors.New("database is down")},
+			wantLog: `level=WARN msg="cannot find ended deployments with pending gate commit statuses" error="database is down"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := githubtest.NewServer(t)
+			srv.Install("example-user", "blog", 1)
+			app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
+			if err != nil {
+				t.Fatalf("github.New: %v", err)
+			}
+			cfg := config.Default()
+			cfg.GitHub.APIURL = srv.URL
+			mirror, err := newGateStatusMirror(config.File{Apps: []config.App{{Name: "blog"}}}.Catalog(), cfg, app, gateResults{}, nil, nil)
+			if err != nil || mirror == nil {
+				t.Fatalf("newGateStatusMirror = %v, %v", mirror, err)
+			}
+			var logs bytes.Buffer
+			settleEnded(t.Context(), mirror, tt.store, slog.New(slog.NewTextHandler(&logs, nil)))
+			closeCtx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+			defer stop()
+			if err := mirror.Close(closeCtx); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+
+			if tt.store.within != settleEndedWithin || tt.store.limit != settleEndedDeployments {
+				t.Errorf("query within %s limit %d, want %s and %d", tt.store.within, tt.store.limit, settleEndedWithin, settleEndedDeployments)
+			}
+			if posted := srv.PostedStatuses("example-user", "blog", notifyTestSHA); !slices.Equal(posted, tt.want) {
+				t.Errorf("statuses = %+v, want %+v", posted, tt.want)
+			}
+			if !strings.Contains(logs.String(), tt.wantLog) {
+				t.Errorf("logs = %s, want %s", logs.String(), tt.wantLog)
+			}
+		})
+	}
+}
+
+func TestSettleEndedAtStartRunsUntilShutdown(t *testing.T) {
+	t.Parallel()
+
+	mirror, err := newGateStatusMirror(config.Catalog{}, config.Default(), &github.App{}, gateResults{}, nil, nil)
+	if err != nil {
+		t.Fatalf("newGateStatusMirror: %v", err)
+	}
+	t.Cleanup(func() { _ = mirror.Close(context.Background()) })
+	store := &endedStore{}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error)
+	go func() { done <- settleEndedAtStart(mirror, store, slog.New(slog.DiscardHandler))(ctx) }()
+	select {
+	case err := <-done:
+		t.Fatalf("settleEndedAtStart returned %v before shutdown", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("settleEndedAtStart = %v, want nil", err)
+	}
+	if store.limit != settleEndedDeployments {
+		t.Errorf("limit = %d, want the sweep to have run", store.limit)
 	}
 }
