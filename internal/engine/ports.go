@@ -47,6 +47,7 @@ type PinResult struct {
 	Commit   core.Commit
 	Previous core.Digest
 	Changed  bool
+	Carried  core.BlockTrailers
 }
 
 type PromoteRequest struct {

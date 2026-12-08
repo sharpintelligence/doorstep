@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -158,6 +159,21 @@ type BlockTrailers struct {
 	Unblocks         []Digest
 	BlockedCommits   []Commit
 	UnblockedCommits []Commit
+}
+
+func (t BlockTrailers) Within(carried BlockTrailers) BlockTrailers {
+	return BlockTrailers{
+		Blocks:           slices.DeleteFunc(slices.Clone(t.Blocks), func(d Digest) bool { return !slices.Contains(carried.Blocks, d) }),
+		Unblocks:         slices.DeleteFunc(slices.Clone(t.Unblocks), func(d Digest) bool { return !slices.Contains(carried.Unblocks, d) }),
+		BlockedCommits:   withinCommits(t.BlockedCommits, carried.BlockedCommits),
+		UnblockedCommits: withinCommits(t.UnblockedCommits, carried.UnblockedCommits),
+	}
+}
+
+func withinCommits(commits, carried []Commit) []Commit {
+	return slices.DeleteFunc(slices.Clone(commits), func(c Commit) bool {
+		return !slices.ContainsFunc(carried, func(o Commit) bool { return o.SHA == c.SHA })
+	})
 }
 
 func (t BlockTrailers) IsZero() bool {

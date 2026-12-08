@@ -164,7 +164,7 @@ func TestPinWriter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Pin: %v", err)
 	}
-	if res != (engine.PinResult{Commit: commit, Previous: fake.result.Previous, Changed: true}) {
+	if !reflect.DeepEqual(res, engine.PinResult{Commit: commit, Previous: fake.result.Previous, Changed: true}) {
 		t.Errorf("Pin() = %+v", res)
 	}
 	if !reflect.DeepEqual(fake.requests, []gitops.Request{wantRequest}) {

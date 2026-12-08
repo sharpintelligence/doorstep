@@ -1014,6 +1014,57 @@ func TestHandlePinWithoutCommitSkipsWait(t *testing.T) {
 	}
 }
 
+func TestHandleMarksTrailersAfterTheLeaseWasLostWithTheCommitWritten(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness()
+	trailers := core.BlockTrailers{Blocks: []core.Digest{digestBad}}
+	h.blocks.trailers = trailers
+	commit := core.Commit{Repository: gitopsRepo, SHA: pinSHA}
+	calls := 0
+	h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
+		calls++
+		if calls == 1 {
+			h.store.takeOver()
+			return engine.PinResult{Commit: commit, Changed: true}, nil
+		}
+		return engine.PinResult{Commit: commit, Carried: trailers}, nil
+	}
+	d := h.store.add(in(core.StatePinning, deploy()))
+
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("first Handle: %v", err)
+	}
+	if len(h.blocks.mirrored) != 0 {
+		t.Fatalf("trailers marked by the worker that lost the lease: %+v", h.blocks.mirrored)
+	}
+	claim := engine.Claim{Deployment: h.store.deployment(d.ID), Attempt: 2, LeaseHolder: "worker-2"}
+	if _, err := h.engine(t).Handle(t.Context(), claim); err != nil {
+		t.Fatalf("second Handle: %v", err)
+	}
+	if len(h.blocks.mirrored) != 1 || h.blocks.mirrored[0].commit != commit {
+		t.Fatalf("mirrored = %+v, want the trailers marked in %s", h.blocks.mirrored, commit.SHA)
+	}
+}
+
+func TestHandleLeavesPendingTrailersThatTheWrittenCommitDoesNotCarry(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness()
+	h.blocks.trailers = core.BlockTrailers{Blocks: []core.Digest{digestBad}}
+	h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
+		return engine.PinResult{Commit: core.Commit{Repository: gitopsRepo, SHA: pinSHA}}, nil
+	}
+	d := h.store.add(in(core.StatePinning, deploy()))
+
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if len(h.blocks.mirrored) != 0 {
+		t.Errorf("trailers the commit does not carry marked mirrored: %+v", h.blocks.mirrored)
+	}
+}
+
 func TestHandleMarkMirroredErrorIsNotFatal(t *testing.T) {
 	t.Parallel()
 

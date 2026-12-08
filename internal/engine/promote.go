@@ -103,10 +103,8 @@ func (e *Engine) writePromotion(ctx context.Context, d core.Deployment, since ti
 	if err != nil {
 		return PinResult{}, err
 	}
-	if res.Changed && !trailers.IsZero() {
-		if err := e.markMirrored(ctx, d, trailers, res.Commit); err != nil {
-			return PinResult{}, err
-		}
+	if err := e.markMirrored(ctx, d, trailers, res); err != nil {
+		return PinResult{}, err
 	}
 	return res, nil
 }

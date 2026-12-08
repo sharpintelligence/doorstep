@@ -194,15 +194,20 @@ func (e *Engine) writePin(ctx context.Context, d core.Deployment, repin bool) (P
 	if err != nil {
 		return PinResult{}, err
 	}
-	if res.Changed && !trailers.IsZero() {
-		if err := e.markMirrored(ctx, d, trailers, res.Commit); err != nil {
-			return PinResult{}, err
-		}
+	if err := e.markMirrored(ctx, d, trailers, res); err != nil {
+		return PinResult{}, err
 	}
 	return res, nil
 }
 
-func (e *Engine) markMirrored(ctx context.Context, d core.Deployment, trailers core.BlockTrailers, commit core.Commit) error {
+func (e *Engine) markMirrored(ctx context.Context, d core.Deployment, pending core.BlockTrailers, res PinResult) error {
+	trailers, commit := pending, res.Commit
+	if !res.Changed {
+		trailers = pending.Within(res.Carried)
+	}
+	if trailers.IsZero() || commit.SHA == "" {
+		return nil
+	}
 	err := e.blocks.MarkMirrored(ctx, d.Target, trailers, commit, d.ID, e.leaseHolder)
 	switch {
 	case err == nil:
