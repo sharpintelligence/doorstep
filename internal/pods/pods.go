@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/kube"
 )
 
 const (
@@ -20,6 +21,7 @@ const (
 	ListLimit       = 500
 	MaxListPages    = 10
 	MaxMessageBytes = 200
+	FullListEvery   = 4
 
 	conditionTrue = "True"
 )
@@ -59,20 +61,62 @@ func (r *Reader) Pods(ctx context.Context, workloads []core.Workload) ([]core.Po
 }
 
 func (r *Reader) Version(digest core.Digest) *Version {
-	return &Version{reader: r, digest: digest, selectors: make(map[string]string)}
+	return &Version{reader: r, digest: digest, selections: make(map[string]*selection), forbidden: make(map[string]bool)}
 }
 
 type Version struct {
-	reader    *Reader
-	digest    core.Digest
-	selectors map[string]string
+	reader     *Reader
+	digest     core.Digest
+	selections map[string]*selection
+	forbidden  map[string]bool
+}
+
+type selection struct {
+	workloads []core.Workload
+	key       string
+	hashes    []string
+	selected  int
+}
+
+func (s *selection) selector() string {
+	if s.key == "" {
+		return ""
+	}
+	return s.key + " in (" + strings.Join(s.hashes, ",") + ")"
+}
+
+func (s *selection) learn(found []core.PodStatus) {
+	s.selected = 0
+	key, hashes, ok := revisionHashes(found)
+	switch {
+	case !ok:
+		s.key, s.hashes = "", nil
+	case key == s.key:
+		for _, h := range hashes {
+			if !slices.Contains(s.hashes, h) {
+				s.hashes = append(s.hashes, h)
+			}
+		}
+		slices.Sort(s.hashes)
+	default:
+		s.key, s.hashes = key, hashes
+	}
 }
 
 func (v *Version) Pods(ctx context.Context, workloads []core.Workload) ([]core.PodStatus, error) {
 	var out []core.PodStatus
+	var denied []error
 	for _, namespace := range namespaces(workloads) {
-		found, err := v.list(ctx, namespace, workloads, MaxPods-len(out))
-		if err != nil {
+		if v.forbidden[namespace] {
+			continue
+		}
+		found, err := v.list(ctx, namespace, inNamespace(workloads, namespace), MaxPods-len(out))
+		switch {
+		case kube.IsForbidden(err):
+			v.forbidden[namespace] = true
+			denied = append(denied, err)
+			continue
+		case err != nil:
 			return nil, err
 		}
 		out = append(out, found...)
@@ -80,28 +124,43 @@ func (v *Version) Pods(ctx context.Context, workloads []core.Workload) ([]core.P
 			break
 		}
 	}
-	return out, nil
+	return out, errors.Join(denied...)
+}
+
+func inNamespace(workloads []core.Workload, namespace string) []core.Workload {
+	var out []core.Workload
+	for _, w := range workloads {
+		if w.Namespace == namespace {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 func (v *Version) list(ctx context.Context, namespace string, workloads []core.Workload, room int) ([]core.PodStatus, error) {
-	if selector, ok := v.selectors[namespace]; ok {
+	s, ok := v.selections[namespace]
+	if !ok {
+		s = &selection{}
+		v.selections[namespace] = s
+	}
+	changed := !slices.Equal(s.workloads, workloads)
+	s.workloads = workloads
+	if selector := s.selector(); selector != "" && !changed && s.selected < FullListEvery-1 {
 		found, err := v.reader.list(ctx, namespace, selector, workloads, room)
 		if err != nil {
 			return nil, err
 		}
 		if matched := running(found, v.digest); len(matched) > 0 {
+			s.selected++
 			return matched, nil
 		}
-		delete(v.selectors, namespace)
 	}
 	found, err := v.reader.list(ctx, namespace, "", workloads, MaxPods)
 	if err != nil {
 		return nil, err
 	}
 	matched := running(found, v.digest)
-	if selector, ok := revisionSelector(matched); ok {
-		v.selectors[namespace] = selector
-	}
+	s.learn(matched)
 	return limit(matched, room), nil
 }
 
@@ -115,24 +174,21 @@ func running(found []core.PodStatus, digest core.Digest) []core.PodStatus {
 	return out
 }
 
-func revisionSelector(found []core.PodStatus) (string, bool) {
+func revisionHashes(found []core.PodStatus) (string, []string, bool) {
 	var key string
-	var values []string
+	var hashes []string
 	for _, p := range found {
 		k := revisionLabel(p.Workload.Kind)
 		if k == "" || p.Revision == "" || (key != "" && k != key) {
-			return "", false
+			return "", nil, false
 		}
 		key = k
-		if !slices.Contains(values, p.Revision) {
-			values = append(values, p.Revision)
+		if !slices.Contains(hashes, p.Revision) {
+			hashes = append(hashes, p.Revision)
 		}
 	}
-	if key == "" {
-		return "", false
-	}
-	slices.Sort(values)
-	return key + " in (" + strings.Join(values, ",") + ")", true
+	slices.Sort(hashes)
+	return key, hashes, key != ""
 }
 
 func revisionLabel(kind string) string {

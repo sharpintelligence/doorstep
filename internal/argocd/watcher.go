@@ -424,7 +424,8 @@ func (r *waitRun) timedOut(ctx context.Context) (core.SyncStatus, error) {
 }
 
 func (r *waitRun) pollPods(ctx context.Context, pods VersionPods, stop context.CancelCauseFunc) {
-	crashing := make(map[string]time.Time)
+	crashes := &crashTracker{grace: r.watcher.grace, since: make(map[string]time.Time)}
+	warned := false
 	for r.watcher.wait(ctx, PodPollInterval) == nil {
 		r.mu.Lock()
 		workloads, atPin := r.workloads, r.atPin
@@ -437,13 +438,15 @@ func (r *waitRun) pollPods(ctx context.Context, pods VersionPods, stop context.C
 		case ctx.Err() != nil:
 			return
 		case kube.IsForbidden(err):
-			r.watcher.logger.WarnContext(ctx, "pod diagnostics cannot list the new version's pods; waiting on the Application alone", r.attrs(slog.String("error", err.Error()))...)
-			return
+			if !warned {
+				warned = true
+				r.watcher.logger.WarnContext(ctx, "pod diagnostics cannot list pods in some namespaces; their pods are not watched for crash loops", r.attrs(slog.String("error", err.Error()))...)
+			}
 		case err != nil:
 			r.watcher.logger.DebugContext(ctx, "listing the new version's pods failed", r.attrs(slog.String("error", err.Error()))...)
 			continue
 		}
-		if crash := r.crashPastGrace(found, crashing); crash != "" {
+		if crash := crashes.observe(found, r.watcher.now()); crash != "" {
 			r.mu.Lock()
 			r.crash = crash
 			r.mu.Unlock()
@@ -453,59 +456,83 @@ func (r *waitRun) pollPods(ctx context.Context, pods VersionPods, stop context.C
 	}
 }
 
-func (r *waitRun) crashPastGrace(found []core.PodStatus, crashing map[string]time.Time) string {
-	now := r.watcher.now()
+type crashTracker struct {
+	grace    time.Duration
+	since    map[string]time.Time
+	restarts map[string]int
+}
+
+func (c *crashTracker) observe(found []core.PodStatus, now time.Time) string {
 	unhealthy := make(map[string]bool, len(found))
+	restarts := make(map[string]int)
 	var crash string
 	for _, p := range found {
 		key := p.Namespace + "/" + p.Name
+		for _, container := range p.Containers {
+			restarts[key+"/"+container.Name] = container.Restarts
+		}
 		if p.Healthy() {
 			continue
 		}
 		unhealthy[key] = true
-		if !p.Crashing() {
+		container, crashing := c.crashing(key, p)
+		if !crashing {
 			continue
 		}
-		since, ok := crashing[key]
+		since, ok := c.since[key]
 		if !ok || since.After(now) {
-			crashing[key] = now
+			c.since[key] = now
 			continue
 		}
-		if crash == "" && now.Sub(since) >= r.watcher.grace {
-			crash = crashMessage(p, r.watcher.grace)
+		if crash == "" && now.Sub(since) >= c.grace {
+			crash = crashMessage(p, container, c.grace)
 		}
 	}
-	for key := range crashing {
+	for key := range c.since {
 		if !unhealthy[key] {
-			delete(crashing, key)
+			delete(c.since, key)
 		}
 	}
+	c.restarts = restarts
 	return crash
 }
 
-func crashMessage(p core.PodStatus, grace time.Duration) string {
-	for _, c := range p.Containers {
-		if !c.Crashing() {
+func (c *crashTracker) crashing(key string, p core.PodStatus) (core.ContainerStatus, bool) {
+	if p.Terminating {
+		return core.ContainerStatus{}, false
+	}
+	for _, container := range p.Containers {
+		if container.Ready {
 			continue
 		}
-		state := "in " + c.Waiting
-		if c.Terminated == "OOMKilled" {
-			state = "restarting after OOMKilled"
+		if container.Waiting == "CrashLoopBackOff" {
+			return container, true
 		}
-		text := fmt.Sprintf("pod %s/%s of the new version", p.Namespace, p.Name)
-		if p.Node != "" {
-			text += " on node " + p.Node
+		before, seen := c.restarts[key+"/"+container.Name]
+		if container.Terminated == "OOMKilled" && seen && container.Restarts > before {
+			return container, true
 		}
-		text += fmt.Sprintf(" has been %s for %s: container %s", state, grace, c.Name)
-		if c.ExitCode != 0 {
-			text += fmt.Sprintf(" exited with code %d", c.ExitCode)
-		}
-		if c.Message != "" {
-			text += ": " + c.Message
-		}
-		return cut(text)
 	}
-	return ""
+	return core.ContainerStatus{}, false
+}
+
+func crashMessage(p core.PodStatus, c core.ContainerStatus, grace time.Duration) string {
+	state := "in " + c.Waiting
+	if c.Terminated == "OOMKilled" {
+		state = "restarting after OOMKilled"
+	}
+	text := fmt.Sprintf("pod %s/%s of the new version", p.Namespace, p.Name)
+	if p.Node != "" {
+		text += " on node " + p.Node
+	}
+	text += fmt.Sprintf(" has been %s for %s: container %s", state, grace, c.Name)
+	if c.ExitCode != 0 {
+		text += fmt.Sprintf(" exited with code %d", c.ExitCode)
+	}
+	if c.Message != "" {
+		text += ": " + c.Message
+	}
+	return cut(text)
 }
 
 func (r *waitRun) crashed(ctx context.Context) (core.SyncStatus, error) {

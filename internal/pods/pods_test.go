@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,7 @@ type fakeAPI struct {
 	mu       sync.Mutex
 	lists    map[string]string
 	status   int
+	denied   map[string]bool
 	requests []string
 }
 
@@ -37,6 +39,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body, ok := f.lists[key]
 	status := f.status
+	if f.denied[r.URL.Path] {
+		status = http.StatusForbidden
+	}
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	switch {
@@ -401,6 +406,111 @@ func TestVersionPodsWithoutACommonRevisionLabel(t *testing.T) {
 	for _, request := range api.seen() {
 		if strings.Contains(request, "labelSelector") {
 			t.Errorf("request %s selects by label, want whole-namespace lists when the pods share no revision label", request)
+		}
+	}
+}
+
+func TestVersionPodsListsInFullAgainToFindNewWorkloads(t *testing.T) {
+	t.Parallel()
+
+	const path = "/api/v1/namespaces/blog/pods"
+	web := podJSON("web-2b-a", "blog", "ReplicaSet", "web-2b", map[string]string{"pod-template-hash": "2b"}, nil)
+	worker := podJSON("worker-9c-a", "blog", "ReplicaSet", "worker-9c", map[string]string{"pod-template-hash": "9c"}, nil)
+	api := &fakeAPI{lists: map[string]string{
+		path:                                list(web),
+		path + "?pod-template-hash in (2b)": list(web),
+	}}
+	version := newReader(t, api).Version(core.Digest("sha256:2222222222222222222222222222222222222222222222222222222222222222"))
+	workloads := []core.Workload{
+		{Group: "apps", Kind: "Deployment", Namespace: "blog", Name: "web"},
+		{Group: "apps", Kind: "Deployment", Namespace: "blog", Name: "worker"},
+	}
+	poll := func() []string {
+		t.Helper()
+		found, err := version.Pods(t.Context(), workloads)
+		if err != nil {
+			t.Fatalf("Pods: %v", err)
+		}
+		var names []string
+		for _, p := range found {
+			names = append(names, p.Name)
+		}
+		return names
+	}
+	if got := poll(); !reflect.DeepEqual(got, []string{"web-2b-a"}) {
+		t.Fatalf("first poll = %v", got)
+	}
+	api.set(path, list(web, worker))
+	api.set(path+"?pod-template-hash in (2b,9c)", list(web, worker))
+	for range pods.FullListEvery - 1 {
+		if got := poll(); !reflect.DeepEqual(got, []string{"web-2b-a"}) {
+			t.Fatalf("selected poll = %v, want the pods of the learned hash", got)
+		}
+	}
+	for range 2 {
+		if got := poll(); !reflect.DeepEqual(got, []string{"web-2b-a", "worker-9c-a"}) {
+			t.Fatalf("poll = %v, want both workloads' pods", got)
+		}
+	}
+	selected := "GET " + path + "?labelSelector=pod-template-hash+in+%282b%29&limit=500"
+	want := []string{"GET " + path + "?limit=500", selected, selected, selected, "GET " + path + "?limit=500", "GET " + path + "?labelSelector=pod-template-hash+in+%282b%2C9c%29&limit=500"}
+	if got := api.seen(); !reflect.DeepEqual(got, want) {
+		t.Errorf("requests =\n%v\nwant\n%v", got, want)
+	}
+}
+
+func TestVersionPodsListsInFullWhenTheWorkloadsChange(t *testing.T) {
+	t.Parallel()
+
+	const path = "/api/v1/namespaces/blog/pods"
+	web := podJSON("web-2b-a", "blog", "ReplicaSet", "web-2b", map[string]string{"pod-template-hash": "2b"}, nil)
+	worker := podJSON("worker-9c-a", "blog", "ReplicaSet", "worker-9c", map[string]string{"pod-template-hash": "9c"}, nil)
+	api := &fakeAPI{lists: map[string]string{path: list(web, worker)}}
+	version := newReader(t, api).Version(core.Digest("sha256:2222222222222222222222222222222222222222222222222222222222222222"))
+	webOnly := []core.Workload{{Group: "apps", Kind: "Deployment", Namespace: "blog", Name: "web"}}
+	both := append(slices.Clone(webOnly), core.Workload{Group: "apps", Kind: "Deployment", Namespace: "blog", Name: "worker"})
+	if _, err := version.Pods(t.Context(), webOnly); err != nil {
+		t.Fatalf("Pods: %v", err)
+	}
+	found, err := version.Pods(t.Context(), both)
+	if err != nil || len(found) != 2 {
+		t.Fatalf("Pods = %+v, %v, want both pods", found, err)
+	}
+	for _, request := range api.seen() {
+		if strings.Contains(request, "labelSelector") {
+			t.Errorf("request %s selects by label, want a full list after the workloads changed", request)
+		}
+	}
+}
+
+func TestVersionPodsSkipsForbiddenNamespaces(t *testing.T) {
+	t.Parallel()
+
+	api := &fakeAPI{
+		lists: map[string]string{
+			"/api/v1/namespaces/blog/pods": list(podJSON("web-2b-a", "blog", "ReplicaSet", "web-2b", map[string]string{"pod-template-hash": "2b"}, nil)),
+		},
+		denied: map[string]bool{"/api/v1/namespaces/agents/pods": true},
+	}
+	version := newReader(t, api).Version(core.Digest("sha256:2222222222222222222222222222222222222222222222222222222222222222"))
+	workloads := []core.Workload{
+		{Group: "apps", Kind: "DaemonSet", Namespace: "agents", Name: "logs"},
+		{Group: "apps", Kind: "Deployment", Namespace: "blog", Name: "web"},
+	}
+	found, err := version.Pods(t.Context(), workloads)
+	if !kube.IsForbidden(err) || !strings.Contains(err.Error(), "list pods in agents") {
+		t.Fatalf("Pods error = %v, want the forbidden namespace", err)
+	}
+	if len(found) != 1 || found[0].Name != "web-2b-a" {
+		t.Fatalf("Pods = %+v, want the pods of the readable namespace", found)
+	}
+	found, err = version.Pods(t.Context(), workloads)
+	if err != nil || len(found) != 1 {
+		t.Fatalf("second Pods = %+v, %v, want the readable namespace and no error", found, err)
+	}
+	for _, request := range api.seen()[2:] {
+		if strings.Contains(request, "/agents/") {
+			t.Errorf("listed the forbidden namespace again: %s", request)
 		}
 	}
 }

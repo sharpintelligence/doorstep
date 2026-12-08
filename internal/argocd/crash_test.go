@@ -1,9 +1,12 @@
 package argocd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +27,7 @@ type fakePods struct {
 	calls     int
 	digests   []core.Digest
 	workloads []core.Workload
+	restart   bool
 	polled    chan struct{}
 }
 
@@ -42,6 +46,14 @@ func (f *fakePods) Pods(_ context.Context, workloads []core.Workload) ([]core.Po
 	f.mu.Lock()
 	f.calls++
 	f.workloads = workloads
+	if f.restart {
+		for i := range f.pods {
+			f.pods[i].Containers = slices.Clone(f.pods[i].Containers)
+			for j := range f.pods[i].Containers {
+				f.pods[i].Containers[j].Restarts++
+			}
+		}
+	}
 	pods, err := append([]core.PodStatus(nil), f.pods...), f.err
 	f.mu.Unlock()
 	select {
@@ -118,6 +130,7 @@ func TestWaitSyncedEndsOnCrashLoopingPodsPastTheGrace(t *testing.T) {
 	tests := []struct {
 		name        string
 		container   core.ContainerStatus
+		restart     bool
 		wantMessage string
 	}{
 		{
@@ -126,8 +139,9 @@ func TestWaitSyncedEndsOnCrashLoopingPodsPastTheGrace(t *testing.T) {
 			wantMessage: "pod blog/web-2b-a of the new version on node pi-1 has been in CrashLoopBackOff for 200ms: container app exited with code 1: back-off 40s restarting failed container",
 		},
 		{
-			name:        "restarting after an OOM kill",
+			name:        "restarting after OOM kills",
 			container:   core.ContainerStatus{Name: "app", Restarts: 2, Terminated: "OOMKilled", ExitCode: 137},
+			restart:     true,
 			wantMessage: "pod blog/web-2b-a of the new version on node pi-1 has been restarting after OOMKilled for 200ms: container app exited with code 137",
 		},
 	}
@@ -136,6 +150,7 @@ func TestWaitSyncedEndsOnCrashLoopingPodsPastTheGrace(t *testing.T) {
 			t.Parallel()
 			const grace = 200 * time.Millisecond
 			pods := newFakePods(newPod("web-2b-a", tt.container))
+			pods.restart = tt.restart
 			f := crashFixture(t, pods, func(o *Options) { o.DegradedGrace = grace })
 			f.srv.Set(progressingAtPin())
 			started := time.Now()
@@ -178,6 +193,7 @@ func TestWaitSyncedKeepsWaitingOnPodsThatAreNotCrashLooping(t *testing.T) {
 		{name: "unschedulable", pods: []core.PodStatus{{Namespace: "blog", Name: "a", Phase: "Pending", Images: []string{"ghcr.io/example-user/blog@" + string(newDigest)}}}},
 		{name: "containers creating", pods: []core.PodStatus{newPod("a", core.ContainerStatus{Name: "app", Waiting: "ContainerCreating"})}},
 		{name: "running but not ready", pods: []core.PodStatus{newPod("a", core.ContainerStatus{Name: "app"})}},
+		{name: "OOM killed once and running but not ready", pods: []core.PodStatus{newPod("a", core.ContainerStatus{Name: "app", Restarts: 1, Terminated: "OOMKilled", ExitCode: 137})}},
 		{name: "OOM killed once and running again", pods: []core.PodStatus{func() core.PodStatus {
 			p := newPod("a", core.ContainerStatus{Name: "app", Ready: true, Restarts: 1, Terminated: "OOMKilled", ExitCode: 137})
 			p.Ready = true
@@ -326,17 +342,25 @@ func TestWaitSyncedCrashClockRestartsWhenThePodRecovers(t *testing.T) {
 func TestWaitSyncedPodReadErrors(t *testing.T) {
 	t.Parallel()
 
-	t.Run("forbidden stops polling", func(t *testing.T) {
+	t.Run("a forbidden namespace is logged once and the rest still watched", func(t *testing.T) {
 		t.Parallel()
-		pods := newFakePods()
-		pods.err = fmt.Errorf("list pods in blog: %w", kube.ErrForbidden)
-		f := crashFixture(t, pods, shortWait)
+		var logs lockedBuffer
+		pods := newFakePods(newPod("a", crashLoop()))
+		pods.err = fmt.Errorf("list pods in agents: %w", kube.ErrForbidden)
+		f := crashFixture(t, pods, func(o *Options) {
+			o.DegradedGrace = 50 * time.Millisecond
+			o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		})
 		f.srv.Set(progressingAtPin())
-		if r := await(t, f.start(t.Context(), blogTarget)); !errors.Is(r.err, core.ErrSyncTimeout) {
-			t.Fatalf("WaitSynced error = %v, want ErrSyncTimeout", r.err)
+		r := await(t, f.start(t.Context(), blogTarget))
+		if !errors.Is(r.err, core.ErrSyncCrashLooping) {
+			t.Fatalf("WaitSynced error = %v, want ErrSyncCrashLooping from the readable namespace", r.err)
 		}
-		if calls := pods.callCount(); calls != 1 {
-			t.Errorf("pods polled %d times, want one", calls)
+		if calls := pods.callCount(); calls < 3 {
+			t.Errorf("pods polled %d times, want polling to go on", calls)
+		}
+		if n := strings.Count(logs.String(), "pod diagnostics cannot list pods in some namespaces"); n != 1 {
+			t.Errorf("logged the forbidden namespace %d times, want once:\n%s", n, logs.String())
 		}
 	})
 
@@ -356,4 +380,21 @@ func TestWaitSyncedPodReadErrors(t *testing.T) {
 			t.Fatalf("WaitSynced error = %v, want ErrSyncCrashLooping", r.err)
 		}
 	})
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
