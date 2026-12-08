@@ -33,6 +33,6 @@ The adapters a deployment needs (queue and runner, registry, pin writer, Argo CD
 - A deployment held by a before gate shows as `queued` with its gate results, not in flight, and the newest commit wins when a window opens.
 - A dependency outage cannot wedge a target: past its deadline the deployment fails with the last error and the queue moves on.
 - A crash between a transition and its notification loses the notification; history is the durable record.
-- A worker that lost its lease stops at its next transition and records nothing; the worker that took over moves the deployment on. A lease that expired without anyone taking over also stops the old worker, and the deployment resumes on the next claim.
+- A worker that lost its lease stops at its next transition and records no transition or event; the worker that took over moves the deployment on. A lease that expired without anyone taking over also stops the old worker, and the deployment resumes on the next claim.
 - A failed deploy that already pinned stays pinned until an operator or, for apps that opt in, automatic rollback rolls it back.
 - `serve` refuses to start with apps configured but without the GitHub App or a Kubernetes connection, except in staged mode (ADR 0027, decision 11), which opens neither.

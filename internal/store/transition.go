@@ -47,7 +47,7 @@ SELECT EXISTS (
     FROM queue_entries
     WHERE deployment_id = $1
       AND lease_owner = $2
-      AND lease_expires_at > now()
+      AND lease_expires_at > statement_timestamp()
 )`
 
 const lockDeploymentSQL = `SELECT id FROM deployments WHERE id = $1 FOR UPDATE`
