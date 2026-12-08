@@ -89,7 +89,7 @@ func mergedInto(pulls []github.CommitPullRequest, branch, sha string) (github.Co
 	for i, pr := range pulls {
 		switch {
 		case !pr.Merged || pr.BaseRef != branch:
-		case pr.MergeCommitSHA == sha:
+		case strings.EqualFold(pr.MergeCommitSHA, sha):
 			return pr, true
 		case found == nil:
 			found = &pulls[i]

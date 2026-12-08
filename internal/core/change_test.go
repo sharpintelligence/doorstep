@@ -24,6 +24,7 @@ func TestNewChange(t *testing.T) {
 		{name: "nothing", want: Change{}, summary: ""},
 		{name: "control characters", message: "a\x00b\x1b[31mred", want: Change{Subject: "a b [31mred"}, summary: "a b [31mred"},
 		{name: "bidi override", message: "Fix \u202egnp.exe", want: Change{Subject: "Fix gnp.exe"}, summary: "Fix gnp.exe"},
+		{name: "emoji joiner and non-joiner", message: "Add \U0001F469\u200D\U0001F4BB badge, \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645", want: Change{Subject: "Add \U0001F469\U0001F4BB badge, \u0645\u06CC\u062E\u0648\u0627\u0647\u0645"}, summary: "Add \U0001F469\U0001F4BB badge, \u0645\u06CC\u062E\u0648\u0627\u0647\u0645"},
 		{name: "bidi isolate and zero width space", number: 3, title: "\u2067abc\u2069 x\u200by", want: Change{PullNumber: 3, PullTitle: "abc xy"}, summary: "PR #3 · abc xy"},
 	}
 	for _, tt := range tests {

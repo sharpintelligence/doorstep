@@ -2,6 +2,7 @@ package intake_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -127,7 +128,7 @@ func TestDescribePrefersThePullRequestThatMergedTheCommit(t *testing.T) {
 	h.checks.set("example-user/blog", shaA, green("test"))
 	h.source.pulls[shaA] = []github.CommitPullRequest{
 		{Number: 8, Title: "Sync release into main", Merged: true, BaseRef: "main", MergeCommitSHA: shaMid},
-		{Number: 9, Title: "Fix login", Merged: true, BaseRef: "main", MergeCommitSHA: shaA},
+		{Number: 9, Title: "Fix login", Merged: true, BaseRef: "main", MergeCommitSHA: strings.ToUpper(shaA)},
 	}
 	if results := h.push(t, push(shaA)); len(results) != 1 || !results[0].Enqueued {
 		t.Fatalf("HandlePush = %+v, want one enqueued result", results)

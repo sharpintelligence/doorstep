@@ -1,6 +1,6 @@
 {{define "content"}}
 {{$app := .Content.App}}
-<p class="warning" role="alert">Rolling back to <a href="/deployments/{{.Content.To.ID}}">deployment #{{.Content.To.ID}}</a> ({{with .Content.To.Change.Summary}}{{.}}, {{end}}commit {{template "link" (commitLink .Content.To.Commit.Repository .Content.To.Commit.SHA)}}{{with .Content.To.Digest}}, <code title="{{.}}">{{shortDigest .}}</code>{{end}}) undoes releases flagged as not safely reversible. The earlier version may not work with what they changed. Nothing has been changed yet.</p>
+<p class="warning" role="alert">Rolling back to <a href="/deployments/{{.Content.To.ID}}">deployment #{{.Content.To.ID}}</a> ({{with .Content.To.Change.Summary}}<bdi>{{.}}</bdi>, {{end}}commit {{template "link" (commitLink .Content.To.Commit.Repository .Content.To.Commit.SHA)}}{{with .Content.To.Digest}}, <code title="{{.}}">{{shortDigest .}}</code>{{end}}) undoes releases flagged as not safely reversible. The earlier version may not work with what they changed. Nothing has been changed yet.</p>
 <div class="table-scroll" role="region" aria-labelledby="migrations-caption" tabindex="0">
 <table>
 <caption id="migrations-caption">Releases flagged as not safely reversible that the rollback crosses</caption>
