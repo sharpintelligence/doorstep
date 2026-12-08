@@ -1064,3 +1064,50 @@ func TestClaimBatchSupersedingRacesAReport(t *testing.T) {
 		e.exec(completeEntry, "hotfix")
 	}
 }
+
+func TestClaimBatchSupersedingRacesATransitionUnderAnExpiredLease(t *testing.T) {
+	t.Parallel()
+
+	e := newBatchEnv(t, 1)
+	for i := range 100 {
+		app := fmt.Sprintf("web-%d", i)
+		e.deploy("c1", app, core.PriorityNormal)
+		e.deploy("hotfix", app, core.PriorityUrgent)
+		e.exec(expireLeaseOfW0, "c1")
+		mustRecord(t, e.st, externalResult(e.ids["c1"], core.GatePending))
+
+		var (
+			wg            sync.WaitGroup
+			transitionErr error
+			claimErr      error
+			claimed       store.ClaimedBatch
+			found         bool
+		)
+		wg.Go(func() {
+			_, transitionErr = e.st.TransitionDeployment(t.Context(), store.Transition{
+				ID: e.ids["c1"], From: core.StateQueued, To: core.StateFailed, Actor: "doorstep", FailureReason: "gate failed",
+			})
+		})
+		wg.Go(func() {
+			claimed, found, claimErr = e.st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 1 }, nil)
+		})
+		wg.Wait()
+
+		if claimErr != nil {
+			t.Fatalf("round %d: ClaimBatch = %v", i, claimErr)
+		}
+		if transitionErr != nil && !errors.Is(transitionErr, core.ErrStateConflict) {
+			t.Fatalf("round %d: transition = %v, want it applied or refused as a state conflict", i, transitionErr)
+		}
+		var superseded []core.DeploymentID
+		if transitionErr != nil {
+			superseded = []core.DeploymentID{e.ids["c1"]}
+		}
+		if (found || transitionErr != nil) && (claimed.Deployment.ID != e.ids["hotfix"] || !slices.Equal(claimed.Superseded, superseded)) {
+			t.Fatalf("round %d: ClaimBatch = %+v, want hotfix superseding %v", i, claimed, superseded)
+		}
+		e.exec(completeEntry, "hotfix")
+	}
+}
+
+const expireLeaseOfW0 = "UPDATE queue_entries SET lease_owner = 'w0', lease_expires_at = now() - interval '1 second' WHERE deployment_id = $1"

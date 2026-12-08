@@ -160,15 +160,8 @@ func (s *Store) findDuplicateDeploy(ctx context.Context, appID AppID, d core.Dep
 
 func (s *Store) ExpediteDeployment(ctx context.Context, id core.DeploymentID, priority core.Priority, actor string) error {
 	err := s.InTx(ctx, func(tx *Store) error {
-		var appID AppID
-		err := tx.db.QueryRow(ctx, deploymentAppSQL, id).Scan(&appID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("deployment %d: %w", id, core.ErrNotFound)
-		}
+		appID, err := tx.lockAppOf(ctx, id)
 		if err != nil {
-			return fmt.Errorf("read deployment %d: %w", id, err)
-		}
-		if err := tx.lockApp(ctx, appID); err != nil {
 			return err
 		}
 
@@ -212,6 +205,18 @@ func (s *Store) lockApp(ctx context.Context, appID AppID) error {
 		return fmt.Errorf("lock app %d: %w", appID, err)
 	}
 	return nil
+}
+
+func (s *Store) lockAppOf(ctx context.Context, id core.DeploymentID) (AppID, error) {
+	var appID AppID
+	err := s.db.QueryRow(ctx, deploymentAppSQL, id).Scan(&appID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, fmt.Errorf("deployment %d: %w", id, core.ErrNotFound)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read the app of deployment %d: %w", id, err)
+	}
+	return appID, s.lockApp(ctx, appID)
 }
 
 func (s *Store) HeartbeatQueueEntry(ctx context.Context, id core.DeploymentID, workerID string, lease time.Duration) (time.Time, error) {
