@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -1022,5 +1023,44 @@ func TestClaimBatchConcurrent(t *testing.T) {
 	}
 	if n := queryInt(t, st, "SELECT count(*) FROM queue_entries"); n != apps {
 		t.Errorf("%d queue entries left, want %d", n, apps)
+	}
+}
+
+func TestClaimBatchSupersedingRacesAReport(t *testing.T) {
+	t.Parallel()
+
+	e := newBatchEnv(t, 1)
+	for i := range 30 {
+		app := fmt.Sprintf("web-%d", i)
+		e.deploy("c1", app, core.PriorityNormal)
+		e.deploy("hotfix", app, core.PriorityUrgent)
+		c1, err := e.st.GetDeployment(t.Context(), e.ids["c1"])
+		if err != nil {
+			t.Fatalf("GetDeployment: %v", err)
+		}
+		mustExec(t, e.st, delayEntry, c1.ID)
+		mustRecord(t, e.st, externalResult(c1.ID, core.GatePending))
+
+		var (
+			wg        sync.WaitGroup
+			reportErr error
+			claimErr  error
+			claimed   store.ClaimedBatch
+		)
+		wg.Go(func() {
+			_, _, reportErr = e.st.SaveGateReport(t.Context(), gateReport(c1.ID, core.GatePassed), reportAudit(c1, core.GatePassed))
+		})
+		wg.Go(func() {
+			claimed, _, claimErr = e.st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 1 }, nil)
+		})
+		wg.Wait()
+
+		if claimErr != nil || claimed.Deployment.ID != e.ids["hotfix"] || !slices.Equal(claimed.Superseded, []core.DeploymentID{c1.ID}) {
+			t.Fatalf("round %d: ClaimBatch = %+v, %v; want hotfix superseding c1", i, claimed, claimErr)
+		}
+		if reportErr != nil && !errors.Is(reportErr, core.ErrGateDecided) {
+			t.Fatalf("round %d: report = %v, want it saved or refused as decided", i, reportErr)
+		}
+		e.exec(completeEntry, "hotfix")
 	}
 }

@@ -43,7 +43,8 @@ UPDATE gate_results AS g SET
         WHEN g.status = $5::text THEN g.finished_at
         ELSE now()
     END,
-    posted_at = CASE WHEN g.status = $5::text THEN g.posted_at END
+    posted_at = CASE WHEN g.status = $5::text THEN g.posted_at END,
+    post_outcome = CASE WHEN g.status = $5::text THEN g.post_outcome END
 WHERE deployment_id = $1 AND name = $2
 RETURNING ` + gateResultColumns
 
@@ -75,13 +76,13 @@ EXISTS (
 )`
 
 const settleGatesSQL = `
-UPDATE gate_results SET status = 'not_evaluated', finished_at = now(), posted_at = NULL
+UPDATE gate_results SET status = 'not_evaluated', finished_at = now(), posted_at = NULL, post_outcome = NULL
 WHERE deployment_id = ANY($1::bigint[]) AND status = 'pending'`
 
 const lockDeploymentStateSQL = `SELECT state FROM deployments WHERE id = $1 FOR SHARE`
 
 const settleEndedGatesSQL = `
-UPDATE gate_results SET status = 'not_evaluated', finished_at = now(), posted_at = NULL
+UPDATE gate_results SET status = 'not_evaluated', finished_at = now(), posted_at = NULL, post_outcome = NULL
 WHERE status = 'pending'
   AND deployment_id IN (
     SELECT id FROM deployments
@@ -108,7 +109,7 @@ WHERE r.deployment_id = ANY($1::bigint[]) AND ` + unpostedGateSQL + `
 ORDER BY r.deployment_id, r.id`
 
 const markGatePostedSQL = `
-UPDATE gate_results SET posted_at = now()
+UPDATE gate_results SET posted_at = now(), post_outcome = $4
 WHERE deployment_id = $1 AND name = $2 AND status = $3 AND posted_at IS NULL`
 
 type gateEventData struct {
@@ -271,8 +272,8 @@ func (s *Store) EndedWithUnpostedGates(ctx context.Context, apps []string, withi
 	return out, nil
 }
 
-func (s *Store) MarkGatePosted(ctx context.Context, id core.DeploymentID, gate string, status core.GateStatus) error {
-	if _, err := s.db.Exec(ctx, markGatePostedSQL, id, gate, status); err != nil {
+func (s *Store) MarkGatePosted(ctx context.Context, id core.DeploymentID, gate string, status core.GateStatus, outcome core.GatePostOutcome) error {
+	if _, err := s.db.Exec(ctx, markGatePostedSQL, id, gate, status, outcome); err != nil {
 		return fmt.Errorf("mark gate %s of deployment %d posted: %w", gate, id, err)
 	}
 	return nil

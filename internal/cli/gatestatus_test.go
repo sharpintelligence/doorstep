@@ -39,7 +39,7 @@ func (r gateResults) ListGateResults(_ context.Context, id core.DeploymentID) ([
 	return r[id], nil
 }
 
-func (gateResults) MarkGatePosted(context.Context, core.DeploymentID, string, core.GateStatus) error {
+func (gateResults) MarkGatePosted(context.Context, core.DeploymentID, string, core.GateStatus, core.GatePostOutcome) error {
 	return nil
 }
 

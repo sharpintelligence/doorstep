@@ -621,7 +621,7 @@ func postedAt(t *testing.T, st *store.Store, id core.DeploymentID, name string) 
 
 func mustMarkPosted(t *testing.T, st *store.Store, id core.DeploymentID, name string, status core.GateStatus) {
 	t.Helper()
-	if err := st.MarkGatePosted(t.Context(), id, name, status); err != nil {
+	if err := st.MarkGatePosted(t.Context(), id, name, status, core.GatePostAccepted); err != nil {
 		t.Fatalf("MarkGatePosted: %v", err)
 	}
 }
@@ -656,7 +656,7 @@ func TestMarkGatePosted(t *testing.T) {
 	if postedAt(t, st, d.ID, "window") || !postedAt(t, st, d.ID, "health") {
 		t.Error("ending the deployment kept the mark of the settled gate or cleared a finished one")
 	}
-	if err := st.MarkGatePosted(t.Context(), d.ID+1000, "health", core.GatePassed); err != nil {
+	if err := st.MarkGatePosted(t.Context(), d.ID+1000, "health", core.GatePassed, core.GatePostRefused); err != nil {
 		t.Errorf("MarkGatePosted of an unknown deployment = %v", err)
 	}
 }
@@ -819,5 +819,46 @@ func TestEndedWithUnpostedGatesUsesTheUnpostedIndex(t *testing.T) {
 
 	if plan := queryPlan(t, store.EndedWithUnpostedGatesSQL, 7*24*time.Hour, 50, []string{"blog"}); !strings.Contains(plan, "gate_results_unposted_idx") {
 		t.Errorf("plan does not use gate_results_unposted_idx:\n%s", plan)
+	}
+}
+
+func TestMarkingAGatePostedKeepsItsUpdatedAt(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustCreate(t, st, newDeployment("blog"), 0)
+	first, _ := mustRecord(t, st, gateResult(d.ID, "soak", core.GatePending))
+	mustMarkPosted(t, st, d.ID, "soak", core.GatePending)
+	results, err := st.ListGateResults(t.Context(), d.ID)
+	if err != nil || len(results) != 1 || !results[0].UpdatedAt.Equal(first.UpdatedAt) {
+		t.Fatalf("after the mark = %+v, %v; want updated_at %s kept", results, err, first.UpdatedAt)
+	}
+	again, _ := mustRecord(t, st, gateResult(d.ID, "soak", core.GatePending))
+	if !again.UpdatedAt.After(first.UpdatedAt) {
+		t.Errorf("updated_at = %s after an identical pending result, want it after %s", again.UpdatedAt, first.UpdatedAt)
+	}
+	if !postedAt(t, st, d.ID, "soak") {
+		t.Error("an identical pending result cleared the mark")
+	}
+}
+
+func TestRefusedGateStatusesAreNotPostedAgain(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustCreate(t, st, newDeployment("blog"), 0)
+	mustRecord(t, st, gateResult(d.ID, "health", core.GatePending))
+	mustRecord(t, st, gateResult(d.ID, "soak", core.GatePending))
+	mustAdvance(t, st, d, core.StateFailed)
+	if err := st.MarkGatePosted(t.Context(), d.ID, "health", core.GateNotEvaluated, core.GatePostRefused); err != nil {
+		t.Fatalf("MarkGatePosted: %v", err)
+	}
+	var outcome string
+	if err := store.QueryRowSQL(t.Context(), st, "SELECT post_outcome FROM gate_results WHERE deployment_id = $1 AND name = 'health'", d.ID).Scan(&outcome); err != nil || outcome != string(core.GatePostRefused) {
+		t.Errorf("post_outcome = %q, %v; want refused", outcome, err)
+	}
+	got, err := st.EndedWithUnpostedGates(t.Context(), []string{"blog"}, time.Hour, 10)
+	if err != nil || len(got) != 1 || !slices.Equal(gateNames(got[0].Results), []string{"soak"}) {
+		t.Errorf("EndedWithUnpostedGates = %+v, %v; want only soak", got, err)
 	}
 }

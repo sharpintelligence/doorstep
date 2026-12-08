@@ -47,10 +47,10 @@ type fakeGateResults struct {
 	markErr error
 }
 
-func (f *fakeGateResults) MarkGatePosted(_ context.Context, id core.DeploymentID, gate string, status core.GateStatus) error {
+func (f *fakeGateResults) MarkGatePosted(_ context.Context, id core.DeploymentID, gate string, status core.GateStatus, outcome core.GatePostOutcome) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.marked = append(f.marked, fmt.Sprintf("%d/%s=%s", id, gate, status))
+	f.marked = append(f.marked, fmt.Sprintf("%d/%s=%s %s", id, gate, status, outcome))
 	return f.markErr
 }
 
@@ -455,6 +455,9 @@ func TestGateStatusesRetry(t *testing.T) {
 			if f.observer.count(TypeGitHub, ResultSent) != tt.wantSent || f.observer.count(TypeGitHub, ResultFailed) != 1-tt.wantSent {
 				t.Errorf("observer = %+v", f.observer.seen)
 			}
+			if marked := f.results.posted(); len(marked) != tt.wantSent {
+				t.Errorf("marked posted %v, want only a delivered status marked: a transient failure is retried at the next start", marked)
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if int64(len(slept)) != tt.wantCalls-1 {
@@ -499,8 +502,8 @@ func TestGateStatusesPermissionDenied(t *testing.T) {
 			if f.srv.StatusCalls() > 2 {
 				t.Errorf("calls = %d, want no retries", f.srv.StatusCalls())
 			}
-			if marked := f.results.posted(); len(marked) != 0 {
-				t.Errorf("marked posted %v after failed posts", marked)
+			if marked, want := f.results.posted(), []string{"42/health=pending refused", "42/checks=passed refused"}; !slices.Equal(marked, want) {
+				t.Errorf("marked posted %v, want %v: GitHub refused both for good", marked, want)
 			}
 			if f.observer.count(TypeGitHub, ResultFailed) != 2 {
 				t.Errorf("observer = %+v, want two failures", f.observer.seen)
@@ -548,7 +551,7 @@ func TestGateStatusesDropWhenFull(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("posted %v, want %v", got, want)
 	}
-	if marked, want := f.results.posted(), []string{"42/a=passed", "42/b=failed", "42/c=passed"}; !slices.Equal(marked, want) {
+	if marked, want := f.results.posted(), []string{"42/a=passed accepted", "42/b=failed accepted", "42/c=passed accepted"}; !slices.Equal(marked, want) {
 		t.Errorf("marked posted %v, want %v: the dropped d stays unposted", marked, want)
 	}
 	if f.observer.count(TypeGitHub, ResultDropped) != 1 {
@@ -607,7 +610,7 @@ func TestGateStatusesMarkTheStatusOfTheGateThatWasPosted(t *testing.T) {
 	g.Notify(t.Context(), ended(core.NotificationDeployFailed, &d))
 	closeMirror(t, g)
 
-	if marked, want := f.results.posted(), []string{"42/health=pending", "42/soak=not_evaluated"}; !slices.Equal(marked, want) {
+	if marked, want := f.results.posted(), []string{"42/health=pending accepted", "42/soak=not_evaluated accepted"}; !slices.Equal(marked, want) {
 		t.Errorf("marked posted %v, want %v", marked, want)
 	}
 	if n := f.logs.count(t, "cannot record a posted gate commit status", "WARN"); n != 2 {

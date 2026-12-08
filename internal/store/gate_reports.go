@@ -47,6 +47,8 @@ SELECT status FROM gate_results
 WHERE deployment_id = $1 AND name = $2
 FOR UPDATE`
 
+const lockQueueEntrySQL = `SELECT 1 FROM queue_entries WHERE deployment_id = $1 FOR UPDATE`
+
 const selectGateReportStatusSQL = `
 SELECT status FROM gate_reports
 WHERE deployment_id = $1 AND gate = $2`
@@ -89,6 +91,9 @@ func (s *Store) SaveGateReport(ctx context.Context, r core.GateReport, audit cor
 		changed bool
 	)
 	err := s.InTx(ctx, func(tx *Store) error {
+		if _, err := tx.db.Exec(ctx, lockQueueEntrySQL, r.DeploymentID); err != nil {
+			return fmt.Errorf("lock queue entry: %w", err)
+		}
 		var saveErr error
 		stored, changed, saveErr = tx.upsertGateReport(ctx, r, args)
 		if saveErr != nil || !changed {

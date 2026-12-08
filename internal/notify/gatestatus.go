@@ -30,7 +30,7 @@ type GateStatusApp struct {
 
 type GateResults interface {
 	ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error)
-	MarkGatePosted(ctx context.Context, id core.DeploymentID, gate string, status core.GateStatus) error
+	MarkGatePosted(ctx context.Context, id core.DeploymentID, gate string, status core.GateStatus, outcome core.GatePostOutcome) error
 }
 
 type GateStatusOptions struct {
@@ -321,10 +321,11 @@ func (g *GateStatuses) deliver(ctx context.Context, st gateStatus) {
 	if err == nil {
 		g.observer.Delivered(TypeGitHub, ResultSent)
 		g.logger.LogAttrs(ctx, slog.LevelDebug, "gate commit status sent", attrs...)
-		if err := g.results.MarkGatePosted(ctx, st.deployment, st.gate, st.status); err != nil {
-			g.logger.LogAttrs(ctx, slog.LevelWarn, "cannot record a posted gate commit status", append(attrs, slog.Any("error", err))...)
-		}
+		g.markPosted(ctx, st, core.GatePostAccepted, attrs)
 		return
+	}
+	if _, refused := errors.AsType[permanentError](err); refused {
+		g.markPosted(ctx, st, core.GatePostRefused, attrs)
 	}
 	g.observer.Delivered(TypeGitHub, ResultFailed)
 	level := slog.LevelWarn
@@ -332,6 +333,12 @@ func (g *GateStatuses) deliver(ctx context.Context, st gateStatus) {
 		level = slog.LevelDebug
 	}
 	g.logger.LogAttrs(ctx, level, "gate commit status failed", append(attrs, slog.Any("error", err))...)
+}
+
+func (g *GateStatuses) markPosted(ctx context.Context, st gateStatus, outcome core.GatePostOutcome, attrs []slog.Attr) {
+	if err := g.results.MarkGatePosted(ctx, st.deployment, st.gate, st.status, outcome); err != nil {
+		g.logger.LogAttrs(ctx, slog.LevelWarn, "cannot record a posted gate commit status", append(attrs, slog.Any("error", err))...)
+	}
 }
 
 func (g *GateStatuses) send(ctx context.Context, st gateStatus) error {

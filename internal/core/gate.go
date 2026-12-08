@@ -16,6 +16,13 @@ const (
 	GateNotEvaluated GateStatus = "not_evaluated"
 )
 
+type GatePostOutcome string
+
+const (
+	GatePostAccepted GatePostOutcome = "accepted"
+	GatePostRefused  GatePostOutcome = "refused"
+)
+
 func GateStatuses() []GateStatus {
 	return []GateStatus{GatePending, GatePassed, GateFailed, GateSkipped, GateNotEvaluated}
 }
