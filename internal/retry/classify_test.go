@@ -26,7 +26,7 @@ func crashed(verdict core.FailureClass, digest core.Digest, nodes ...string) ret
 }
 
 func deployment() core.Deployment {
-	return core.Deployment{ID: 42, Target: core.AppTarget("blog"), Kind: core.KindDeploy, State: core.StateSyncing, Digest: digestNew, PreviousDigest: digestOld, PinCommitSHA: "89abcdef0123456789abcdef0123456789abcdef"}
+	return core.Deployment{ID: 42, Target: core.AppTarget("blog"), Kind: core.KindDeploy, State: core.StateSyncing, Digest: digestNew, PreviousDigest: digestOld, PinCommitSHA: pinCommit}
 }
 
 func syncFailure(reason core.SyncFailureReason, class core.FailureClass, message string) engine.Failure {
@@ -50,6 +50,17 @@ func stayedDegraded(message string, change func(*core.Deployment)) engine.Failur
 		change(&f.Deployment)
 	}
 	return f
+}
+
+const pinCommit = "89abcdef0123456789abcdef0123456789abcdef"
+
+func secondAttempt(f engine.Failure) engine.Failure {
+	f.Attempt = 2
+	return f
+}
+
+func stayedBefore(pin string) retry.Diagnosis {
+	return retry.Diagnosis{Verdict: core.FailureUnknown, Attempt: 1, SyncReason: core.SyncReasonStayedDegraded, PinCommit: pin}
 }
 
 func rollback(d *core.Deployment) {
@@ -191,34 +202,67 @@ func TestClassify(t *testing.T) {
 			wantSummary: "unknown: degraded: application health is degraded",
 		},
 		{
-			name:        "stayed degraded without signals is the version",
+			name:        "stayed degraded on the Application alone is unknown on the first attempt",
 			in:          retry.Input{Failure: stayedDegraded("application health is degraded", nil)},
-			wantVerdict: core.FailureVersion,
-			wantSummary: "version: stayed_degraded: application health is degraded",
+			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: stayed_degraded: application health is degraded",
 		},
 		{
-			name:        "stayed degraded on a rollback without signals is unknown",
-			in:          retry.Input{Failure: stayedDegraded("application health is degraded", rollback)},
+			name:        "stayed degraded on the Application alone is the version when an earlier attempt stayed degraded",
+			in:          retry.Input{Failure: secondAttempt(stayedDegraded("application health is degraded", nil)), Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict: core.FailureVersion,
+			wantSummary: "version: stayed_degraded: application health is degraded; the Application stayed degraded after the sync in an earlier attempt too",
+		},
+		{
+			name: "stayed degraded counts only earlier stayed degraded attempts at the same pin",
+			in: retry.Input{Failure: secondAttempt(stayedDegraded("application health is degraded", nil)), Earlier: []retry.Diagnosis{
+				{Verdict: core.FailureUnknown, SyncReason: core.SyncReasonDegraded, PinCommit: pinCommit},
+				{Verdict: core.FailureUnknown, SyncReason: core.SyncReasonProgressing, PinCommit: pinCommit},
+				stayedBefore("0123456789abcdef0123456789abcdef01234567"),
+				stayedBefore(""),
+			}},
 			wantVerdict: core.FailureUnknown,
 		},
 		{
-			name:         "stayed degraded with a crash loop only in the text is the version",
-			in:           retry.Input{Failure: stayedDegraded("application health is degraded; Deployment blog: CrashLoopBackOff", nil)},
-			wantVerdict:  core.FailureVersion,
-			wantSignals:  []retry.Signal{retry.SignalCrashLoop},
-			wantEvidence: "stayed degraded",
+			name:        "stayed degraded on a rollback stays unknown after an earlier stayed degraded attempt",
+			in:          retry.Input{Failure: secondAttempt(stayedDegraded("application health is degraded", rollback)), Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict: core.FailureUnknown,
 		},
 		{
-			name:         "stayed degraded with a crash loop on one node is the version",
+			name:        "stayed degraded past the progress deadline is not a transient sign",
+			in:          retry.Input{Failure: stayedDegraded(`application health is Degraded; Deployment blog: Deployment "blog" exceeded its progress deadline`, nil)},
+			wantVerdict: core.FailureUnknown,
+			wantSignals: []retry.Signal{},
+		},
+		{
+			name:        "stayed degraded past the progress deadline again is the version",
+			in:          retry.Input{Failure: secondAttempt(stayedDegraded(`application health is Degraded; Deployment blog: Deployment "blog" exceeded its progress deadline`, nil)), Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict: core.FailureVersion,
+		},
+		{
+			name:        "stayed degraded with a crash loop only in the text is unknown on the first attempt",
+			in:          retry.Input{Failure: stayedDegraded("application health is degraded; Deployment blog: CrashLoopBackOff", nil)},
+			wantVerdict: core.FailureUnknown,
+			wantSignals: []retry.Signal{retry.SignalCrashLoop},
+		},
+		{
+			name:         "stayed degraded with a crash loop only in the text is the version when an earlier attempt stayed degraded",
+			in:           retry.Input{Failure: secondAttempt(stayedDegraded("application health is degraded; Deployment blog: CrashLoopBackOff", nil)), Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict:  core.FailureVersion,
+			wantSignals:  []retry.Signal{retry.SignalCrashLoop},
+			wantEvidence: "earlier attempt",
+		},
+		{
+			name:         "stayed degraded with pods crash-looping on one node is the version on the first attempt",
 			in:           retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
 			wantVerdict:  core.FailureVersion,
-			wantEvidence: "stayed degraded",
+			wantEvidence: "pods fail",
 		},
 		{
 			name:         "stayed degraded on a promoted app with a crash loop is the version",
 			in:           retry.Input{Failure: stayedDegraded("x", promoted), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
 			wantVerdict:  core.FailureVersion,
-			wantEvidence: "stayed degraded",
+			wantEvidence: "pods fail",
 		},
 		{
 			name:        "stayed degraded with failing image pulls is transient",
@@ -584,8 +628,8 @@ func TestClassify(t *testing.T) {
 			if tt.wantEvidence != "" && !slices.ContainsFunc(got.Evidence, func(e string) bool { return strings.Contains(e, tt.wantEvidence) }) {
 				t.Errorf("evidence = %v, want one containing %q", got.Evidence, tt.wantEvidence)
 			}
-			if got.Attempt != 1 {
-				t.Errorf("attempt = %d, want 1", got.Attempt)
+			if want := max(tt.in.Failure.Attempt, 1); got.Attempt != want {
+				t.Errorf("attempt = %d, want %d", got.Attempt, want)
 			}
 		})
 	}

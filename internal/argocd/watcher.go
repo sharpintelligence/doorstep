@@ -309,6 +309,10 @@ func (r *waitRun) watch(ctx context.Context, resourceVersion string) (core.SyncS
 		if ctx.Err() != nil {
 			return r.last, true, ctx.Err()
 		}
+		if streamCtx.Err() != nil {
+			r.watches = 0
+			return r.last, false, nil
+		}
 		r.watcher.logger.DebugContext(ctx, "argocd watch failed; polling", r.attrs(slog.String("error", err.Error()))...)
 		if kube.IsForbidden(err) {
 			return r.retryAfter(ctx, r.watcher.resync)

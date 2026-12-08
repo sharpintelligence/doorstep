@@ -537,14 +537,25 @@ func TestHandleRetryRecordedByAnotherWorker(t *testing.T) {
 	}
 }
 
-func TestHandleDegradedAppFailsAfterTheGraceNotTheSyncTimeout(t *testing.T) {
-	t.Parallel()
+type degradedRun struct {
+	h       *harness
+	pods    []core.PodStatus
+	grace   time.Duration
+	message string
+}
 
-	const grace = 200 * time.Millisecond
+func newDegradedRun(t *testing.T, pods []core.PodStatus) *degradedRun {
+	t.Helper()
+	r := &degradedRun{
+		h:       newHarness(),
+		pods:    pods,
+		grace:   200 * time.Millisecond,
+		message: `Deployment blog: Deployment "blog" exceeded its progress deadline`,
+	}
 	srv := argocdtest.NewServer(t)
 	app := argocdtest.Synced("argocd", "blog", "https://github.com/example-user/homelab", pinSHA)
 	app.Health = "Degraded"
-	app.HealthMessage = "Deployment blog: back-off restarting failed container"
+	app.HealthMessage = r.message
 	srv.Set(app)
 	client, err := kube.New(kube.Config{Server: srv.URL}, kube.Options{})
 	if err != nil {
@@ -553,47 +564,116 @@ func TestHandleDegradedAppFailsAfterTheGraceNotTheSyncTimeout(t *testing.T) {
 	watcher, err := argocd.New(argocd.Options{
 		Client:        client,
 		Applications:  map[core.Target]argocd.Application{target: {Namespace: "argocd", Name: "blog", SyncTimeout: syncTimeout}},
-		DegradedGrace: grace,
+		DegradedGrace: r.grace,
 	})
 	if err != nil {
 		t.Fatalf("argocd.New: %v", err)
 	}
-	policy, err := retry.New(retry.Options{Settings: func(core.Target) (retry.Settings, bool) {
-		return retry.Settings{Enabled: true, MaxAttempts: 3, Backoff: time.Minute, MaxBackoff: 10 * time.Minute}, true
-	}})
+	opts := retry.Options{
+		Settings: func(core.Target) (retry.Settings, bool) {
+			return retry.Settings{Enabled: true, MaxAttempts: 3, Backoff: time.Minute, MaxBackoff: 10 * time.Minute}, true
+		},
+		History: storedDiagnoses{store: r.h.store},
+	}
+	if pods != nil {
+		opts.Diagnostics = r
+	}
+	policy, err := retry.New(opts)
 	if err != nil {
 		t.Fatalf("retry.New: %v", err)
 	}
-	h := newHarness()
-	h.sync.waitFn = func(ctx context.Context, revision string) (core.SyncStatus, error) {
+	r.h.sync.waitFn = func(ctx context.Context, revision string) (core.SyncStatus, error) {
 		return watcher.WaitSynced(ctx, target, revision)
 	}
-	h.policy.decide = func(f engine.Failure) engine.Decision {
+	r.h.policy.decide = func(f engine.Failure) engine.Decision {
 		decision, err := policy.Decide(t.Context(), f)
 		if err != nil {
 			t.Errorf("Decide: %v", err)
 		}
 		return decision
 	}
-	d := h.store.add(in(core.StateSyncing, deploy()))
+	return r
+}
 
+func (r *degradedRun) Pods(context.Context, core.Deployment) ([]core.PodStatus, error) {
+	return r.pods, nil
+}
+
+func (r *degradedRun) attempt(t *testing.T, id core.DeploymentID) engine.Result {
+	t.Helper()
 	started := time.Now()
-	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+	result, err := r.h.run(t, t.Context(), id)
+	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if elapsed := time.Since(started); elapsed < grace || elapsed > 5*time.Second {
-		t.Fatalf("Handle took %s, want about the %s grace, far less than the %s sync timeout", elapsed, grace, syncTimeout)
+	if elapsed := time.Since(started); elapsed < r.grace || elapsed > 5*time.Second {
+		t.Fatalf("attempt took %s, want about the %s grace, far less than the %s sync timeout", elapsed, r.grace, syncTimeout)
 	}
-	got := h.store.deployment(d.ID)
-	want := "Argo CD Application stayed degraded after the sync (stayed_degraded): application health is degraded: Deployment blog: back-off restarting failed container"
+	return result
+}
+
+func (r *degradedRun) assertVersionFailure(t *testing.T, id core.DeploymentID, attempts int) {
+	t.Helper()
+	got := r.h.store.deployment(id)
+	want := "Argo CD Application stayed degraded after the sync (stayed_degraded): application health is degraded: " + r.message
 	if got.State != core.StateFailed || got.FailureReason != want {
 		t.Fatalf("deployment = %s %q, want failed with %q", got.State, got.FailureReason, want)
 	}
-	data := lastEventData(t, h)
-	if data.FailureClass != core.FailureVersion || data.SyncReason != core.SyncReasonStayedDegraded || data.Decision != engine.DecisionVersionCaused || !data.RollbackEligible || data.Attempts != 1 {
+	data := lastEventData(t, r.h)
+	if data.FailureClass != core.FailureVersion || data.SyncReason != core.SyncReasonStayedDegraded || data.Decision != engine.DecisionVersionCaused || !data.RollbackEligible || data.Attempts != attempts {
 		t.Errorf("failed event data = %+v", data)
 	}
-	if got := h.metrics.retries(); len(got) != 0 {
-		t.Errorf("retries = %v, want none", got)
+}
+
+type storedDiagnoses struct {
+	store *fakeStore
+}
+
+func (s storedDiagnoses) Diagnoses(context.Context, core.DeploymentID) ([]json.RawMessage, []json.RawMessage, error) {
+	var earlier []json.RawMessage
+	for _, tr := range s.store.recorded() {
+		var data struct {
+			Diagnosis json.RawMessage `json:"diagnosis"`
+		}
+		if err := json.Unmarshal(tr.Data, &data); err == nil && len(data.Diagnosis) > 0 {
+			earlier = append(earlier, data.Diagnosis)
+		}
 	}
+	return earlier, nil, nil
+}
+
+func TestHandleDegradedAppFailsAfterTheGraceNotTheSyncTimeout(t *testing.T) {
+	t.Parallel()
+
+	t.Run("crash-looping pods fail the first attempt", func(t *testing.T) {
+		t.Parallel()
+		crashing := core.PodStatus{
+			Namespace: "blog", Name: "blog-1", Node: "pi-1", Phase: "Running", Scheduled: true,
+			Images:     []string{"ghcr.io/example-user/blog@" + string(digestNew)},
+			Containers: []core.ContainerStatus{{Name: "app", Restarts: 4, Waiting: "CrashLoopBackOff", Terminated: "Error", ExitCode: 1}},
+		}
+		r := newDegradedRun(t, []core.PodStatus{crashing})
+		d := r.h.store.add(in(core.StateSyncing, deploy()))
+		r.attempt(t, d.ID)
+		r.assertVersionFailure(t, d.ID, 1)
+		if got := r.h.metrics.retries(); len(got) != 0 {
+			t.Errorf("retries = %v, want none", got)
+		}
+	})
+
+	t.Run("the Application alone fails the second attempt", func(t *testing.T) {
+		t.Parallel()
+		r := newDegradedRun(t, nil)
+		d := r.h.store.add(in(core.StateSyncing, deploy()))
+		if result := r.attempt(t, d.ID); result.RequeueAfter != time.Minute {
+			t.Fatalf("first attempt = %+v, want a retry after the backoff", result)
+		}
+		first := lastEventData(t, r.h)
+		if first.Retry == nil || first.Retry.Reason != engine.DecisionTransient || first.SyncReason != core.SyncReasonStayedDegraded || first.FailureClass != core.FailureUnknown {
+			t.Fatalf("first attempt event = %+v, want an unknown retry", first)
+		}
+		r.h.clock.Advance(time.Minute)
+		r.attempt(t, d.ID)
+		r.assertVersionFailure(t, d.ID, 2)
+	})
 }

@@ -48,14 +48,16 @@ type Finding struct {
 }
 
 type Diagnosis struct {
-	Verdict       core.FailureClass `json:"verdict"`
-	Summary       string            `json:"summary"`
-	Attempt       int               `json:"attempt"`
-	Digest        core.Digest       `json:"digest,omitempty"`
-	Findings      []Finding         `json:"findings,omitempty"`
-	Nodes         []string          `json:"nodes,omitempty"`
-	Evidence      []string          `json:"evidence,omitempty"`
-	PodsInspected bool              `json:"pods_inspected"`
+	Verdict       core.FailureClass      `json:"verdict"`
+	Summary       string                 `json:"summary"`
+	Attempt       int                    `json:"attempt"`
+	Digest        core.Digest            `json:"digest,omitempty"`
+	PinCommit     string                 `json:"pin_commit,omitempty"`
+	SyncReason    core.SyncFailureReason `json:"sync_reason,omitempty"`
+	Findings      []Finding              `json:"findings,omitempty"`
+	Nodes         []string               `json:"nodes,omitempty"`
+	Evidence      []string               `json:"evidence,omitempty"`
+	PodsInspected bool                   `json:"pods_inspected"`
 }
 
 type Input struct {
@@ -75,6 +77,7 @@ func Classify(in Input) Diagnosis {
 		return d
 	}
 	sync := f.Sync
+	d.PinCommit, d.SyncReason = f.Deployment.PinCommitSHA, sync.Reason
 	switch {
 	case configurationReason(*sync):
 		d.Verdict = core.FailureConfiguration
@@ -88,20 +91,31 @@ func Classify(in Input) Diagnosis {
 
 	current, previous := splitPods(in.Pods, f.Deployment)
 	findings := podFindings(current)
-	if len(findings) == 0 {
+	fromPods := len(findings) > 0
+	if !fromPods {
 		findings = textFindings(*sync)
+	}
+	if sync.Reason == core.SyncReasonStayedDegraded && !fromPods {
+		findings = slices.DeleteFunc(findings, func(f Finding) bool { return f.Signal == SignalNotReady })
 	}
 	d.Findings = capFindings(findings)
 	d.Nodes = nodesOf(findings)
 	if len(findings) == 0 {
-		d.Verdict = withoutSignals(f)
-		d.Summary = summarize(d.Verdict, string(sync.Reason)+": "+cut(sync.Message))
+		d.Verdict = core.FailureUnknown
+		if sync.Reason != core.SyncReasonDegraded && sync.Reason != core.SyncReasonStayedDegraded {
+			d.Verdict = orUnknown(sync.Class)
+		}
+		detail := string(sync.Reason) + ": " + cut(sync.Message)
+		if blame := versionBlame(in, false); blame != "" {
+			d.Verdict, detail = core.FailureVersion, detail+"; "+blame
+		}
+		d.Summary = summarize(d.Verdict, detail)
 		return d
 	}
 
 	verdict, evidence := judge(findings, previous, in)
-	if verdict == core.FailureUnknown && blamesVersion(f) {
-		verdict, evidence = core.FailureVersion, []string{"the Application stayed degraded after the sync"}
+	if blame := versionBlame(in, fromPods); verdict == core.FailureUnknown && blame != "" {
+		verdict, evidence = core.FailureVersion, []string{blame}
 	}
 	d.Verdict = verdict
 	d.Evidence = evidence
@@ -113,19 +127,21 @@ func Classify(in Input) Diagnosis {
 	return d
 }
 
-func withoutSignals(f engine.Failure) core.FailureClass {
-	switch {
-	case blamesVersion(f):
-		return core.FailureVersion
-	case f.Sync.Reason == core.SyncReasonDegraded, f.Sync.Reason == core.SyncReasonStayedDegraded:
-		return core.FailureUnknown
-	default:
-		return orUnknown(f.Sync.Class)
+func versionBlame(in Input, fromPods bool) string {
+	f := in.Failure
+	if f.Sync.Reason != core.SyncReasonStayedDegraded || f.Deployment.Kind != core.KindDeploy {
+		return ""
 	}
-}
-
-func blamesVersion(f engine.Failure) bool {
-	return f.Sync.Reason == core.SyncReasonStayedDegraded && f.Deployment.Kind == core.KindDeploy
+	if fromPods {
+		return "the new version's pods fail while the Application stayed degraded after the sync"
+	}
+	again := slices.ContainsFunc(in.Earlier, func(e Diagnosis) bool {
+		return e.SyncReason == core.SyncReasonStayedDegraded && e.PinCommit != "" && e.PinCommit == f.Deployment.PinCommitSHA
+	})
+	if !again {
+		return ""
+	}
+	return "the Application stayed degraded after the sync in an earlier attempt too"
 }
 
 func configurationReason(f core.SyncFailure) bool {
