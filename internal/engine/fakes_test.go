@@ -98,10 +98,29 @@ func (s *fakeStore) setState(id core.DeploymentID, state core.State) {
 	s.deployments[id] = d
 }
 
-func (s *fakeStore) lease(holder string) {
+func (s *fakeStore) takeOver() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.leaseHolder = holder
+	s.leaseHolder = "worker-2"
+}
+
+func (s *fakeStore) checkLease(id core.DeploymentID, holder string) error {
+	if holder != s.leaseHolder {
+		return fmt.Errorf("%w: %q no longer holds deployment %d", core.ErrLeaseLost, holder, id)
+	}
+	return nil
+}
+
+func (s *fakeStore) lineages() []core.Lineage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.lineage)
+}
+
+func (s *fakeStore) holdsLease(id core.DeploymentID, holder string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checkLease(id, holder)
 }
 
 func (s *fakeStore) deployment(id core.DeploymentID) core.Deployment {
@@ -140,12 +159,13 @@ func (s *fakeStore) Get(_ context.Context, id core.DeploymentID) (core.Deploymen
 func (s *fakeStore) Transition(_ context.Context, t engine.Transition) (core.Deployment, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkLease(t.ID, t.LeaseHolder); err != nil {
+		return core.Deployment{}, err
+	}
 	d, ok := s.deployments[t.ID]
 	switch {
 	case !ok:
 		return core.Deployment{}, core.ErrNotFound
-	case t.LeaseHolder != s.leaseHolder:
-		return core.Deployment{}, fmt.Errorf("%w: %q no longer holds deployment %d", core.ErrLeaseLost, t.LeaseHolder, t.ID)
 	case d.State != t.From:
 		return core.Deployment{}, fmt.Errorf("%w: deployment %d is %s, expected %s", core.ErrStateConflict, t.ID, d.State, t.From)
 	case t.ExpectRetries != nil && s.retryState(t.ID).Retries != *t.ExpectRetries:
@@ -199,9 +219,12 @@ func (s *fakeStore) DeployBaseline(_ context.Context, t core.Target) (core.Deplo
 	return newest, newest.ID != 0, nil
 }
 
-func (s *fakeStore) SetLineage(_ context.Context, id core.DeploymentID, l core.Lineage, _ string) (core.Deployment, error) {
+func (s *fakeStore) SetLineage(_ context.Context, id core.DeploymentID, l core.Lineage, _, leaseHolder string) (core.Deployment, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkLease(id, leaseHolder); err != nil {
+		return core.Deployment{}, err
+	}
 	d, ok := s.deployments[id]
 	switch {
 	case !ok:
@@ -495,12 +518,18 @@ type fakeGates struct {
 	reevaluated []core.Deployment
 	rerun       *core.GateOutcome
 	reErr       error
+	store       *fakeStore
+	evaluateFn  func()
+	rerunFn     func()
 }
 
-func (g *fakeGates) Reevaluate(_ context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error) {
+func (g *fakeGates) Reevaluate(_ context.Context, d core.Deployment, phase core.GatePhase, leaseHolder string) (core.GateOutcome, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.reevaluated = append(g.reevaluated, d)
+	if err := g.record(d, leaseHolder); err != nil {
+		return core.GateOutcome{}, err
+	}
 	if g.reErr != nil {
 		return core.GateOutcome{}, g.reErr
 	}
@@ -513,6 +542,9 @@ func (g *fakeGates) Reevaluate(_ context.Context, d core.Deployment, phase core.
 		g.outcomes = map[core.GatePhase][]core.GateOutcome{}
 	}
 	g.outcomes[phase] = []core.GateOutcome{outcome}
+	if g.rerunFn != nil {
+		g.rerunFn()
+	}
 	return outcome, nil
 }
 
@@ -522,10 +554,20 @@ func (g *fakeGates) reevaluations() []core.Deployment {
 	return append([]core.Deployment(nil), g.reevaluated...)
 }
 
-func (g *fakeGates) Evaluate(_ context.Context, _ core.Deployment, phase core.GatePhase) (core.GateOutcome, error) {
+func (g *fakeGates) record(d core.Deployment, leaseHolder string) error {
+	if g.evaluateFn != nil {
+		g.evaluateFn()
+	}
+	return g.store.holdsLease(d.ID, leaseHolder)
+}
+
+func (g *fakeGates) Evaluate(_ context.Context, d core.Deployment, phase core.GatePhase, leaseHolder string) (core.GateOutcome, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.phases = append(g.phases, phase)
+	if err := g.record(d, leaseHolder); err != nil {
+		return core.GateOutcome{}, err
+	}
 	if g.err != nil {
 		return core.GateOutcome{}, g.err
 	}
@@ -541,11 +583,11 @@ func (g *fakeGates) Evaluate(_ context.Context, _ core.Deployment, phase core.Ga
 	return next, nil
 }
 
-func (g *fakeGates) EvaluateStaging(ctx context.Context, d core.Deployment, run core.StagingRun) (core.GateOutcome, error) {
+func (g *fakeGates) EvaluateStaging(ctx context.Context, d core.Deployment, run core.StagingRun, leaseHolder string) (core.GateOutcome, error) {
 	g.mu.Lock()
 	g.runs = append(g.runs, run)
 	g.mu.Unlock()
-	return g.Evaluate(ctx, d, core.GatePhaseStaging)
+	return g.Evaluate(ctx, d, core.GatePhaseStaging, leaseHolder)
 }
 
 func (g *fakeGates) set(phase core.GatePhase, outcomes ...core.GateOutcome) {
@@ -769,13 +811,14 @@ type harness struct {
 
 func newHarness() *harness {
 	c := clocktest.New(epoch)
+	st := newFakeStore(c)
 	return &harness{
 		clock:    c,
-		store:    newFakeStore(c),
+		store:    st,
 		resolver: &fakeResolver{},
 		pins:     &fakePins{},
 		sync:     &fakeSync{},
-		gates:    &fakeGates{},
+		gates:    &fakeGates{store: st},
 		blocks:   &fakeBlocks{},
 		notifier: &fakeNotifier{},
 		metrics:  &fakeMetrics{},

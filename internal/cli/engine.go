@@ -198,8 +198,8 @@ func storeTransition(t engine.Transition) store.Transition {
 	}
 }
 
-func (s engineStore) SetLineage(ctx context.Context, id core.DeploymentID, l core.Lineage, actor string) (core.Deployment, error) {
-	return s.store.SetLineage(ctx, id, l, actor)
+func (s engineStore) SetLineage(ctx context.Context, id core.DeploymentID, l core.Lineage, actor, leaseHolder string) (core.Deployment, error) {
+	return s.store.SetLineage(ctx, id, l, actor, leaseHolder)
 }
 
 func (s engineStore) TimeInState(ctx context.Context, id core.DeploymentID, state core.State) (time.Duration, error) {

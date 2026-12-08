@@ -34,6 +34,7 @@ type fakeStore struct {
 	rows      map[string]core.GateResult
 	order     []string
 	records   []core.GateResult
+	leases    []string
 	recordErr error
 	listErr   error
 	refuse    func(core.GateResult) error
@@ -47,9 +48,10 @@ func key(id core.DeploymentID, name string) string {
 	return fmt.Sprintf("%d/%s", id, name)
 }
 
-func (s *fakeStore) RecordGateResult(_ context.Context, r core.GateResult) (core.GateResult, bool, error) {
+func (s *fakeStore) RecordGateResult(_ context.Context, r core.GateResult, leaseHolder string) (core.GateResult, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.leases = append(s.leases, leaseHolder)
 	if s.recordErr != nil {
 		return core.GateResult{}, false, s.recordErr
 	}
@@ -274,7 +276,7 @@ func deployment(kind core.Kind) core.Deployment {
 
 func mustEvaluate(t *testing.T, h *harness, d core.Deployment, phase core.GatePhase) core.GateOutcome {
 	t.Helper()
-	out, err := h.eval.Evaluate(t.Context(), d, phase)
+	out, err := h.eval.Evaluate(t.Context(), d, phase, "")
 	if err != nil {
 		t.Fatalf("Evaluate(%s): %v", phase, err)
 	}

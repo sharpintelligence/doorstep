@@ -310,7 +310,7 @@ func TestRecordGateResultRespectsReportedVerdict(t *testing.T) {
 				mustSaveReport(t, st, d, gateReport(d.ID, tt.report))
 			}
 
-			_, _, err := st.RecordGateResult(t.Context(), externalResult(d.ID, tt.record))
+			_, _, err := st.RecordGateResult(t.Context(), externalResult(d.ID, tt.record), "")
 			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
 				t.Fatalf("RecordGateResult = %v, want %v", err, tt.wantErr)
 			}
@@ -347,7 +347,7 @@ func TestReportAndTimeoutRaceHasOneWinner(t *testing.T) {
 			_, _, reportErr = st.SaveGateReport(t.Context(), gateReport(d.ID, core.GatePassed), reportAudit(d, core.GatePassed))
 		})
 		wg.Go(func() {
-			_, _, recordErr = st.RecordGateResult(t.Context(), externalResult(d.ID, core.GateFailed))
+			_, _, recordErr = st.RecordGateResult(t.Context(), externalResult(d.ID, core.GateFailed), "")
 		})
 		wg.Wait()
 

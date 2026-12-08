@@ -351,7 +351,7 @@ func TestSettleEndedPostsWhatWasNeverPosted(t *testing.T) {
 		}
 		for _, name := range names {
 			r := core.GateResult{DeploymentID: d.ID, Name: name, Type: "window", Phase: core.GatePhaseBefore, Status: core.GatePending}
-			if _, _, err := st.RecordGateResult(t.Context(), r); err != nil {
+			if _, _, err := st.RecordGateResult(t.Context(), r, ""); err != nil {
 				t.Fatalf("RecordGateResult: %v", err)
 			}
 		}

@@ -1189,7 +1189,7 @@ func TestHandleStopsWhenAnotherWorkerHoldsTheLease(t *testing.T) {
 			}
 			d := h.store.add(in(tt.state, deploy()))
 			takeOver := func() {
-				h.store.lease("worker-2")
+				h.store.takeOver()
 				if tt.cancelled {
 					h.store.setState(d.ID, core.StateCancelled)
 				}
@@ -1250,6 +1250,61 @@ func TestHandleMovesUnderTheLeaseOfTheClaim(t *testing.T) {
 		if tr.LeaseHolder != worker {
 			t.Errorf("%s -> %s moved under lease %q, want %q", tr.From, tr.To, tr.LeaseHolder, worker)
 		}
+	}
+}
+
+func TestHandleStopsWhenTheLeaseIsLostWhileRecording(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		setup func(h *harness) core.Deployment
+	}{
+		{name: "before gates", setup: func(h *harness) core.Deployment {
+			h.gates.evaluateFn = func() { h.store.takeOver() }
+			return h.store.add(deploy())
+		}},
+		{name: "after gates", setup: func(h *harness) core.Deployment {
+			h.gates.evaluateFn = func() { h.store.takeOver() }
+			return h.store.add(in(core.StateVerifying, deploy()))
+		}},
+		{name: "after gates again for a rollback re-pin", setup: func(h *harness) core.Deployment {
+			h.pins.pinFn = repin
+			h.sync.waitFn = func(context.Context, string) (core.SyncStatus, error) {
+				h.store.takeOver()
+				return syncedStatus(), nil
+			}
+			return verifyingRollback(h)
+		}},
+		{name: "the lineage of a rollback re-pin", setup: func(h *harness) core.Deployment {
+			h.pins.pinFn = repin
+			h.gates.rerunFn = func() { h.store.takeOver() }
+			return verifyingRollback(h)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			d := tt.setup(h)
+
+			result, err := h.run(t, t.Context(), d.ID)
+			if err != nil || result != (engine.Result{}) {
+				t.Fatalf("Handle = %+v, %v; want a quiet stop", result, err)
+			}
+			if got := h.store.deployment(d.ID); got.State != d.State || got.PinCommitSHA != d.PinCommitSHA {
+				t.Errorf("deployment = %s pin %s, want it left %s pin %s", got.State, got.PinCommitSHA, d.State, d.PinCommitSHA)
+			}
+			if got := h.store.recorded(); len(got) != 0 {
+				t.Errorf("transitions = %+v, want none", got)
+			}
+			if got := h.store.lineages(); len(got) != 0 {
+				t.Errorf("lineage = %+v, want none", got)
+			}
+			if len(h.notifier.kinds()) != 0 || len(h.metrics.outcomes()) != 0 {
+				t.Errorf("lost lease announced %v %v", h.notifier.kinds(), h.metrics.outcomes())
+			}
+		})
 	}
 }
 

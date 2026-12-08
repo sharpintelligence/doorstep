@@ -44,7 +44,7 @@ func TestNewEvaluatorValidatesOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEvaluator with defaults: %v", err)
 	}
-	out, err := eval.Evaluate(t.Context(), deployment(core.KindDeploy), core.GatePhaseAfter)
+	out, err := eval.Evaluate(t.Context(), deployment(core.KindDeploy), core.GatePhaseAfter, "")
 	if err != nil || out.Status != core.GatePassed {
 		t.Errorf("Evaluate with default metrics and clock = %+v, %v", out, err)
 	}
@@ -222,7 +222,7 @@ func TestReevaluateRerunsEveryGate(t *testing.T) {
 	firstPassed, _ := h.store.get(d.ID, "passed")
 	h.clock.Advance(time.Minute)
 
-	out, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseAfter)
+	out, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseAfter, "")
 	if err != nil {
 		t.Fatalf("Reevaluate: %v", err)
 	}
@@ -671,7 +671,7 @@ func TestEvaluateMetricsOncePerResolution(t *testing.T) {
 	for range 2 {
 		mustEvaluate(t, h, d, core.GatePhaseAfter)
 	}
-	if _, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseAfter); err != nil {
+	if _, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseAfter, ""); err != nil {
 		t.Fatalf("Reevaluate: %v", err)
 	}
 	want := []observation{{app: "web", gate: metrics.GateKindArgoCD, phase: metrics.PhaseDeploy, result: metrics.GateResultPassed, duration: time.Minute}}
@@ -694,7 +694,7 @@ func TestEvaluateNotifiesObserversOnStatusChange(t *testing.T) {
 	for range 3 {
 		last = mustEvaluate(t, h, d, core.GatePhaseAfter)
 	}
-	if _, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseAfter); err != nil {
+	if _, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseAfter, ""); err != nil {
 		t.Fatalf("Reevaluate: %v", err)
 	}
 	if last.Status != core.GatePassed {
@@ -733,8 +733,8 @@ func TestEvaluateRejectsBadRequests(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			for _, fn := range []func(context.Context, core.Deployment, core.GatePhase) (core.GateOutcome, error){h.eval.Evaluate, h.eval.Reevaluate} {
-				if _, err := fn(t.Context(), tt.d, tt.phase); !errors.Is(err, tt.want) {
+			for _, fn := range []func(context.Context, core.Deployment, core.GatePhase, string) (core.GateOutcome, error){h.eval.Evaluate, h.eval.Reevaluate} {
+				if _, err := fn(t.Context(), tt.d, tt.phase, ""); !errors.Is(err, tt.want) {
 					t.Errorf("err = %v, want %v", err, tt.want)
 				}
 			}
@@ -762,7 +762,7 @@ func TestEvaluateStoreErrors(t *testing.T) {
 				bind("soak", core.GatePhaseAfter, second),
 			}})
 			tt.mutate(h.store)
-			_, err := h.eval.Evaluate(t.Context(), deployment(core.KindDeploy), core.GatePhaseAfter)
+			_, err := h.eval.Evaluate(t.Context(), deployment(core.KindDeploy), core.GatePhaseAfter, "")
 			if !errors.Is(err, errDB) {
 				t.Fatalf("err = %v, want %v", err, errDB)
 			}
@@ -785,7 +785,7 @@ func TestEvaluateCancelledContext(t *testing.T) {
 		h := newHarness(t, gates.Plan{After: []gates.Binding{bind("health", core.GatePhaseAfter, gate)}})
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := h.eval.Evaluate(ctx, deployment(core.KindDeploy), core.GatePhaseAfter); !errors.Is(err, context.Canceled) {
+		if _, err := h.eval.Evaluate(ctx, deployment(core.KindDeploy), core.GatePhaseAfter, ""); !errors.Is(err, context.Canceled) {
 			t.Errorf("err = %v, want context.Canceled", err)
 		}
 		if gate.calls() != 0 || h.store.recordCount() != 0 {
@@ -807,7 +807,7 @@ func TestEvaluateCancelledContext(t *testing.T) {
 			bind("health", core.GatePhaseAfter, gate),
 			bind("soak", core.GatePhaseAfter, next),
 		}})
-		if _, err := h.eval.Evaluate(ctx, deployment(core.KindDeploy), core.GatePhaseAfter); !errors.Is(err, context.Canceled) {
+		if _, err := h.eval.Evaluate(ctx, deployment(core.KindDeploy), core.GatePhaseAfter, ""); !errors.Is(err, context.Canceled) {
 			t.Errorf("err = %v, want context.Canceled", err)
 		}
 		if next.calls() != 0 || h.store.recordCount() != 0 {
@@ -817,4 +817,48 @@ func TestEvaluateCancelledContext(t *testing.T) {
 			t.Errorf("metrics after cancellation = %+v", obs)
 		}
 	})
+}
+
+func TestEvaluateRecordsUnderTheLeaseHolder(t *testing.T) {
+	t.Parallel()
+
+	soak := gates.Binding{Name: "soak", Type: "soak", Kind: metrics.GateKindSoak, Phase: core.GatePhaseAfter, Gate: verdicts(core.GatePending, core.GatePending), Timeout: time.Minute}
+	h := newHarness(t, gates.Plan{
+		Before:  []gates.Binding{bind("health", core.GatePhaseBefore, verdicts(core.GatePassed, core.GatePassed))},
+		After:   []gates.Binding{soak},
+		Staging: []gates.Binding{bind("smoke", core.GatePhaseStaging, verdicts(core.GatePassed))},
+	})
+	d := deployment(core.KindDeploy)
+	if _, err := h.eval.Evaluate(t.Context(), d, core.GatePhaseBefore, "worker-1"); err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	if _, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseBefore, "worker-1"); err != nil {
+		t.Fatalf("Reevaluate: %v", err)
+	}
+	if _, err := h.eval.EvaluateStaging(t.Context(), d, stagingRun, "worker-1"); err != nil {
+		t.Fatalf("EvaluateStaging: %v", err)
+	}
+	if _, err := h.eval.Evaluate(t.Context(), d, core.GatePhaseAfter, "worker-1"); err != nil {
+		t.Fatalf("Evaluate after: %v", err)
+	}
+	h.clock.Advance(time.Minute)
+	out, err := h.eval.Evaluate(t.Context(), d, core.GatePhaseAfter, "worker-1")
+	if err != nil || out.Status != core.GateFailed {
+		t.Fatalf("Evaluate after the timeout = %s, %v; want failed", out.Status, err)
+	}
+	h.store.mu.Lock()
+	leases := slices.Clone(h.store.leases)
+	h.store.recordErr = core.ErrLeaseLost
+	h.store.mu.Unlock()
+	if len(leases) != 6 {
+		t.Fatalf("records = %d, want 6: before twice, staging, after twice and the timeout", len(leases))
+	}
+	for i, lease := range leases {
+		if lease != "worker-1" {
+			t.Errorf("record %d under lease %q, want worker-1", i, lease)
+		}
+	}
+	if _, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseBefore, "worker-1"); !errors.Is(err, core.ErrLeaseLost) {
+		t.Errorf("Reevaluate after the lease was lost = %v, want ErrLeaseLost", err)
+	}
 }

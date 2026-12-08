@@ -41,6 +41,8 @@ Each step of a deployment logs one line at `info`, carrying `app` and `deploymen
 
 Waiting between these lines is quiet; `log.level: debug` also logs each poll.
 
+A replica that lost a deployment's lease (a long pause, or a lost database connection) stops working on it and logs at `warn`: `queue lease lost; stopping` when the database refuses its next write for that deployment (with the deployment's `state` and an `error` naming the replica), or `queue lease lost; handler cancelled` when its heartbeat finds the lease gone first. It records nothing more for that deployment: the replica that took it over logs `deployment resumed` and carries on, or, if none has yet, the next claim resumes it.
+
 ## Rolling back
 
 ```sh

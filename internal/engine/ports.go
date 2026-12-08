@@ -64,7 +64,7 @@ type Promoter interface {
 type DeploymentStore interface {
 	Get(ctx context.Context, id core.DeploymentID) (core.Deployment, error)
 	Transition(ctx context.Context, t Transition) (core.Deployment, error)
-	SetLineage(ctx context.Context, id core.DeploymentID, l core.Lineage, actor string) (core.Deployment, error)
+	SetLineage(ctx context.Context, id core.DeploymentID, l core.Lineage, actor, leaseHolder string) (core.Deployment, error)
 	TimeInState(ctx context.Context, id core.DeploymentID, state core.State) (time.Duration, error)
 	RetryState(ctx context.Context, id core.DeploymentID) (RetryState, error)
 	StagingRun(ctx context.Context, id core.DeploymentID) (core.StagingRun, error)
@@ -100,9 +100,9 @@ type SharedApplications interface {
 }
 
 type GateEvaluator interface {
-	Evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error)
-	Reevaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error)
-	EvaluateStaging(ctx context.Context, d core.Deployment, run core.StagingRun) (core.GateOutcome, error)
+	Evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase, leaseHolder string) (core.GateOutcome, error)
+	Reevaluate(ctx context.Context, d core.Deployment, phase core.GatePhase, leaseHolder string) (core.GateOutcome, error)
+	EvaluateStaging(ctx context.Context, d core.Deployment, run core.StagingRun, leaseHolder string) (core.GateOutcome, error)
 }
 
 type BlockList interface {

@@ -309,7 +309,7 @@ func TestExternalGateWithEvaluator(t *testing.T) {
 				t.Helper()
 				reports.set(externalReport(core.GateFailed, "smoke tests failed"))
 				mustEvaluate(t, h, d, core.GatePhaseAfter)
-				out, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseAfter)
+				out, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseAfter, "")
 				if err != nil {
 					t.Fatalf("Reevaluate: %v", err)
 				}

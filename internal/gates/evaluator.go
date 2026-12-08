@@ -25,7 +25,7 @@ var (
 )
 
 type ResultStore interface {
-	RecordGateResult(ctx context.Context, r core.GateResult) (core.GateResult, bool, error)
+	RecordGateResult(ctx context.Context, r core.GateResult, leaseHolder string) (core.GateResult, bool, error)
 	ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error)
 }
 
@@ -100,26 +100,34 @@ func NewEvaluator(opts Options) (*Evaluator, error) {
 	return e, nil
 }
 
-func (e *Evaluator) Evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error) {
-	return e.evaluate(ctx, d, phase, false, nil)
+type pass struct {
+	deployment  core.Deployment
+	leaseHolder string
+	rerun       bool
+	staging     *core.StagingRun
 }
 
-func (e *Evaluator) Reevaluate(ctx context.Context, d core.Deployment, phase core.GatePhase) (core.GateOutcome, error) {
-	return e.evaluate(ctx, d, phase, true, nil)
+func (e *Evaluator) Evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase, leaseHolder string) (core.GateOutcome, error) {
+	return e.evaluate(ctx, phase, pass{deployment: d, leaseHolder: leaseHolder})
 }
 
-func (e *Evaluator) EvaluateStaging(ctx context.Context, d core.Deployment, run core.StagingRun) (core.GateOutcome, error) {
+func (e *Evaluator) Reevaluate(ctx context.Context, d core.Deployment, phase core.GatePhase, leaseHolder string) (core.GateOutcome, error) {
+	return e.evaluate(ctx, phase, pass{deployment: d, leaseHolder: leaseHolder, rerun: true})
+}
+
+func (e *Evaluator) EvaluateStaging(ctx context.Context, d core.Deployment, run core.StagingRun, leaseHolder string) (core.GateOutcome, error) {
 	if err := run.Validate(); err != nil {
 		return core.GateOutcome{}, err
 	}
-	return e.evaluate(ctx, d, core.GatePhaseStaging, false, &run)
+	return e.evaluate(ctx, core.GatePhaseStaging, pass{deployment: d, leaseHolder: leaseHolder, staging: &run})
 }
 
-func (e *Evaluator) evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase, rerun bool, staging *core.StagingRun) (core.GateOutcome, error) {
+func (e *Evaluator) evaluate(ctx context.Context, phase core.GatePhase, p pass) (core.GateOutcome, error) {
+	d := p.deployment
 	switch {
 	case !phase.Valid():
 		return core.GateOutcome{}, fmt.Errorf("%w %q", ErrInvalidPhase, phase)
-	case (phase == core.GatePhaseStaging) != (staging != nil):
+	case (phase == core.GatePhaseStaging) != (p.staging != nil):
 		return core.GateOutcome{}, fmt.Errorf("%w: staging gates are evaluated with their staging run only", ErrInvalidPhase)
 	}
 	plan, ok := e.plans[d.Target.App]
@@ -148,7 +156,7 @@ func (e *Evaluator) evaluate(ctx context.Context, d core.Deployment, phase core.
 			if err := ctx.Err(); err != nil {
 				return core.GateOutcome{}, err
 			}
-			result, ok, err := e.settle(ctx, d, b, previous, rerun, settled, staging)
+			result, ok, err := e.settle(ctx, p, b, previous, settled)
 			if err != nil {
 				return core.GateOutcome{}, err
 			}
@@ -167,9 +175,9 @@ func (e *Evaluator) evaluate(ctx context.Context, d core.Deployment, phase core.
 	return core.GateOutcome{Phase: phase, Status: core.AggregateGateStatus(results), Results: results}, nil
 }
 
-func (e *Evaluator) settle(ctx context.Context, d core.Deployment, b Binding, previous map[string]core.GateResult, rerun, settled bool, staging *core.StagingRun) (core.GateResult, bool, error) {
+func (e *Evaluator) settle(ctx context.Context, p pass, b Binding, previous map[string]core.GateResult, settled bool) (core.GateResult, bool, error) {
 	prev, found := previous[b.Name]
-	if found && prev.Status.Terminal() && !rerun {
+	if found && prev.Status.Terminal() && !p.rerun {
 		return prev, true, nil
 	}
 	if b.Deferred && !settled {
@@ -179,11 +187,12 @@ func (e *Evaluator) settle(ctx context.Context, d core.Deployment, b Binding, pr
 	if found {
 		prevPtr = &prev
 	}
-	result, err := e.evaluateGate(ctx, d, b, prevPtr, staging)
+	result, err := e.evaluateGate(ctx, p, b, prevPtr)
 	return result, err == nil, err
 }
 
-func (e *Evaluator) evaluateGate(ctx context.Context, d core.Deployment, b Binding, previous *core.GateResult, staging *core.StagingRun) (core.GateResult, error) {
+func (e *Evaluator) evaluateGate(ctx context.Context, p pass, b Binding, previous *core.GateResult) (core.GateResult, error) {
+	d := p.deployment
 	candidate := core.GateResult{DeploymentID: d.ID, Name: b.Name, Type: string(b.Type), Phase: b.Phase}
 	var (
 		ev           Evaluation
@@ -194,7 +203,7 @@ func (e *Evaluator) evaluateGate(ctx context.Context, d core.Deployment, b Bindi
 		candidate.Status = core.GateSkipped
 		candidate.Message = skippedForRollback
 	} else {
-		ev, callDuration, evalErr = e.call(ctx, b, Request{Deployment: d, Phase: b.Phase, Previous: previous, Staging: staging})
+		ev, callDuration, evalErr = e.call(ctx, b, Request{Deployment: d, Phase: b.Phase, Previous: previous, Staging: p.staging})
 		if err := ctx.Err(); err != nil {
 			return core.GateResult{}, err
 		}
@@ -215,7 +224,7 @@ func (e *Evaluator) evaluateGate(ctx context.Context, d core.Deployment, b Bindi
 	}
 	candidate.Message = core.CleanGateMessage(candidate.Message)
 
-	stored, err := e.record(ctx, d, b, candidate, callDuration)
+	stored, err := e.record(ctx, p, b, candidate, callDuration)
 	if err != nil {
 		return core.GateResult{}, err
 	}
@@ -232,7 +241,7 @@ func (e *Evaluator) evaluateGate(ctx context.Context, d core.Deployment, b Bindi
 		timedOut.Status = core.GateFailed
 		timedOut.Message = fmt.Sprintf("timed out after %s", b.Timeout)
 		timedOut.Evidence = stored.Evidence
-		failed, err := e.record(ctx, d, b, timedOut, callDuration)
+		failed, err := e.record(ctx, p, b, timedOut, callDuration)
 		if errors.Is(err, core.ErrGateReported) {
 			return stored, nil
 		}
@@ -269,13 +278,13 @@ func logProgress(ctx context.Context, log *slog.Logger, b Binding, previous *cor
 	}
 }
 
-func (e *Evaluator) record(ctx context.Context, d core.Deployment, b Binding, candidate core.GateResult, callDuration time.Duration) (core.GateResult, error) {
-	stored, changed, err := e.store.RecordGateResult(ctx, candidate)
+func (e *Evaluator) record(ctx context.Context, p pass, b Binding, candidate core.GateResult, callDuration time.Duration) (core.GateResult, error) {
+	stored, changed, err := e.store.RecordGateResult(ctx, candidate, p.leaseHolder)
 	if err != nil {
-		return core.GateResult{}, fmt.Errorf("record gate %s of deployment %d: %w", b.Name, d.ID, err)
+		return core.GateResult{}, fmt.Errorf("record gate %s of deployment %d: %w", b.Name, p.deployment.ID, err)
 	}
 	if changed {
-		e.announce(ctx, d, b.Kind, stored, callDuration)
+		e.announce(ctx, p.deployment, b.Kind, stored, callDuration)
 	}
 	return stored, nil
 }

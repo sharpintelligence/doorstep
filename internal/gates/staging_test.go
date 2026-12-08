@@ -139,7 +139,7 @@ func TestEvaluateStaging(t *testing.T) {
 	d := deployment(core.KindDeploy)
 	d.State = core.StateStaging
 
-	outcome, err := h.eval.EvaluateStaging(t.Context(), d, stagingRun)
+	outcome, err := h.eval.EvaluateStaging(t.Context(), d, stagingRun, "")
 	if err != nil || outcome.Status != core.GatePassed || outcome.Phase != core.GatePhaseStaging {
 		t.Fatalf("EvaluateStaging() = %+v, %v", outcome, err)
 	}
@@ -150,10 +150,10 @@ func TestEvaluateStaging(t *testing.T) {
 		t.Fatalf("stored = %+v, %v", stored, ok)
 	}
 
-	if _, err := h.eval.Evaluate(t.Context(), d, core.GatePhaseStaging); !errors.Is(err, gates.ErrInvalidPhase) {
+	if _, err := h.eval.Evaluate(t.Context(), d, core.GatePhaseStaging, ""); !errors.Is(err, gates.ErrInvalidPhase) {
 		t.Errorf("Evaluate(staging) without a run error = %v", err)
 	}
-	if _, err := h.eval.EvaluateStaging(t.Context(), d, core.StagingRun{App: "web"}); !errors.Is(err, core.ErrInvalidStagingRun) {
+	if _, err := h.eval.EvaluateStaging(t.Context(), d, core.StagingRun{App: "web"}, ""); !errors.Is(err, core.ErrInvalidStagingRun) {
 		t.Errorf("EvaluateStaging(invalid run) error = %v", err)
 	}
 }

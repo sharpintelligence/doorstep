@@ -214,7 +214,7 @@ func TestGetDeploymentHistory(t *testing.T) {
 
 	st := storetest.Open(t)
 	origin := mustCreateIn(t, st, newDeployment("web"), core.StatePinning)
-	if _, err := st.SetLineage(t.Context(), origin.ID, core.Lineage{Digest: testDigest}, "resolver"); err != nil {
+	if _, err := st.SetLineage(t.Context(), origin.ID, core.Lineage{Digest: testDigest}, "resolver", ""); err != nil {
 		t.Fatalf("SetLineage: %v", err)
 	}
 	origin = mustAdvance(t, st, origin, core.StateVerifying)

@@ -129,7 +129,7 @@ func TestEvaluateDeferredKeepsRecordedResultWhileEarlierGateReruns(t *testing.T)
 	d := deployment(core.KindDeploy)
 
 	mustEvaluate(t, h, d, core.GatePhaseBefore)
-	out, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseBefore)
+	out, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseBefore, "")
 	if err != nil {
 		t.Fatalf("Reevaluate: %v", err)
 	}

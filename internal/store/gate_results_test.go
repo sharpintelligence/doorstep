@@ -29,7 +29,7 @@ func gateResult(id core.DeploymentID, name string, status core.GateStatus) core.
 
 func mustRecord(t *testing.T, st *store.Store, r core.GateResult) (core.GateResult, bool) {
 	t.Helper()
-	stored, changed, err := st.RecordGateResult(t.Context(), r)
+	stored, changed, err := st.RecordGateResult(t.Context(), r, "")
 	if err != nil {
 		t.Fatalf("RecordGateResult(%s %s): %v", r.Name, r.Status, err)
 	}
@@ -273,7 +273,7 @@ func TestRecordGateResultRejectsInvalidInput(t *testing.T) {
 			t.Parallel()
 			r := gateResult(d.ID, "health-"+tt.name, core.GatePending)
 			tt.mutate(&r)
-			if _, _, err := st.RecordGateResult(t.Context(), r); err == nil {
+			if _, _, err := st.RecordGateResult(t.Context(), r, ""); err == nil {
 				t.Fatal("RecordGateResult accepted invalid input")
 			}
 		})
@@ -290,7 +290,7 @@ func TestRecordGateResultUnknownDeployment(t *testing.T) {
 	t.Parallel()
 
 	st := storetest.Open(t)
-	_, _, err := st.RecordGateResult(t.Context(), gateResult(424242, "health", core.GatePending))
+	_, _, err := st.RecordGateResult(t.Context(), gateResult(424242, "health", core.GatePending), "")
 	if !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
@@ -378,7 +378,7 @@ func TestRecordGateResultInTransaction(t *testing.T) {
 	errRollback := errors.New("roll back")
 
 	err := st.InTx(t.Context(), func(tx *store.Store) error {
-		if _, _, err := tx.RecordGateResult(t.Context(), gateResult(d.ID, "health", core.GatePassed)); err != nil {
+		if _, _, err := tx.RecordGateResult(t.Context(), gateResult(d.ID, "health", core.GatePassed), ""); err != nil {
 			return err
 		}
 		results, err := tx.ListGateResults(t.Context(), d.ID)
@@ -405,7 +405,7 @@ func TestRecordGateResultInTransaction(t *testing.T) {
 	}
 
 	err = st.InTx(t.Context(), func(tx *store.Store) error {
-		_, _, err := tx.RecordGateResult(t.Context(), gateResult(d.ID, "health", core.GatePassed))
+		_, _, err := tx.RecordGateResult(t.Context(), gateResult(d.ID, "health", core.GatePassed), "")
 		return err
 	})
 	if err != nil {
@@ -482,7 +482,7 @@ func TestRecordGateResultConcurrentWriters(t *testing.T) {
 				for w := range writersPerGate {
 					status := tt.statuses[w%len(tt.statuses)]
 					wg.Go(func() {
-						_, changed, err := st.RecordGateResult(t.Context(), gateResult(d.ID, name, status))
+						_, changed, err := st.RecordGateResult(t.Context(), gateResult(d.ID, name, status), "")
 						if err != nil {
 							t.Errorf("RecordGateResult(%s %s): %v", name, status, err)
 							return
@@ -594,7 +594,7 @@ func TestRecordGateResultRacingTheEnd(t *testing.T) {
 		d := mustCreate(t, st, newDeployment("blog"), 0)
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			if _, _, err := st.RecordGateResult(t.Context(), gateResult(d.ID, "health", core.GatePending)); err != nil {
+			if _, _, err := st.RecordGateResult(t.Context(), gateResult(d.ID, "health", core.GatePending), ""); err != nil {
 				t.Errorf("RecordGateResult: %v", err)
 			}
 		})

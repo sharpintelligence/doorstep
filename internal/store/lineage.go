@@ -28,7 +28,7 @@ const lineageRecordedMessage = "lineage recorded"
 
 var errEmptyLineage = errors.New("lineage patch sets no fields")
 
-func (s *Store) SetLineage(ctx context.Context, id core.DeploymentID, l core.Lineage, actor string) (core.Deployment, error) {
+func (s *Store) SetLineage(ctx context.Context, id core.DeploymentID, l core.Lineage, actor, leaseHolder string) (core.Deployment, error) {
 	if l.IsZero() {
 		return core.Deployment{}, fmt.Errorf("set deployment %d lineage: %w", id, errEmptyLineage)
 	}
@@ -42,6 +42,9 @@ func (s *Store) SetLineage(ctx context.Context, id core.DeploymentID, l core.Lin
 
 	var updated core.Deployment
 	err = s.InTx(ctx, func(tx *Store) error {
+		if err := tx.holdLease(ctx, id, leaseHolder); err != nil {
+			return err
+		}
 		var appID AppID
 		err := tx.db.QueryRow(ctx, setLineageSQL,
 			id, l.Digest, l.PreviousDigest, l.GitOpsRepository, l.PinCommitSHA, l.ArgoCDRevision, l.ContentVersion, core.TerminalStates(),
