@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -199,4 +200,34 @@ func assertConstraint(t *testing.T, err error, constraint string) {
 	if pgErr.ConstraintName != constraint {
 		t.Errorf("violated constraint %q (%s), want %q", pgErr.ConstraintName, pgErr.Message, constraint)
 	}
+}
+
+func queryPlan(t *testing.T, sql string, args ...any) string {
+	t.Helper()
+	url := storetest.DatabaseURL(t)
+	st, err := store.Open(t.Context(), url)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(st.Close)
+	if _, err := st.Migrate(t.Context(), slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	conn, err := storetest.Pool(t, url).Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(t.Context(), "SET enable_seqscan = off"); err != nil {
+		t.Fatalf("disable seqscan: %v", err)
+	}
+	rows, err := conn.Query(t.Context(), "EXPLAIN "+sql, args...)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("collect plan: %v", err)
+	}
+	return strings.Join(plan, "\n")
 }
