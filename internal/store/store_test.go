@@ -386,6 +386,7 @@ func TestCreateDeploymentRejects(t *testing.T) {
 		{name: "unknown source", mutate: func(d *core.Deployment) { d.Source = "cron" }, want: "source"},
 		{name: "not queued", mutate: func(d *core.Deployment) { d.State = core.StateSyncing }, want: "start queued"},
 		{name: "already superseded", mutate: func(d *core.Deployment) { d.SupersededByID = &missing }, want: "superseded"},
+		{name: "multi-line subject", mutate: func(d *core.Deployment) { d.Change.Subject = "a\nb" }, want: "commit subject"},
 		{name: "missing parent", mutate: func(d *core.Deployment) { d.ParentID = &missing }, want: "deployments_parent_id_fkey"},
 		{name: "missing rollback origin", mutate: func(d *core.Deployment) {
 			d.Kind = core.KindRollback
@@ -445,10 +446,33 @@ func TestGetDeploymentRoundTripsOptionalColumns(t *testing.T) {
 	}
 }
 
+func TestDeploymentChangeRoundTrips(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	described := newDeployment("web")
+	described.Change = core.NewChange("Fix <login>\n\nbody", 12, "Fix <script>alert(1)</script> login")
+	plain := newDeployment("web")
+	plain.Change = core.NewChange("Bump deps", 0, "")
+	for _, want := range []core.Deployment{described, plain, newDeployment("web")} {
+		created := mustCreate(t, st, want, 0)
+		got, err := st.GetDeployment(t.Context(), created.ID)
+		if err != nil {
+			t.Fatalf("GetDeployment: %v", err)
+		}
+		if got.Change != want.Change {
+			t.Errorf("Change = %+v, want %+v", got.Change, want.Change)
+		}
+	}
+	if n := queryInt(t, st, "SELECT count(*) FROM deployments WHERE change_pull_number IS NULL"); n != 2 {
+		t.Errorf("%d deployments have no pull request number, want 2", n)
+	}
+}
+
 func assertDeployment(t *testing.T, got, want core.Deployment) {
 	t.Helper()
 	if got.ID != want.ID || got.Target != want.Target || got.Kind != want.Kind || got.State != want.State ||
-		got.Source != want.Source || got.RequestedBy != want.RequestedBy || got.Commit != want.Commit ||
+		got.Source != want.Source || got.RequestedBy != want.RequestedBy || got.Commit != want.Commit || got.Change != want.Change ||
 		got.Image != want.Image || got.Digest != want.Digest || got.PreviousDigest != want.PreviousDigest ||
 		got.PinCommitSHA != want.PinCommitSHA || got.FailureReason != want.FailureReason ||
 		got.GitOpsRepository != want.GitOpsRepository || got.ArgoCDRevision != want.ArgoCDRevision ||

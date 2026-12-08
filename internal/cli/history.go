@@ -26,6 +26,8 @@ const (
 	flagDigest      = "digest"
 	flagLimit       = "limit"
 	flagCursor      = "cursor"
+
+	maxTableChange = 60
 )
 
 type deploymentInfo struct {
@@ -42,6 +44,11 @@ type deploymentInfo struct {
 		Repository string `json:"repository"`
 		SHA        string `json:"sha"`
 	} `json:"commit"`
+	Change struct {
+		Subject    string `json:"subject"`
+		PullNumber int    `json:"pull_number"`
+		PullTitle  string `json:"pull_title"`
+	} `json:"change"`
 	Image struct {
 		Repository     string `json:"repository"`
 		Tag            string `json:"tag"`
@@ -66,6 +73,10 @@ type deploymentInfo struct {
 	CreatedAt       time.Time  `json:"created_at"`
 	StartedAt       *time.Time `json:"started_at"`
 	FinishedAt      *time.Time `json:"finished_at"`
+}
+
+func (d deploymentInfo) change() core.Change {
+	return core.Change{Subject: d.Change.Subject, PullNumber: d.Change.PullNumber, PullTitle: d.Change.PullTitle}
 }
 
 type deploymentList struct {
@@ -289,13 +300,13 @@ func writeDeploymentTable(out io.Writer, app string, items []deploymentInfo) err
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "ID\tENVIRONMENT\tKIND\tSTATE\tCOMMIT\tDIGEST\tSOURCE\tBY\tCREATED\tFINISHED")
+	_, _ = fmt.Fprintln(w, "ID\tENVIRONMENT\tKIND\tSTATE\tCOMMIT\tDIGEST\tSOURCE\tBY\tCREATED\tFINISHED\tCHANGE")
 	for _, d := range items {
-		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			d.ID, valueOrDash(printable(d.Environment)), valueOrDash(printable(d.Kind)), valueOrDash(printable(d.State)),
 			valueOrDash(shortSHA(printable(d.Commit.SHA))), valueOrDash(shortDigest(printable(d.Image.Digest))),
 			valueOrDash(printable(d.Trigger.Source)), valueOrDash(printable(d.Trigger.RequestedBy)),
-			d.CreatedAt.UTC().Format(time.RFC3339), timeOrDash(d.FinishedAt))
+			d.CreatedAt.UTC().Format(time.RFC3339), timeOrDash(d.FinishedAt), valueOrDash(printable(d.change().Short(maxTableChange))))
 	}
 	return w.Flush()
 }
@@ -335,6 +346,7 @@ func lineageFields(d deploymentInfo) [][2]string {
 	}
 	return [][2]string{
 		{"trigger", joinNonEmpty(" by ", printable(d.Trigger.Source), printable(d.Trigger.RequestedBy))},
+		{"change", printable(d.change().Summary())},
 		{"commit", atText(printable(d.Commit.Repository), printable(d.Commit.SHA))},
 		{"image", joinNonEmpty(":", printable(d.Image.Repository), printable(d.Image.Tag))},
 		{"digest", printable(d.Image.Digest)},

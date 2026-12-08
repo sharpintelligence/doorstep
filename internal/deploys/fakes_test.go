@@ -235,3 +235,9 @@ type fakeMigrations struct {
 func (f fakeMigrations) MigrationFlag(context.Context, core.Target, core.Commit) (bool, string, error) {
 	return f.flagged, f.reason, f.err
 }
+
+type fakeChanges map[string]core.Change
+
+func (f fakeChanges) Describe(_ context.Context, _ core.Target, commit core.Commit) core.Change {
+	return f[commit.SHA]
+}

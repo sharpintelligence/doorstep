@@ -359,6 +359,49 @@ func TestListBlocks(t *testing.T) {
 	}
 }
 
+func TestListedBlocksNameTheChange(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	older := newDeployment("blog")
+	older.Change = core.NewChange("Older run of the commit", 0, "")
+	mustCreate(t, st, older, 0)
+	newer := newDeployment("blog")
+	newer.Change = core.NewChange("Add search", 41, "Add search")
+	newer = mustCreate(t, st, newer, 0)
+	other := newDeployment("blog")
+	other.Commit.SHA = otherSHA
+	other.Image.Tag = otherSHA
+	other.Change = core.NewChange("Rewrite cart", 0, "")
+	other = mustCreate(t, st, other, 0)
+
+	byDeployment := newBlock(otherDigest, otherSHA)
+	byDeployment.DeploymentID = &other.ID
+	byDeployment = mustBlock(t, st, byDeployment)
+	byCommit := mustBlock(t, st, newBlock("", testSHA))
+	unknown := mustBlock(t, st, newBlock(testDigest, ""))
+
+	want := map[core.BlockID]core.Change{byDeployment.ID: other.Change, byCommit.ID: newer.Change, unknown.ID: {}}
+	listed, err := st.ListBlocks(t.Context(), blogProd, false)
+	if err != nil {
+		t.Fatalf("ListBlocks: %v", err)
+	}
+	active, err := st.ListActiveBlocks(t.Context(), 10)
+	if err != nil {
+		t.Fatalf("ListActiveBlocks: %v", err)
+	}
+	for _, got := range [][]core.Block{listed, active.Items} {
+		if len(got) != len(want) {
+			t.Fatalf("listed %d blocks, want %d", len(got), len(want))
+		}
+		for _, b := range got {
+			if b.Change != want[b.ID] {
+				t.Errorf("block %d Change = %+v, want %+v", b.ID, b.Change, want[b.ID])
+			}
+		}
+	}
+}
+
 func TestCountActiveBlocks(t *testing.T) {
 	t.Parallel()
 

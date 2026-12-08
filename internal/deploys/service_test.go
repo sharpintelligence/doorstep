@@ -427,3 +427,24 @@ func TestDeployPromotedApp(t *testing.T) {
 		t.Error("New accepted a promoted app with an image repository")
 	}
 }
+
+func TestDeployRecordsTheChange(t *testing.T) {
+	t.Parallel()
+
+	repo := newFakeRepo()
+	want := core.Change{Subject: "Fix checkout", PullNumber: 7, PullTitle: "Fix checkout"}
+	svc, err := deploys.New(deploys.Options{
+		Repository: repo, Apps: []deploys.App{blogApp}, Commits: &fakeCommits{onBranch: map[string]bool{sha1: true}},
+		Migrations: fakeMigrations{}, Changes: fakeChanges{sha1: want},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	result, err := svc.Deploy(t.Context(), deploys.Request{Target: blog, CommitSHA: sha1, Actor: alice, Role: core.RoleDeployer})
+	if err != nil {
+		t.Fatalf("Deploy: %v", err)
+	}
+	if result.Deployment.Change != want {
+		t.Errorf("Change = %+v, want %+v", result.Deployment.Change, want)
+	}
+}

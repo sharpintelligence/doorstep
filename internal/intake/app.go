@@ -73,13 +73,14 @@ func (a App) matches(repository, branch string) bool {
 	return strings.EqualFold(a.Repository, repository) && a.Branch == branch
 }
 
-func (a App) deployment(c core.TrackedCommit, flag MigrationFlag) core.Deployment {
+func (a App) deployment(c core.TrackedCommit, change core.Change, flag MigrationFlag) core.Deployment {
 	d := core.Deployment{
 		Target:          a.Target,
 		Kind:            core.KindDeploy,
 		Source:          c.Source,
 		RequestedBy:     c.PushedBy,
 		Commit:          c.Commit,
+		Change:          change,
 		Image:           core.ImageRef{Repository: a.ImageRepository, Tag: c.Commit.SHA},
 		Migration:       flag.Flagged,
 		MigrationReason: flag.Reason,

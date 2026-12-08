@@ -259,7 +259,7 @@ func TestSkipDecision(t *testing.T) {
 				skipped := h.commits.skipped()
 				want := core.Deployment{
 					Target: app.Target, Kind: core.KindDeploy, Source: core.SourceWebhook, RequestedBy: row.PushedBy,
-					Commit: row.Commit, Image: core.ImageRef{Repository: app.ImageRepository, Tag: shaA},
+					Commit: row.Commit, Change: core.Change{Subject: "plain commit"}, Image: core.ImageRef{Repository: app.ImageRepository, Tag: shaA},
 				}
 				if len(skipped) != 1 || !reflect.DeepEqual(skipped[0], want) || row.DeploymentID == nil || row.EnqueuedAt == nil {
 					t.Errorf("skipped deployments = %+v, tracked commit = %+v, want %+v linked", skipped, row, want)
@@ -350,8 +350,8 @@ func TestSkipDoesNotDetectMigrations(t *testing.T) {
 	if r := h.push(t, push(shaA)); len(r) != 1 || !r[0].Skipped {
 		t.Fatalf("HandlePush = %+v, want the commit skipped", r)
 	}
-	if ranges, commits, pulls := h.migrations.counts(); ranges+commits+pulls != 0 {
-		t.Errorf("migration detection read GitHub %d times for a skipped commit", ranges+commits+pulls)
+	if ranges, commits, pulls := h.migrations.counts(); ranges != 0 || commits != 1 || pulls != 1 {
+		t.Errorf("a skipped commit read %d ranges, %d commits and %d pull lists; want only its own commit and pull requests to describe it", ranges, commits, pulls)
 	}
 }
 

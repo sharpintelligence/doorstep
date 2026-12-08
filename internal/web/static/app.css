@@ -1904,3 +1904,28 @@ details.cancel summary {
   display: block;
   margin-top: var(--s-3);
 }
+
+.change {
+  overflow-wrap: anywhere;
+}
+
+td .change, .facts .change {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  max-width: 32rem;
+}
+
+.change-version {
+  margin-top: 2px;
+  font: var(--text-small);
+  color: var(--text-muted);
+}
+
+.change-line {
+  margin: 0;
+  font: var(--text-lead);
+  overflow-wrap: anywhere;
+}

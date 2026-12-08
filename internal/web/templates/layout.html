@@ -58,6 +58,8 @@
 
 {{define "time"}}<time datetime="{{isoTime .}}">{{relTime .}} <span class="abs">{{absTime .}}</span></time>{{end}}
 
+{{define "change"}}<span class="change" title="{{.Title}}">{{if .Pull.URL}}<a href="{{.Pull.URL}}" rel="noopener noreferrer">{{.Pull.Text}}</a> · {{else if .Pull.Text}}{{.Pull.Text}} · {{end}}{{.Title}}</span>{{end}}
+
 {{define "link"}}{{if .URL}}<a href="{{.URL}}" rel="noopener noreferrer"><code>{{.Text}}</code></a>{{else}}<code>{{.Text}}</code>{{end}}{{end}}
 
 {{define "wait"}}{{if eq .Reason "shared_argocd_application"}}waiting for {{.App}} deployment <a href="/deployments/{{.DeploymentID}}">#{{.DeploymentID}}</a>, which shares Argo CD Application <code>{{.ArgoCDApplication}}</code>{{else if eq .Reason "app_locked"}}waiting for the <a href="/locks">lock</a> on {{.App}} held by {{template "lock" .Lock}}{{else if eq .Reason "global_freeze"}}waiting for the <a href="/locks">global freeze</a> held by {{template "lock" .Lock}}{{else if eq .Reason "gate_pending"}}waiting for before gate <code>{{.Gate}}</code>{{with .GateMessage}}: {{.}}{{end}}{{with .RetryAt}}, retried {{template "time" .}}{{end}}{{else}}{{.}}{{end}}{{end}}

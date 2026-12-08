@@ -38,7 +38,7 @@ func shaOf(c byte) string {
 }
 
 func deployment(t core.Target, state core.State, sha string, digest core.Digest) core.Deployment {
-	return core.Deployment{Target: t, State: state, Commit: core.Commit{SHA: sha}, Digest: digest}
+	return core.Deployment{Target: t, State: state, Commit: core.Commit{SHA: sha}, Change: core.Change{Subject: "change " + sha[:4]}, Digest: digest}
 }
 
 type history struct {
@@ -351,7 +351,7 @@ func TestRollback(t *testing.T) {
 			rb := got.Rollback
 			to := f.deployment(wantTo)
 			if rb.Kind != core.KindRollback || rb.State != core.StateQueued || rb.Source != core.SourceAPI ||
-				rb.RequestedBy != "user:alice" || rb.Commit != to.Commit || rb.Image != to.Image || rb.Digest != to.Digest ||
+				rb.RequestedBy != "user:alice" || rb.Commit != to.Commit || rb.Change != to.Change || rb.Image != to.Image || rb.Digest != to.Digest ||
 				rb.PreviousDigest != "" || rb.RollbackOfID == nil || *rb.RollbackOfID != wantBad || rb.Target != blog {
 				t.Errorf("rollback deployment = %+v", rb)
 			}

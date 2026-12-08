@@ -33,6 +33,7 @@ type deployment struct {
 	State           core.State         `json:"state"`
 	Trigger         trigger            `json:"trigger"`
 	Commit          commit             `json:"commit"`
+	Change          *change            `json:"change,omitempty"`
 	Image           image              `json:"image"`
 	ContentVersion  string             `json:"content_version,omitempty"`
 	GitOps          gitops             `json:"gitops"`
@@ -58,6 +59,19 @@ type trigger struct {
 type commit struct {
 	Repository string `json:"repository"`
 	SHA        string `json:"sha"`
+}
+
+type change struct {
+	Subject    string `json:"subject,omitempty"`
+	PullNumber int    `json:"pull_number,omitempty"`
+	PullTitle  string `json:"pull_title,omitempty"`
+}
+
+func newChange(c core.Change) *change {
+	if !c.Known() {
+		return nil
+	}
+	return &change{Subject: c.Subject, PullNumber: c.PullNumber, PullTitle: c.PullTitle}
 }
 
 type image struct {
@@ -159,6 +173,7 @@ func newDeployment(d core.Deployment) deployment {
 		State:           d.State,
 		Trigger:         trigger{Source: d.Source, RequestedBy: d.RequestedBy},
 		Commit:          commit{Repository: d.Commit.Repository, SHA: d.Commit.SHA},
+		Change:          newChange(d.Change),
 		Image:           image{Repository: d.Image.Repository, Tag: d.Image.Tag, Digest: d.Digest, PreviousDigest: d.PreviousDigest},
 		ContentVersion:  d.ContentVersion,
 		GitOps:          gitops{Repository: d.GitOpsRepository, CommitSHA: d.PinCommitSHA},

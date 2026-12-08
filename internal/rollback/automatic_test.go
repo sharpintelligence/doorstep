@@ -141,7 +141,7 @@ func TestAutomaticQueuesARollback(t *testing.T) {
 
 			rb := f.deployment(plan.Rollback.ID)
 			if rb.Kind != core.KindRollback || rb.State != core.StateQueued || rb.Source != core.SourceSystem ||
-				rb.RequestedBy != "system:doorstep" || rb.Commit != to.Commit || rb.Image != to.Image || rb.Digest != to.Digest ||
+				rb.RequestedBy != "system:doorstep" || rb.Commit != to.Commit || rb.Change != to.Change || rb.Image != to.Image || rb.Digest != to.Digest ||
 				rb.RollbackOfID == nil || *rb.RollbackOfID != bad.ID || rb.Migration {
 				t.Errorf("rollback deployment = %+v", rb)
 			}

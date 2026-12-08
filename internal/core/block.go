@@ -33,6 +33,7 @@ type Block struct {
 	ClearedAt        *time.Time
 	ClearedBy        string
 	UnblockCommitSHA string
+	Change           Change
 }
 
 func (b Block) Active() bool {

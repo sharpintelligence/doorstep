@@ -65,10 +65,15 @@ func (c branchCommits) OnBranch(ctx context.Context, repository, branch, sha str
 
 type migrationFlagger interface {
 	MigrationFlag(ctx context.Context, t core.Target, commit core.Commit) (intake.MigrationFlag, error)
+	Describe(ctx context.Context, t core.Target, commit core.Commit) core.Change
 }
 
 type intakeMigrations struct {
 	intake migrationFlagger
+}
+
+func (m intakeMigrations) Describe(ctx context.Context, t core.Target, commit core.Commit) core.Change {
+	return m.intake.Describe(ctx, t, commit)
 }
 
 func (m intakeMigrations) MigrationFlag(ctx context.Context, t core.Target, commit core.Commit) (bool, string, error) {
@@ -118,6 +123,7 @@ func newDeploys(in deploysInput) (deployService, error) {
 		Apps:       deployApps(in.catalog),
 		Commits:    branchCommits{repos: in.githubApp},
 		Migrations: intakeMigrations{intake: in.intake},
+		Changes:    intakeMigrations{intake: in.intake},
 		Logger:     in.logger,
 	})
 	if err != nil {

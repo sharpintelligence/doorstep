@@ -103,8 +103,13 @@ func TestBranchCommits(t *testing.T) {
 }
 
 type fakeFlagger struct {
-	flag intake.MigrationFlag
-	err  error
+	flag   intake.MigrationFlag
+	change core.Change
+	err    error
+}
+
+func (f fakeFlagger) Describe(context.Context, core.Target, core.Commit) core.Change {
+	return f.change
 }
 
 func (f fakeFlagger) MigrationFlag(context.Context, core.Target, core.Commit) (intake.MigrationFlag, error) {
@@ -121,6 +126,10 @@ func TestIntakeMigrations(t *testing.T) {
 	boom := errors.New("boom")
 	if _, _, err := (intakeMigrations{intake: fakeFlagger{err: boom}}).MigrationFlag(t.Context(), core.AppTarget("blog"), core.Commit{}); !errors.Is(err, boom) {
 		t.Fatalf("MigrationFlag error = %v", err)
+	}
+	want := core.Change{PullNumber: 3, PullTitle: "Ship it"}
+	if got := (intakeMigrations{intake: fakeFlagger{change: want}}).Describe(t.Context(), core.AppTarget("blog"), core.Commit{}); got != want {
+		t.Fatalf("Describe = %+v, want %+v", got, want)
 	}
 }
 

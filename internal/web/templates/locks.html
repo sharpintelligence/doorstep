@@ -82,7 +82,7 @@
 {{range .Content.Blocks}}
 <tr>
 <th scope="row">{{if .Configured}}<a href="/apps/{{pathEscape .Target.App}}">{{.Target.App}}</a>{{else}}{{.Target}}<br><span class="muted">app not in the current config, so it cannot be unblocked here</span>{{end}}</th>
-<td>{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} <span class="muted">commit</span> <code title="{{.}}">{{shortSHA .}}</code>{{end}}</td>
+<td>{{with change .Commit.Repository .Change}}{{template "change" .}}{{end}}<div class="change-version">{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} <span class="muted">commit</span> <code title="{{.}}">{{shortSHA .}}</code>{{end}}</div></td>
 <td>{{.Reason}}{{with .RollbackID}} <span class="muted">(rollback <a href="/deployments/{{.}}">#{{.}}</a>)</span>{{end}}</td>
 <td>{{.CreatedBy}}, {{template "time" .CreatedAt}}</td>
 {{if $.CanOperate}}<td class="actions">{{if .Configured}}<details class="row-action"><summary>Unblock</summary><form method="post" action="/apps/{{pathEscape .Target.App}}/unblock">{{template "csrf" $}}<input type="hidden" name="return" value="/locks"><input type="hidden" name="ref" value="{{.Ref.String}}"><p class="hint">Lets this version of {{.Target.App}} be deployed again, automatically or by hand.</p><button type="submit" class="danger">Unblock this version</button></form></details>{{end}}</td>{{end}}

@@ -50,6 +50,7 @@ type Deployment struct {
 	Source           Source
 	RequestedBy      string
 	Commit           Commit
+	Change           Change
 	Image            ImageRef
 	Digest           Digest
 	PreviousDigest   Digest
@@ -71,7 +72,7 @@ type Deployment struct {
 }
 
 func (d Deployment) Validate() error {
-	errs := []error{d.Target.Validate(), d.Commit.Validate()}
+	errs := []error{d.Target.Validate(), d.Commit.Validate(), prefixError("change", d.Change.Validate())}
 	if !d.Promoted() {
 		errs = append(errs, d.Image.Validate())
 	}

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -413,6 +414,9 @@ func (f *fakes) options(logs io.Writer) Options {
 		SignIn:       true,
 		CommitURL: func(repository, sha string) string {
 			return "https://github.example/" + repository + "/commit/" + sha
+		},
+		PullURL: func(repository string, number int) string {
+			return "https://github.example/" + repository + "/pull/" + strconv.Itoa(number)
 		},
 		Build: buildinfo.Info{Version: "v1.2.3"},
 	}

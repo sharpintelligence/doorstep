@@ -2,6 +2,8 @@
 
 {{define "evidence"}}{{range evidenceLinks .Evidence}}<a href="{{.URL}}" rel="noopener noreferrer">{{.Text}}</a> {{end}}{{with prettyJSON .Evidence}}<details class="evidence"><summary>Evidence</summary><pre>{{.}}</pre></details>{{end}}{{end}}
 
+{{define "meta"}}{{$d := .Content.Deployment}}{{with change $d.Commit.Repository $d.Change}}<p class="change-line">{{if eq $d.Kind "rollback"}}Back to {{end}}{{template "change" .}}</p>{{end}}{{end}}
+
 {{define "content"}}
 <div id="live"{{template "live" .}}>
 {{$d := .Content.Deployment}}

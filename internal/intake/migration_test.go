@@ -242,7 +242,7 @@ func TestMigrationFlagReachesEnqueuedDeployment(t *testing.T) {
 					{SHA: shaMid, Message: "add column\n\nDoorstep-Migration: true"}, {SHA: shaA},
 				}}
 			},
-			wantFlag: true, wantReason: "trailer Doorstep-Migration in ccccccc", wantRanges: 1,
+			wantFlag: true, wantReason: "trailer Doorstep-Migration in ccccccc", wantRanges: 1, wantPulls: 1,
 		},
 		{
 			name:   "diverged range is inspected",
@@ -270,7 +270,7 @@ func TestMigrationFlagReachesEnqueuedDeployment(t *testing.T) {
 				h.baselines.commits[prod] = core.Commit{Repository: "Example-User/blog", SHA: shaBase}
 				h.source.ranges[shaBase+"..."+shaA] = github.CommitRange{Status: github.ComparisonAhead, Total: 52, Commits: []github.CommitInfo{{SHA: shaA}}}
 			},
-			wantFlag: true, wantReason: "52 commits since the last release, too many to inspect", wantRanges: 1,
+			wantFlag: true, wantReason: "52 commits since the last release, too many to inspect", wantRanges: 1, wantCommits: 1, wantPulls: 1,
 		},
 		{
 			name:   "no baseline inspects the head commit only",
@@ -398,6 +398,7 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 				h.changes.set(shaBase, shaA, github.ComparisonAhead, changed("main.go", "db/migrations/0012_add_column.sql")...)
 			},
 			wantReason: "changed db/migrations/0012_add_column.sql", wantCompares: 1,
+			wantCommits: 1,
 		},
 		{
 			name:   "migration file renamed away",
@@ -407,6 +408,7 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 				h.changes.set(shaBase, shaA, github.ComparisonDiverged, github.ChangedFile{Path: "old/0001.sql", PreviousPath: "db/migrations/0001.sql"})
 			},
 			wantReason: "changed db/migrations/0001.sql", wantCompares: 1,
+			wantCommits: 1,
 		},
 		{
 			name:   "no migration file changed",
@@ -416,6 +418,7 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 				h.changes.set(shaBase, shaA, github.ComparisonAhead, changed("main.go", "db/schema.go")...)
 			},
 			wantCompares: 1,
+			wantCommits:  1,
 		},
 		{
 			name:   "head behind the baseline",
@@ -425,6 +428,7 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 				h.changes.set(shaBase, shaA, github.ComparisonBehind, changed("db/migrations/0012_add_column.sql")...)
 			},
 			wantCompares: 1,
+			wantCommits:  1,
 		},
 		{
 			name:   "truncated file list",
@@ -434,6 +438,7 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 				h.changes.comparisons[shaBase+"..."+shaA] = github.FileComparison{Status: github.ComparisonAhead, Files: changed("main.go"), Truncated: true}
 			},
 			wantReason: "at least 1 files changed since 0000000, too many to inspect", wantCompares: 1,
+			wantCommits: 1,
 		},
 		{
 			name:   "invalid commit SHA",
@@ -443,18 +448,21 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 				h.changes.err = fmt.Errorf("compare: %w", github.ErrInvalidCommitSHA)
 			},
 			wantReason: "changed files since 0000000 unreadable", wantCompares: 1,
+			wantCommits: 1,
 		},
 		{
 			name:       "baseline unknown to GitHub",
 			policy:     pathsOnly,
 			setup:      since,
 			wantReason: "changed files since 0000000 unreadable", wantCompares: 1,
+			wantCommits: 1,
 		},
 		{
-			name:       "no earlier deploy",
-			policy:     pathsOnly,
-			setup:      func(*migrationHarness) {},
-			wantReason: "no earlier deploy from Example-User/blog to compare changed files with",
+			name:        "no earlier deploy",
+			policy:      pathsOnly,
+			setup:       func(*migrationHarness) {},
+			wantReason:  "no earlier deploy from Example-User/blog to compare changed files with",
+			wantCommits: 1,
 		},
 		{
 			name:   "baseline from another repository",
@@ -462,7 +470,8 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 			setup: func(h *migrationHarness) {
 				h.baselines.commits[prod] = core.Commit{Repository: "example-user/old-blog", SHA: shaBase}
 			},
-			wantReason: "no earlier deploy from Example-User/blog to compare changed files with",
+			wantReason:  "no earlier deploy from Example-User/blog to compare changed files with",
+			wantCommits: 1,
 		},
 		{
 			name:   "baseline is the head itself",
@@ -470,6 +479,7 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 			setup: func(h *migrationHarness) {
 				h.baselines.commits[prod] = core.Commit{Repository: "example-user/blog", SHA: shaA}
 			},
+			wantCommits: 1,
 		},
 		{
 			name:   "paths and trailer are both reported",
@@ -493,6 +503,7 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 				}
 			},
 			wantReason: "at least 1 files changed since 0000000, too many to inspect; 60 commits since the last release, too many to inspect", wantRanges: 1,
+			wantCommits: 1,
 		},
 		{
 			name:       "baseline unknown to GitHub with the trailer",
@@ -520,8 +531,8 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 				t.Errorf("file comparisons = %d, want %d", got, tt.wantCompares)
 			}
 			ranges, commits, pulls := h.source.counts()
-			if ranges != tt.wantRanges || commits != tt.wantCommits || pulls != 0 {
-				t.Errorf("commit reads = %d ranges, %d commits, %d pull lists; want %d, %d, 0", ranges, commits, pulls, tt.wantRanges, tt.wantCommits)
+			if ranges != tt.wantRanges || commits != tt.wantCommits || pulls != 1 {
+				t.Errorf("commit reads = %d ranges, %d commits, %d pull lists; want %d, %d, 1", ranges, commits, pulls, tt.wantRanges, tt.wantCommits)
 			}
 		})
 	}

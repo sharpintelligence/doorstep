@@ -44,11 +44,16 @@ type Migrations interface {
 	MigrationFlag(ctx context.Context, t core.Target, commit core.Commit) (flagged bool, reason string, err error)
 }
 
+type Changes interface {
+	Describe(ctx context.Context, t core.Target, commit core.Commit) core.Change
+}
+
 type Options struct {
 	Repository Repository
 	Apps       []App
 	Commits    Commits
 	Migrations Migrations
+	Changes    Changes
 	Logger     *slog.Logger
 }
 
@@ -78,6 +83,7 @@ type Service struct {
 	apps       map[core.Target]App
 	commits    Commits
 	migrations Migrations
+	changes    Changes
 	logger     *slog.Logger
 }
 
@@ -111,7 +117,7 @@ func New(opts Options) (*Service, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Service{repo: opts.Repository, apps: apps, commits: opts.Commits, migrations: opts.Migrations, logger: logger}, nil
+	return &Service{repo: opts.Repository, apps: apps, commits: opts.Commits, migrations: opts.Migrations, changes: opts.Changes, logger: logger}, nil
 }
 
 func (a App) validate() error {
@@ -159,6 +165,10 @@ func (s *Service) Deploy(ctx context.Context, req Request) (Result, error) {
 	if !migration {
 		migrationReason = ""
 	}
+	var change core.Change
+	if s.changes != nil {
+		change = s.changes.Describe(ctx, req.Target, commit)
+	}
 
 	image := core.ImageRef{Repository: app.ImageRepository, Tag: req.CommitSHA}
 	if app.Promoted {
@@ -182,6 +192,7 @@ func (s *Service) Deploy(ctx context.Context, req Request) (Result, error) {
 			Source:          core.SourceAPI,
 			RequestedBy:     req.Actor.String(),
 			Commit:          commit,
+			Change:          change,
 			Image:           image,
 			Migration:       migration,
 			MigrationReason: core.CleanMigrationReason(migrationReason),

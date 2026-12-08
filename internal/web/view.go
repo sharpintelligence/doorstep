@@ -15,6 +15,7 @@ import (
 const (
 	shortSHALength    = 7
 	shortDigestLength = len("sha256:") + 12
+	shortChangeLength = 60
 )
 
 var evidenceLinkKeys = []string{"logs_url", "url"}
@@ -22,6 +23,11 @@ var evidenceLinkKeys = []string{"logs_url", "url"}
 type link struct {
 	URL  string
 	Text string
+}
+
+type changeView struct {
+	Pull  link
+	Title string
 }
 
 func (h *Handler) funcs() template.FuncMap {
@@ -40,6 +46,8 @@ func (h *Handler) funcs() template.FuncMap {
 		"priorityChip":  priorityChip,
 		"isRetry":       isRetryEvent,
 		"commitLink":    h.commitLink,
+		"change":        h.change,
+		"shortChange":   shortChange,
 		"revisionLink":  h.revisionLink,
 		"prettyJSON":    prettyJSON,
 		"evidenceLinks": evidenceLinks,
@@ -138,6 +146,21 @@ func (h *Handler) commitLink(repository, sha string) link {
 		l.URL = h.commitURL(repository, sha)
 	}
 	return l
+}
+
+func (h *Handler) change(repository string, c core.Change) *changeView {
+	if !c.Known() {
+		return nil
+	}
+	v := changeView{Pull: link{Text: c.Pull()}, Title: c.Text()}
+	if c.PullNumber > 0 && h.pullURL != nil && strings.Count(repository, "/") == 1 {
+		v.Pull.URL = h.pullURL(repository, c.PullNumber)
+	}
+	return &v
+}
+
+func shortChange(c core.Change) string {
+	return c.Short(shortChangeLength)
 }
 
 func (h *Handler) revisionLink(repository, revision string) link {
