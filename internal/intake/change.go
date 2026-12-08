@@ -3,18 +3,28 @@ package intake
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github"
 )
 
-func (s *Service) Describe(ctx context.Context, t core.Target, commit core.Commit) core.Change {
+func (s *Service) Inspect(ctx context.Context, t core.Target, commit core.Commit) (MigrationFlag, core.Change, error) {
 	app, ok := s.targets[t]
 	if !ok {
-		return core.Change{}
+		return MigrationFlag{}, core.Change{}, fmt.Errorf("inspect release: intake does not follow %s", t)
 	}
-	return s.describe(ctx, newMigrationReader(s.migrations, newChangeReader(s.changes)), app, commit, s.logger)
+	reader := newMigrationReader(s.migrations, newChangeReader(s.changes))
+	var flag MigrationFlag
+	if app.Migrations != nil {
+		var err error
+		if flag, err = s.migration(ctx, reader, app, commit); err != nil {
+			return MigrationFlag{}, core.Change{}, err
+		}
+	}
+	return flag, s.describe(ctx, reader, app, commit, s.logger), nil
 }
 
 func (s *Service) describe(ctx context.Context, reader *migrationReader, app App, commit core.Commit, log *slog.Logger) core.Change {
@@ -37,11 +47,8 @@ func (r *migrationReader) describe(ctx context.Context, branch string, commit co
 	)
 	pulls := r.pullRequests(ctx, commit.Repository, commit.SHA)
 	errs = append(errs, pulls.err)
-	for _, pr := range pulls.pulls {
-		if pr.Merged && pr.BaseRef == branch {
-			number, title = pr.Number, pr.Title
-			break
-		}
+	if pr, ok := mergedInto(pulls.pulls, branch, commit.SHA); ok {
+		number, title = pr.Number, pr.Title
 	}
 	message, known := r.message(commit)
 	if !known && number == 0 {
@@ -75,4 +82,21 @@ func (r *migrationReader) message(commit core.Commit) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func mergedInto(pulls []github.CommitPullRequest, branch, sha string) (github.CommitPullRequest, bool) {
+	var found *github.CommitPullRequest
+	for i, pr := range pulls {
+		switch {
+		case !pr.Merged || pr.BaseRef != branch:
+		case pr.MergeCommitSHA == sha:
+			return pr, true
+		case found == nil:
+			found = &pulls[i]
+		}
+	}
+	if found == nil {
+		return github.CommitPullRequest{}, false
+	}
+	return *found, true
 }

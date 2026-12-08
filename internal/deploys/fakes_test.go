@@ -226,18 +226,13 @@ func (f *fakeCommits) OnBranch(_ context.Context, repository, branch, sha string
 	return on, nil
 }
 
-type fakeMigrations struct {
+type fakeReleases struct {
 	flagged bool
 	reason  string
+	change  core.Change
 	err     error
 }
 
-func (f fakeMigrations) MigrationFlag(context.Context, core.Target, core.Commit) (bool, string, error) {
-	return f.flagged, f.reason, f.err
-}
-
-type fakeChanges map[string]core.Change
-
-func (f fakeChanges) Describe(_ context.Context, _ core.Target, commit core.Commit) core.Change {
-	return f[commit.SHA]
+func (f fakeReleases) Inspect(context.Context, core.Target, core.Commit) (deploys.Release, error) {
+	return deploys.Release{Migration: f.flagged, MigrationReason: f.reason, Change: f.change}, f.err
 }

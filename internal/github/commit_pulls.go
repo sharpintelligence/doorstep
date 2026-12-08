@@ -45,12 +45,13 @@ type CommitChanges struct {
 }
 
 type CommitPullRequest struct {
-	Number  int
-	URL     string
-	Title   string
-	Merged  bool
-	BaseRef string
-	Labels  []string
+	Number         int
+	URL            string
+	Title          string
+	Merged         bool
+	MergeCommitSHA string
+	BaseRef        string
+	Labels         []string
 }
 
 type fileResponse struct {
@@ -208,12 +209,13 @@ func (c *Client) CommitPullRequests(ctx context.Context, owner, repo, sha string
 		return nil, err
 	}
 	var out []struct {
-		Number   int     `json:"number"`
-		HTMLURL  string  `json:"html_url"`
-		Title    string  `json:"title"`
-		Merged   bool    `json:"merged"`
-		MergedAt *string `json:"merged_at"`
-		Base     struct {
+		Number         int     `json:"number"`
+		HTMLURL        string  `json:"html_url"`
+		Title          string  `json:"title"`
+		MergeCommitSHA *string `json:"merge_commit_sha"`
+		Merged         bool    `json:"merged"`
+		MergedAt       *string `json:"merged_at"`
+		Base           struct {
 			Ref string `json:"ref"`
 		} `json:"base"`
 		Labels []struct {
@@ -230,6 +232,9 @@ func (c *Client) CommitPullRequests(ctx context.Context, owner, repo, sha string
 	pulls := make([]CommitPullRequest, 0, len(out))
 	for _, p := range out {
 		pr := CommitPullRequest{Number: p.Number, URL: p.HTMLURL, Title: p.Title, Merged: p.Merged || p.MergedAt != nil, BaseRef: p.Base.Ref}
+		if p.MergeCommitSHA != nil {
+			pr.MergeCommitSHA = *p.MergeCommitSHA
+		}
 		for _, l := range p.Labels {
 			pr.Labels = append(pr.Labels, l.Name)
 		}

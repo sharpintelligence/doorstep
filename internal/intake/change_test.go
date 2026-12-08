@@ -88,17 +88,51 @@ func TestEnqueuedDeploymentDescribesItsChange(t *testing.T) {
 	}
 }
 
-func TestDescribeForManualDeploys(t *testing.T) {
+func TestInspectForManualDeploys(t *testing.T) {
+	t.Parallel()
+
+	plain := blogApp("prod")
+	h := newMigrationHarness(t, plain)
+	h.source.pulls[shaA] = []github.CommitPullRequest{{Number: 2, Title: "Ship it", Merged: true, BaseRef: "main"}}
+	commit := core.Commit{Repository: plain.Repository, SHA: shaA}
+	flag, change, err := h.svc.Inspect(t.Context(), plain.Target, commit)
+	if err != nil || flag.Flagged || change != (core.Change{PullNumber: 2, PullTitle: "Ship it"}) {
+		t.Errorf("Inspect = %+v, %+v, %v", flag, change, err)
+	}
+	if _, _, err := h.svc.Inspect(t.Context(), core.AppTarget("unknown"), commit); err == nil {
+		t.Error("Inspect of an unfollowed app succeeded")
+	}
+
+	migrating := migratingApp("prod", labelsAndTrailer())
+	h = newMigrationHarness(t, migrating)
+	h.source.commits[shaA] = github.CommitInfo{SHA: shaA, Message: "Add column\n\nDoorstep-Migration: true"}
+	flag, change, err = h.svc.Inspect(t.Context(), migrating.Target, commit)
+	if err != nil || !flag.Flagged || change != (core.Change{Subject: "Add column"}) {
+		t.Errorf("Inspect = %+v, %+v, %v", flag, change, err)
+	}
+	if ranges, commits, pulls := h.source.counts(); ranges != 0 || commits != 1 || pulls != 1 {
+		t.Errorf("reads = %d ranges, %d commits, %d pull lists; want the head read once and shared", ranges, commits, pulls)
+	}
+
+	h.source.commitErr = errors.New("502")
+	if _, _, err := h.svc.Inspect(t.Context(), migrating.Target, commit); err == nil {
+		t.Error("Inspect hid a migration detection failure")
+	}
+}
+
+func TestDescribePrefersThePullRequestThatMergedTheCommit(t *testing.T) {
 	t.Parallel()
 
 	h := newMigrationHarness(t, blogApp("prod"))
-	h.source.pulls[shaA] = []github.CommitPullRequest{{Number: 2, Title: "Ship it", Merged: true, BaseRef: "main"}}
-	app := blogApp("prod")
-	commit := core.Commit{Repository: app.Repository, SHA: shaA}
-	if got := h.svc.Describe(t.Context(), app.Target, commit); got != (core.Change{PullNumber: 2, PullTitle: "Ship it"}) {
-		t.Errorf("Describe = %+v", got)
+	h.checks.set("example-user/blog", shaA, green("test"))
+	h.source.pulls[shaA] = []github.CommitPullRequest{
+		{Number: 8, Title: "Sync release into main", Merged: true, BaseRef: "main", MergeCommitSHA: shaMid},
+		{Number: 9, Title: "Fix login", Merged: true, BaseRef: "main", MergeCommitSHA: shaA},
 	}
-	if got := h.svc.Describe(t.Context(), core.AppTarget("unknown"), commit); got.Known() {
-		t.Errorf("Describe of an unfollowed app = %+v, want nothing", got)
+	if results := h.push(t, push(shaA)); len(results) != 1 || !results[0].Enqueued {
+		t.Fatalf("HandlePush = %+v, want one enqueued result", results)
+	}
+	if got := h.commits.queue.all()[0].Change; got != (core.Change{PullNumber: 9, PullTitle: "Fix login"}) {
+		t.Errorf("Change = %+v, want PR #9", got)
 	}
 }

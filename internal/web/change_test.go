@@ -13,9 +13,9 @@ var (
 	bumpChange   = core.NewChange("Bump the feed library\n\nbody", 0, "")
 )
 
-const searchHTML = `<span class="change" title="Add search &lt;script&gt;alert(1)&lt;/script&gt;"><a href="https://github.example/acme/blog/pull/41" rel="noopener noreferrer">PR #41</a> · Add search &lt;script&gt;alert(1)&lt;/script&gt;</span>`
+const searchHTML = `<span class="change" title="Add search &lt;script&gt;alert(1)&lt;/script&gt;"><a href="https://github.example/acme/blog/pull/41" rel="noopener noreferrer">PR #41</a> · <bdi>Add search &lt;script&gt;alert(1)&lt;/script&gt;</bdi></span>`
 
-const bumpHTML = `<span class="change" title="Bump the feed library">Bump the feed library</span>`
+const bumpHTML = `<span class="change" title="Bump the feed library"><bdi>Bump the feed library</bdi></span>`
 
 func changeFakes() *fakes {
 	f := appFakes()

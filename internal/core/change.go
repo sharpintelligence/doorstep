@@ -18,12 +18,16 @@ type Change struct {
 }
 
 func NewChange(message string, pullNumber int, pullTitle string) Change {
-	c := Change{Subject: CleanChangeText(firstLine(message))}
-	if pullNumber > 0 {
-		c.PullNumber = pullNumber
-		c.PullTitle = CleanChangeText(pullTitle)
+	return Change{Subject: firstLine(message), PullNumber: pullNumber, PullTitle: pullTitle}.Cleaned()
+}
+
+func (c Change) Cleaned() Change {
+	cleaned := Change{Subject: CleanChangeText(c.Subject)}
+	if c.PullNumber > 0 {
+		cleaned.PullNumber = c.PullNumber
+		cleaned.PullTitle = CleanChangeText(c.PullTitle)
 	}
-	return c
+	return cleaned
 }
 
 func firstLine(message string) string {
@@ -32,7 +36,13 @@ func firstLine(message string) string {
 }
 
 func CleanChangeText(text string) string {
-	cleaned := strings.Join(strings.FieldsFunc(strings.ToValidUTF8(text, ""), isSpaceOrControl), " ")
+	visible := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(text, ""))
+	cleaned := strings.Join(strings.FieldsFunc(visible, isSpaceOrControl), " ")
 	if utf8.RuneCountInString(cleaned) <= MaxChangeTextLength {
 		return cleaned
 	}

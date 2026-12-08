@@ -23,6 +23,8 @@ func TestNewChange(t *testing.T) {
 		{name: "untitled pull request", message: "x", number: 7, want: Change{Subject: "x", PullNumber: 7}, summary: "PR #7 · x"},
 		{name: "nothing", want: Change{}, summary: ""},
 		{name: "control characters", message: "a\x00b\x1b[31mred", want: Change{Subject: "a b [31mred"}, summary: "a b [31mred"},
+		{name: "bidi override", message: "Fix \u202egnp.exe", want: Change{Subject: "Fix gnp.exe"}, summary: "Fix gnp.exe"},
+		{name: "bidi isolate and zero width space", number: 3, title: "\u2067abc\u2069 x\u200by", want: Change{PullNumber: 3, PullTitle: "abc xy"}, summary: "PR #3 · abc xy"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -53,6 +55,19 @@ func TestCleanChangeTextTruncates(t *testing.T) {
 	}
 	if CleanChangeText(got) != got {
 		t.Error("cleaning a truncated text changed it again")
+	}
+}
+
+func TestChangeCleaned(t *testing.T) {
+	t.Parallel()
+
+	stored := Change{Subject: "Fix \u202elogin\nbody", PullNumber: -2, PullTitle: "orphan"}
+	got := stored.Cleaned()
+	if got != (Change{Subject: "Fix login body"}) {
+		t.Fatalf("Cleaned() = %+v", got)
+	}
+	if err := got.Validate(); err != nil {
+		t.Errorf("Validate(Cleaned()) = %v", err)
 	}
 }
 

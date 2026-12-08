@@ -369,6 +369,9 @@ func TestPrintable(t *testing.T) {
 		{name: "escape sequence", in: "a\x1b[31mred", want: "a [31mred"},
 		{name: "newline carriage return tab", in: "a\nb\rc\td", want: "a b c d"},
 		{name: "c1 control", in: "a\u009bb", want: "a b"},
+		{name: "bidi override", in: "a\u202eb", want: "ab"},
+		{name: "bidi isolate", in: "\u2067ab\u2069c", want: "abc"},
+		{name: "zero width space", in: "a\u200bb", want: "ab"},
 		{name: "nul and bell", in: "a\x00b\x07", want: "a b "},
 		{name: "empty", in: "", want: ""},
 	}
