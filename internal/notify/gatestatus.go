@@ -324,7 +324,7 @@ func (g *GateStatuses) deliver(ctx context.Context, st gateStatus) {
 		g.markPosted(ctx, st, core.GatePostAccepted, attrs)
 		return
 	}
-	if _, refused := errors.AsType[permanentError](err); refused {
+	if _, refused := errors.AsType[permanentError](err); refused && !isReported(err) {
 		g.markPosted(ctx, st, core.GatePostRefused, attrs)
 	}
 	g.observer.Delivered(TypeGitHub, ResultFailed)

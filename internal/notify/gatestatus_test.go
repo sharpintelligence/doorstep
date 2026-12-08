@@ -502,8 +502,12 @@ func TestGateStatusesPermissionDenied(t *testing.T) {
 			if f.srv.StatusCalls() > 2 {
 				t.Errorf("calls = %d, want no retries", f.srv.StatusCalls())
 			}
-			if marked, want := f.results.posted(), []string{"42/health=pending refused", "42/checks=passed refused"}; !slices.Equal(marked, want) {
-				t.Errorf("marked posted %v, want %v: GitHub refused both for good", marked, want)
+			var want []string
+			if tt.name == "unprocessable" {
+				want = []string{"42/health=pending refused", "42/checks=passed refused"}
+			}
+			if marked := f.results.posted(); !slices.Equal(marked, want) {
+				t.Errorf("marked posted %v, want %v: only a refusal no access fix can change is recorded", marked, want)
 			}
 			if f.observer.count(TypeGitHub, ResultFailed) != 2 {
 				t.Errorf("observer = %+v, want two failures", f.observer.seen)
