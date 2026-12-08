@@ -281,6 +281,19 @@ func TestClassify(t *testing.T) {
 			wantVerdict: core.FailureVersion,
 		},
 		{
+			name:        "stayed degraded with a never-ready new pod beside a crash-looping pod of another image is unknown",
+			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew), pod("db", "pi-2", digestOther, crashing(1))}, PodsInspected: true},
+			wantVerdict: core.FailureUnknown,
+			wantSignals: []retry.Signal{retry.SignalNotReady},
+		},
+		{
+			name:         "stayed degraded with a crash-looping new pod beside a crash-looping pod of another image is the version",
+			in:           retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1)), pod("db", "pi-2", digestOther, crashing(2))}, PodsInspected: true},
+			wantVerdict:  core.FailureVersion,
+			wantNodes:    []string{"pi-1"},
+			wantEvidence: "pods fail",
+		},
+		{
 			name:        "stayed degraded with new pods that never become ready is unknown on the first attempt",
 			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew)}, PodsInspected: true},
 			wantVerdict: core.FailureUnknown,
