@@ -11,8 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/argocd"
+	"github.com/sharpintelligence/doorstep/internal/argocd/argocdtest"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/engine"
+	"github.com/sharpintelligence/doorstep/internal/kube"
+	"github.com/sharpintelligence/doorstep/internal/retry"
 )
 
 type eventData struct {
@@ -530,5 +534,66 @@ func TestHandleRetryRecordedByAnotherWorker(t *testing.T) {
 	}
 	if len(h.notifier.kinds()) != 0 || len(h.metrics.retries()) != 0 {
 		t.Errorf("duplicate retry announced %v, counted %v", h.notifier.kinds(), h.metrics.retries())
+	}
+}
+
+func TestHandleDegradedAppFailsAfterTheGraceNotTheSyncTimeout(t *testing.T) {
+	t.Parallel()
+
+	const grace = 200 * time.Millisecond
+	srv := argocdtest.NewServer(t)
+	app := argocdtest.Synced("argocd", "blog", "https://github.com/example-user/homelab", pinSHA)
+	app.Health = "Degraded"
+	app.HealthMessage = "Deployment blog: back-off restarting failed container"
+	srv.Set(app)
+	client, err := kube.New(kube.Config{Server: srv.URL}, kube.Options{})
+	if err != nil {
+		t.Fatalf("kube.New: %v", err)
+	}
+	watcher, err := argocd.New(argocd.Options{
+		Client:        client,
+		Applications:  map[core.Target]argocd.Application{target: {Namespace: "argocd", Name: "blog", SyncTimeout: syncTimeout}},
+		DegradedGrace: grace,
+	})
+	if err != nil {
+		t.Fatalf("argocd.New: %v", err)
+	}
+	policy, err := retry.New(retry.Options{Settings: func(core.Target) (retry.Settings, bool) {
+		return retry.Settings{Enabled: true, MaxAttempts: 3, Backoff: time.Minute, MaxBackoff: 10 * time.Minute}, true
+	}})
+	if err != nil {
+		t.Fatalf("retry.New: %v", err)
+	}
+	h := newHarness()
+	h.sync.waitFn = func(ctx context.Context, revision string) (core.SyncStatus, error) {
+		return watcher.WaitSynced(ctx, target, revision)
+	}
+	h.policy.decide = func(f engine.Failure) engine.Decision {
+		decision, err := policy.Decide(t.Context(), f)
+		if err != nil {
+			t.Errorf("Decide: %v", err)
+		}
+		return decision
+	}
+	d := h.store.add(in(core.StateSyncing, deploy()))
+
+	started := time.Now()
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed < grace || elapsed > 5*time.Second {
+		t.Fatalf("Handle took %s, want about the %s grace, far less than the %s sync timeout", elapsed, grace, syncTimeout)
+	}
+	got := h.store.deployment(d.ID)
+	want := "Argo CD Application stayed degraded after the sync (stayed_degraded): application health is degraded: Deployment blog: back-off restarting failed container"
+	if got.State != core.StateFailed || got.FailureReason != want {
+		t.Fatalf("deployment = %s %q, want failed with %q", got.State, got.FailureReason, want)
+	}
+	data := lastEventData(t, h)
+	if data.FailureClass != core.FailureVersion || data.SyncReason != core.SyncReasonStayedDegraded || data.Decision != engine.DecisionVersionCaused || !data.RollbackEligible || data.Attempts != 1 {
+		t.Errorf("failed event data = %+v", data)
+	}
+	if got := h.metrics.retries(); len(got) != 0 {
+		t.Errorf("retries = %v, want none", got)
 	}
 }

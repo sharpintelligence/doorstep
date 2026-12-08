@@ -94,15 +94,15 @@ func Classify(in Input) Diagnosis {
 	d.Findings = capFindings(findings)
 	d.Nodes = nodesOf(findings)
 	if len(findings) == 0 {
-		d.Verdict = orUnknown(sync.Class)
-		if sync.Reason == core.SyncReasonDegraded {
-			d.Verdict = core.FailureUnknown
-		}
+		d.Verdict = withoutSignals(f)
 		d.Summary = summarize(d.Verdict, string(sync.Reason)+": "+cut(sync.Message))
 		return d
 	}
 
 	verdict, evidence := judge(findings, previous, in)
+	if verdict == core.FailureUnknown && blamesVersion(f) {
+		verdict, evidence = core.FailureVersion, []string{"the Application stayed degraded after the sync"}
+	}
 	d.Verdict = verdict
 	d.Evidence = evidence
 	detail := describe(findings)
@@ -111,6 +111,21 @@ func Classify(in Input) Diagnosis {
 	}
 	d.Summary = summarize(verdict, detail)
 	return d
+}
+
+func withoutSignals(f engine.Failure) core.FailureClass {
+	switch {
+	case blamesVersion(f):
+		return core.FailureVersion
+	case f.Sync.Reason == core.SyncReasonDegraded, f.Sync.Reason == core.SyncReasonStayedDegraded:
+		return core.FailureUnknown
+	default:
+		return orUnknown(f.Sync.Class)
+	}
+}
+
+func blamesVersion(f engine.Failure) bool {
+	return f.Sync.Reason == core.SyncReasonStayedDegraded && f.Deployment.Kind == core.KindDeploy
 }
 
 func configurationReason(f core.SyncFailure) bool {

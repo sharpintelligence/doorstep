@@ -53,7 +53,7 @@ Git is the only thing doorstep writes that changes what runs. It never syncs Arg
 4. **Resolve.** `image.repository:<commit sha>` becomes a digest. A blocked digest stops here. A promoted app has no image: the merged commit's files are read instead.
    For an app with staging, the candidate then runs in a temporary namespace that your ApplicationSet renders from a file doorstep commits, and must pass its staging gates before the pin ([staging.md](staging.md)).
 5. **Pin.** The digest is written to the kustomization or YAML file in the GitOps repository, with trailers naming the app, deployment and previous digest. For a promoted app the pin is a commit on `deploy/<app>` carrying the merged commit's files.
-6. **Sync.** doorstep waits until Argo CD has synced a revision containing the pin and the Application is healthy; for a promoted app, exactly the promotion commit. A deploy that is not healthy in time is retried on the same pin before it fails, to tell a bad node from a bad version.
+6. **Sync.** doorstep waits until Argo CD has synced a revision containing the pin and the Application is healthy; for a promoted app, exactly the promotion commit. A deploy that is not healthy in time is retried on the same pin before it fails, to tell a bad node from a bad version; one that stays degraded for a minute fails at once.
 7. **After gates.** Health, soak, Prometheus queries, validation Jobs, external tests.
 8. **Done.** `succeeded`, or `failed` and, with `auto_rollback`, a rollback that re-pins the last good digest and blocks the bad one.
 

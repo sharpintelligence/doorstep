@@ -345,7 +345,7 @@ func healthFailure(health core.Health, err error) core.SyncFailure {
 }
 
 func isSyncFailure(err error) bool {
-	for _, target := range []error{core.ErrSyncFailed, core.ErrSyncTimeout, core.ErrSyncTargetNotFound, core.ErrSyncForbidden} {
+	for _, target := range []error{core.ErrSyncFailed, core.ErrSyncDegraded, core.ErrSyncTimeout, core.ErrSyncTargetNotFound, core.ErrSyncForbidden} {
 		if errors.Is(err, target) {
 			return true
 		}
@@ -362,6 +362,8 @@ func (e *Engine) failSync(ctx context.Context, d core.Deployment, status core.Sy
 	switch {
 	case errors.Is(err, core.ErrSyncFailed):
 		summary = "Argo CD sync failed"
+	case errors.Is(err, core.ErrSyncDegraded):
+		summary = "Argo CD Application stayed degraded after the sync"
 	case errors.Is(err, core.ErrSyncTargetNotFound):
 		summary = "Argo CD Application not found"
 		failure = configurationFailure(failure, core.SyncReasonNotFound, err)

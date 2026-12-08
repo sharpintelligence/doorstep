@@ -52,6 +52,7 @@ type Options struct {
 	Applications   map[core.Target]Application
 	Ancestry       Ancestry
 	ResyncInterval time.Duration
+	DegradedGrace  time.Duration
 	Wait           func(ctx context.Context, d time.Duration) error
 	Now            func() time.Time
 	Logger         *slog.Logger
@@ -62,6 +63,7 @@ type Watcher struct {
 	apps     map[core.Target]Application
 	ancestry Ancestry
 	resync   time.Duration
+	grace    time.Duration
 	wait     func(ctx context.Context, d time.Duration) error
 	now      func() time.Time
 	logger   *slog.Logger
@@ -73,6 +75,9 @@ func New(opts Options) (*Watcher, error) {
 	}
 	if opts.ResyncInterval < 0 {
 		return nil, fmt.Errorf("argocd: resync interval must not be negative, got %s", opts.ResyncInterval)
+	}
+	if opts.DegradedGrace < 0 {
+		return nil, fmt.Errorf("argocd: degraded grace must not be negative, got %s", opts.DegradedGrace)
 	}
 	apps := make(map[core.Target]Application, len(opts.Applications))
 	for target, app := range opts.Applications {
@@ -94,12 +99,16 @@ func New(opts Options) (*Watcher, error) {
 		apps:     apps,
 		ancestry: opts.Ancestry,
 		resync:   opts.ResyncInterval,
+		grace:    opts.DegradedGrace,
 		wait:     opts.Wait,
 		now:      opts.Now,
 		logger:   opts.Logger,
 	}
 	if w.resync == 0 {
 		w.resync = DefaultResyncInterval
+	}
+	if w.grace == 0 {
+		w.grace = core.DefaultDegradedGrace
 	}
 	if w.wait == nil {
 		w.wait = sleep
@@ -210,6 +219,7 @@ type waitRun struct {
 	watches  int
 	revision string
 	reached  bool
+	degraded time.Time
 }
 
 func (r *waitRun) loop(ctx context.Context) (core.SyncStatus, error) {
@@ -242,7 +252,8 @@ func (r *waitRun) loop(ctx context.Context) (core.SyncStatus, error) {
 }
 
 func (r *waitRun) observe(ctx context.Context, obj application) (core.SyncStatus, bool, error) {
-	status := assessFor(obj, r.app, r.pin, r.contains.check(ctx), r.watcher.now())
+	now := r.watcher.now()
+	status := assessFor(obj, r.app, r.pin, r.contains.check(ctx), now)
 	r.last, r.observed = status, true
 	r.logTransitions(ctx, status)
 	switch {
@@ -252,13 +263,38 @@ func (r *waitRun) observe(ctx context.Context, obj application) (core.SyncStatus
 	case status.Failure != nil && status.Failure.Reason == core.SyncReasonFailed:
 		r.watcher.logger.WarnContext(ctx, "argocd sync operation failed", r.attrs(slog.String("argocd_revision", status.Revision), slog.String("message", status.Failure.Message))...)
 		return status, true, fmt.Errorf("argocd: %w for %s at %s: %s", core.ErrSyncFailed, r.app, status.Revision, status.Failure.Message)
-	default:
+	case !degradedAtPin(status):
 		return status, false, nil
 	}
+	if r.degraded.IsZero() || r.degraded.After(now) {
+		r.degraded = now
+	}
+	if now.Sub(r.degraded) < r.watcher.grace {
+		return status, false, nil
+	}
+	failure := *status.Failure
+	failure.Reason = core.SyncReasonStayedDegraded
+	failure.Class = core.SyncReasonStayedDegraded.Class(true)
+	status.Failure = &failure
+	r.last = status
+	r.watcher.logger.WarnContext(ctx, "argocd application stayed degraded", r.attrs(slog.String("argocd_revision", status.Revision), slog.String("message", failure.Message))...)
+	return status, true, fmt.Errorf("argocd: %w for %s at %s: %s", core.ErrSyncDegraded, r.watcher.grace, status.Revision, failure.Message)
+}
+
+func degradedAtPin(status core.SyncStatus) bool {
+	return status.Failure != nil && status.Failure.Reason == core.SyncReasonDegraded
+}
+
+func (r *waitRun) streamTimeout() time.Duration {
+	timeout := r.watcher.resync + watchGrace
+	if !degradedAtPin(r.last) {
+		return timeout
+	}
+	return min(timeout, max(r.degraded.Add(r.watcher.grace).Sub(r.watcher.now()), time.Millisecond))
 }
 
 func (r *waitRun) watch(ctx context.Context, resourceVersion string) (core.SyncStatus, bool, error) {
-	streamCtx, cancel := context.WithTimeout(ctx, r.watcher.resync+watchGrace)
+	streamCtx, cancel := context.WithTimeout(ctx, r.streamTimeout())
 	defer cancel()
 	query := url.Values{
 		"watch":               {"1"},

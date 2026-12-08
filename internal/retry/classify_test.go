@@ -44,6 +44,22 @@ func degraded(message string) engine.Failure {
 	return syncFailure(core.SyncReasonDegraded, core.FailureVersion, message)
 }
 
+func stayedDegraded(message string, change func(*core.Deployment)) engine.Failure {
+	f := syncFailure(core.SyncReasonStayedDegraded, core.FailureVersion, message)
+	if change != nil {
+		change(&f.Deployment)
+	}
+	return f
+}
+
+func rollback(d *core.Deployment) {
+	d.Kind = core.KindRollback
+}
+
+func promoted(d *core.Deployment) {
+	d.Image, d.Digest, d.PreviousDigest = core.ImageRef{}, "", ""
+}
+
 type podOption func(*core.PodStatus)
 
 func pod(name, node string, digest core.Digest, opts ...podOption) core.PodStatus {
@@ -173,6 +189,51 @@ func TestClassify(t *testing.T) {
 			in:          retry.Input{Failure: degraded("application health is degraded")},
 			wantVerdict: core.FailureUnknown,
 			wantSummary: "unknown: degraded: application health is degraded",
+		},
+		{
+			name:        "stayed degraded without signals is the version",
+			in:          retry.Input{Failure: stayedDegraded("application health is degraded", nil)},
+			wantVerdict: core.FailureVersion,
+			wantSummary: "version: stayed_degraded: application health is degraded",
+		},
+		{
+			name:        "stayed degraded on a rollback without signals is unknown",
+			in:          retry.Input{Failure: stayedDegraded("application health is degraded", rollback)},
+			wantVerdict: core.FailureUnknown,
+		},
+		{
+			name:         "stayed degraded with a crash loop only in the text is the version",
+			in:           retry.Input{Failure: stayedDegraded("application health is degraded; Deployment blog: CrashLoopBackOff", nil)},
+			wantVerdict:  core.FailureVersion,
+			wantSignals:  []retry.Signal{retry.SignalCrashLoop},
+			wantEvidence: "stayed degraded",
+		},
+		{
+			name:         "stayed degraded with a crash loop on one node is the version",
+			in:           retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
+			wantVerdict:  core.FailureVersion,
+			wantEvidence: "stayed degraded",
+		},
+		{
+			name:         "stayed degraded on a promoted app with a crash loop is the version",
+			in:           retry.Input{Failure: stayedDegraded("x", promoted), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
+			wantVerdict:  core.FailureVersion,
+			wantEvidence: "stayed degraded",
+		},
+		{
+			name:        "stayed degraded with failing image pulls is transient",
+			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-3", digestNew, waiting("ImagePullBackOff"))}, PodsInspected: true},
+			wantVerdict: core.FailureTransient,
+			wantSignals: []retry.Signal{retry.SignalImagePull},
+		},
+		{
+			name: "stayed degraded where the previous version is also unhealthy on the node is transient",
+			in: retry.Input{Failure: stayedDegraded("x", nil), PodsInspected: true, Pods: []core.PodStatus{
+				pod("new", "pi-2", digestNew, crashing(1)),
+				pod("old", "pi-2", digestOld, waiting("CrashLoopBackOff")),
+			}},
+			wantVerdict:  core.FailureTransient,
+			wantEvidence: "hardware",
 		},
 		{
 			name:        "progressing without signals",

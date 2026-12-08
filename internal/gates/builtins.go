@@ -11,8 +11,6 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/metrics"
 )
 
-const DefaultDegradedGrace = time.Minute
-
 type Builtins struct {
 	Tracked       TrackedChecks
 	Live          LiveChecks
@@ -46,7 +44,7 @@ func RegisterBuiltins(r *Registry, deps Builtins) error {
 		deps.Now = time.Now
 	}
 	if deps.DegradedGrace == 0 {
-		deps.DegradedGrace = DefaultDegradedGrace
+		deps.DegradedGrace = core.DefaultDegradedGrace
 	}
 
 	definitions := []struct {
