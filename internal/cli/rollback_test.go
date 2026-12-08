@@ -39,10 +39,10 @@ func TestRollbackCommand(t *testing.T) {
 		},
 		{
 			name:       "explicit target and reason",
-			args:       []string{"rollback", "blog", "--to", "41", "--reason", " checkout errors "},
-			body:       `{"deployment":{"id":9,"number":5,"image":{"repository":"ghcr.io/acme/blog","digest":"` + cliGoodDigest + `"}},"rolled_back":{"id":7,"number":3},"block":null,"cancelled":[]}`,
-			wantBody:   `{"to_deployment_number":41,"reason":"checkout errors"}`,
-			wantStdout: "rollback #5 queued for blog: ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment #3)\n",
+			args:       []string{"rollback", "blog", "--to", "#2", "--reason", " checkout errors "},
+			body:       `{"deployment":{"id":9,"number":5,"image":{"repository":"ghcr.io/acme/blog","digest":"` + cliGoodDigest + `"}},"rolled_back":{"id":7,"number":3},"to":{"id":58,"number":2},"block":null,"cancelled":[]}`,
+			wantBody:   `{"to_deployment_number":2,"reason":"checkout errors"}`,
+			wantStdout: "rollback #5 queued for blog: #2 (id 58), ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment #3)\n",
 		},
 		{
 			name: "confirmed migration rollback",
@@ -115,7 +115,8 @@ func TestRollbackCommandErrors(t *testing.T) {
 	}{
 		{name: "no app", args: []string{"rollback"}, wantStderr: "accepts 1 arg"},
 		{name: "invalid app", args: []string{"rollback", "Blog!"}, wantStderr: "app name"},
-		{name: "bad target", args: []string{"rollback", "blog", "--to", "0"}, wantStderr: "--to: must be a positive deployment number"},
+		{name: "bad target", args: []string{"rollback", "blog", "--to", "0"}, wantStderr: "--to: deployment number: must be a positive integer, got \"0\""},
+		{name: "target that is not a number", args: []string{"rollback", "blog", "--to", "sha256:abc"}, wantStderr: "--to: deployment number: must be a positive integer"},
 		{name: "bad output", args: []string{"rollback", "blog", "-o", "yaml"}, wantStderr: `--output: must be table or json, got "yaml"`},
 		{
 			name:         "nothing to roll back to",

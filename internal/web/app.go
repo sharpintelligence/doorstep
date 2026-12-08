@@ -18,6 +18,7 @@ type appForm struct {
 	Urgent         bool
 	DeployReason   string
 	RollbackTo     string
+	RollbackToID   string
 	RollbackReason string
 	LockReason     string
 	LockExpiresIn  string
@@ -149,7 +150,7 @@ func (v appView) RollbackURL(number core.DeploymentNumber) string {
 	if v.Before > 0 {
 		sep = "&"
 	}
-	return v.pageURL(v.Before) + sep + "rollback=" + strconv.FormatInt(int64(number), 10) + "#rollback"
+	return v.pageURL(v.Before) + sep + "rollback_to=" + strconv.FormatInt(int64(number), 10) + "#rollback"
 }
 
 func (v appView) Shown() string {
@@ -185,7 +186,8 @@ func (h *Handler) appPage(w http.ResponseWriter, r *http.Request) {
 		}
 		before = id
 	}
-	h.renderApp(w, r, app, before, http.StatusOK, "", appForm{RollbackTo: r.URL.Query().Get("rollback")})
+	q := r.URL.Query()
+	h.renderApp(w, r, app, before, http.StatusOK, "", appForm{RollbackTo: q.Get("rollback_to"), RollbackToID: q.Get("rollback")})
 }
 
 func (h *Handler) renderApp(w http.ResponseWriter, r *http.Request, app App, before core.DeploymentID, status int, message string, form appForm) {
@@ -193,6 +195,9 @@ func (h *Handler) renderApp(w http.ResponseWriter, r *http.Request, app App, bef
 	if err != nil {
 		h.internalError(w, r, err)
 		return
+	}
+	if form.RollbackTo == "" && form.RollbackToID != "" {
+		form.RollbackTo = h.numberOf(r.Context(), app, form.RollbackToID)
 	}
 	view.Form = form
 	view.selectRollback(form.RollbackTo, r.Method == http.MethodPost)
@@ -206,6 +211,18 @@ func (h *Handler) renderApp(w http.ResponseWriter, r *http.Request, app App, bef
 	p.setLocks(view.freeze, view.lockCount)
 	p.Live = view.pageURL(before)
 	h.render(w, r, status, "app", p)
+}
+
+func (h *Handler) numberOf(ctx context.Context, app App, idRaw string) string {
+	id, err := parseID(idRaw)
+	if err != nil {
+		return ""
+	}
+	d, err := h.history.GetDeployment(ctx, id)
+	if err != nil || d.Target != app.Target {
+		return ""
+	}
+	return strconv.FormatInt(int64(d.Number), 10)
 }
 
 func (h *Handler) loadApp(ctx context.Context, app App, before core.DeploymentID) (appView, error) {

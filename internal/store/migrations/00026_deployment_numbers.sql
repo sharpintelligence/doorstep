@@ -4,6 +4,8 @@ ALTER TABLE apps ADD COLUMN deployment_seq bigint NOT NULL DEFAULT 0;
 ALTER TABLE deployments ADD COLUMN number bigint
     CONSTRAINT deployments_number_check CHECK (number > 0);
 
+ALTER TABLE deployments DISABLE TRIGGER deployments_set_updated_at;
+
 UPDATE deployments d
 SET number = n.number
 FROM (
@@ -11,6 +13,8 @@ FROM (
     FROM deployments
 ) n
 WHERE d.id = n.id;
+
+ALTER TABLE deployments ENABLE TRIGGER deployments_set_updated_at;
 
 UPDATE apps a
 SET deployment_seq = n.number

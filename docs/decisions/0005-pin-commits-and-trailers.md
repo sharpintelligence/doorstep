@@ -72,9 +72,13 @@ Trailers, head branches and staging names would read better with the number, and
 
 Not added: the first sentence of the message names the number for people and `Doorstep-URL` links the numbered page, so the trailer would have no reader, and the vocabulary stays fixed.
 
-### `rollback --to` taking the number (chosen) or the id
+### `rollback --to`: the number (chosen), the id with a new `--to-number`, or an `id:` prefix
 
-A rollback target is picked from the app page or `doorstep deployments`, which show numbers; an id typed there would pick an unrelated deployment. An integer cannot say which of the two it is, so `--to` takes only the number, and the API keeps `to_deployment_id` beside `to_deployment_number`. `doorstep deployment` and `doorstep cancel` take `<app> <number>` and still accept a bare id, since the two forms differ in argument count.
+A rollback target is picked from the app page or `doorstep deployments`, which show numbers. Keeping `--to` for the id and adding `--to-number` would make a copied `#7` silently roll back to whichever deployment has id 7. An `id:` prefix is syntax nothing needs yet. So `--to` takes the number, written `7` or `#7`; a number the app does not have is refused with the app's range (`blog has no deployment #9; its deployments are #1 to #7`), and the output names the target as `#7 (id 58)`, as does the confirmation for a rollback across a release flagged as not safely reversible. The API keeps `to_deployment_id` beside `to_deployment_number`, so an older CLI keeps working.
+
+### Naming a deployment in `doorstep deployment` and `doorstep cancel`
+
+Both take `<app> <number>`. The id needs `--id`: a bare integer looks like the number the CLI prints, and `doorstep cancel 7` would otherwise cancel whatever deployment of any app has id 7.
 
 ### Contents API (chosen for pins) or Git Data API
 
@@ -107,7 +111,7 @@ Trusting the branch name would let anyone with push access add commits to a door
 ## Consequences
 
 - Trailer names, the `doorstep/<app>-<id>` branch name and the `deploy/<app>` branch name are now part of users' repositories; renaming them needs a path that still parses old history.
-- Every deployment has two identifiers. Scripts that read `id` from the API or pass an id to `doorstep deployment` or `cancel` keep working; one that passed an id to `doorstep rollback --to` must pass the number. `deployments.number` is nullable until a later contract migration makes it `NOT NULL`.
+- Every deployment has two identifiers. Scripts that read `id` from the API keep working; one that passed an id to `doorstep deployment` or `cancel` must pass `--id`, and one that passed an id to `doorstep rollback --to` must pass the number. A web rollback form or confirmation rendered before the upgrade posts `to_deployment_id`, which is still honoured, and an older `?rollback=<id>` link still preselects that deployment; newer links use `?rollback_to=<number>`. `deployments.number` is nullable until a later contract migration makes it `NOT NULL`.
 - Pin files must be regular files of at most 1 MiB with the pinned value as a single-line string. Unusual YAML around the pin is an error.
 - With `gitops.pin_source_ref`, kustomize remote URL forms are part of what doorstep parses. An entry written in a form doorstep does not recognise as `source.repo` stays unpinned; when none is recognised, the pin fails with `ErrPinNotFound`. Only one app per kustomization may pin the source ref, because two apps would move the same entries to different commits. A source entry under `bases`, `generators` or `transformers` is refused with `ErrUnsupportedYAML` rather than left behind.
 - With `gitops.pin_source_ref`, confirming a deploy reads the kustomization a second time, and up to a third time at the pin commit when the ref on the branch differs. Source entries that are removed or no longer agree on one ref count as a reverted ref. A rollback between two commits with one digest blocks only the replaced commit, and commit-only blocks are not mirrored to git ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)).

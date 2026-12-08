@@ -103,11 +103,12 @@ func TestRollback(t *testing.T) {
 	}
 
 	tests := []struct {
-		name    string
-		setup   func(f *fakeRepo, h history) []core.Deployment
-		request func(h history, extra []core.Deployment) rollback.Request
-		want    want
-		wantErr error
+		name       string
+		setup      func(f *fakeRepo, h history) []core.Deployment
+		request    func(h history, extra []core.Deployment) rollback.Request
+		want       want
+		wantErr    error
+		wantErrMsg string
 	}{
 		{
 			name: "default target is the previous success",
@@ -268,9 +269,10 @@ func TestRollback(t *testing.T) {
 			wantErr: core.ErrInvalidRollback,
 		},
 		{
-			name:    "explicit deployment number that does not exist",
-			request: func(history, []core.Deployment) rollback.Request { return rollback.Request{ToNumber: numberPtr(999)} },
-			wantErr: core.ErrInvalidRollback,
+			name:       "explicit deployment number that does not exist",
+			request:    func(history, []core.Deployment) rollback.Request { return rollback.Request{ToNumber: numberPtr(999)} },
+			wantErr:    core.ErrInvalidRollback,
+			wantErrMsg: "blog has no deployment #999; its deployments are #1 to #3",
 		},
 		{
 			name:    "explicit digest never deployed",
@@ -341,8 +343,8 @@ func TestRollback(t *testing.T) {
 
 			got, err := svc.Rollback(t.Context(), req)
 			if tt.wantErr != nil {
-				if !errors.Is(err, tt.wantErr) {
-					t.Fatalf("Rollback error = %v, want %v", err, tt.wantErr)
+				if !errors.Is(err, tt.wantErr) || !strings.Contains(err.Error(), tt.wantErrMsg) {
+					t.Fatalf("Rollback error = %v, want %v containing %q", err, tt.wantErr, tt.wantErrMsg)
 				}
 				after := f.snapshot()
 				if len(after.deployments) != len(before.deployments) || len(after.blocks) != len(before.blocks) || len(after.audit) != 0 {

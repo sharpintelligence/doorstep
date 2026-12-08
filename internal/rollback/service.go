@@ -174,9 +174,28 @@ func requestedDeployment(ctx context.Context, tx Repository, req Request) (core.
 		d, err = tx.GetDeployment(ctx, *req.ToDeployment)
 	}
 	if errors.Is(err, core.ErrNotFound) {
-		return core.Deployment{}, fmt.Errorf("%w: %s has no deployment %s", core.ErrInvalidRollback, req.Target, name)
+		known, rangeErr := numberRange(ctx, tx, req.Target)
+		if rangeErr != nil {
+			return core.Deployment{}, rangeErr
+		}
+		return core.Deployment{}, fmt.Errorf("%w: %s has no deployment %s; %s", core.ErrInvalidRollback, req.Target.App, name, known)
 	}
 	return d, err
+}
+
+func numberRange(ctx context.Context, tx Repository, t core.Target) (string, error) {
+	page, err := tx.ListDeployments(ctx, store.DeploymentFilter{App: t.App, Environment: t.Environment, Limit: 1})
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case len(page.Items) == 0:
+		return "it has no deployments yet", nil
+	case page.Items[0].Number == 1:
+		return "its only deployment is #1", nil
+	default:
+		return "its deployments are #1 to " + page.Items[0].Number.Ref(), nil
+	}
 }
 
 func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error) {

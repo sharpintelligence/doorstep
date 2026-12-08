@@ -9,6 +9,7 @@ import (
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/deploys"
+	"github.com/sharpintelligence/doorstep/internal/rollback"
 	"github.com/sharpintelligence/doorstep/internal/store"
 )
 
@@ -88,10 +89,10 @@ func TestDeploymentPageByNumber(t *testing.T) {
 func TestAppPageShowsDeploymentNumbers(t *testing.T) {
 	t.Parallel()
 
-	html := pageAs(t, numberedFakes(), "/apps/blog?rollback=1", deployer)
+	html := pageAs(t, numberedFakes(), "/apps/blog?rollback_to=1", deployer)
 	for _, want := range []string{
 		`<a href="/apps/blog/deployments/3">#3</a> rollback of <a href="/apps/blog/deployments/2">#2</a>`,
-		`<a href="/apps/blog?rollback=1#rollback">Roll back to this</a>`,
+		`<a href="/apps/blog?rollback_to=1#rollback">Roll back to this</a>`,
 		`<option value="1" selected>#1 · `,
 		`>Roll back blog to #1</button>`,
 		"Showing #3 to #1",
@@ -170,5 +171,55 @@ func TestActionsByDeploymentNumber(t *testing.T) {
 			}
 			tt.check(t, f)
 		})
+	}
+}
+
+func TestOldRollbackLinksNameAnID(t *testing.T) {
+	t.Parallel()
+
+	html := pageAs(t, numberedFakes(), "/apps/blog?rollback=57", deployer)
+	if !strings.Contains(html, `<option value="1" selected>#1 · `) || !strings.Contains(html, ">Roll back blog to #1</button>") {
+		t.Errorf("a link carrying id 57 does not preselect its deployment #1:\n%s", html)
+	}
+	html = pageAs(t, numberedFakes(), "/apps/blog?rollback=1", deployer)
+	if strings.Contains(html, " selected>#") {
+		t.Errorf("a link carrying id 1 preselected deployment #1, which has id 57")
+	}
+	html = pageAs(t, numberedFakes(), "/apps/blog?rollback=59", deployer)
+	if strings.Contains(html, " selected>#") {
+		t.Errorf("a link carrying the id of another app's deployment preselected a target")
+	}
+}
+
+func TestRollbackFormFromBeforeTheUpgrade(t *testing.T) {
+	t.Parallel()
+
+	f := numberedFakes()
+	rec := serve(t, newMux(t, f.options(io.Discard)), call{method: http.MethodPost, path: "/apps/blog/rollback", form: url.Values{"to_deployment_id": {"57"}}, principal: &deployer})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d:\n%s", rec.Code, rec.Body.String())
+	}
+	if req := f.rollbacks.requests[0]; req.ToDeployment == nil || *req.ToDeployment != 57 || req.ToNumber != nil {
+		t.Errorf("request = %+v, want deployment id 57", req)
+	}
+
+	f = numberedFakes()
+	crossed := f.history.histories[58].Deployment
+	f.rollbacks.rollbackErr = func(req rollback.Request) error {
+		if req.ConfirmMigration {
+			return nil
+		}
+		to := deployment(57, core.StateSucceeded)
+		to.Number = 1
+		return &core.MigrationRollbackError{To: to, Migrations: []core.Deployment{crossed}}
+	}
+	rec = serve(t, newMux(t, f.options(io.Discard)), call{method: http.MethodPost, path: "/apps/blog/rollback", form: url.Values{"to_deployment_id": {"57"}}, principal: &deployer})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `<input type="hidden" name="to_deployment_number" value="1">`) {
+		t.Errorf("confirmation page = %d, want it to carry deployment #1:\n%s", rec.Code, rec.Body.String())
+	}
+
+	rec = serve(t, newMux(t, numberedFakes().options(io.Discard)), call{method: http.MethodPost, path: "/apps/blog/rollback", form: url.Values{"to_deployment_id": {"x"}}, principal: &deployer})
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("a malformed id = %d, want 400", rec.Code)
 	}
 }

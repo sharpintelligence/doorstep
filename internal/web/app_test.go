@@ -182,7 +182,7 @@ func TestAppRollbackTargets(t *testing.T) {
 
 	html := pageAs(t, appFakes(), "/apps/blog", deployer)
 	history := between(t, html, `<section aria-labelledby="history-heading">`, `</section>`)
-	if want := `<td class="app-row-action"><a href="/apps/blog?rollback=17#rollback">Roll back to this</a></td>`; !strings.Contains(history, want) {
+	if want := `<td class="app-row-action"><a href="/apps/blog?rollback_to=17#rollback">Roll back to this</a></td>`; !strings.Contains(history, want) {
 		t.Errorf("history lacks %q", want)
 	}
 	if n := strings.Count(history, "Roll back to this"); n != 1 {
@@ -211,10 +211,10 @@ func TestAppRollbackLinkPreselectsTheTarget(t *testing.T) {
 		path     string
 		selected bool
 	}{
-		{"/apps/blog?rollback=17", true},
-		{"/apps/blog?before=17&rollback=17", true},
-		{"/apps/blog?rollback=18", false},
-		{"/apps/blog?rollback=x", false},
+		{"/apps/blog?rollback_to=17", true},
+		{"/apps/blog?before=17&rollback_to=17", true},
+		{"/apps/blog?rollback_to=18", false},
+		{"/apps/blog?rollback_to=x", false},
 	} {
 		html := pageAs(t, appFakes(), tt.path, deployer)
 		rail := between(t, html, `<aside class="app-rail"`, `</aside>`)
@@ -226,7 +226,7 @@ func TestAppRollbackLinkPreselectsTheTarget(t *testing.T) {
 		}
 	}
 	html := pageAs(t, appFakes(), "/apps/blog?before=17", deployer)
-	if want := `<a href="/apps/blog?before=17&amp;rollback=17#rollback">Roll back to this</a>`; !strings.Contains(html, want) {
+	if want := `<a href="/apps/blog?before=17&amp;rollback_to=17#rollback">Roll back to this</a>`; !strings.Contains(html, want) {
 		t.Errorf("older page lacks %q", want)
 	}
 }

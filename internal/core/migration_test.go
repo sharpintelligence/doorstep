@@ -58,7 +58,7 @@ func TestMigrationRollbackError(t *testing.T) {
 				To:         Deployment{ID: 41, Number: 11},
 				Migrations: []Deployment{{ID: 44, Number: 14, Migration: true, MigrationReason: "label db-migration on #12 (abc1234)"}},
 			},
-			wantParts: []string{"deployment #11", "deployment #14 (label db-migration on #12 (abc1234))", "confirm_migration_rollback=true", "--confirm-migration-rollback"},
+			wantParts: []string{"deployment #11 (id 41)", "deployment #14 (label db-migration on #12 (abc1234))", "confirm_migration_rollback=true", "--confirm-migration-rollback"},
 			wantIDs:   []DeploymentID{44},
 		},
 		{

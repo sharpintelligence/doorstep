@@ -94,9 +94,9 @@ func TestCancelCommand(t *testing.T) {
 		wantStdout string
 	}{
 		{name: "by app and number", args: []string{"cancel", "blog", "6"}, wantPath: "/api/v1/apps/blog/deployments/6/cancel", wantBody: `{}`, wantStdout: "deployment #6 of blog cancelled\n"},
-		{name: "plain", args: []string{"cancel", "42"}, wantPath: "/api/v1/deployments/42/cancel", wantBody: `{}`, wantStdout: "deployment #6 of blog cancelled\n"},
+		{name: "plain", args: []string{"cancel", "--id", "42"}, wantPath: "/api/v1/deployments/42/cancel", wantBody: `{}`, wantStdout: "deployment #6 of blog cancelled\n"},
 		{name: "reason", args: []string{"cancel", "blog", "6", "--reason", "wrong commit"}, wantPath: "/api/v1/apps/blog/deployments/6/cancel", wantBody: `{"reason":"wrong commit"}`, wantStdout: "deployment #6 of blog cancelled\n"},
-		{name: "json", args: []string{"cancel", "42", "-o", "json"}, wantPath: "/api/v1/deployments/42/cancel", wantBody: `{}`, wantStdout: "{\n  \"deployment\": {\n    \"id\": 42,\n    \"number\": 6,\n    \"app\": \"blog\",\n    \"state\": \"cancelled\"\n  }\n}\n"},
+		{name: "json", args: []string{"cancel", "--id", "42", "-o", "json"}, wantPath: "/api/v1/deployments/42/cancel", wantBody: `{}`, wantStdout: "{\n  \"deployment\": {\n    \"id\": 42,\n    \"number\": 6,\n    \"app\": \"blog\",\n    \"state\": \"cancelled\"\n  }\n}\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -139,13 +139,15 @@ func TestDeployAndCancelCommandErrors(t *testing.T) {
 			body:       `{"error":{"code":"commit_not_on_branch","message":"commit is not on the app's branch: 3f1c0d9e is not reachable from main"}}`,
 			wantStderr: "doorstep: commit is not on the app's branch", wantRequests: 1,
 		},
-		{name: "cancel without id", args: []string{"cancel"}, wantStderr: "accepts between 1 and 2 arg(s)"},
+		{name: "cancel without a deployment", args: []string{"cancel"}, wantStderr: "name the deployment as <app> <number>"},
+		{name: "cancel a bare number", args: []string{"cancel", "7"}, wantStderr: "name the deployment as <app> <number>, for example blog 7, or by its id with --id"},
+		{name: "cancel both forms", args: []string{"cancel", "blog", "7", "--id", "42"}, wantStderr: "not both"},
 		{name: "cancel bad number", args: []string{"cancel", "blog", "0"}, wantStderr: "deployment number: must be a positive integer"},
 		{name: "cancel invalid app", args: []string{"cancel", "Blog!", "1"}, wantStderr: "app name"},
-		{name: "cancel bad id", args: []string{"cancel", "abc"}, wantStderr: "deployment id: must be a positive integer"},
-		{name: "cancel zero", args: []string{"cancel", "0"}, wantStderr: "deployment id: must be a positive integer"},
+		{name: "cancel bad id", args: []string{"cancel", "--id", "abc"}, wantStderr: "--id: deployment id: must be a positive integer"},
+		{name: "cancel zero", args: []string{"cancel", "--id", "0"}, wantStderr: "--id: deployment id: must be a positive integer"},
 		{
-			name: "cancel finished", args: []string{"cancel", "42"}, status: http.StatusConflict,
+			name: "cancel finished", args: []string{"cancel", "blog", "6"}, status: http.StatusConflict,
 			body:       `{"error":{"code":"not_cancellable","message":"deployment is not cancellable: deployment 42 is already succeeded"}}`,
 			wantStderr: "already succeeded", wantRequests: 1,
 		},

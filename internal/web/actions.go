@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -174,7 +175,11 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	toRaw := strings.TrimSpace(r.PostFormValue("to_deployment_number"))
-	form := appForm{RollbackTo: toRaw, RollbackReason: r.PostFormValue("reason"), Failed: "rollback"}
+	idRaw := ""
+	if toRaw == "" {
+		idRaw = strings.TrimSpace(r.PostFormValue("to_deployment_id"))
+	}
+	form := appForm{RollbackTo: toRaw, RollbackToID: idRaw, RollbackReason: r.PostFormValue("reason"), Failed: "rollback"}
 	req := rollback.Request{
 		Target:           app.Target,
 		Reason:           form.RollbackReason,
@@ -190,6 +195,14 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 		}
 		req.ToNumber = &to
 	}
+	if idRaw != "" {
+		to, err := parseID(idRaw)
+		if err != nil {
+			h.renderApp(w, r, app, 0, http.StatusBadRequest, "Not rolled back: the deployment to roll back to must be a deployment number.", appForm{RollbackReason: form.RollbackReason, Failed: "rollback"})
+			return
+		}
+		req.ToDeployment = &to
+	}
 	result, err := h.rollbacks.Rollback(r.Context(), req)
 	if err == nil {
 		seeOther(w, result.Rollback.Path(), "rollback_queued")
@@ -197,6 +210,9 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 	}
 	if crossing, ok := errors.AsType[*core.MigrationRollbackError](err); ok {
 		view := confirmMigrationView{App: app, To: crossing.To, Migrations: crossing.Migrations, ToNumber: toRaw, Reason: form.RollbackReason}
+		if idRaw != "" {
+			view.ToNumber = strconv.FormatInt(int64(crossing.To.Number), 10)
+		}
 		p := h.newPage(r, "Confirm rollback of "+app.Name, "apps", view)
 		p.Crumbs = []crumb{{Text: "Apps", URL: "/"}, {Text: app.Name, URL: "/apps/" + url.PathEscape(app.Name)}}
 		h.render(w, r, http.StatusConflict, "confirm_migration", p)

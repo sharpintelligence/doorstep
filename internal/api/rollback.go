@@ -21,6 +21,7 @@ type rollbackRequest struct {
 type rollbackResponse struct {
 	Deployment       deployment              `json:"deployment"`
 	RolledBack       deployment              `json:"rolled_back"`
+	To               deployment              `json:"to"`
 	Block            *blockResponse          `json:"block"`
 	Cancelled        []core.DeploymentID     `json:"cancelled"`
 	CancelledNumbers []core.DeploymentNumber `json:"cancelled_numbers"`
@@ -93,6 +94,7 @@ func (a *api) rollbackApp(w http.ResponseWriter, r *http.Request, caller Caller)
 	resp := rollbackResponse{
 		Deployment:       newDeployment(result.Rollback),
 		RolledBack:       newDeployment(result.RolledBack),
+		To:               newDeployment(result.To),
 		Cancelled:        make([]core.DeploymentID, 0, len(result.Cancelled)),
 		CancelledNumbers: make([]core.DeploymentNumber, 0, len(result.Cancelled)),
 		Migrations:       newDeployments(result.Migrations),

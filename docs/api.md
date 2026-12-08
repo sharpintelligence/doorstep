@@ -21,7 +21,7 @@ JSON under `/api/v1` on the main listener, authenticated with `Authorization: Be
 | `POST /apps/{app}/commits/{sha}/gates/{gate}` | `reporter` | report an [external gate](gates.md#external) by commit |
 | `POST /deployments/{id}/gates/{gate}` | `reporter` | report an external gate by deployment |
 
-Behaviour behind each action is in [operating.md](operating.md). A manual deploy must name a commit reachable from the app's branch; merging stays the approval. Repeating a deploy of a commit already queued returns that deployment with `"created": false`. A created deploy or rollback answers with `Location` set to its `/apps/{app}/deployments/{number}` path.
+Behaviour behind each action is in [operating.md](operating.md). A manual deploy must name a commit reachable from the app's branch; merging stays the approval. Repeating a deploy of a commit already queued returns that deployment with `"created": false`. A created deploy or rollback answers with `Location` set to its `/apps/{app}/deployments/{number}` path. A rollback answers with the new `deployment`, the `rolled_back` one, the `to` deployment whose version it restores, `block`, `cancelled` and `cancelled_numbers`, and `migrations`.
 
 ## Deployment numbers
 

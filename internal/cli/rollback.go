@@ -50,6 +50,7 @@ type blockInfo struct {
 type rollbackInfo struct {
 	Deployment deploymentInfo   `json:"deployment"`
 	RolledBack deploymentInfo   `json:"rolled_back"`
+	To         deploymentInfo   `json:"to"`
 	Block      *blockInfo       `json:"block"`
 	Cancelled  []int64          `json:"cancelled_numbers"`
 	Migrations []deploymentInfo `json:"migrations"`
@@ -83,20 +84,20 @@ func (b blockInfo) files() string {
 }
 
 func newRollbackCommand(lookupEnv LookupEnv) *cobra.Command {
-	var server, reason, output string
-	var to int64
+	var server, reason, output, to string
 	var confirmMigration bool
 	cmd := &cobra.Command{
 		Use:   "rollback <app> [--to <number>] [--reason <text>] [--confirm-migration-rollback]",
 		Short: "Roll an app back to its previous good version",
 		Long: "Roll an app back to its previous good version. doorstep queues a rollback deployment ahead of every other deploy, " +
 			"which re-pins the digest of the last successful deployment through the normal deploy path (for a promoted app, writes its content to deploy/<app>), cancels the deploy in flight, " +
-			"and blocks the version it replaces so it is not deployed again automatically. Use --to to pick an earlier successful deployment by its number, as the app page shows it. " +
+			"and blocks the version it replaces so it is not deployed again automatically. Use --to to pick an earlier successful deployment by its number in the app, as the app page and doorstep deployments show it (7 or #7). " +
+			"Before deployments were numbered per app, --to took the deployment's id; it now always means the number. " +
 			"Remove the block with doorstep unblock. A rollback that would undo a release flagged as not safely reversible (see migrations in the configuration) " +
 			"is refused until you confirm it with --confirm-migration-rollback, since the earlier version may not work with what that release changed.",
 		Example: "  doorstep rollback blog\n" +
-			"  doorstep rollback blog --to 41 --reason \"checkout errors\"\n" +
-			"  doorstep rollback blog --to 41 --confirm-migration-rollback",
+			"  doorstep rollback blog --to 7 --reason \"checkout errors\"\n" +
+			"  doorstep rollback blog --to '#7' --confirm-migration-rollback",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			app := args[0]
@@ -108,10 +109,11 @@ func newRollbackCommand(lookupEnv LookupEnv) *cobra.Command {
 			}
 			body := rollbackBody{Reason: strings.TrimSpace(reason), ConfirmMigrationRollback: confirmMigration}
 			if cmd.Flags().Changed(flagTo) {
-				if to <= 0 {
-					return fmt.Errorf("--%s: must be a positive deployment number, got %d", flagTo, to)
+				number, err := parseDeploymentNumber(to)
+				if err != nil {
+					return fmt.Errorf("--%s: %w", flagTo, err)
 				}
-				body.ToDeploymentNumber = &to
+				body.ToDeploymentNumber = &number
 			}
 			client, err := newAPIClient(cmd.Flags().Changed, server, lookupEnv)
 			if err != nil {
@@ -133,7 +135,7 @@ func newRollbackCommand(lookupEnv LookupEnv) *cobra.Command {
 	}
 	flags := cmd.Flags()
 	addServerFlag(flags, &server)
-	flags.Int64Var(&to, flagTo, 0, "roll back to the successful deployment with this number instead of the previous one")
+	flags.StringVar(&to, flagTo, "", "roll back to the successful deployment with this number in the app (7 or #7) instead of the previous one")
 	flags.StringVar(&reason, flagReason, "", "why the version is rolled back; recorded on the block")
 	flags.BoolVar(&confirmMigration, flagConfirmMigrationRollback, false, "confirm a rollback across releases flagged as not safely reversible")
 	flags.StringVarP(&output, flagOutput, "o", outputTable, "output format: table or json")
@@ -144,6 +146,9 @@ func writeRollback(out io.Writer, app string, r rollbackInfo) error {
 	version := r.Deployment.Image.Repository + "@" + shortDigest(r.Deployment.Image.Digest)
 	if r.Deployment.Image.Repository == "" {
 		version = "the content of " + printable(r.Deployment.Commit.Repository) + "@" + shortSHA(printable(r.Deployment.Commit.SHA))
+	}
+	if r.To.Number > 0 {
+		version = numberText(r.To.Number) + " (id " + strconv.FormatInt(r.To.ID, 10) + "), " + version
 	}
 	line := fmt.Sprintf("rollback %s queued for %s: %s (reverting deployment %s)", numberText(r.Deployment.Number), app, version, numberText(r.RolledBack.Number))
 	if r.Block != nil {

@@ -49,12 +49,12 @@ API commands talk to a running server:
 | Command | Does |
 | --- | --- |
 | `doorstep deploy <app> <sha> [--urgent] [--reason]` | queue a deploy of a commit on the app's branch |
-| `doorstep cancel <app> <number> [--reason]` | cancel an unfinished deployment; `doorstep cancel <id>` also works |
-| `doorstep rollback <app> [--to <number>] [--reason] [--confirm-migration-rollback]` | roll back ([operating.md](operating.md#rolling-back)) |
+| `doorstep cancel <app> <number> [--reason]` | cancel an unfinished deployment; `doorstep cancel --id <id>` names it by id |
+| `doorstep rollback <app> [--to <number>] [--reason] [--confirm-migration-rollback]` | roll back ([operating.md](operating.md#rolling-back)); `--to` takes the number in the app, `7` or `#7` |
 | `doorstep block <app> <digest\|sha> --reason` / `unblock` / `blocks` | manage blocks |
 | `doorstep lock [<app>\|--global] --reason [--for <duration>\|--until <time>]` / `unlock` / `locks` | freeze deploys |
 | `doorstep deployments <app> [--environment] [--state] [--kind] [--commit] [--digest] [--limit] [--cursor]` | history, newest first |
-| `doorstep deployment <app> <number>` | one deployment with gates, events and lineage; `doorstep deployment <id>` also works |
+| `doorstep deployment <app> <number>` | one deployment with gates, events and lineage; `doorstep deployment --id <id>` names it by id |
 | `doorstep queue <app>` | unfinished deployments in run order, and what the next one waits for |
 
 A deployment's number counts per app from 1, as the web UI shows it (`blog #7`); its id is unique across apps and is what the API's `id` field, older notifications and older links carry ([api.md](api.md#deployment-numbers)). `deploy`, `cancel`, `rollback`, `blocks`, `locks`, `deployments`, `deployment` and `queue` take `-o`/`--output` `table` or `json`.

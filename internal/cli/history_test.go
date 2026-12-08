@@ -153,7 +153,7 @@ func TestDeploymentCommand(t *testing.T) {
 		wantStdout string
 		wantParts  []string
 	}{
-		{name: "full lineage", args: []string{"deployment", "42"}, body: historyDetailJSON, wantPath: "/api/v1/deployments/42", wantParts: []string{
+		{name: "full lineage", args: []string{"deployment", "--id", "42"}, body: historyDetailJSON, wantPath: "/api/v1/deployments/42", wantParts: []string{
 			"deployment #12: deploy of blog (prod) failed\n",
 			"  digest:           " + cliBadDigest + "\n",
 			"  previous digest:  " + cliGoodDigest + "\n",
@@ -162,7 +162,7 @@ func TestDeploymentCommand(t *testing.T) {
 			"\nROLLBACKS\n", "\nRETRIES\n",
 		}},
 		{
-			name: "minimal queued deployment", args: []string{"deployment", "7"}, body: historyMinimalJSON, wantPath: "/api/v1/deployments/7",
+			name: "minimal queued deployment", args: []string{"deployment", "--id", "7"}, body: historyMinimalJSON, wantPath: "/api/v1/deployments/7",
 			wantStdout: "deployment #2: deploy of blog queued\n  trigger:  merge\n  created:  2026-11-23T12:00:00Z\n",
 		},
 		{
@@ -174,12 +174,12 @@ func TestDeploymentCommand(t *testing.T) {
 			wantParts: []string{"deployment #2: deploy of blog queued\n"},
 		},
 		{
-			name: "truncated events", args: []string{"deployment", "7"}, wantPath: "/api/v1/deployments/7",
+			name: "truncated events", args: []string{"deployment", "--id", "7"}, wantPath: "/api/v1/deployments/7",
 			body:      strings.Replace(strings.Replace(historyMinimalJSON, `"events":[]`, `"events":[{"type":"note","message":"m","occurred_at":"2026-11-23T12:00:00Z"}]`, 1), `"events_truncated":false`, `"events_truncated":true`, 1),
 			wantParts: []string{"\nEVENTS (older events omitted)\n"},
 		},
 		{
-			name: "json passthrough", args: []string{"deployment", "7", "-o", "json"}, body: `{"deployment":{"id":7}}`, wantPath: "/api/v1/deployments/7",
+			name: "json passthrough", args: []string{"deployment", "--id", "7", "-o", "json"}, body: `{"deployment":{"id":7}}`, wantPath: "/api/v1/deployments/7",
 			wantStdout: "{\n  \"deployment\": {\n    \"id\": 7\n  }\n}\n",
 		},
 	}
@@ -220,7 +220,7 @@ func TestDeploymentDetailTable(t *testing.T) {
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
 
-	code, stdout, stderr := runCLI(t, []string{"deployment", "42"}, map[string]string{EnvServerURL: srv.URL})
+	code, stdout, stderr := runCLI(t, []string{"deployment", "--id", "42"}, map[string]string{EnvServerURL: srv.URL})
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
@@ -279,16 +279,18 @@ func TestHistoryCommandsRejectBadInput(t *testing.T) {
 		{name: "cursor not canonical", args: []string{"deployments", "blog", "--cursor", "+5"}, wantStderr: "--cursor: must be a positive integer"},
 		{name: "deployments without app", args: []string{"deployments"}, wantStderr: "accepts 1 arg"},
 		{name: "deployments with two apps", args: []string{"deployments", "a", "b"}, wantStderr: "accepts 1 arg"},
-		{name: "deployment id zero", args: []string{"deployment", "0"}, wantStderr: `deployment id: must be a positive integer, got "0"`},
-		{name: "deployment id text", args: []string{"deployment", "x"}, wantStderr: `deployment id: must be a positive integer, got "x"`},
-		{name: "deployment id signed", args: []string{"deployment", "+1x"}, wantStderr: "deployment id: must be a positive integer"},
-		{name: "deployment bad output", args: []string{"deployment", "1", "-o", "yaml"}, wantStderr: "--output: must be table or json"},
-		{name: "deployment without id", args: []string{"deployment"}, wantStderr: "accepts between 1 and 2 arg(s)"},
-		{name: "deployment with three arguments", args: []string{"deployment", "blog", "1", "2"}, wantStderr: "accepts between 1 and 2 arg(s)"},
+		{name: "deployment id zero", args: []string{"deployment", "--id", "0"}, wantStderr: `--id: deployment id: must be a positive integer, got "0"`},
+		{name: "deployment id text", args: []string{"deployment", "--id", "x"}, wantStderr: `--id: deployment id: must be a positive integer, got "x"`},
+		{name: "deployment id signed", args: []string{"deployment", "--id", "+1x"}, wantStderr: "--id: deployment id: must be a positive integer"},
+		{name: "deployment bad output", args: []string{"deployment", "blog", "1", "-o", "yaml"}, wantStderr: "--output: must be table or json"},
+		{name: "deployment a bare number", args: []string{"deployment", "7"}, wantStderr: "name the deployment as <app> <number>, for example blog 7, or by its id with --id"},
+		{name: "deployment both forms", args: []string{"deployment", "blog", "7", "--id", "42"}, wantStderr: "not both"},
+		{name: "deployment without id", args: []string{"deployment"}, wantStderr: "name the deployment as <app> <number>"},
+		{name: "deployment with three arguments", args: []string{"deployment", "blog", "1", "2"}, wantStderr: "accepts at most 2 arg(s)"},
 		{name: "deployment app that is not a name", args: []string{"deployment", "a/b", "1"}, wantStderr: "app name"},
 		{name: "deployment number zero", args: []string{"deployment", "blog", "0"}, wantStderr: `deployment number: must be a positive integer, got "0"`},
 		{name: "deployment number text", args: []string{"deployment", "blog", "x"}, wantStderr: `deployment number: must be a positive integer, got "x"`},
-		{name: "deployment number alone", args: []string{"deployment", "#2"}, wantStderr: "to name a deployment by its number, give the app first"},
+		{name: "deployment number alone", args: []string{"deployment", "#2"}, wantStderr: "name the deployment as <app> <number>"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -332,7 +334,7 @@ func TestHistoryCommandsReportAPIErrors(t *testing.T) {
 			body: `{"error":{"code":"invalid_request","message":"unknown query parameter"}}`, wantStderr: "doorstep: unknown query parameter\n",
 		},
 		{
-			name: "not found", args: []string{"deployment", "42"}, status: http.StatusNotFound,
+			name: "not found", args: []string{"deployment", "--id", "42"}, status: http.StatusNotFound,
 			body: `{"error":{"code":"not_found","message":"deployment 42 not found"}}`, wantStderr: "doorstep: deployment 42 not found\n",
 		},
 		{
@@ -344,7 +346,7 @@ func TestHistoryCommandsReportAPIErrors(t *testing.T) {
 			body: `{"items":`, wantStderr: "decode response",
 		},
 		{
-			name: "malformed detail", args: []string{"deployment", "42"}, status: http.StatusOK,
+			name: "malformed detail", args: []string{"deployment", "blog", "4"}, status: http.StatusOK,
 			body: `[1]`, wantStderr: "decode response",
 		},
 	}

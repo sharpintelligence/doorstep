@@ -2,6 +2,7 @@ package deploys_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -71,8 +72,9 @@ func TestPostgresDeployAndCancel(t *testing.T) {
 	if last.To != core.StateCancelled || last.Actor != alice.String() || last.Message != "cancelled by user:oidc:alice: wrong commit" {
 		t.Fatalf("last event = %+v", last)
 	}
-	if _, err := svc.Cancel(ctx, deploys.CancelRequest{ID: d.ID, Actor: alice}); !errors.Is(err, deploys.ErrNotCancellable) {
-		t.Fatalf("second Cancel error = %v, want ErrNotCancellable", err)
+	_, err = svc.Cancel(ctx, deploys.CancelRequest{ID: d.ID, Actor: alice})
+	if !errors.Is(err, deploys.ErrNotCancellable) || !strings.Contains(err.Error(), "deployment "+d.Number.Ref()+" of blog is already cancelled") {
+		t.Fatalf("second Cancel error = %v, want ErrNotCancellable naming %s", err, d.Number.Ref())
 	}
 
 	audit, err := st.ListAudit(ctx, store.AuditFilter{Target: &blog})

@@ -56,7 +56,7 @@ doorstep rollback blog
 doorstep rollback blog --to 4 --reason "checkout errors"
 ```
 
-A rollback is a new deployment that re-pins an earlier digest, ahead of everything else in the queue. `--to` takes the target's number, as the app page and `doorstep deployments blog` show it (`#4`). Without `--to` the target is the last succeeded deployment with a different, unblocked digest. With `gitops.pin_source_ref`, a different commit with the same digest also counts as a different version, since its manifests differ. It also:
+A rollback is a new deployment that re-pins an earlier digest, ahead of everything else in the queue. `--to` takes the target's number in the app, `4` or `#4`, as the app page and `doorstep deployments blog` show it; earlier releases took the deployment's id here, so scripts that passed an id must pass the number. A number the app does not have is refused with the app's range, and the output names the target with its id, `#4 (id 41)`. Without `--to` the target is the last succeeded deployment with a different, unblocked digest. With `gitops.pin_source_ref`, a different commit with the same digest also counts as a different version, since its manifests differ. It also:
 
 - cancels the deployment it replaces if still running, and queued deploys of the same commit;
 - **blocks** the replaced version so it is not deployed again automatically (only its commit when the target has the same digest);

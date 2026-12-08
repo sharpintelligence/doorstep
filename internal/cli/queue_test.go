@@ -103,7 +103,7 @@ func TestDeploymentCommandShowsWhatAQueuedDeployWaitsFor(t *testing.T) {
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
 
-	code, stdout, stderr := runCLI(t, []string{"deployment", "7"}, map[string]string{EnvServerURL: srv.URL})
+	code, stdout, stderr := runCLI(t, []string{"deployment", "blog", "2"}, map[string]string{EnvServerURL: srv.URL})
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}

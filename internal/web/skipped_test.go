@@ -46,7 +46,7 @@ func TestAppHistoryShowsSkippedDeployments(t *testing.T) {
 	if strings.Contains(body, `value="7"`) || strings.Contains(body, "rollback=7") {
 		t.Error("app page offers to roll back to a skipped deployment")
 	}
-	if !strings.Contains(body, `<a href="/apps/blog?rollback=6#rollback">Roll back to this</a>`) || !strings.Contains(body, `<option value="6">`) {
+	if !strings.Contains(body, `<a href="/apps/blog?rollback_to=6#rollback">Roll back to this</a>`) || !strings.Contains(body, `<option value="6">`) {
 		t.Error("app page no longer offers to roll back to the succeeded deployment")
 	}
 }

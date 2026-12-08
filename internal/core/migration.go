@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -56,7 +57,7 @@ func (e *MigrationRollbackError) Error() string {
 			crossed[i] += " (" + d.MigrationReason + ")"
 		}
 	}
-	return "rolling back to deployment " + e.To.Number.Ref() +
+	return "rolling back to deployment " + e.To.Number.Ref() + " (id " + strconv.FormatInt(int64(e.To.ID), 10) + ")" +
 		" crosses releases flagged as not safely reversible: " + strings.Join(crossed, ", ") +
 		"; the earlier version may not work with what they changed. Confirm with confirm_migration_rollback=true (API) or --confirm-migration-rollback (CLI)"
 }

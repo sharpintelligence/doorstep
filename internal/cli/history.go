@@ -26,6 +26,7 @@ const (
 	flagDigest      = "digest"
 	flagLimit       = "limit"
 	flagCursor      = "cursor"
+	flagID          = "id"
 
 	maxTableChange = 60
 )
@@ -140,13 +141,19 @@ func parseDeploymentNumber(arg string) (int64, error) {
 	return number, nil
 }
 
-func deploymentAPIPath(args []string) (string, error) {
-	if len(args) == 1 {
-		id, err := parseDeploymentID(args[0])
+func deploymentAPIPath(args []string, idFlag string) (string, error) {
+	if idFlag != "" {
+		if len(args) > 0 {
+			return "", fmt.Errorf("name the deployment either as <app> <number> or with --%s, not both", flagID)
+		}
+		id, err := parseDeploymentID(idFlag)
 		if err != nil {
-			return "", fmt.Errorf("%w; to name a deployment by its number, give the app first", err)
+			return "", fmt.Errorf("--%s: %w", flagID, err)
 		}
 		return "/api/v1/deployments/" + strconv.FormatInt(id, 10), nil
+	}
+	if len(args) != 2 {
+		return "", fmt.Errorf("name the deployment as <app> <number>, for example blog 7, or by its id with --%s", flagID)
 	}
 	if err := config.ValidateAppName(args[0]); err != nil {
 		return "", fmt.Errorf("app name: %w", err)
@@ -277,18 +284,18 @@ func newDeploymentsCommand(lookupEnv LookupEnv) *cobra.Command {
 }
 
 func newDeploymentCommand(lookupEnv LookupEnv) *cobra.Command {
-	var server, output string
+	var server, output, id string
 	cmd := &cobra.Command{
-		Use:   "deployment <app> <number> | deployment <id>",
+		Use:   "deployment <app> <number> | deployment --id <id>",
 		Short: "Show a deployment with its lineage, gates and events",
 		Long: "Show one deployment: what triggered it, the commit, image and digests it moved between, the GitOps commit and Argo CD revision, " +
 			"the gate results, the event timeline, and the rollbacks and retries that refer to it. Name the deployment by its app and number, " +
-			"as the web UI and notifications show it (blog #7), or by its id alone, as the API's id field and older links give it. " +
+			"as the web UI and notifications show it (blog 7 or blog #7), or with --id by its id, unique across apps, as the API's id field and older links give it. " +
 			"With -o json the output is the API response, including the event data and gate evidence the table view leaves out.",
-		Example: "  doorstep deployment blog 7\n  doorstep deployment blog 7 -o json\n  doorstep deployment 42",
-		Args:    cobra.RangeArgs(1, 2),
+		Example: "  doorstep deployment blog 7\n  doorstep deployment blog 7 -o json\n  doorstep deployment --id 42",
+		Args:    cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			path, err := deploymentAPIPath(args)
+			path, err := deploymentAPIPath(args, id)
 			if err != nil {
 				return err
 			}
@@ -314,6 +321,7 @@ func newDeploymentCommand(lookupEnv LookupEnv) *cobra.Command {
 		},
 	}
 	addServerFlag(cmd.Flags(), &server)
+	cmd.Flags().StringVar(&id, flagID, "", "the deployment's id, unique across apps, instead of <app> <number>")
 	cmd.Flags().StringVarP(&output, flagOutput, "o", outputTable, "output format: table or json")
 	return cmd
 }

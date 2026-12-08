@@ -106,19 +106,19 @@ func writeDeploy(out io.Writer, app string, urgent bool, r deployInfo) error {
 }
 
 func newCancelCommand(lookupEnv LookupEnv) *cobra.Command {
-	var server, reason, output string
+	var server, reason, output, id string
 	cmd := &cobra.Command{
-		Use:   "cancel <app> <number> | cancel <id> [--reason <text>]",
+		Use:   "cancel <app> <number> | cancel --id <id> [--reason <text>]",
 		Short: "Cancel a queued or running deployment",
 		Long: "Cancel a deployment that has not finished, deploy or rollback. A cancelled deployment stops at its next step and its pull request, if any, is closed. " +
 			"A version that was already pinned in the GitOps repository stays pinned until a rollback or a newer deploy replaces it. " +
-			"Name the deployment by its app and number, or by its id alone.",
+			"Name the deployment by its app and number (blog 7 or blog #7), or with --id by its id, unique across apps.",
 		Example: "  doorstep cancel blog 7\n" +
 			"  doorstep cancel blog 7 --reason \"wrong commit\"\n" +
-			"  doorstep cancel 42",
-		Args: cobra.RangeArgs(1, 2),
+			"  doorstep cancel --id 42",
+		Args: cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			path, err := deploymentAPIPath(args)
+			path, err := deploymentAPIPath(args, id)
 			if err != nil {
 				return err
 			}
@@ -146,6 +146,7 @@ func newCancelCommand(lookupEnv LookupEnv) *cobra.Command {
 	}
 	flags := cmd.Flags()
 	addServerFlag(flags, &server)
+	flags.StringVar(&id, flagID, "", "the deployment's id, unique across apps, instead of <app> <number>")
 	flags.StringVar(&reason, flagReason, "", "why the deployment is cancelled; recorded on the deployment and in the audit log")
 	flags.StringVarP(&output, flagOutput, "o", outputTable, "output format: table or json")
 	return cmd

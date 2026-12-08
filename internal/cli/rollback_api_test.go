@@ -2,6 +2,7 @@ package cli
 
 import (
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -72,7 +73,8 @@ func TestRollbackCommandsAgainstAPI(t *testing.T) {
 		wantStderr string
 	}{
 		{args: []string{"blocks", "blog"}, wantStdout: "no blocks for blog\n"},
-		{args: []string{"rollback", "blog", "--reason", "checkout errors"}, wantStdout: "queued for blog: ghcr.io/example-user/blog@sha256:bbbbbbbbbbbb (reverting deployment " +
+		{args: []string{"rollback", "blog", "--to", "9"}, wantCode: 1, wantStderr: "blog has no deployment #9; its deployments are #1 to #2"},
+		{args: []string{"rollback", "blog", "--reason", "checkout errors"}, wantStdout: "queued for blog: " + good.Number.Ref() + " (id " + strconv.FormatInt(int64(good.ID), 10) + "), ghcr.io/example-user/blog@sha256:bbbbbbbbbbbb (reverting deployment " +
 			bad.Number.Ref() + "); blocked " + cliBadDigest + " (commit " + cliBadSHA + ")\n"},
 		{args: []string{"rollback", "blog"}, wantCode: 1, wantStderr: "is already queued"},
 		{args: []string{"rollback", "other"}, wantCode: 1, wantStderr: "unknown app other"},
@@ -146,7 +148,7 @@ func TestMigrationRollbackAgainstAPI(t *testing.T) {
 	}
 
 	code, _, stderr := runCLI(t, []string{"rollback", "blog"}, env)
-	if code != 1 || !strings.Contains(stderr, "crosses releases flagged as not safely reversible: deployment "+id+" (label db-migration on #12 (ccccccc))") ||
+	if code != 1 || !strings.Contains(stderr, "rolling back to deployment "+good.Number.Ref()+" (id "+strconv.FormatInt(int64(good.ID), 10)+") crosses releases flagged as not safely reversible: deployment "+id+" (label db-migration on #12 (ccccccc))") ||
 		!strings.Contains(stderr, "--confirm-migration-rollback") {
 		t.Fatalf("unconfirmed rollback: exit %d, stderr %q", code, stderr)
 	}
