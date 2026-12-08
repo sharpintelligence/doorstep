@@ -518,30 +518,49 @@ func TestEndedWithPendingGates(t *testing.T) {
 	t.Parallel()
 
 	st := storetest.Open(t)
-	ended := func(app string, to core.State, statuses ...core.GateStatus) core.Deployment {
+	record := func(d core.Deployment, name string, phase core.GatePhase, status core.GateStatus) {
 		t.Helper()
-		d := mustCreate(t, st, deploymentOf(app, randomSHA(t)), 0)
+		r := gateResult(d.ID, name, status)
+		r.Phase = phase
+		mustRecord(t, st, r)
+	}
+	ended := func(d core.Deployment, to core.State, statuses ...core.GateStatus) core.Deployment {
+		t.Helper()
+		d = mustCreate(t, st, d, 0)
 		for i, status := range statuses {
-			mustRecord(t, st, gateResult(d.ID, fmt.Sprintf("gate-%d", i), status))
+			record(d, fmt.Sprintf("gate-%d", i), core.GatePhaseAfter, status)
 		}
 		return mustAdvance(t, st, d, to)
 	}
-	failed := ended("blog", core.StateFailed, core.GatePassed, core.GatePending)
-	cancelled := ended("shop", core.StateCancelled, core.GatePending)
-	superseded := ended("wiki", core.StateSuperseded, core.GatePending)
-	skipped := ended("mail", core.StateSkipped, core.GatePending)
-	ended("docs", core.StateFailed, core.GatePassed, core.GateFailed)
-	ended("chat", core.StateSucceeded, core.GatePending)
-	old := ended("feed", core.StateFailed, core.GatePending)
+	fresh := func(app string) core.Deployment { return deploymentOf(app, randomSHA(t)) }
+	failed := ended(fresh("blog"), core.StateFailed, core.GatePassed, core.GatePending)
+	cancelled := ended(fresh("shop"), core.StateCancelled, core.GatePending)
+	superseded := ended(fresh("wiki"), core.StateSuperseded, core.GatePending)
+	skipped := ended(fresh("mail"), core.StateSkipped, core.GatePending)
+	ended(fresh("docs"), core.StateFailed, core.GatePassed, core.GateFailed)
+	ended(fresh("chat"), core.StateSucceeded, core.GatePending)
+	old := ended(fresh("feed"), core.StateFailed, core.GatePending)
 	mustExec(t, st, "UPDATE deployments SET finished_at = now() - interval '8 days' WHERE id = $1", old.ID)
-	redeployed := ended("news", core.StateFailed, core.GatePending)
+
+	redeployed := ended(fresh("news"), core.StateFailed, core.GatePending)
 	again := deploymentOf("news", redeployed.Commit.SHA)
 	again.Target.Environment = "staging"
-	mustCreate(t, st, again, 0)
-	active := mustCreate(t, st, deploymentOf("maps", randomSHA(t)), 0)
-	mustRecord(t, st, gateResult(active.ID, "health", core.GatePending))
+	record(mustCreate(t, st, again, 0), "gate-0", core.GatePhaseAfter, core.GatePassed)
+
+	retried := ended(fresh("blog"), core.StateFailed, core.GatePending)
+	ended(deploymentOf("blog", retried.Commit.SHA), core.StateFailed)
+
+	partly := ended(fresh("maps"), core.StateFailed, core.GatePending, core.GatePending)
+	later := mustCreate(t, st, deploymentOf("maps", partly.Commit.SHA), 0)
+	record(later, "gate-0", core.GatePhaseStaging, core.GatePending)
+	record(later, "gate-1", core.GatePhaseAfter, core.GatePending)
+
+	active := mustCreate(t, st, fresh("tags"), 0)
+	record(active, "health", core.GatePhaseAfter, core.GatePending)
 	mustAdvance(t, st, active, core.StateVerifying)
-	for i, d := range []core.Deployment{skipped, superseded, cancelled, failed} {
+
+	order := []core.Deployment{partly, retried, skipped, superseded, cancelled, failed}
+	for i, d := range order {
 		mustExec(t, st, "UPDATE deployments SET finished_at = now() - make_interval(mins => $2) WHERE id = $1", d.ID, i)
 	}
 
@@ -550,19 +569,36 @@ func TestEndedWithPendingGates(t *testing.T) {
 		t.Fatalf("EndedWithPendingGates: %v", err)
 	}
 	var ids []core.DeploymentID
-	for _, d := range got {
-		ids = append(ids, d.ID)
+	gates := map[core.DeploymentID][]string{}
+	for _, p := range got {
+		ids = append(ids, p.Deployment.ID)
+		for _, r := range p.Results {
+			if r.DeploymentID != p.Deployment.ID || r.Status != core.GatePending {
+				t.Errorf("deployment %d result = %+v", p.Deployment.ID, r)
+			}
+			gates[p.Deployment.ID] = append(gates[p.Deployment.ID], r.Name)
+		}
 	}
-	if want := []core.DeploymentID{skipped.ID, superseded.ID, cancelled.ID, failed.ID}; !slices.Equal(ids, want) {
+	var want []core.DeploymentID
+	for _, d := range order {
+		want = append(want, d.ID)
+	}
+	if !slices.Equal(ids, want) {
 		t.Fatalf("ids = %v, want %v, newest first", ids, want)
 	}
-	want, err := st.GetDeployment(t.Context(), skipped.ID)
-	if err != nil || !reflect.DeepEqual(got[0], want) {
-		t.Errorf("deployment = %+v, want %+v (%v)", got[0], want, err)
+	if !slices.Equal(gates[partly.ID], []string{"gate-0"}) {
+		t.Errorf("gates of %d = %v, want gate-0 only: a later deployment of the commit owns gate-1", partly.ID, gates[partly.ID])
+	}
+	if !slices.Equal(gates[failed.ID], []string{"gate-1"}) {
+		t.Errorf("gates of %d = %v, want the pending gate-1", failed.ID, gates[failed.ID])
+	}
+	wantDeployment, err := st.GetDeployment(t.Context(), partly.ID)
+	if err != nil || !reflect.DeepEqual(got[0].Deployment, wantDeployment) {
+		t.Errorf("deployment = %+v, want %+v (%v)", got[0].Deployment, wantDeployment, err)
 	}
 
 	limited, err := st.EndedWithPendingGates(t.Context(), 7*24*time.Hour, 2)
-	if err != nil || len(limited) != 2 || limited[1].ID != superseded.ID {
+	if err != nil || len(limited) != 2 || limited[1].Deployment.ID != retried.ID {
 		t.Errorf("EndedWithPendingGates(limit 2) = %+v, %v; want the two newest", limited, err)
 	}
 	recent, err := st.EndedWithPendingGates(t.Context(), 90*time.Second, 10)

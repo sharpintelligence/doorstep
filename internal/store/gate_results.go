@@ -62,18 +62,30 @@ FROM gate_results
 WHERE deployment_id = ANY($1::bigint[])
 ORDER BY deployment_id, id`
 
+const unownedPendingGateSQL = `
+r.status = 'pending'
+AND NOT EXISTS (
+    SELECT 1
+    FROM deployments od
+    JOIN apps oa ON oa.id = od.app_id
+    JOIN apps la ON la.name = oa.name
+    JOIN deployments ld ON ld.app_id = la.id AND ld.commit_sha = od.commit_sha AND ld.id > od.id
+    JOIN gate_results lr ON lr.deployment_id = ld.id AND lr.phase = r.phase AND lr.name = r.name
+    WHERE od.id = r.deployment_id
+)`
+
 const endedWithPendingGatesSQL = `SELECT` + deploymentColumns + deploymentTables + `
-WHERE d.id IN (SELECT deployment_id FROM gate_results WHERE status = 'pending')
+WHERE d.id IN (SELECT r.deployment_id FROM gate_results r WHERE ` + unownedPendingGateSQL + `)
   AND d.state IN ('failed', 'cancelled', 'superseded', 'skipped')
   AND d.finished_at > now() - $1::interval
-  AND NOT EXISTS (
-      SELECT 1
-      FROM deployments n
-      JOIN apps na ON na.id = n.app_id
-      WHERE na.name = a.name AND n.commit_sha = d.commit_sha AND n.id > d.id
-  )
 ORDER BY d.finished_at DESC, d.id DESC
 LIMIT $2`
+
+const selectUnownedPendingGatesSQL = `
+SELECT ` + gateResultColumns + `
+FROM gate_results r
+WHERE r.deployment_id = ANY($1::bigint[]) AND ` + unownedPendingGateSQL + `
+ORDER BY r.deployment_id, r.id`
 
 type gateEventData struct {
 	Gate   string          `json:"gate"`
@@ -176,12 +188,36 @@ func (s *Store) ListGateResultsFor(ctx context.Context, ids []core.DeploymentID)
 	return out, nil
 }
 
-func (s *Store) EndedWithPendingGates(ctx context.Context, within time.Duration, limit int) ([]core.Deployment, error) {
-	items, err := s.queryDeployments(ctx, endedWithPendingGatesSQL, within, limit)
+func (s *Store) EndedWithPendingGates(ctx context.Context, within time.Duration, limit int) ([]core.PendingGates, error) {
+	deployments, err := s.queryDeployments(ctx, endedWithPendingGatesSQL, within, limit)
 	if err != nil {
 		return nil, fmt.Errorf("ended deployments with pending gates: %w", err)
 	}
-	return items, nil
+	ids := make([]core.DeploymentID, len(deployments))
+	for i, d := range deployments {
+		ids[i] = d.ID
+	}
+	rows, err := s.db.Query(ctx, selectUnownedPendingGatesSQL, ids)
+	if err != nil {
+		return nil, fmt.Errorf("pending gates of ended deployments: %w", err)
+	}
+	results, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.GateResult, error) {
+		return scanGateResult(row)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("pending gates of ended deployments: %w", err)
+	}
+	pending := map[core.DeploymentID][]core.GateResult{}
+	for _, r := range results {
+		pending[r.DeploymentID] = append(pending[r.DeploymentID], r)
+	}
+	out := make([]core.PendingGates, 0, len(deployments))
+	for _, d := range deployments {
+		if len(pending[d.ID]) > 0 {
+			out = append(out, core.PendingGates{Deployment: d, Results: pending[d.ID]})
+		}
+	}
+	return out, nil
 }
 
 func validateGateResult(r core.GateResult) (json.RawMessage, error) {

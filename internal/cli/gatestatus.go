@@ -41,7 +41,7 @@ const (
 )
 
 type endedDeployments interface {
-	EndedWithPendingGates(ctx context.Context, within time.Duration, limit int) ([]core.Deployment, error)
+	EndedWithPendingGates(ctx context.Context, within time.Duration, limit int) ([]core.PendingGates, error)
 }
 
 func settleEndedAtStart(mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) func(context.Context) error {
@@ -53,16 +53,16 @@ func settleEndedAtStart(mirror *notify.GateStatuses, ended endedDeployments, log
 }
 
 func settleEnded(ctx context.Context, mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) {
-	deployments, err := ended.EndedWithPendingGates(ctx, settleEndedWithin, settleEndedDeployments)
+	pending, err := ended.EndedWithPendingGates(ctx, settleEndedWithin, settleEndedDeployments)
 	if err != nil {
 		if ctx.Err() == nil {
 			logger.WarnContext(ctx, "cannot find ended deployments with pending gate commit statuses", slog.Any("error", err))
 		}
 		return
 	}
-	settled := mirror.SettleEnded(ctx, deployments, settleEndedStatuses)
+	settled := mirror.SettleEnded(ctx, pending, settleEndedStatuses)
 	logger.InfoContext(ctx, "settled pending gate commit statuses of ended deployments",
-		slog.Int("deployments", len(deployments)),
+		slog.Int("deployments", len(pending)),
 		slog.Int("statuses", settled),
 	)
 }

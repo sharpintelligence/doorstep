@@ -143,33 +143,18 @@ func (g *GateStatuses) GateRecorded(ctx context.Context, d core.Deployment, r co
 }
 
 func (g *GateStatuses) Notify(ctx context.Context, n core.Notification) {
-	if n.Deployment == nil {
+	d := n.Deployment
+	if d == nil {
 		return
 	}
-	if ending, ok := endedAs(n.Kind); ok {
-		g.settlePending(ctx, *n.Deployment, ending, math.MaxInt)
+	ending, ok := endedAs(n.Kind)
+	if !ok {
+		return
 	}
-}
-
-func (g *GateStatuses) SettleEnded(ctx context.Context, deployments []core.Deployment, maxStatuses int) int {
-	settled := 0
-	for _, d := range deployments {
-		if ctx.Err() != nil || settled >= maxStatuses {
-			break
-		}
-		if ending, ok := endedIn(d.State); ok {
-			settled += g.settlePending(ctx, d, ending, maxStatuses-settled)
-		}
-	}
-	return settled
-}
-
-func (g *GateStatuses) settlePending(ctx context.Context, d core.Deployment, ending string, limit int) int {
 	if _, enabled := g.apps[d.Target.App]; !enabled {
-		return 0
+		return
 	}
-	description := "Not evaluated: deployment " + ending
-	g.settle(d.ID, gateStatusDescription(d, description))
+	description := g.settle(*d, ending)
 	results, err := g.results.ListGateResults(ctx, d.ID)
 	if err != nil {
 		g.logger.WarnContext(ctx, "cannot settle pending gate commit statuses",
@@ -178,8 +163,28 @@ func (g *GateStatuses) settlePending(ctx context.Context, d core.Deployment, end
 			slog.Int64("deployment_id", int64(d.ID)),
 			slog.Any("error", err),
 		)
-		return 0
+		return
 	}
+	g.settlePending(ctx, *d, results, description, math.MaxInt)
+}
+
+func (g *GateStatuses) SettleEnded(ctx context.Context, ended []core.PendingGates, maxStatuses int) int {
+	settled := 0
+	for _, e := range ended {
+		if ctx.Err() != nil || settled >= maxStatuses {
+			break
+		}
+		ending, ok := endedIn(e.Deployment.State)
+		if _, enabled := g.apps[e.Deployment.Target.App]; !ok || !enabled {
+			continue
+		}
+		description := g.settle(e.Deployment, ending)
+		settled += g.settlePending(ctx, e.Deployment, e.Results, description, maxStatuses-settled)
+	}
+	return settled
+}
+
+func (g *GateStatuses) settlePending(ctx context.Context, d core.Deployment, results []core.GateResult, description string, limit int) int {
 	settled := 0
 	for _, r := range results {
 		if settled >= limit {
@@ -196,17 +201,19 @@ func (g *GateStatuses) settlePending(ctx context.Context, d core.Deployment, end
 	return settled
 }
 
-func (g *GateStatuses) settle(id core.DeploymentID, description string) {
+func (g *GateStatuses) settle(d core.Deployment, ending string) string {
+	description := "Not evaluated: deployment " + ending
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if _, seen := g.settled[id]; !seen {
+	if _, seen := g.settled[d.ID]; !seen {
 		if len(g.settledOrder) >= g.maxPending {
 			delete(g.settled, g.settledOrder[0])
 			g.settledOrder = g.settledOrder[1:]
 		}
-		g.settledOrder = append(g.settledOrder, id)
+		g.settledOrder = append(g.settledOrder, d.ID)
 	}
-	g.settled[id] = description
+	g.settled[d.ID] = gateStatusDescription(d, description)
+	return description
 }
 
 func (g *GateStatuses) status(d core.Deployment, r core.GateResult, state github.CommitStatusState, description string) (gateStatus, bool) {

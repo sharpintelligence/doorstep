@@ -162,15 +162,21 @@ func TestNewGateStatusMirrorInvalidAPIURL(t *testing.T) {
 }
 
 type endedStore struct {
-	deployments []core.Deployment
-	err         error
-	within      time.Duration
-	limit       int
+	pending []core.PendingGates
+	err     error
+	within  time.Duration
+	limit   int
 }
 
-func (s *endedStore) EndedWithPendingGates(_ context.Context, within time.Duration, limit int) ([]core.Deployment, error) {
+func (s *endedStore) EndedWithPendingGates(_ context.Context, within time.Duration, limit int) ([]core.PendingGates, error) {
 	s.within, s.limit = within, limit
-	return s.deployments, s.err
+	return s.pending, s.err
+}
+
+func failedWithPending(id core.DeploymentID, results ...core.GateResult) core.PendingGates {
+	d := *deployNotification("blog", core.NotificationDeployFailed, id).Deployment
+	d.State = core.StateFailed
+	return core.PendingGates{Deployment: d, Results: results}
 }
 
 func TestSettleEnded(t *testing.T) {
@@ -184,12 +190,15 @@ func TestSettleEnded(t *testing.T) {
 	}{
 		{
 			name: "settles pending gates",
-			store: &endedStore{deployments: []core.Deployment{
-				*deployNotification("blog", core.NotificationDeployFailed, 4).Deployment,
-				*deployNotification("blog", core.NotificationDeployFailed, 5).Deployment,
+			store: &endedStore{pending: []core.PendingGates{
+				failedWithPending(4, core.GateResult{DeploymentID: 4, Name: "staging-health", Type: "health", Phase: core.GatePhaseStaging, Status: core.GatePending}),
+				failedWithPending(5, core.GateResult{DeploymentID: 5, Name: "soak", Type: "soak", Phase: core.GatePhaseAfter, Status: core.GatePending}),
 			}},
-			want:    []githubtest.Status{{Context: "doorstep/blog/staging/staging-health", State: "error", Description: "Not evaluated: deployment failed"}},
-			wantLog: `msg="settled pending gate commit statuses of ended deployments" deployments=2 statuses=1`,
+			want: []githubtest.Status{
+				{Context: "doorstep/blog/staging/staging-health", State: "error", Description: "Not evaluated: deployment failed"},
+				{Context: "doorstep/blog/after/soak", State: "error", Description: "Not evaluated: deployment failed"},
+			},
+			wantLog: `msg="settled pending gate commit statuses of ended deployments" deployments=2 statuses=2`,
 		},
 		{
 			name:    "store fails",
@@ -208,14 +217,7 @@ func TestSettleEnded(t *testing.T) {
 			}
 			cfg := config.Default()
 			cfg.GitHub.APIURL = srv.URL
-			for i := range tt.store.deployments {
-				tt.store.deployments[i].State = core.StateFailed
-			}
-			results := gateResults{4: {
-				{DeploymentID: 4, Name: "staging-smoke", Type: "job", Phase: core.GatePhaseStaging, Status: core.GateFailed},
-				{DeploymentID: 4, Name: "staging-health", Type: "health", Phase: core.GatePhaseStaging, Status: core.GatePending},
-			}}
-			mirror, err := newGateStatusMirror(config.File{Apps: []config.App{{Name: "blog"}}}.Catalog(), cfg, app, results, nil, nil)
+			mirror, err := newGateStatusMirror(config.File{Apps: []config.App{{Name: "blog"}}}.Catalog(), cfg, app, gateResults{}, nil, nil)
 			if err != nil || mirror == nil {
 				t.Fatalf("newGateStatusMirror = %v, %v", mirror, err)
 			}

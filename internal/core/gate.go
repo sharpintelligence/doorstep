@@ -27,6 +27,11 @@ func (s GateStatus) Terminal() bool {
 	return s == GatePassed || s == GateFailed || s == GateSkipped
 }
 
+type PendingGates struct {
+	Deployment Deployment
+	Results    []GateResult
+}
+
 type GateResult struct {
 	DeploymentID DeploymentID
 	Name         string
