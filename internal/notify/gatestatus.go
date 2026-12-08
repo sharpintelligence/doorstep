@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ type GateStatusApp struct {
 
 type GateResults interface {
 	ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error)
+	MarkGatePosted(ctx context.Context, id core.DeploymentID, gate string, status core.GateStatus) error
 }
 
 type GateStatusOptions struct {
@@ -80,6 +82,8 @@ type gateStatus struct {
 	sha        string
 	app        string
 	deployment core.DeploymentID
+	gate       string
+	status     core.GateStatus
 	request    github.CommitStatusRequest
 }
 
@@ -227,6 +231,8 @@ func (g *GateStatuses) status(d core.Deployment, r core.GateResult, state github
 		sha:        d.Commit.SHA,
 		app:        d.Target.App,
 		deployment: d.ID,
+		gate:       r.Name,
+		status:     r.Status,
 		request: github.CommitStatusRequest{
 			State:       state,
 			Context:     GateStatusContext(d.Target.App, r.Phase, r.Name),
@@ -315,6 +321,9 @@ func (g *GateStatuses) deliver(ctx context.Context, st gateStatus) {
 	if err == nil {
 		g.observer.Delivered(TypeGitHub, ResultSent)
 		g.logger.LogAttrs(ctx, slog.LevelDebug, "gate commit status sent", attrs...)
+		if err := g.results.MarkGatePosted(ctx, st.deployment, st.gate, st.status); err != nil {
+			g.logger.LogAttrs(ctx, slog.LevelWarn, "cannot record a posted gate commit status", append(attrs, slog.Any("error", err))...)
+		}
 		return
 	}
 	g.observer.Delivered(TypeGitHub, ResultFailed)
@@ -363,6 +372,15 @@ func gateStatusAttrs(st gateStatus) []slog.Attr {
 		slog.String("context", st.request.Context),
 		slog.String("state", string(st.request.State)),
 	}
+}
+
+func (g *GateStatuses) Apps() []string {
+	apps := make([]string, 0, len(g.apps))
+	for app := range g.apps {
+		apps = append(apps, app)
+	}
+	slices.Sort(apps)
+	return apps
 }
 
 func GateStatusContext(app string, phase core.GatePhase, gate string) string {

@@ -3,7 +3,9 @@ package notify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,6 +43,21 @@ type fakeGateResults struct {
 	err     error
 	calls   int
 	during  func()
+	marked  []string
+	markErr error
+}
+
+func (f *fakeGateResults) MarkGatePosted(_ context.Context, id core.DeploymentID, gate string, status core.GateStatus) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.marked = append(f.marked, fmt.Sprintf("%d/%s=%s", id, gate, status))
+	return f.markErr
+}
+
+func (f *fakeGateResults) posted() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.marked)
 }
 
 func (f *fakeGateResults) set(id core.DeploymentID, results ...core.GateResult) {
@@ -482,6 +499,9 @@ func TestGateStatusesPermissionDenied(t *testing.T) {
 			if f.srv.StatusCalls() > 2 {
 				t.Errorf("calls = %d, want no retries", f.srv.StatusCalls())
 			}
+			if marked := f.results.posted(); len(marked) != 0 {
+				t.Errorf("marked posted %v after failed posts", marked)
+			}
 			if f.observer.count(TypeGitHub, ResultFailed) != 2 {
 				t.Errorf("observer = %+v, want two failures", f.observer.seen)
 			}
@@ -528,6 +548,9 @@ func TestGateStatusesDropWhenFull(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("posted %v, want %v", got, want)
 	}
+	if marked, want := f.results.posted(), []string{"42/a=passed", "42/b=failed", "42/c=passed"}; !slices.Equal(marked, want) {
+		t.Errorf("marked posted %v, want %v: the dropped d stays unposted", marked, want)
+	}
 	if f.observer.count(TypeGitHub, ResultDropped) != 1 {
 		t.Errorf("observer = %+v, want one drop", f.observer.seen)
 	}
@@ -567,6 +590,28 @@ func TestGateStatusesCloseDeadline(t *testing.T) {
 	}
 	if len(f.posted()) != 0 {
 		t.Errorf("posted = %+v", f.posted())
+	}
+	if marked := f.results.posted(); len(marked) != 0 {
+		t.Errorf("marked posted %v, want nothing marked when the mirror closes first", marked)
+	}
+}
+
+func TestGateStatusesMarkTheStatusOfTheGateThatWasPosted(t *testing.T) {
+	t.Parallel()
+
+	f := newStatusFixture(t)
+	f.results.markErr = errors.New("database is down")
+	g := f.mirror(t)
+	d := *baseDeployment(42, core.StateFailed)
+	f.results.set(d.ID, gate("health", core.GatePhaseAfter, core.GatePending, ""), gate("soak", core.GatePhaseAfter, core.GateNotEvaluated, ""))
+	g.Notify(t.Context(), ended(core.NotificationDeployFailed, &d))
+	closeMirror(t, g)
+
+	if marked, want := f.results.posted(), []string{"42/health=pending", "42/soak=not_evaluated"}; !slices.Equal(marked, want) {
+		t.Errorf("marked posted %v, want %v", marked, want)
+	}
+	if n := f.logs.count(t, "cannot record a posted gate commit status", "WARN"); n != 2 {
+		t.Errorf("warnings = %d, want one per failed mark", n)
 	}
 }
 

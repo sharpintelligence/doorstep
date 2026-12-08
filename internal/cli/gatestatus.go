@@ -40,7 +40,8 @@ const (
 )
 
 type endedDeployments interface {
-	SettleEndedGates(ctx context.Context, within time.Duration, limit int) ([]core.PendingGates, error)
+	SettleEndedGates(ctx context.Context, within time.Duration) (int64, error)
+	EndedWithUnpostedGates(ctx context.Context, apps []string, within time.Duration, limit int) ([]core.PendingGates, error)
 }
 
 func settleEndedAtStart(mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) func(context.Context) error {
@@ -52,19 +53,30 @@ func settleEndedAtStart(mirror *notify.GateStatuses, ended endedDeployments, log
 }
 
 func settleEnded(ctx context.Context, mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) {
-	settled, err := ended.SettleEndedGates(ctx, settleEndedWithin, settleEndedDeployments)
+	gates, err := ended.SettleEndedGates(ctx, settleEndedWithin)
 	if err != nil {
 		if ctx.Err() == nil {
 			logger.WarnContext(ctx, "cannot settle pending gates of ended deployments", slog.Any("error", err))
 		}
 		return
 	}
-	statuses := 0
+	var (
+		unposted []core.PendingGates
+		statuses int
+	)
 	if mirror != nil {
-		statuses = mirror.SettleEnded(ctx, settled)
+		unposted, err = ended.EndedWithUnpostedGates(ctx, mirror.Apps(), settleEndedWithin, settleEndedDeployments)
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.WarnContext(ctx, "cannot find unposted gate commit statuses of ended deployments", slog.Any("error", err))
+			}
+			return
+		}
+		statuses = mirror.SettleEnded(ctx, unposted)
 	}
-	logger.InfoContext(ctx, "settled pending gates of ended deployments",
-		slog.Int("deployments", len(settled)),
+	logger.InfoContext(ctx, "settled gates of ended deployments",
+		slog.Int64("gates", gates),
+		slog.Int("deployments", len(unposted)),
 		slog.Int("statuses", statuses),
 	)
 }
