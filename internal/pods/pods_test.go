@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -512,5 +513,42 @@ func TestVersionPodsSkipsForbiddenNamespaces(t *testing.T) {
 		if strings.Contains(request, "/agents/") {
 			t.Errorf("listed the forbidden namespace again: %s", request)
 		}
+	}
+}
+
+func TestVersionPodsCapsTheLearnedHashes(t *testing.T) {
+	t.Parallel()
+
+	const path = "/api/v1/namespaces/blog/pods"
+	hash := func(i int) string { return fmt.Sprintf("h%02d", i) }
+	web := func(i int) map[string]any {
+		return podJSON("web-"+hash(i)+"-a", "blog", "ReplicaSet", "web-"+hash(i), map[string]string{"pod-template-hash": hash(i)}, nil)
+	}
+	api := &fakeAPI{lists: map[string]string{}}
+	version := newReader(t, api).Version(core.Digest("sha256:2222222222222222222222222222222222222222222222222222222222222222"))
+	workloads := []core.Workload{{Group: "apps", Kind: "Deployment", Namespace: "blog", Name: "web"}}
+	total := pods.MaxSelectedHashes + 3
+	for i := range total {
+		api.set(path, list(web(i)))
+		for range pods.FullListEvery {
+			if _, err := version.Pods(t.Context(), workloads); err != nil {
+				t.Fatalf("Pods: %v", err)
+			}
+		}
+	}
+	var kept []string
+	for i := total - pods.MaxSelectedHashes; i < total; i++ {
+		kept = append(kept, hash(i))
+	}
+	api.set(path+"?pod-template-hash in ("+strings.Join(kept, ",")+")", list(web(total-1)))
+	requests := api.seen()
+	before := len(requests)
+	if _, err := version.Pods(t.Context(), workloads); err != nil {
+		t.Fatalf("Pods: %v", err)
+	}
+	last := api.seen()[before:]
+	want := "GET " + path + "?" + url.Values{"labelSelector": {"pod-template-hash in (" + strings.Join(kept, ",") + ")"}, "limit": {"500"}}.Encode()
+	if len(last) != 1 || last[0] != want {
+		t.Errorf("requests = %v, want one selecting the %d newest hashes: %s", last, pods.MaxSelectedHashes, want)
 	}
 }

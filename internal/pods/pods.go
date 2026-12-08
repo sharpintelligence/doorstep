@@ -16,12 +16,13 @@ import (
 )
 
 const (
-	MaxNamespaces   = 5
-	MaxPods         = 200
-	ListLimit       = 500
-	MaxListPages    = 10
-	MaxMessageBytes = 200
-	FullListEvery   = 4
+	MaxNamespaces     = 5
+	MaxPods           = 200
+	ListLimit         = 500
+	MaxListPages      = 10
+	MaxMessageBytes   = 200
+	FullListEvery     = 4
+	MaxSelectedHashes = 16
 
 	conditionTrue = "True"
 )
@@ -82,7 +83,8 @@ func (s *selection) selector() string {
 	if s.key == "" {
 		return ""
 	}
-	return s.key + " in (" + strings.Join(s.hashes, ",") + ")"
+	hashes := slices.Sorted(slices.Values(s.hashes))
+	return s.key + " in (" + strings.Join(hashes, ",") + ")"
 }
 
 func (s *selection) learn(found []core.PodStatus) {
@@ -97,9 +99,11 @@ func (s *selection) learn(found []core.PodStatus) {
 				s.hashes = append(s.hashes, h)
 			}
 		}
-		slices.Sort(s.hashes)
 	default:
 		s.key, s.hashes = key, hashes
+	}
+	if extra := len(s.hashes) - MaxSelectedHashes; extra > 0 {
+		s.hashes = slices.Delete(s.hashes, 0, extra)
 	}
 }
 
