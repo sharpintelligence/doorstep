@@ -49,6 +49,7 @@ type Options struct {
 	RequireLogin func(http.Handler) http.Handler
 	SignIn       bool
 	CommitURL    func(repository, sha string) string
+	PullURL      func(repository string, number int) string
 	Build        buildinfo.Info
 }
 
@@ -71,6 +72,7 @@ type Handler struct {
 	requireLogin func(http.Handler) http.Handler
 	signIn       bool
 	commitURL    func(repository, sha string) string
+	pullURL      func(repository string, number int) string
 	build        buildinfo.Info
 	static       staticFiles
 	pages        map[string]*template.Template
@@ -116,6 +118,7 @@ func New(opts Options) (*Handler, error) {
 		requireLogin: opts.RequireLogin,
 		signIn:       opts.SignIn,
 		commitURL:    opts.CommitURL,
+		pullURL:      opts.PullURL,
 		build:        opts.Build,
 	}
 	for i, app := range opts.Apps {

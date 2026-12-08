@@ -40,15 +40,21 @@ type Commits interface {
 	OnBranch(ctx context.Context, repository, branch, sha string) (bool, error)
 }
 
-type Migrations interface {
-	MigrationFlag(ctx context.Context, t core.Target, commit core.Commit) (flagged bool, reason string, err error)
+type Release struct {
+	Migration       bool
+	MigrationReason string
+	Change          core.Change
+}
+
+type Releases interface {
+	Inspect(ctx context.Context, t core.Target, commit core.Commit) (Release, error)
 }
 
 type Options struct {
 	Repository Repository
 	Apps       []App
 	Commits    Commits
-	Migrations Migrations
+	Releases   Releases
 	Logger     *slog.Logger
 }
 
@@ -74,11 +80,11 @@ type CancelRequest struct {
 }
 
 type Service struct {
-	repo       Repository
-	apps       map[core.Target]App
-	commits    Commits
-	migrations Migrations
-	logger     *slog.Logger
+	repo     Repository
+	apps     map[core.Target]App
+	commits  Commits
+	releases Releases
+	logger   *slog.Logger
 }
 
 func New(opts Options) (*Service, error) {
@@ -89,8 +95,8 @@ func New(opts Options) (*Service, error) {
 	if opts.Commits == nil {
 		errs = append(errs, errors.New("deploys: commits are required"))
 	}
-	if opts.Migrations == nil {
-		errs = append(errs, errors.New("deploys: migrations are required"))
+	if opts.Releases == nil {
+		errs = append(errs, errors.New("deploys: releases are required"))
 	}
 	apps := make(map[core.Target]App, len(opts.Apps))
 	for i, app := range opts.Apps {
@@ -111,7 +117,7 @@ func New(opts Options) (*Service, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Service{repo: opts.Repository, apps: apps, commits: opts.Commits, migrations: opts.Migrations, logger: logger}, nil
+	return &Service{repo: opts.Repository, apps: apps, commits: opts.Commits, releases: opts.Releases, logger: logger}, nil
 }
 
 func (a App) validate() error {
@@ -152,12 +158,12 @@ func (s *Service) Deploy(ctx context.Context, req Request) (Result, error) {
 	case !onBranch:
 		return Result{}, fmt.Errorf("%w: %s is not reachable from %s of %s", ErrCommitNotOnBranch, req.CommitSHA, app.Branch, app.Repository)
 	}
-	migration, migrationReason, err := s.migrations.MigrationFlag(ctx, req.Target, commit)
+	release, err := s.releases.Inspect(ctx, req.Target, commit)
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: detect migrations of %s: %w", ErrUnavailable, req.CommitSHA, err)
 	}
-	if !migration {
-		migrationReason = ""
+	if !release.Migration {
+		release.MigrationReason = ""
 	}
 
 	image := core.ImageRef{Repository: app.ImageRepository, Tag: req.CommitSHA}
@@ -182,9 +188,10 @@ func (s *Service) Deploy(ctx context.Context, req Request) (Result, error) {
 			Source:          core.SourceAPI,
 			RequestedBy:     req.Actor.String(),
 			Commit:          commit,
+			Change:          release.Change.Cleaned(),
 			Image:           image,
-			Migration:       migration,
-			MigrationReason: core.CleanMigrationReason(migrationReason),
+			Migration:       release.Migration,
+			MigrationReason: core.CleanMigrationReason(release.MigrationReason),
 		}, priority(req.Urgent))
 		if err != nil {
 			return err

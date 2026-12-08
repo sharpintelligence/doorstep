@@ -18,7 +18,7 @@ func TestPostgresDeployAndCancel(t *testing.T) {
 		Repository: deploys.NewRepository(st),
 		Apps:       []deploys.App{blogApp},
 		Commits:    &fakeCommits{onBranch: map[string]bool{sha1: true}},
-		Migrations: fakeMigrations{flagged: true, reason: "trailer Doorstep-Migration in 1111111"},
+		Releases:   fakeReleases{flagged: true, reason: "trailer Doorstep-Migration in 1111111"},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -108,7 +108,7 @@ func TestPostgresDeployRefusesBlockedCommit(t *testing.T) {
 		Repository: deploys.NewRepository(st),
 		Apps:       []deploys.App{blogApp},
 		Commits:    &fakeCommits{onBranch: map[string]bool{sha1: true}},
-		Migrations: fakeMigrations{},
+		Releases:   fakeReleases{},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)

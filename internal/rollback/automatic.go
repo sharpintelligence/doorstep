@@ -166,6 +166,7 @@ func (s *Service) automaticOnce(ctx context.Context, req AutomaticRequest) (Auto
 			Source:       core.SourceSystem,
 			RequestedBy:  actor,
 			Commit:       to.Commit,
+			Change:       to.Change.Cleaned(),
 			Image:        to.Image,
 			Digest:       to.Digest,
 			RollbackOfID: &bad.ID,

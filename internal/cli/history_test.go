@@ -13,6 +13,7 @@ const (
 	historyListJSON = `{"items":[` +
 		`{"id":9,"app":"blog","environment":"prod","kind":"rollback","state":"succeeded","trigger":{"source":"rollback","requested_by":"user:alice"},` +
 		`"commit":{"repository":"acme/blog","sha":"` + cliBadSHA + `"},"image":{"repository":"ghcr.io/acme/blog","tag":"b","digest":"` + cliGoodDigest + `"},` +
+		`"change":{"subject":"Add search (#41)","pull_number":41,"pull_title":"Add search\u001b[31m to the blog"},` +
 		`"rollback_of_id":8,"created_at":"2026-11-23T12:05:00Z","finished_at":"2026-11-23T12:06:00Z"},` +
 		`{"id":8,"app":"blog","environment":"prod","kind":"deploy","state":"queued","trigger":{"source":"merge"},` +
 		`"commit":{"repository":"acme/blog","sha":"` + cliBadSHA + `"},"image":{"repository":"ghcr.io/acme/blog","tag":"c"},` +
@@ -20,7 +21,7 @@ const (
 
 	historyDetailJSON = `{"deployment":{"id":42,"app":"blog","environment":"prod","kind":"deploy","state":"failed",` +
 		`"trigger":{"source":"manual","requested_by":"user:alice"},` +
-		`"commit":{"repository":"acme/blog","sha":"` + cliBadSHA + `"},` +
+		`"commit":{"repository":"acme/blog","sha":"` + cliBadSHA + `"},"change":{"subject":"Fix the feed\u0007 parser"},` +
 		`"image":{"repository":"ghcr.io/acme/blog","tag":"c","digest":"` + cliBadDigest + `","previous_digest":"` + cliGoodDigest + `"},` +
 		`"gitops":{"repository":"acme/gitops","commit_sha":"` + goodGitOpsSHA + `"},"argocd":{"revision":"` + goodGitOpsSHA + `"},` +
 		`"parent_id":41,"superseded_by_id":43,"failure_reason":"sync failed\u001b[31m: degraded\nsecond line",` +
@@ -46,9 +47,9 @@ const (
 func TestDeploymentsCommand(t *testing.T) {
 	t.Parallel()
 
-	const listTable = "ID  ENVIRONMENT  KIND      STATE      COMMIT        DIGEST               SOURCE    BY          CREATED               FINISHED\n" +
-		"9   prod         rollback  succeeded  cccccccccccc  sha256:bbbbbbbbbbbb  rollback  user:alice  2026-11-23T12:05:00Z  2026-11-23T12:06:00Z\n" +
-		"8   prod         deploy    queued     cccccccccccc  -                    merge     -           2026-11-23T12:00:00Z  -\n"
+	const listTable = "ID  ENVIRONMENT  KIND      STATE      COMMIT        DIGEST               SOURCE    BY          CREATED               FINISHED              CHANGE\n" +
+		"9   prod         rollback  succeeded  cccccccccccc  sha256:bbbbbbbbbbbb  rollback  user:alice  2026-11-23T12:05:00Z  2026-11-23T12:06:00Z  PR #41 · Add search [31m to the blog\n" +
+		"8   prod         deploy    queued     cccccccccccc  -                    merge     -           2026-11-23T12:00:00Z  -                     -\n"
 
 	tests := []struct {
 		name       string
@@ -217,6 +218,7 @@ func TestDeploymentDetailTable(t *testing.T) {
 	for _, line := range []string{
 		"deployment 42: deploy of blog (prod) failed",
 		"  trigger:          manual by user:alice",
+		"  change:           Fix the feed  parser",
 		"  commit:           acme/blog@" + cliBadSHA,
 		"  image:            ghcr.io/acme/blog:c",
 		"  gitops:           acme/gitops@" + goodGitOpsSHA,
@@ -367,6 +369,9 @@ func TestPrintable(t *testing.T) {
 		{name: "escape sequence", in: "a\x1b[31mred", want: "a [31mred"},
 		{name: "newline carriage return tab", in: "a\nb\rc\td", want: "a b c d"},
 		{name: "c1 control", in: "a\u009bb", want: "a b"},
+		{name: "bidi override", in: "a\u202eb", want: "ab"},
+		{name: "bidi isolate", in: "\u2067ab\u2069c", want: "abc"},
+		{name: "zero width space", in: "a\u200bb", want: "ab"},
 		{name: "nul and bell", in: "a\x00b\x07", want: "a b "},
 		{name: "empty", in: "", want: ""},
 	}

@@ -19,6 +19,7 @@
 {{with $v.Current}}
 <p class="app-now-head">{{template "state" .State}} <a href="/deployments/{{.ID}}">#{{.ID}}</a></p>
 <dl class="facts">
+{{with change .Commit.Repository .Change}}<dt>Change</dt><dd>{{template "change" .}}</dd>{{end}}
 <dt>Commit</dt><dd>{{template "link" (commitLink .Commit.Repository .Commit.SHA)}}</dd>
 {{with .Digest}}<dt>Digest</dt><dd><code title="{{.}}">{{shortDigest .}}</code></dd>{{end}}
 {{with .ContentVersion}}<dt>Content</dt><dd><code title="{{.}}">{{shortSHA .}}</code></dd>{{end}}
@@ -32,6 +33,7 @@
 <h3 class="app-now-label">In flight</h3>
 {{with $v.InFlight}}{{$d := .Deployment}}
 <p class="app-now-head">{{template "state" $d.State}} <a href="/deployments/{{$d.ID}}">#{{$d.ID}}</a> <span class="muted">{{$d.Kind}} of {{template "link" (commitLink $d.Commit.Repository $d.Commit.SHA)}} by {{$d.RequestedBy}}, {{template "time" $d.CreatedAt}}</span></p>
+{{with change $d.Commit.Repository $d.Change}}<p class="change-line">{{template "change" .}}</p>{{end}}
 <ol class="app-phases" aria-label="Phases of #{{$d.ID}}">
 {{range .Steps}}<li class="app-phase app-phase-{{.Class}}"><span class="visually-hidden">{{.Name}}, {{.State}}</span></li>
 {{end}}</ol>
@@ -53,13 +55,13 @@
 <div class="table-scroll" role="region" aria-labelledby="queue-caption" tabindex="0">
 <table>
 <caption id="queue-caption">Deployments waiting, in the order they run</caption>
-<thead><tr><th scope="col">Next</th><th scope="col">Deployment</th><th scope="col">Commit</th><th scope="col">Requested</th></tr></thead>
+<thead><tr><th scope="col">Next</th><th scope="col">Deployment</th><th scope="col">Change · commit</th><th scope="col">Requested</th></tr></thead>
 <tbody>
 {{range $v.Waiting}}
 <tr>
 <td>{{.Next}}</td>
 <th scope="row" class="app-row-head">{{template "state" .Deployment.State}} <a href="/deployments/{{.Deployment.ID}}">#{{.Deployment.ID}}</a> {{.Deployment.Kind}}{{template "queue-note" .}}</th>
-<td>{{template "link" (commitLink .Deployment.Commit.Repository .Deployment.Commit.SHA)}}</td>
+<td>{{with change .Deployment.Commit.Repository .Deployment.Change}}{{template "change" .}}{{end}}<div class="change-version">{{template "link" (commitLink .Deployment.Commit.Repository .Deployment.Commit.SHA)}}</div></td>
 <td>{{.Deployment.RequestedBy}} · {{template "time" .EnqueuedAt}}</td>
 </tr>
 {{end}}
@@ -79,6 +81,7 @@
 <li class="app-block">
 {{template "chip" $v.BlockedChip}}
 <div class="app-block-body">
+{{with change .Commit.Repository .Change}}<div>{{template "change" .}}</div>{{end}}
 <div>{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} commit <code>{{shortSHA .}}</code>{{end}}</div>
 {{if .Files}}<div class="app-note">held while these files are unchanged:</div><ul class="block-files">{{range .Files}}<li><code>{{.Path}}</code>{{if not .Blob}} (deleted){{end}}</li>{{end}}</ul>{{end}}
 <div class="app-note">{{.Reason}} · {{.CreatedBy}}, {{template "time" .CreatedAt}}{{with .RollbackID}} · by rollback <a href="/deployments/{{.}}">#{{.}}</a>{{end}}</div>
@@ -98,7 +101,7 @@
 <div class="table-scroll" role="region" aria-labelledby="history-caption" tabindex="0">
 <table>
 <caption id="history-caption">Deployments of {{$app.Name}}, newest first</caption>
-<thead><tr><th scope="col">State</th><th scope="col">Deployment</th><th scope="col">Commit · version</th><th scope="col">Requested</th>{{if $v.CanOperate}}<th scope="col"><span class="visually-hidden">Actions</span></th>{{end}}</tr></thead>
+<thead><tr><th scope="col">State</th><th scope="col">Deployment</th><th scope="col">Change · version</th><th scope="col">Requested</th>{{if $v.CanOperate}}<th scope="col"><span class="visually-hidden">Actions</span></th>{{end}}</tr></thead>
 <tbody>
 {{range $v.History}}{{$d := .Deployment}}
 {{if .Folded}}
@@ -107,7 +110,7 @@
 <th scope="row" class="app-row-head"><a href="/deployments/{{$d.ID}}">#{{$d.ID}}</a> {{if eq (len .Skipped) 2}}and{{else}}to{{end}} <a href="/deployments/{{.Oldest.ID}}">#{{.Oldest.ID}}</a>
 <div class="app-note">{{$d.SkipReason}}</div>
 </th>
-<td>{{template "link" (commitLink $d.Commit.Repository $d.Commit.SHA)}}</td>
+<td>{{with change $d.Commit.Repository $d.Change}}{{template "change" .}}{{end}}<div class="change-version">{{template "link" (commitLink $d.Commit.Repository $d.Commit.SHA)}}</div></td>
 <td>{{$d.RequestedBy}} · {{template "time" $d.CreatedAt}}</td>
 {{if $v.CanOperate}}<td></td>{{end}}
 </tr>
@@ -121,7 +124,7 @@
 {{with $d.SkipReason}}<div class="app-note">{{.}}</div>{{end}}
 {{with $d.FailureReason}}<div class="app-note">{{.}}</div>{{end}}
 </th>
-<td>{{template "link" (commitLink $d.Commit.Repository $d.Commit.SHA)}}{{with $d.Digest}} <code class="muted" title="{{.}}">{{shortDigest .}}</code>{{end}}{{with $d.ContentVersion}} content <code class="muted" title="{{.}}">{{shortSHA .}}</code>{{end}}</td>
+<td>{{with change $d.Commit.Repository $d.Change}}{{template "change" .}}{{end}}<div class="change-version">{{template "link" (commitLink $d.Commit.Repository $d.Commit.SHA)}}{{with $d.Digest}} <code class="muted" title="{{.}}">{{shortDigest .}}</code>{{end}}{{with $d.ContentVersion}} content <code class="muted" title="{{.}}">{{shortSHA .}}</code>{{end}}</div></td>
 <td>{{$d.RequestedBy}} · {{template "time" $d.CreatedAt}}</td>
 {{if $v.CanOperate}}<td class="app-row-action">{{if .CanRollBack}}<a href="{{$v.RollbackURL $d.ID}}">Roll back to this</a>{{end}}</td>{{end}}
 </tr>
@@ -162,7 +165,7 @@
 <label for="rollback_to">To</label>
 <select id="rollback_to" name="to_deployment_id" aria-describedby="{{describedBy "rollback_hint" (and (eq $v.Form.Failed "rollback") "form-error")}}">
 <option value="">Last good version: the newest successful, unblocked one{{if $app.Promoted}} with other content{{end}}</option>
-{{range $v.Rollback}}<option value="{{.Deployment.ID}}"{{if .Selected}} selected{{end}}>#{{.Deployment.ID}}{{if .Chosen}}, as chosen{{else}} · {{shortSHA .Deployment.Commit.SHA}} ({{relTime .Deployment.CreatedAt}}){{end}}</option>
+{{range $v.Rollback}}<option value="{{.Deployment.ID}}"{{if .Selected}} selected{{end}}>#{{.Deployment.ID}}{{if .Chosen}}, as chosen{{else}} · {{with shortChange .Deployment.Change}}{{.}} · {{end}}{{shortSHA .Deployment.Commit.SHA}} ({{relTime .Deployment.CreatedAt}}){{end}}</option>
 {{end}}</select>
 {{if $app.Promoted}}<p id="rollback_hint" class="hint">Writes the content of that version to <code>deploy/{{$app.Name}}</code>, cancels the deploy in flight and blocks the change it replaces until one of its files changes on <code>{{$app.Branch}}</code>. The list holds the versions on this history page.</p>{{else}}<p id="rollback_hint" class="hint">Re-pins that version, cancels the deploy in flight and blocks the version it replaces. The list holds the versions on this history page.</p>{{end}}
 <label for="rollback_reason">Reason (optional)</label>

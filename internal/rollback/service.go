@@ -202,6 +202,7 @@ func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error)
 			Source:          core.SourceAPI,
 			RequestedBy:     actor,
 			Commit:          to.Commit,
+			Change:          to.Change.Cleaned(),
 			Image:           to.Image,
 			Digest:          to.Digest,
 			RollbackOfID:    &bad.ID,

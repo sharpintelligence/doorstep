@@ -26,10 +26,10 @@ type harness struct {
 	svc     *deploys.Service
 }
 
-func newHarness(t *testing.T, migrations fakeMigrations) *harness {
+func newHarness(t *testing.T, migrations fakeReleases) *harness {
 	t.Helper()
 	h := &harness{repo: newFakeRepo(), commits: &fakeCommits{onBranch: map[string]bool{sha1: true, sha2: false, shaHex: true}}}
-	svc, err := deploys.New(deploys.Options{Repository: h.repo, Apps: []deploys.App{blogApp}, Commits: h.commits, Migrations: migrations})
+	svc, err := deploys.New(deploys.Options{Repository: h.repo, Apps: []deploys.App{blogApp}, Commits: h.commits, Releases: migrations})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -55,16 +55,16 @@ func TestNewValidates(t *testing.T) {
 		want string
 	}{
 		{name: "nothing", opts: deploys.Options{}, want: "repository is required"},
-		{name: "no commits", opts: deploys.Options{Repository: newFakeRepo(), Migrations: fakeMigrations{}}, want: "commits are required"},
-		{name: "no migrations", opts: deploys.Options{Repository: newFakeRepo(), Commits: &fakeCommits{}}, want: "migrations are required"},
+		{name: "no commits", opts: deploys.Options{Repository: newFakeRepo(), Releases: fakeReleases{}}, want: "commits are required"},
+		{name: "no releases", opts: deploys.Options{Repository: newFakeRepo(), Commits: &fakeCommits{}}, want: "releases are required"},
 		{
 			name: "invalid app",
-			opts: deploys.Options{Repository: newFakeRepo(), Commits: &fakeCommits{}, Migrations: fakeMigrations{}, Apps: []deploys.App{{Target: blog}}},
+			opts: deploys.Options{Repository: newFakeRepo(), Commits: &fakeCommits{}, Releases: fakeReleases{}, Apps: []deploys.App{{Target: blog}}},
 			want: "branch must not be empty",
 		},
 		{
 			name: "duplicate app",
-			opts: deploys.Options{Repository: newFakeRepo(), Commits: &fakeCommits{}, Migrations: fakeMigrations{}, Apps: []deploys.App{blogApp, blogApp}},
+			opts: deploys.Options{Repository: newFakeRepo(), Commits: &fakeCommits{}, Releases: fakeReleases{}, Apps: []deploys.App{blogApp, blogApp}},
 			want: "duplicate target",
 		},
 	}
@@ -84,7 +84,7 @@ func TestDeploy(t *testing.T) {
 	tests := []struct {
 		name         string
 		req          deploys.Request
-		migrations   fakeMigrations
+		migrations   fakeReleases
 		setup        func(h *harness)
 		wantErr      error
 		wantBlocked  bool
@@ -112,7 +112,7 @@ func TestDeploy(t *testing.T) {
 		{
 			name:         "carries the migration flag",
 			req:          deploys.Request{Target: blog, CommitSHA: sha1, Actor: alice, Role: core.RoleDeployer},
-			migrations:   fakeMigrations{flagged: true, reason: "label db-migration on #4 (1111111)"},
+			migrations:   fakeReleases{flagged: true, reason: "label db-migration on #4 (1111111)"},
 			wantCreated:  true,
 			wantPriority: core.PriorityNormal,
 			wantDetail:   map[string]any{"commit": sha1, "urgent": false, "created": true, "migration": true},
@@ -158,7 +158,7 @@ func TestDeploy(t *testing.T) {
 		{
 			name:        "migration detection fails closed",
 			req:         deploys.Request{Target: blog, CommitSHA: sha1, Actor: alice},
-			migrations:  fakeMigrations{err: errors.New("rate limited")},
+			migrations:  fakeReleases{err: errors.New("rate limited")},
 			wantErr:     deploys.ErrUnavailable,
 			wantChecked: true,
 		},
@@ -307,7 +307,7 @@ func TestCancel(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := newHarness(t, fakeMigrations{})
+			h := newHarness(t, fakeReleases{})
 			d := h.repo.add(tt.existing)
 			h.repo.conflicts = tt.conflicts
 			id := d.ID
@@ -354,7 +354,7 @@ func TestCancel(t *testing.T) {
 func TestCancelRetriesAfterTheWorkerMoved(t *testing.T) {
 	t.Parallel()
 
-	h := newHarness(t, fakeMigrations{})
+	h := newHarness(t, fakeReleases{})
 	d := h.repo.add(core.Deployment{
 		Target: blog, Kind: core.KindDeploy, State: core.StateQueued, Source: core.SourceWebhook, RequestedBy: "octocat",
 		Commit: core.Commit{Repository: "acme/blog", SHA: sha1}, Image: core.ImageRef{Repository: "ghcr.io/acme/blog", Tag: sha1},
@@ -392,7 +392,7 @@ func TestCancelRejectsInvalidRequests(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := newHarness(t, fakeMigrations{})
+			h := newHarness(t, fakeReleases{})
 			if _, err := h.svc.Cancel(t.Context(), tt.req); !errors.Is(err, deploys.ErrInvalidRequest) {
 				t.Fatalf("Cancel error = %v, want ErrInvalidRequest", err)
 			}
@@ -409,7 +409,7 @@ func TestDeployPromotedApp(t *testing.T) {
 		Repository: repo,
 		Apps:       []deploys.App{{Target: ntfy, Repository: "acme/homelab", Branch: "main", Promoted: true}},
 		Commits:    &fakeCommits{onBranch: map[string]bool{sha1: true}},
-		Migrations: fakeMigrations{},
+		Releases:   fakeReleases{},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -423,7 +423,28 @@ func TestDeployPromotedApp(t *testing.T) {
 	}
 
 	bad := deploys.App{Target: ntfy, Repository: "acme/homelab", Branch: "main", ImageRepository: "ghcr.io/acme/ntfy", Promoted: true}
-	if _, err := deploys.New(deploys.Options{Repository: repo, Apps: []deploys.App{bad}, Commits: &fakeCommits{}, Migrations: fakeMigrations{}}); err == nil {
+	if _, err := deploys.New(deploys.Options{Repository: repo, Apps: []deploys.App{bad}, Commits: &fakeCommits{}, Releases: fakeReleases{}}); err == nil {
 		t.Error("New accepted a promoted app with an image repository")
+	}
+}
+
+func TestDeployRecordsTheChange(t *testing.T) {
+	t.Parallel()
+
+	repo := newFakeRepo()
+	want := core.Change{Subject: "Fix checkout", PullNumber: 7, PullTitle: "Fix checkout"}
+	svc, err := deploys.New(deploys.Options{
+		Repository: repo, Apps: []deploys.App{blogApp}, Commits: &fakeCommits{onBranch: map[string]bool{sha1: true}},
+		Releases: fakeReleases{change: want},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	result, err := svc.Deploy(t.Context(), deploys.Request{Target: blog, CommitSHA: sha1, Actor: alice, Role: core.RoleDeployer})
+	if err != nil {
+		t.Fatalf("Deploy: %v", err)
+	}
+	if result.Deployment.Change != want {
+		t.Errorf("Change = %+v, want %+v", result.Deployment.Change, want)
 	}
 }

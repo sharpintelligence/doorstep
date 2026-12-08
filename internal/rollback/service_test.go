@@ -38,7 +38,7 @@ func shaOf(c byte) string {
 }
 
 func deployment(t core.Target, state core.State, sha string, digest core.Digest) core.Deployment {
-	return core.Deployment{Target: t, State: state, Commit: core.Commit{SHA: sha}, Digest: digest}
+	return core.Deployment{Target: t, State: state, Commit: core.Commit{SHA: sha}, Change: core.Change{Subject: "change " + sha[:4]}, Digest: digest}
 }
 
 type history struct {
@@ -351,7 +351,7 @@ func TestRollback(t *testing.T) {
 			rb := got.Rollback
 			to := f.deployment(wantTo)
 			if rb.Kind != core.KindRollback || rb.State != core.StateQueued || rb.Source != core.SourceAPI ||
-				rb.RequestedBy != "user:alice" || rb.Commit != to.Commit || rb.Image != to.Image || rb.Digest != to.Digest ||
+				rb.RequestedBy != "user:alice" || rb.Commit != to.Commit || rb.Change != to.Change || rb.Image != to.Image || rb.Digest != to.Digest ||
 				rb.PreviousDigest != "" || rb.RollbackOfID == nil || *rb.RollbackOfID != wantBad || rb.Target != blog {
 				t.Errorf("rollback deployment = %+v", rb)
 			}
@@ -741,4 +741,54 @@ func TestEnginePorts(t *testing.T) {
 	if m := f.snapshot().mirrored; len(m) != 1 || m[0].commit != pin || m[0].target != blog {
 		t.Fatalf("mirrored = %+v", m)
 	}
+}
+
+func TestRollbacksStoreTheTargetsCleanedChange(t *testing.T) {
+	t.Parallel()
+
+	stale := core.Change{Subject: "Fix \u202elogin\nbody", PullNumber: -1, PullTitle: "stale"}
+	want := core.Change{Subject: "Fix login body"}
+	if stale.Cleaned() != want {
+		t.Fatalf("Cleaned() = %+v, want %+v", stale.Cleaned(), want)
+	}
+	target := func(f *fakeRepo) core.Deployment {
+		f.add(deployment(blog, core.StateSucceeded, sha1, digestA))
+		d := deployment(blog, core.StateSucceeded, sha2, digestB)
+		d.Change = stale
+		return f.add(d)
+	}
+
+	t.Run("manual", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeRepo()
+		to := target(f)
+		f.add(deployment(blog, core.StateSucceeded, sha3, digestC))
+		svc, _ := newService(t, f)
+		got, err := svc.Rollback(t.Context(), rollback.Request{Target: blog, ToDeployment: &to.ID, Actor: alice})
+		if err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+		if stored := f.deployment(got.Rollback.ID).Change; got.Rollback.Change != want || stored != want {
+			t.Errorf("rollback change = %+v, stored %+v, want %+v", got.Rollback.Change, stored, want)
+		}
+	})
+	t.Run("automatic", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeRepo()
+		to := target(f)
+		bad := f.add(failing(sha3, digestC))
+		svc, _ := newService(t, f)
+		rec := &failRecorder{}
+		got, err := svc.Automatic(t.Context(), automaticRequest(bad, rec.fail(bad)))
+		if err != nil {
+			t.Fatalf("Automatic: %v", err)
+		}
+		rb := got.Plan.Rollback
+		if rb == nil || got.Plan.To == nil || got.Plan.To.ID != to.ID {
+			t.Fatalf("plan = %+v, want a rollback to %d", got.Plan, to.ID)
+		}
+		if stored := f.deployment(rb.ID).Change; rb.Change != want || stored != want {
+			t.Errorf("rollback change = %+v, stored %+v, want %+v", rb.Change, stored, want)
+		}
+	})
 }

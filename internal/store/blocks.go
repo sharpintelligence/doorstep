@@ -20,6 +20,18 @@ const blockTables = `
 FROM blocks b
 JOIN apps a ON a.id = b.app_id`
 
+const listedBlockColumns = blockColumns + `,
+    COALESCE(c.change_subject, ''), COALESCE(c.change_pull_number, 0), COALESCE(c.change_pull_title, '')`
+
+const listedBlockTables = blockTables + `
+LEFT JOIN LATERAL (
+    SELECT d.change_subject, d.change_pull_number, d.change_pull_title
+    FROM deployments d
+    WHERE d.id = b.deployment_id OR (d.app_id = b.app_id AND d.commit_sha = b.commit_sha)
+    ORDER BY d.id = b.deployment_id DESC, d.id DESC
+    LIMIT 1
+) c ON true`
+
 const activeBlockByDigestSQL = `SELECT` + blockColumns + blockTables + `
 WHERE b.app_id = $1 AND b.cleared_at IS NULL AND b.digest = $2
 FOR NO KEY UPDATE OF b`
@@ -64,7 +76,7 @@ WHERE a.name = $1
 ORDER BY (b.digest = NULLIF($3, '')) IS TRUE DESC, b.id DESC
 LIMIT 1`
 
-const listBlocksSQL = `SELECT` + blockColumns + blockTables + `
+const listBlocksSQL = `SELECT` + listedBlockColumns + listedBlockTables + `
 WHERE a.name = $1
   AND a.environment = $2
   AND ($3::boolean OR b.cleared_at IS NULL)
@@ -146,7 +158,7 @@ WHERE b.app_id = $1
       WHERE x.app_id = b.app_id AND x.commit_sha = b.commit_sha AND x.files IS NOT NULL AND x.cleared_at IS NULL
   )`
 
-const listActiveBlocksSQL = `SELECT` + blockColumns + `, count(*) OVER ()` + blockTables + `
+const listActiveBlocksSQL = `SELECT` + listedBlockColumns + `, count(*) OVER ()` + listedBlockTables + `
 WHERE b.cleared_at IS NULL
 ORDER BY b.id DESC
 LIMIT $1`
@@ -216,6 +228,10 @@ func blockFields(b *core.Block) []any {
 		&b.Reason, &b.CreatedBy, &b.DeploymentID, &b.RollbackID, &b.CreatedAt,
 		&b.BlockCommitSHA, &b.ClearedAt, &b.ClearedBy, &b.UnblockCommitSHA, &b.Files,
 	}
+}
+
+func listedBlockFields(b *core.Block) []any {
+	return append(blockFields(b), &b.Change.Subject, &b.Change.PullNumber, &b.Change.PullTitle)
 }
 
 func scanBlock(row pgx.Row) (core.Block, error) {
@@ -392,7 +408,15 @@ func (s *Store) ListBlocks(ctx context.Context, t core.Target, includeCleared bo
 	if err := t.Validate(); err != nil {
 		return nil, fmt.Errorf("list blocks: %w", err)
 	}
-	blocks, err := s.queryBlocks(ctx, listBlocksSQL, t.App, t.Environment, includeCleared)
+	rows, err := s.db.Query(ctx, listBlocksSQL, t.App, t.Environment, includeCleared)
+	if err != nil {
+		return nil, fmt.Errorf("list blocks of %s: %w", t, err)
+	}
+	blocks, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.Block, error) {
+		var b core.Block
+		err := row.Scan(listedBlockFields(&b)...)
+		return b, err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list blocks of %s: %w", t, err)
 	}
@@ -415,7 +439,7 @@ func (s *Store) ListActiveBlocks(ctx context.Context, limit int) (ActiveBlocks, 
 	var page ActiveBlocks
 	page.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.Block, error) {
 		var b core.Block
-		err := row.Scan(append(blockFields(&b), &page.Total)...)
+		err := row.Scan(append(listedBlockFields(&b), &page.Total)...)
 		return b, err
 	})
 	if err != nil {

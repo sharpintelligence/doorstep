@@ -102,25 +102,27 @@ func TestBranchCommits(t *testing.T) {
 	}
 }
 
-type fakeFlagger struct {
-	flag intake.MigrationFlag
-	err  error
+type fakeInspector struct {
+	flag   intake.MigrationFlag
+	change core.Change
+	err    error
 }
 
-func (f fakeFlagger) MigrationFlag(context.Context, core.Target, core.Commit) (intake.MigrationFlag, error) {
-	return f.flag, f.err
+func (f fakeInspector) Inspect(context.Context, core.Target, core.Commit) (intake.MigrationFlag, core.Change, error) {
+	return f.flag, f.change, f.err
 }
 
-func TestIntakeMigrations(t *testing.T) {
+func TestIntakeReleases(t *testing.T) {
 	t.Parallel()
 
-	flagged, reason, err := intakeMigrations{intake: fakeFlagger{flag: intake.MigrationFlag{Flagged: true, Reason: "label db"}}}.MigrationFlag(t.Context(), core.AppTarget("blog"), core.Commit{})
-	if err != nil || !flagged || reason != "label db" {
-		t.Fatalf("MigrationFlag = %v, %q, %v", flagged, reason, err)
+	change := core.Change{PullNumber: 3, PullTitle: "Ship it"}
+	got, err := intakeReleases{intake: fakeInspector{flag: intake.MigrationFlag{Flagged: true, Reason: "label db"}, change: change}}.Inspect(t.Context(), core.AppTarget("blog"), core.Commit{})
+	if want := (deploys.Release{Migration: true, MigrationReason: "label db", Change: change}); err != nil || got != want {
+		t.Fatalf("Inspect = %+v, %v, want %+v", got, err, want)
 	}
 	boom := errors.New("boom")
-	if _, _, err := (intakeMigrations{intake: fakeFlagger{err: boom}}).MigrationFlag(t.Context(), core.AppTarget("blog"), core.Commit{}); !errors.Is(err, boom) {
-		t.Fatalf("MigrationFlag error = %v", err)
+	if _, err := (intakeReleases{intake: fakeInspector{err: boom}}).Inspect(t.Context(), core.AppTarget("blog"), core.Commit{}); !errors.Is(err, boom) {
+		t.Fatalf("Inspect error = %v", err)
 	}
 }
 

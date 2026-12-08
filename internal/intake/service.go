@@ -444,6 +444,10 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		}
 		detected = true
 	}
+	var change core.Change
+	if state == core.ChecksSuccess {
+		change = s.describe(ctx, migrations, app, c.Commit, log)
+	}
 	var content core.Content
 	if state == core.ChecksSuccess && app.Promoted {
 		content = s.content(ctx, app, c.Commit, log)
@@ -464,12 +468,12 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		}
 		if skip != nil {
 			skipped = true
-			return 0, &core.SkippedError{Reason: skip.Reason(), Deployment: app.deployment(c, MigrationFlag{})}
+			return 0, &core.SkippedError{Reason: skip.Reason(), Deployment: app.deployment(c, change, MigrationFlag{})}
 		}
 		if app.Migrations != nil && !detected {
 			return 0, errMigrationsUnread
 		}
-		d, err := q.Enqueue(ctx, app.deployment(c, flag))
+		d, err := q.Enqueue(ctx, app.deployment(c, change, flag))
 		return d.ID, err
 	})
 	if err != nil {

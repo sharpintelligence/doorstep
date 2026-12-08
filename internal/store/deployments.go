@@ -16,13 +16,15 @@ INSERT INTO deployments (
     source_repository, commit_sha, image_repository, image_tag,
     image_digest, previous_digest, pin_commit_sha,
     parent_id, rollback_of_id, failure_reason,
-    migration, migration_reason
+    migration, migration_reason,
+    change_subject, change_pull_number, change_pull_title
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
     NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''),
     $13, $14, $15,
-    $16, $17
+    $16, $17,
+    $18, NULLIF($19, 0), $20
 )
 RETURNING id`
 
@@ -37,7 +39,9 @@ VALUES ($1, $2, $3, NULLIF($4::text, ''), NULLIF($5::text, ''), $6, $7, $8::json
 
 const deploymentColumns = `
     d.id, a.name, a.environment, d.kind, d.state, d.source, d.requested_by,
-    d.source_repository, d.commit_sha, d.image_repository, d.image_tag,
+    d.source_repository, d.commit_sha,
+    d.change_subject, COALESCE(d.change_pull_number, 0), d.change_pull_title,
+    d.image_repository, d.image_tag,
     COALESCE(d.image_digest, ''), COALESCE(d.previous_digest, ''), COALESCE(d.pin_commit_sha, ''),
     COALESCE(d.gitops_repository, ''), COALESCE(d.argocd_revision, ''), COALESCE(d.content_version, ''),
     d.parent_id, d.rollback_of_id, d.superseded_by_id, d.failure_reason,
@@ -61,7 +65,9 @@ WHERE d.id = $1`
 func deploymentFields(d *core.Deployment) []any {
 	return []any{
 		&d.ID, &d.Target.App, &d.Target.Environment, &d.Kind, &d.State, &d.Source, &d.RequestedBy,
-		&d.Commit.Repository, &d.Commit.SHA, &d.Image.Repository, &d.Image.Tag,
+		&d.Commit.Repository, &d.Commit.SHA,
+		&d.Change.Subject, &d.Change.PullNumber, &d.Change.PullTitle,
+		&d.Image.Repository, &d.Image.Tag,
 		&d.Digest, &d.PreviousDigest, &d.PinCommitSHA,
 		&d.GitOpsRepository, &d.ArgoCDRevision, &d.ContentVersion,
 		&d.ParentID, &d.RollbackOfID, &d.SupersededByID, &d.FailureReason,
@@ -191,6 +197,7 @@ func (s *Store) insertDeployment(ctx context.Context, d core.Deployment) (core.D
 		d.Digest, d.PreviousDigest, d.PinCommitSHA,
 		d.ParentID, d.RollbackOfID, d.FailureReason,
 		d.Migration, d.MigrationReason,
+		d.Change.Subject, d.Change.PullNumber, d.Change.PullTitle,
 	).Scan(&id)
 	if err != nil {
 		return 0, 0, fmt.Errorf("insert deployment: %w", err)

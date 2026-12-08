@@ -63,17 +63,17 @@ func (c branchCommits) OnBranch(ctx context.Context, repository, branch, sha str
 	return comparison.HeadContainsBase(), nil
 }
 
-type migrationFlagger interface {
-	MigrationFlag(ctx context.Context, t core.Target, commit core.Commit) (intake.MigrationFlag, error)
+type releaseInspector interface {
+	Inspect(ctx context.Context, t core.Target, commit core.Commit) (intake.MigrationFlag, core.Change, error)
 }
 
-type intakeMigrations struct {
-	intake migrationFlagger
+type intakeReleases struct {
+	intake releaseInspector
 }
 
-func (m intakeMigrations) MigrationFlag(ctx context.Context, t core.Target, commit core.Commit) (bool, string, error) {
-	flag, err := m.intake.MigrationFlag(ctx, t, commit)
-	return flag.Flagged, flag.Reason, err
+func (r intakeReleases) Inspect(ctx context.Context, t core.Target, commit core.Commit) (deploys.Release, error) {
+	flag, change, err := r.intake.Inspect(ctx, t, commit)
+	return deploys.Release{Migration: flag.Flagged, MigrationReason: flag.Reason, Change: change}, err
 }
 
 type announcingDeploys struct {
@@ -107,7 +107,7 @@ type deploysInput struct {
 	store     *store.Store
 	catalog   config.Catalog
 	githubApp *github.App
-	intake    migrationFlagger
+	intake    releaseInspector
 	announcer announcer
 	logger    *slog.Logger
 }
@@ -117,7 +117,7 @@ func newDeploys(in deploysInput) (deployService, error) {
 		Repository: deploys.NewRepository(in.store),
 		Apps:       deployApps(in.catalog),
 		Commits:    branchCommits{repos: in.githubApp},
-		Migrations: intakeMigrations{intake: in.intake},
+		Releases:   intakeReleases{intake: in.intake},
 		Logger:     in.logger,
 	})
 	if err != nil {
