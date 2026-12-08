@@ -549,7 +549,7 @@ func (s *Store) queryDigests(ctx context.Context, sql string, t core.Target) ([]
 	return pgx.CollectRows(rows, pgx.RowTo[core.Digest])
 }
 
-func (s *Store) MarkBlocksMirrored(ctx context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit) error {
+func (s *Store) MarkBlocksMirrored(ctx context.Context, t core.Target, trailers core.BlockTrailers, commit core.Commit, id core.DeploymentID, leaseHolder string) error {
 	errs := []error{t.Validate(), core.ValidateCommitSHA(commit.SHA)}
 	for _, d := range append(append([]core.Digest(nil), trailers.Blocks...), trailers.Unblocks...) {
 		errs = append(errs, d.Validate())
@@ -564,6 +564,9 @@ func (s *Store) MarkBlocksMirrored(ctx context.Context, t core.Target, trailers 
 		return nil
 	}
 	err := s.InTx(ctx, func(tx *Store) error {
+		if err := tx.holdLease(ctx, id, leaseHolder); err != nil {
+			return err
+		}
 		appID, err := tx.EnsureApp(ctx, t)
 		if err != nil {
 			return err

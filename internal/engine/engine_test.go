@@ -1276,6 +1276,14 @@ func TestHandleStopsWhenTheLeaseIsLostWhileRecording(t *testing.T) {
 			}
 			return verifyingRollback(h)
 		}},
+		{name: "marking block trailers mirrored", setup: func(h *harness) core.Deployment {
+			h.blocks.trailers = core.BlockTrailers{Blocks: []core.Digest{digestBad}}
+			h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
+				h.store.takeOver()
+				return engine.PinResult{Commit: core.Commit{Repository: gitopsRepo, SHA: pinSHA}, Changed: true}, nil
+			}
+			return h.store.add(in(core.StatePinning, deploy()))
+		}},
 		{name: "the lineage of a rollback re-pin", setup: func(h *harness) core.Deployment {
 			h.pins.pinFn = repin
 			h.gates.rerunFn = func() { h.store.takeOver() }
@@ -1300,6 +1308,9 @@ func TestHandleStopsWhenTheLeaseIsLostWhileRecording(t *testing.T) {
 			}
 			if got := h.store.lineages(); len(got) != 0 {
 				t.Errorf("lineage = %+v, want none", got)
+			}
+			if len(h.blocks.mirrored) != 0 {
+				t.Errorf("trailers marked mirrored = %+v, want none", h.blocks.mirrored)
 			}
 			if len(h.notifier.kinds()) != 0 || len(h.metrics.outcomes()) != 0 {
 				t.Errorf("lost lease announced %v %v", h.notifier.kinds(), h.metrics.outcomes())

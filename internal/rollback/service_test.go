@@ -735,7 +735,7 @@ func TestEnginePorts(t *testing.T) {
 		t.Fatalf("PendingTrailers = %+v, %v", trailers, err)
 	}
 	pin := core.Commit{Repository: "acme/gitops", SHA: sha5}
-	if err := svc.MarkMirrored(t.Context(), blog, trailers, pin); err != nil {
+	if err := svc.MarkMirrored(t.Context(), blog, trailers, pin, 0, ""); err != nil {
 		t.Fatalf("MarkMirrored: %v", err)
 	}
 	if m := f.snapshot().mirrored; len(m) != 1 || m[0].commit != pin || m[0].target != blog {

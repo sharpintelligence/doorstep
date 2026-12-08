@@ -195,11 +195,24 @@ func (e *Engine) writePin(ctx context.Context, d core.Deployment, repin bool) (P
 		return PinResult{}, err
 	}
 	if res.Changed && !trailers.IsZero() {
-		if err := e.blocks.MarkMirrored(ctx, d.Target, trailers, res.Commit); err != nil {
-			e.logFor(d).WarnContext(ctx, "mark block trailers mirrored", slog.String("commit", res.Commit.SHA), slog.String("error", err.Error()))
+		if err := e.markMirrored(ctx, d, trailers, res.Commit); err != nil {
+			return PinResult{}, err
 		}
 	}
 	return res, nil
+}
+
+func (e *Engine) markMirrored(ctx context.Context, d core.Deployment, trailers core.BlockTrailers, commit core.Commit) error {
+	err := e.blocks.MarkMirrored(ctx, d.Target, trailers, commit, d.ID, e.leaseHolder)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, core.ErrLeaseLost):
+		return err
+	default:
+		e.logFor(d).WarnContext(ctx, "mark block trailers mirrored", slog.String("commit", commit.SHA), slog.String("error", err.Error()))
+		return nil
+	}
 }
 
 func (e *Engine) syncStep(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {

@@ -104,8 +104,8 @@ func (e *Engine) writePromotion(ctx context.Context, d core.Deployment, since ti
 		return PinResult{}, err
 	}
 	if res.Changed && !trailers.IsZero() {
-		if err := e.blocks.MarkMirrored(ctx, d.Target, trailers, res.Commit); err != nil {
-			e.logFor(d).WarnContext(ctx, "mark block trailers mirrored", slog.String("commit", res.Commit.SHA), slog.String("error", err.Error()))
+		if err := e.markMirrored(ctx, d, trailers, res.Commit); err != nil {
+			return PinResult{}, err
 		}
 	}
 	return res, nil
