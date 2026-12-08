@@ -12,18 +12,22 @@ A green commit at the head of the followed branch is queued automatically. Each 
 - **Urgent.** `--urgent` runs next, ahead of normal deploys, and supersedes older queued ones so a hotfix is not followed by a deploy that reverts it. Nothing is ever interrupted mid-flight.
 - **Cancel.** `doorstep cancel <id>` stops an unfinished deployment. A digest already pinned stays pinned until a rollback or newer deploy replaces it.
 
-A deploy that is not healthy within `argocd.sync_timeout` is retried on the same pin (`retry`, default 3 attempts) before it fails. doorstep reads the Application (and, with pod diagnostics, the pods) to classify the failure:
+A deploy that is not healthy within `argocd.sync_timeout` is retried on the same pin (`retry`, default 3 attempts) before it fails. An Application that has synced the pin but stays `Degraded` for a minute does not wait for the timeout: the attempt fails then, as `stayed_degraded`. doorstep reads the Application (and, with pod diagnostics, the pods) to classify the failure:
 
 | Class | Meaning | Retried |
 | --- | --- | --- |
 | `transient` | unschedulable pods, image pull errors, a lost node, eviction | yes |
 | `unknown` | no clear signal | yes |
-| `version` | the new version fails: crash loops on several nodes, failing sync hooks, bad image names | no |
+| `version` | the new version fails: crash loops on several nodes, failing sync hooks, bad image names, or a deploy that stays degraded with its new pods crash-looping or on two attempts | no |
 | `configuration` | Application missing or forbidden, manual sync, non-Git source | no |
 
 A failed PostSync hook fails a deploy only through a `job` gate, and a failed sync whose resources still end `Synced` and `Healthy` counts as healthy. Reverting a pin by hand fails its deployment (class `unknown`) without an automatic rollback. With [`gitops.pin_source_ref`](configuration.md#pinning-the-source-ref) that includes reverting only a source ref, or removing the remote entries, unless the deployment's own pin commit did not set the ref: it wrote none because the pin was already in place, or the option was turned on after it pinned.
 
-A retry only waits: doorstep never syncs or deletes pods. Set `syncPolicy.retry` on Applications whose failed syncs should be retried. With the defaults, a deploy that never becomes healthy fails after about 33 minutes.
+How a deploy that stays degraded is classed depends on what doorstep can see. With pod diagnostics, pods running the new image digest that crash-loop make it `version` on that attempt, and pods with a transient cause (unschedulable, image pull errors, a lost node, eviction, or the previous version also unhealthy on the same node) make it `transient`, which is retried. Everything else counts as the Application alone: pods that run but never become ready, containers stuck creating, and crash loops in pods doorstep cannot match to the new digest (pods of other images, and every pod of a promoted app). From the Application alone, the first `stayed_degraded` attempt is `unknown` and retried, and a second one on the same pin is `version`, because a rollout can pass its progress deadline once and then recover. A `version` failure is not retried, so with `auto_rollback` it is rolled back at once. A rollback that stays degraded is always `unknown` and retried, since its version worked before.
+
+How soon depends on when Argo CD calls the Application `Degraded`. A Deployment whose new pods crash-loop stays `Progressing` until its `progressDeadlineSeconds` (default 600, ten minutes) runs out, and only then turns `Degraded`. With the defaults the first attempt therefore times out as `unknown`, and the next ends as `stayed_degraded` a minute after it starts. With pod diagnostics and crash-looping pods that run the new digest, that attempt is `version`: about 12 minutes from the pin to the rollback. From the Application alone it takes two `stayed_degraded` attempts: about 14 to 15 minutes. To fail sooner, set `progressDeadlineSeconds` on the app's Deployments well below `argocd.sync_timeout`, for example `180`, long enough for a normal rollout; a rollout that is slower once costs a retry. Argo CD marks crash-looping pods themselves as `Degraded` earlier, but only in its resource tree, which is served by the Argo CD API; doorstep holds no Argo CD token and reads only the Application.
+
+A retry only waits: doorstep never syncs or deletes pods. Set `syncPolicy.retry` on Applications whose failed syncs should be retried. With the defaults, a deploy that never becomes healthy, and never stays degraded for a minute, fails after about 33 minutes.
 
 ### Following a deploy in the logs
 
@@ -184,6 +188,7 @@ Staging cannot cover this: Argo CD's install is cluster-scoped, so a staging cop
 | `ErrBranchProtected` | Add the GitHub App to the GitOps branch's bypass list, or use `deploy.mode: pull_request`. |
 | `ErrMergeTimeout` | The pin pull request was not mergeable in 30 minutes: check required checks and reviews on the GitOps repository. A merge already sent when the 30 minutes run out is waited for, so a pin that landed is never reported as this error. |
 | Sync times out with `not_observed` | Argo CD has not seen the pin: configure its GitHub webhook, or check it tracks the same repository, branch and path. |
+| Sync fails with `stayed_degraded` | Argo CD synced the pin and reported the Application `Degraded` for a minute. The reason names the first unhealthy resource; look at its pods with `kubectl describe` and `kubectl logs --previous`. |
 | `untracked_revision` | The Application's source is not the Git repository in `gitops.repo` (for example a Helm chart). |
 | `out_of_sync`, class `configuration` | Automated sync is off; sync by hand or enable it. |
 | `kube api: 403 Forbidden` | The ServiceAccount cannot read Applications in that namespace ([install.md](install.md#argo-cd-access)). |

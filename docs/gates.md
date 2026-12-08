@@ -55,7 +55,7 @@ Any active `deny` holds the deploy; if `allow` windows exist, one must be active
 
 ## health
 
-Passes when the Application is `Synced` and `Healthy` with no operation running. `Degraded` for a minute or more fails it; anything else is pending until the timeout. The minute of grace is because Argo CD can briefly show the previous version as degraded right after a sync.
+Passes when the Application is `Synced` and `Healthy` with no operation running. `Degraded` for a minute or more fails it; anything else is pending until the timeout. The minute of grace is because Argo CD can briefly show the previous version as degraded right after a sync. The syncing step before the after gates applies the same minute ([operating.md](operating.md#deploys)), so a release that stays degraded fails there and the health gate sees one that became healthy first.
 
 ## soak
 

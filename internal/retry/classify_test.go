@@ -26,7 +26,7 @@ func crashed(verdict core.FailureClass, digest core.Digest, nodes ...string) ret
 }
 
 func deployment() core.Deployment {
-	return core.Deployment{ID: 42, Target: core.AppTarget("blog"), Kind: core.KindDeploy, State: core.StateSyncing, Digest: digestNew, PreviousDigest: digestOld, PinCommitSHA: "89abcdef0123456789abcdef0123456789abcdef"}
+	return core.Deployment{ID: 42, Target: core.AppTarget("blog"), Kind: core.KindDeploy, State: core.StateSyncing, Digest: digestNew, PreviousDigest: digestOld, PinCommitSHA: pinCommit}
 }
 
 func syncFailure(reason core.SyncFailureReason, class core.FailureClass, message string) engine.Failure {
@@ -42,6 +42,33 @@ func syncFailure(reason core.SyncFailureReason, class core.FailureClass, message
 
 func degraded(message string) engine.Failure {
 	return syncFailure(core.SyncReasonDegraded, core.FailureVersion, message)
+}
+
+func stayedDegraded(message string, change func(*core.Deployment)) engine.Failure {
+	f := syncFailure(core.SyncReasonStayedDegraded, core.FailureVersion, message)
+	if change != nil {
+		change(&f.Deployment)
+	}
+	return f
+}
+
+const pinCommit = "89abcdef0123456789abcdef0123456789abcdef"
+
+func secondAttempt(f engine.Failure) engine.Failure {
+	f.Attempt = 2
+	return f
+}
+
+func stayedBefore(pin string) retry.Diagnosis {
+	return retry.Diagnosis{Verdict: core.FailureUnknown, Attempt: 1, SyncReason: core.SyncReasonStayedDegraded, PinCommit: pin}
+}
+
+func rollback(d *core.Deployment) {
+	d.Kind = core.KindRollback
+}
+
+func promoted(d *core.Deployment) {
+	d.Image, d.Digest, d.PreviousDigest = core.ImageRef{}, "", ""
 }
 
 type podOption func(*core.PodStatus)
@@ -173,6 +200,135 @@ func TestClassify(t *testing.T) {
 			in:          retry.Input{Failure: degraded("application health is degraded")},
 			wantVerdict: core.FailureUnknown,
 			wantSummary: "unknown: degraded: application health is degraded",
+		},
+		{
+			name:        "stayed degraded on the Application alone is unknown on the first attempt",
+			in:          retry.Input{Failure: stayedDegraded("application health is degraded", nil)},
+			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: stayed_degraded: application health is degraded",
+		},
+		{
+			name:        "stayed degraded on the Application alone is the version when an earlier attempt stayed degraded",
+			in:          retry.Input{Failure: secondAttempt(stayedDegraded("application health is degraded", nil)), Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict: core.FailureVersion,
+			wantSummary: "version: stayed_degraded: application health is degraded; the Application stayed degraded after the sync in an earlier attempt too",
+		},
+		{
+			name: "stayed degraded counts only earlier stayed degraded attempts at the same pin",
+			in: retry.Input{Failure: secondAttempt(stayedDegraded("application health is degraded", nil)), Earlier: []retry.Diagnosis{
+				{Verdict: core.FailureUnknown, SyncReason: core.SyncReasonDegraded, PinCommit: pinCommit},
+				{Verdict: core.FailureUnknown, SyncReason: core.SyncReasonProgressing, PinCommit: pinCommit},
+				stayedBefore("0123456789abcdef0123456789abcdef01234567"),
+				stayedBefore(""),
+			}},
+			wantVerdict: core.FailureUnknown,
+		},
+		{
+			name:        "stayed degraded on a rollback stays unknown after an earlier stayed degraded attempt",
+			in:          retry.Input{Failure: secondAttempt(stayedDegraded("application health is degraded", rollback)), Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict: core.FailureUnknown,
+		},
+		{
+			name:        "stayed degraded past the progress deadline is not a transient sign",
+			in:          retry.Input{Failure: stayedDegraded(`application health is Degraded; Deployment blog: Deployment "blog" exceeded its progress deadline`, nil)},
+			wantVerdict: core.FailureUnknown,
+			wantSignals: []retry.Signal{retry.SignalNotReady},
+		},
+		{
+			name:        "stayed degraded past the progress deadline again is the version",
+			in:          retry.Input{Failure: secondAttempt(stayedDegraded(`application health is Degraded; Deployment blog: Deployment "blog" exceeded its progress deadline`, nil)), Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict: core.FailureVersion,
+		},
+		{
+			name:        "stayed degraded with a crash loop only in the text is unknown on the first attempt",
+			in:          retry.Input{Failure: stayedDegraded("application health is degraded; Deployment blog: CrashLoopBackOff", nil)},
+			wantVerdict: core.FailureUnknown,
+			wantSignals: []retry.Signal{retry.SignalCrashLoop},
+		},
+		{
+			name:         "stayed degraded with a crash loop only in the text is the version when an earlier attempt stayed degraded",
+			in:           retry.Input{Failure: secondAttempt(stayedDegraded("application health is degraded; Deployment blog: CrashLoopBackOff", nil)), Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict:  core.FailureVersion,
+			wantSignals:  []retry.Signal{retry.SignalCrashLoop},
+			wantEvidence: "earlier attempt",
+		},
+		{
+			name:         "stayed degraded with pods crash-looping on one node is the version on the first attempt",
+			in:           retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
+			wantVerdict:  core.FailureVersion,
+			wantEvidence: "pods fail",
+		},
+		{
+			name:        "stayed degraded on a promoted app with a crash loop is unknown on the first attempt",
+			in:          retry.Input{Failure: stayedDegraded("x", promoted), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
+			wantVerdict: core.FailureUnknown,
+		},
+		{
+			name:         "stayed degraded on a promoted app with a crash loop is the version when an earlier attempt stayed degraded",
+			in:           retry.Input{Failure: secondAttempt(stayedDegraded("x", promoted)), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true, Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict:  core.FailureVersion,
+			wantEvidence: "earlier attempt",
+		},
+		{
+			name:        "stayed degraded with only pods of other images crash-looping is unknown on the first attempt",
+			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("db", "pi-1", digestOther, crashing(1))}, PodsInspected: true},
+			wantVerdict: core.FailureUnknown,
+			wantSignals: []retry.Signal{retry.SignalCrashLoop},
+		},
+		{
+			name:        "stayed degraded with only pods of other images crash-looping is the version when an earlier attempt stayed degraded",
+			in:          retry.Input{Failure: secondAttempt(stayedDegraded("x", nil)), Pods: []core.PodStatus{pod("db", "pi-1", digestOther, crashing(1))}, PodsInspected: true, Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict: core.FailureVersion,
+		},
+		{
+			name:        "stayed degraded with a never-ready new pod beside a crash-looping pod of another image is unknown",
+			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew), pod("db", "pi-2", digestOther, crashing(1))}, PodsInspected: true},
+			wantVerdict: core.FailureUnknown,
+			wantSignals: []retry.Signal{retry.SignalNotReady},
+		},
+		{
+			name:         "stayed degraded with a crash-looping new pod beside a crash-looping pod of another image is the version",
+			in:           retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1)), pod("db", "pi-2", digestOther, crashing(2))}, PodsInspected: true},
+			wantVerdict:  core.FailureVersion,
+			wantNodes:    []string{"pi-1"},
+			wantEvidence: "pods fail",
+		},
+		{
+			name:        "stayed degraded with new pods that never become ready is unknown on the first attempt",
+			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew)}, PodsInspected: true},
+			wantVerdict: core.FailureUnknown,
+			wantSignals: []retry.Signal{retry.SignalNotReady},
+		},
+		{
+			name:        "stayed degraded with new pods that never become ready is the version when an earlier attempt stayed degraded",
+			in:          retry.Input{Failure: secondAttempt(stayedDegraded("x", nil)), Pods: []core.PodStatus{pod("a", "pi-1", digestNew)}, PodsInspected: true, Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
+			wantVerdict: core.FailureVersion,
+		},
+		{
+			name:        "stayed degraded with containers stuck creating is unknown on the first attempt",
+			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, waiting("ContainerCreating"))}, PodsInspected: true},
+			wantVerdict: core.FailureUnknown,
+			wantSignals: []retry.Signal{retry.SignalContainerCreating},
+		},
+		{
+			name:        "stayed degraded with unschedulable pods is transient",
+			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "", digestNew, pending)}, PodsInspected: true},
+			wantVerdict: core.FailureTransient,
+		},
+		{
+			name:        "stayed degraded with failing image pulls is transient",
+			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-3", digestNew, waiting("ImagePullBackOff"))}, PodsInspected: true},
+			wantVerdict: core.FailureTransient,
+			wantSignals: []retry.Signal{retry.SignalImagePull},
+		},
+		{
+			name: "stayed degraded where the previous version is also unhealthy on the node is transient",
+			in: retry.Input{Failure: stayedDegraded("x", nil), PodsInspected: true, Pods: []core.PodStatus{
+				pod("new", "pi-2", digestNew, crashing(1)),
+				pod("old", "pi-2", digestOld, waiting("CrashLoopBackOff")),
+			}},
+			wantVerdict:  core.FailureTransient,
+			wantEvidence: "hardware",
 		},
 		{
 			name:        "progressing without signals",
@@ -523,8 +679,8 @@ func TestClassify(t *testing.T) {
 			if tt.wantEvidence != "" && !slices.ContainsFunc(got.Evidence, func(e string) bool { return strings.Contains(e, tt.wantEvidence) }) {
 				t.Errorf("evidence = %v, want one containing %q", got.Evidence, tt.wantEvidence)
 			}
-			if got.Attempt != 1 {
-				t.Errorf("attempt = %d, want 1", got.Attempt)
+			if want := max(tt.in.Failure.Attempt, 1); got.Attempt != want {
+				t.Errorf("attempt = %d, want %d", got.Attempt, want)
 			}
 		})
 	}

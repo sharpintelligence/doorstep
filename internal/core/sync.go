@@ -7,13 +7,17 @@ import (
 
 var (
 	ErrSyncTimeout        = errors.New("sync timed out")
+	ErrSyncDegraded       = errors.New("application stayed degraded")
 	ErrSyncFailed         = errors.New("sync failed")
 	ErrSyncTargetNotFound = errors.New("sync target not found")
 	ErrSyncUnavailable    = errors.New("sync status unavailable")
 	ErrSyncForbidden      = errors.New("sync status forbidden")
 )
 
-const DefaultSyncTimeout = 10 * time.Minute
+const (
+	DefaultSyncTimeout   = 10 * time.Minute
+	DefaultDegradedGrace = time.Minute
+)
 
 type HealthStatus string
 
@@ -101,19 +105,20 @@ func (s SyncStatus) Ready() bool {
 type SyncFailureReason string
 
 const (
-	SyncReasonNotObserved SyncFailureReason = "not_observed"
-	SyncReasonOutOfSync   SyncFailureReason = "out_of_sync"
-	SyncReasonRunning     SyncFailureReason = "sync_running"
-	SyncReasonError       SyncFailureReason = "sync_error"
-	SyncReasonFailed      SyncFailureReason = "sync_failed"
-	SyncReasonDegraded    SyncFailureReason = "degraded"
-	SyncReasonProgressing SyncFailureReason = "progressing"
-	SyncReasonSuspended   SyncFailureReason = "suspended"
-	SyncReasonMissing     SyncFailureReason = "missing"
-	SyncReasonNotFound    SyncFailureReason = "not_found"
-	SyncReasonForbidden   SyncFailureReason = "forbidden"
-	SyncReasonUnavailable SyncFailureReason = "unavailable"
-	SyncReasonUntracked   SyncFailureReason = "untracked_revision"
+	SyncReasonNotObserved    SyncFailureReason = "not_observed"
+	SyncReasonOutOfSync      SyncFailureReason = "out_of_sync"
+	SyncReasonRunning        SyncFailureReason = "sync_running"
+	SyncReasonError          SyncFailureReason = "sync_error"
+	SyncReasonFailed         SyncFailureReason = "sync_failed"
+	SyncReasonDegraded       SyncFailureReason = "degraded"
+	SyncReasonStayedDegraded SyncFailureReason = "stayed_degraded"
+	SyncReasonProgressing    SyncFailureReason = "progressing"
+	SyncReasonSuspended      SyncFailureReason = "suspended"
+	SyncReasonMissing        SyncFailureReason = "missing"
+	SyncReasonNotFound       SyncFailureReason = "not_found"
+	SyncReasonForbidden      SyncFailureReason = "forbidden"
+	SyncReasonUnavailable    SyncFailureReason = "unavailable"
+	SyncReasonUntracked      SyncFailureReason = "untracked_revision"
 )
 
 type FailureClass string
@@ -129,7 +134,7 @@ func (r SyncFailureReason) Class(automatedSync bool) FailureClass {
 	switch r {
 	case SyncReasonNotObserved, SyncReasonError, SyncReasonUnavailable:
 		return FailureTransient
-	case SyncReasonDegraded:
+	case SyncReasonDegraded, SyncReasonStayedDegraded:
 		return FailureVersion
 	case SyncReasonNotFound, SyncReasonForbidden, SyncReasonUntracked:
 		return FailureConfiguration

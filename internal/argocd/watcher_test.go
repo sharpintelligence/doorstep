@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd/argocdtest"
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/kube"
 )
@@ -561,6 +562,101 @@ func TestWaitSyncedTimeout(t *testing.T) {
 	}
 }
 
+func degradedFixture(t *testing.T, grace time.Duration) *fixture {
+	t.Helper()
+	return newFixture(t, func(o *Options) {
+		o.DegradedGrace = grace
+		o.ResyncInterval = 10 * time.Second
+	})
+}
+
+func degradedAt(revision string) argocdtest.Application {
+	return with(synced(revision), func(a *argocdtest.Application) {
+		a.Health = "Degraded"
+		a.HealthMessage = "Deployment blog: back-off restarting failed container"
+	})
+}
+
+func TestWaitSyncedFailsOnceDegradedPastTheGrace(t *testing.T) {
+	t.Parallel()
+
+	const grace = 300 * time.Millisecond
+	f := degradedFixture(t, grace)
+	f.srv.Set(degradedAt(pinSHA))
+	started := time.Now()
+	status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA)
+	elapsed := time.Since(started)
+	if !errors.Is(err, core.ErrSyncDegraded) || errors.Is(err, core.ErrSyncTimeout) {
+		t.Fatalf("WaitSynced error = %v, want only ErrSyncDegraded", err)
+	}
+	if elapsed < grace || elapsed > 5*time.Second {
+		t.Fatalf("WaitSynced returned after %s, want about %s", elapsed, grace)
+	}
+	if !strings.Contains(err.Error(), "for 300ms at "+pinSHA+": application health is degraded: Deployment blog: back-off restarting failed container") {
+		t.Fatalf("error = %q", err)
+	}
+	if f := status.Failure; f == nil || f.Reason != core.SyncReasonStayedDegraded || f.Class != core.FailureVersion || !strings.Contains(f.Message, "back-off restarting") {
+		t.Fatalf("Failure = %+v, want stayed_degraded/version", status.Failure)
+	}
+}
+
+func TestWaitSyncedDegradedClockSurvivesProgressing(t *testing.T) {
+	t.Parallel()
+
+	clock := clocktest.New(time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC))
+	f := newFixture(t, func(o *Options) {
+		o.DegradedGrace = time.Minute
+		o.ResyncInterval = 10 * time.Second
+		o.Now = clock.Now
+	})
+	f.srv.Set(degradedAt(pinSHA))
+	done := f.start(t.Context(), blogTarget)
+	f.srv.AwaitWatch(t, 1)
+	clock.Advance(30 * time.Second)
+	f.srv.Update("argocd", "blog", func(a *argocdtest.Application) { a.Health = "Progressing" })
+	clock.Advance(30 * time.Second)
+	f.srv.Update("argocd", "blog", func(a *argocdtest.Application) { a.Health = "Degraded" })
+	r := await(t, done)
+	if !errors.Is(r.err, core.ErrSyncDegraded) || r.status.Failure == nil || r.status.Failure.Reason != core.SyncReasonStayedDegraded {
+		t.Fatalf("WaitSynced = %+v, %v, want stayed_degraded", r.status.Failure, r.err)
+	}
+}
+
+func TestWaitSyncedDegradedWithinTheGraceKeepsWaiting(t *testing.T) {
+	t.Parallel()
+
+	t.Run("recovers", func(t *testing.T) {
+		t.Parallel()
+		f := degradedFixture(t, time.Minute)
+		f.srv.Set(degradedAt(pinSHA))
+		done := f.start(t.Context(), blogTarget)
+		f.srv.AwaitWatch(t, 1)
+		f.srv.Update("argocd", "blog", func(a *argocdtest.Application) { a.Health = "Healthy"; a.HealthMessage = "" })
+		if r := await(t, done); r.err != nil || !r.status.Ready() {
+			t.Fatalf("WaitSynced = %+v, %v", r.status, r.err)
+		}
+	})
+
+	t.Run("degraded at an older revision", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, func(o *Options) {
+			o.DegradedGrace = time.Millisecond
+			app := o.Applications[blogTarget]
+			app.SyncTimeout = 300 * time.Millisecond
+			o.Applications[blogTarget] = app
+		})
+		f.srv.Set(degradedAt(otherSHA))
+		f.ancestry.answer = map[string]bool{otherSHA: false}
+		status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA)
+		if !errors.Is(err, core.ErrSyncTimeout) || errors.Is(err, core.ErrSyncDegraded) {
+			t.Fatalf("WaitSynced error = %v, want only ErrSyncTimeout", err)
+		}
+		if status.Failure == nil || status.Failure.Reason != core.SyncReasonNotObserved {
+			t.Fatalf("Failure = %+v, want not_observed", status.Failure)
+		}
+	})
+}
+
 func TestWaitSyncedCallerContext(t *testing.T) {
 	t.Parallel()
 
@@ -703,6 +799,7 @@ func TestNewValidatesOptions(t *testing.T) {
 		{name: "defaults", opts: Options{Client: client, Applications: map[core.Target]Application{blogTarget: valid}}},
 		{name: "no client", opts: Options{}, wantErr: "client is required"},
 		{name: "negative resync", opts: Options{Client: client, ResyncInterval: -time.Second}, wantErr: "resync interval"},
+		{name: "negative degraded grace", opts: Options{Client: client, DegradedGrace: -time.Second}, wantErr: "degraded grace"},
 		{name: "invalid target", opts: Options{Client: client, Applications: map[core.Target]Application{{App: "blog"}: valid}}, wantErr: "environment"},
 		{name: "no name", opts: Options{Client: client, Applications: map[core.Target]Application{blogTarget: {Namespace: "argocd"}}}, wantErr: "namespace and a name"},
 		{
@@ -725,8 +822,8 @@ func TestNewValidatesOptions(t *testing.T) {
 				t.Fatalf("New: %v", err)
 			}
 			app, ok := w.Application(blogTarget)
-			if !ok || app.SyncTimeout != core.DefaultSyncTimeout || w.resync != DefaultResyncInterval {
-				t.Fatalf("defaults = %+v, %s", app, w.resync)
+			if !ok || app.SyncTimeout != core.DefaultSyncTimeout || w.resync != DefaultResyncInterval || w.grace != core.DefaultDegradedGrace {
+				t.Fatalf("defaults = %+v, %s, %s", app, w.resync, w.grace)
 			}
 		})
 	}
