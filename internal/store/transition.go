@@ -60,11 +60,14 @@ func (s *Store) TransitionDeployment(ctx context.Context, t Transition) (core.De
 
 	var updated core.Deployment
 	err = s.InTx(ctx, func(tx *Store) error {
+		appID, err := tx.lockAppOf(ctx, t.ID)
+		if err != nil {
+			return err
+		}
 		if err := tx.checkRetries(ctx, t); err != nil {
 			return err
 		}
-		var appID AppID
-		err := tx.db.QueryRow(ctx, transitionDeploymentSQL,
+		err = tx.db.QueryRow(ctx, transitionDeploymentSQL,
 			t.ID,
 			t.Lineage.Digest, t.Lineage.PreviousDigest, t.Lineage.GitOpsRepository, t.Lineage.PinCommitSHA, t.Lineage.ArgoCDRevision, t.Lineage.ContentVersion,
 			t.To, t.To.Active(), t.To.Terminal(), t.FailureReason, t.SupersededByID, t.From,

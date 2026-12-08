@@ -60,7 +60,7 @@ Asking GitHub whether one commit contains another would be exact for out-of-orde
 - Superseded deploys are terminal and visible in history with the deployment that replaced them.
 - An urgent deploy ships everything older than it; to skip work in between, cancel it.
 - An urgent redeploy of an older commit runs first and leaves newer queued commits to run after it, so the newest commit is never dropped.
-- Batching adds a window select and a supersede update to the claim transaction, on rows of one already-locked app.
+- Batching adds a window select and a supersede update to the claim transaction, on rows of one already-locked app. Every deployment transition locks its app's row first too, so a worker that ends a deployment after its lease expired waits for a claim superseding it, or the claim skips the app, instead of the two deadlocking.
 - Apps that share an Application deploy strictly one after another; a busy group delays its other apps' deploys by one sync and soak each, and a rollback in the group goes first.
 - A peer may start while a rollback waits for its before gate; the rollback then waits for that deploy to finish.
 - A peer may also start while a freeze holds a deploy in `staging`; once the freeze lifts, the held deploy waits for that peer before it pins. A held deploy has no place in line among the group's queued deploys, so a busy group can keep it waiting after the freeze until a moment when no peer is in flight.

@@ -29,8 +29,6 @@ WHERE e.type = 'transition' AND e.to_state = 'staging'
   AND (d.finished_at IS NULL OR d.finished_at > now() - $3::interval)
 ORDER BY 1, 2`
 
-const selectDeploymentAppSQL = `SELECT app_id FROM deployments WHERE id = $1`
-
 const selectQueuePrioritySQL = `SELECT priority FROM queue_entries WHERE deployment_id = $1`
 
 const claimStagingSweepSQL = `
@@ -100,16 +98,8 @@ func (s *Store) ReleaseStaging(ctx context.Context, r StagingRelease) (StagingRe
 		if _, err := tx.db.Exec(ctx, lockGlobalFreezeSharedSQL); err != nil {
 			return fmt.Errorf("wait for global freeze: %w", err)
 		}
-		var appID AppID
-		err := tx.db.QueryRow(ctx, selectDeploymentAppSQL, t.ID).Scan(&appID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("deployment %d: %w", t.ID, core.ErrNotFound)
-		}
-		if err != nil {
-			return fmt.Errorf("read the app of deployment %d: %w", t.ID, err)
-		}
-		if _, err := tx.db.Exec(ctx, lockAppSQL, appID); err != nil {
-			return fmt.Errorf("lock the app of deployment %d: %w", t.ID, err)
+		if _, err := tx.lockAppOf(ctx, t.ID); err != nil {
+			return err
 		}
 		d, err := tx.GetDeployment(ctx, t.ID)
 		if err != nil {
