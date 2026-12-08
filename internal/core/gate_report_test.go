@@ -30,6 +30,7 @@ func TestGateReportValidate(t *testing.T) {
 		{name: "details object", mutate: func(r *GateReport) { r.Details = json.RawMessage(`{"tests":12,"failed":0}`) }},
 		{name: "empty details object", mutate: func(r *GateReport) { r.Details = json.RawMessage(`{}`) }},
 		{name: "skipped", mutate: func(r *GateReport) { r.Status = GateSkipped }, wantErr: "status skipped cannot be reported"},
+		{name: "not evaluated", mutate: func(r *GateReport) { r.Status = GateNotEvaluated }, wantErr: "status not_evaluated cannot be reported"},
 		{name: "unknown status", mutate: func(r *GateReport) { r.Status = "green" }, wantErr: `unknown status "green"`},
 		{name: "empty status", mutate: func(r *GateReport) { r.Status = "" }, wantErr: `unknown status ""`},
 		{name: "no deployment", mutate: func(r *GateReport) { r.DeploymentID = 0 }, wantErr: "invalid deployment id 0"},

@@ -26,7 +26,7 @@ func (e *Engine) admit(ctx context.Context, d core.Deployment) (core.Deployment,
 	case core.GatePassed, core.GateSkipped:
 	case core.GateFailed:
 		return e.fail(ctx, d, Failure{Class: core.FailureUnknown, Reason: "before gates failed: " + gateSummary(outcome), Gates: &outcome})
-	case core.GatePending:
+	case core.GatePending, core.GateNotEvaluated:
 		e.logFor(d).DebugContext(ctx, "before gates pending", slog.Duration("retry_in", e.beforePoll))
 		return d, Result{RequeueAfter: e.beforePoll}, nil
 	default:
@@ -376,7 +376,7 @@ func (e *Engine) verify(ctx context.Context, d core.Deployment) (core.Deployment
 	case core.GatePassed, core.GateSkipped:
 	case core.GateFailed:
 		return e.fail(ctx, d, Failure{Class: core.FailureVersion, Reason: "after gates failed: " + gateSummary(outcome), Gates: &outcome})
-	case core.GatePending:
+	case core.GatePending, core.GateNotEvaluated:
 		e.logFor(d).DebugContext(ctx, "after gates pending", slog.Duration("retry_in", e.verifyPoll))
 		return d, Result{RequeueAfter: e.verifyPoll}, nil
 	default:

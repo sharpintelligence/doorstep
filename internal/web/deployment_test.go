@@ -172,6 +172,32 @@ func TestDeploymentPageShowsWhereAFailedDeploymentStopped(t *testing.T) {
 	}
 }
 
+func TestDeploymentPageShowsGatesThatWereNotEvaluated(t *testing.T) {
+	t.Parallel()
+
+	f := deploymentFakes()
+	h := verifyingHistory()
+	finished := at(-time.Second)
+	h.Deployment.State, h.Deployment.FinishedAt, h.Deployment.FailureReason = core.StateFailed, &finished, "after gates failed"
+	h.Gates[3].Status, h.Gates[3].FinishedAt = core.GateNotEvaluated, &finished
+	h.Gates[4].Status, h.Gates[4].FinishedAt = core.GateFailed, &finished
+	f.history.histories[20] = h
+
+	html := pageAs(t, f, "/deployments/20", viewer)
+	for _, want := range []string{
+		`<h2 id="after-heading">After gates <span class="gate-summary">1 failed, 1 not evaluated, 1 passed</span></h2>`,
+		chipHTML(roleNeutral, iconBan, "not evaluated"),
+		`<p class="gate-message">soaking until`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(html, "<progress") {
+		t.Error("an ended deployment shows gate progress")
+	}
+}
+
 func TestPhaseStepsWithoutGatesOrEvents(t *testing.T) {
 	t.Parallel()
 

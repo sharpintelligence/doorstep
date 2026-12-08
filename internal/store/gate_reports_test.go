@@ -518,3 +518,34 @@ func TestActiveDeploymentForCommit(t *testing.T) {
 		t.Error("target without environment accepted")
 	}
 }
+
+func TestCancelRacingATerminalReportDoesNotDeadlock(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	for range 50 {
+		d := mustAdvance(t, st, mustCreate(t, st, newDeployment("web"), 0), core.StateVerifying)
+		mustExec(t, st, delayEntry, d.ID)
+		mustRecord(t, st, externalResult(d.ID, core.GatePending))
+
+		var (
+			wg        sync.WaitGroup
+			reportErr error
+			cancelErr error
+		)
+		wg.Go(func() {
+			_, _, reportErr = st.SaveGateReport(t.Context(), gateReport(d.ID, core.GatePassed), reportAudit(d, core.GatePassed))
+		})
+		wg.Go(func() {
+			_, cancelErr = st.TransitionDeployment(t.Context(), store.Transition{ID: d.ID, From: core.StateVerifying, To: core.StateCancelled, Actor: "user:octocat"})
+		})
+		wg.Wait()
+
+		if cancelErr != nil {
+			t.Fatalf("deployment %d: cancel = %v", d.ID, cancelErr)
+		}
+		if reportErr != nil && !errors.Is(reportErr, core.ErrGateDecided) {
+			t.Fatalf("deployment %d: report = %v, want it saved or refused as decided", d.ID, reportErr)
+		}
+	}
+}

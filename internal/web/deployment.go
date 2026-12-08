@@ -247,9 +247,9 @@ func newGateGroup(phase core.GatePhase, results []core.GateResult, now time.Time
 		return &g
 	}
 	var parts []string
-	for _, s := range []core.GateStatus{core.GateFailed, core.GatePending, core.GatePassed, core.GateSkipped} {
+	for _, s := range []core.GateStatus{core.GateFailed, core.GatePending, core.GateNotEvaluated, core.GatePassed, core.GateSkipped} {
 		if n := counts[s]; n > 0 {
-			parts = append(parts, strconv.Itoa(n)+" "+string(s))
+			parts = append(parts, strconv.Itoa(n)+" "+gateWord(s))
 		}
 	}
 	g.Summary = strings.Join(parts, ", ")

@@ -88,6 +88,7 @@ func TestStateClassification(t *testing.T) {
 		terminal  bool
 		active    bool
 		claimable bool
+		settles   bool
 	}{
 		{state: StateQueued, claimable: true},
 		{state: StateResolving, active: true, claimable: true},
@@ -96,10 +97,10 @@ func TestStateClassification(t *testing.T) {
 		{state: StateSyncing, active: true, claimable: true},
 		{state: StateVerifying, active: true, claimable: true},
 		{state: StateSucceeded, terminal: true},
-		{state: StateFailed, terminal: true},
-		{state: StateCancelled, terminal: true},
-		{state: StateSuperseded, terminal: true},
-		{state: StateSkipped, terminal: true},
+		{state: StateFailed, terminal: true, settles: true},
+		{state: StateCancelled, terminal: true, settles: true},
+		{state: StateSuperseded, terminal: true, settles: true},
+		{state: StateSkipped, terminal: true, settles: true},
 	}
 
 	var covered []State
@@ -115,6 +116,9 @@ func TestStateClassification(t *testing.T) {
 			}
 			if got := tt.state.Claimable(); got != tt.claimable {
 				t.Errorf("Claimable() = %v, want %v", got, tt.claimable)
+			}
+			if got := tt.state.SettlesGates(); got != tt.settles {
+				t.Errorf("SettlesGates() = %v, want %v", got, tt.settles)
 			}
 			if !tt.state.Valid() {
 				t.Errorf("Valid() = false")

@@ -42,7 +42,9 @@ UPDATE gate_results AS g SET
         WHEN $5::text = 'pending' THEN NULL
         WHEN g.status = $5::text THEN g.finished_at
         ELSE now()
-    END
+    END,
+    posted_at = CASE WHEN g.status = $5::text THEN g.posted_at END,
+    post_outcome = CASE WHEN g.status = $5::text THEN g.post_outcome END
 WHERE deployment_id = $1 AND name = $2
 RETURNING ` + gateResultColumns
 
@@ -62,9 +64,8 @@ FROM gate_results
 WHERE deployment_id = ANY($1::bigint[])
 ORDER BY deployment_id, id`
 
-const unownedPendingGateSQL = `
-r.status = 'pending'
-AND NOT EXISTS (
+const ownedByLaterDeploymentSQL = `
+EXISTS (
     SELECT 1
     FROM deployments od
     JOIN apps oa ON oa.id = od.app_id
@@ -74,18 +75,42 @@ AND NOT EXISTS (
     WHERE od.id = r.deployment_id
 )`
 
-const endedWithPendingGatesSQL = `SELECT` + deploymentColumns + deploymentTables + `
-WHERE d.id IN (SELECT r.deployment_id FROM gate_results r WHERE ` + unownedPendingGateSQL + `)
+const settleGatesSQL = `
+UPDATE gate_results SET status = 'not_evaluated', finished_at = now(), posted_at = NULL, post_outcome = NULL
+WHERE deployment_id = ANY($1::bigint[]) AND status = 'pending'`
+
+const lockDeploymentStateSQL = `SELECT state FROM deployments WHERE id = $1 FOR SHARE`
+
+const settleEndedGatesSQL = `
+UPDATE gate_results SET status = 'not_evaluated', finished_at = now(), posted_at = NULL, post_outcome = NULL
+WHERE status = 'pending'
+  AND deployment_id IN (
+    SELECT id FROM deployments
+    WHERE state IN ('failed', 'cancelled', 'superseded', 'skipped') AND finished_at > now() - $1::interval
+  )`
+
+const unpostedGateSQL = `
+r.status IN ('pending', 'not_evaluated')
+AND r.posted_at IS NULL
+AND NOT ` + ownedByLaterDeploymentSQL
+
+const endedWithUnpostedGatesSQL = `SELECT` + deploymentColumns + deploymentTables + `
+WHERE d.id IN (SELECT r.deployment_id FROM gate_results r WHERE ` + unpostedGateSQL + `)
   AND d.state IN ('failed', 'cancelled', 'superseded', 'skipped')
   AND d.finished_at > now() - $1::interval
+  AND a.name = ANY($3::text[])
 ORDER BY d.finished_at DESC, d.id DESC
 LIMIT $2`
 
-const selectUnownedPendingGatesSQL = `
+const selectUnpostedGatesSQL = `
 SELECT ` + gateResultColumns + `
 FROM gate_results r
-WHERE r.deployment_id = ANY($1::bigint[]) AND ` + unownedPendingGateSQL + `
+WHERE r.deployment_id = ANY($1::bigint[]) AND ` + unpostedGateSQL + `
 ORDER BY r.deployment_id, r.id`
+
+const markGatePostedSQL = `
+UPDATE gate_results SET posted_at = now(), post_outcome = $4
+WHERE deployment_id = $1 AND name = $2 AND status = $3 AND posted_at IS NULL`
 
 type gateEventData struct {
 	Gate   string          `json:"gate"`
@@ -106,6 +131,13 @@ func (s *Store) RecordGateResult(ctx context.Context, r core.GateResult) (core.G
 		changed bool
 	)
 	err = s.InTx(ctx, func(tx *Store) error {
+		ended, err := tx.deploymentEnded(ctx, r.DeploymentID)
+		if err != nil {
+			return err
+		}
+		if ended && r.Status == core.GatePending {
+			r.Status = core.GateNotEvaluated
+		}
 		var upsertErr error
 		stored, changed, upsertErr = tx.upsertGateResult(ctx, r, evidence)
 		if upsertErr != nil || !changed {
@@ -128,6 +160,18 @@ func (s *Store) RecordGateResult(ctx context.Context, r core.GateResult) (core.G
 		return core.GateResult{}, false, fmt.Errorf("record gate %s for deployment %d: %w", r.Name, r.DeploymentID, err)
 	}
 	return stored, changed, nil
+}
+
+func (s *Store) deploymentEnded(ctx context.Context, id core.DeploymentID) (bool, error) {
+	var state core.State
+	err := s.db.QueryRow(ctx, lockDeploymentStateSQL, id).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("deployment %d: %w", id, core.ErrNotFound)
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock deployment %d: %w", id, err)
+	}
+	return state.SettlesGates(), nil
 }
 
 func (s *Store) upsertGateResult(ctx context.Context, r core.GateResult, evidence json.RawMessage) (core.GateResult, bool, error) {
@@ -188,36 +232,58 @@ func (s *Store) ListGateResultsFor(ctx context.Context, ids []core.DeploymentID)
 	return out, nil
 }
 
-func (s *Store) EndedWithPendingGates(ctx context.Context, within time.Duration, limit int) ([]core.PendingGates, error) {
-	deployments, err := s.queryDeployments(ctx, endedWithPendingGatesSQL, within, limit)
+func (s *Store) SettleEndedGates(ctx context.Context, within time.Duration) (int64, error) {
+	tag, err := s.db.Exec(ctx, settleEndedGatesSQL, within)
 	if err != nil {
-		return nil, fmt.Errorf("ended deployments with pending gates: %w", err)
+		return 0, fmt.Errorf("settle pending gates of ended deployments: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s *Store) EndedWithUnpostedGates(ctx context.Context, apps []string, within time.Duration, limit int) ([]core.PendingGates, error) {
+	deployments, err := s.queryDeployments(ctx, endedWithUnpostedGatesSQL, within, limit, apps)
+	if err != nil {
+		return nil, fmt.Errorf("ended deployments with unposted gates: %w", err)
 	}
 	ids := make([]core.DeploymentID, len(deployments))
 	for i, d := range deployments {
 		ids[i] = d.ID
 	}
-	rows, err := s.db.Query(ctx, selectUnownedPendingGatesSQL, ids)
+	rows, err := s.db.Query(ctx, selectUnpostedGatesSQL, ids)
 	if err != nil {
-		return nil, fmt.Errorf("pending gates of ended deployments: %w", err)
+		return nil, fmt.Errorf("unposted gates of ended deployments: %w", err)
 	}
 	results, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.GateResult, error) {
 		return scanGateResult(row)
 	})
 	if err != nil {
-		return nil, fmt.Errorf("pending gates of ended deployments: %w", err)
+		return nil, fmt.Errorf("unposted gates of ended deployments: %w", err)
 	}
-	pending := map[core.DeploymentID][]core.GateResult{}
+	unposted := map[core.DeploymentID][]core.GateResult{}
 	for _, r := range results {
-		pending[r.DeploymentID] = append(pending[r.DeploymentID], r)
+		unposted[r.DeploymentID] = append(unposted[r.DeploymentID], r)
 	}
 	out := make([]core.PendingGates, 0, len(deployments))
 	for _, d := range deployments {
-		if len(pending[d.ID]) > 0 {
-			out = append(out, core.PendingGates{Deployment: d, Results: pending[d.ID]})
+		if len(unposted[d.ID]) > 0 {
+			out = append(out, core.PendingGates{Deployment: d, Results: unposted[d.ID]})
 		}
 	}
 	return out, nil
+}
+
+func (s *Store) MarkGatePosted(ctx context.Context, id core.DeploymentID, gate string, status core.GateStatus, outcome core.GatePostOutcome) error {
+	if _, err := s.db.Exec(ctx, markGatePostedSQL, id, gate, status, outcome); err != nil {
+		return fmt.Errorf("mark gate %s of deployment %d posted: %w", gate, id, err)
+	}
+	return nil
+}
+
+func (s *Store) settleGates(ctx context.Context, ids []core.DeploymentID) error {
+	if _, err := s.db.Exec(ctx, settleGatesSQL, ids); err != nil {
+		return fmt.Errorf("settle pending gates: %w", err)
+	}
+	return nil
 }
 
 func validateGateResult(r core.GateResult) (json.RawMessage, error) {

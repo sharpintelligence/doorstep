@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -427,6 +428,25 @@ func (e *batchEnv) claimWithout(app string) (store.SkipReason, bool) {
 		e.t.Fatalf("claim without %s returned %s, want a rejection", app, e.names[d.ID])
 	}
 	return store.ClaimRejectReason(err)
+}
+
+func TestClaimBatchSettlesTheGatesOfSupersededDeployments(t *testing.T) {
+	t.Parallel()
+
+	e := newBatchEnv(t, 1)
+	e.deploy("c1", "web", core.PriorityNormal)
+	e.deploy("c2", "web", core.PriorityNormal)
+	e.deploy("hotfix", "web", core.PriorityUrgent)
+	mustRecord(t, e.st, core.GateResult{DeploymentID: e.ids["c1"], Name: "window", Type: "window", Phase: core.GatePhaseBefore, Status: core.GatePending})
+	mustRecord(t, e.st, core.GateResult{DeploymentID: e.ids["c2"], Name: "window", Type: "window", Phase: core.GatePhaseBefore, Status: core.GatePassed})
+	mustRecord(t, e.st, core.GateResult{DeploymentID: e.ids["hotfix"], Name: "window", Type: "window", Phase: core.GatePhaseBefore, Status: core.GatePending})
+	e.claim("hotfix", "c1", "c2")
+
+	for name, want := range map[string]core.GateStatus{"c1": core.GateNotEvaluated, "c2": core.GatePassed, "hotfix": core.GatePending} {
+		if got, _ := gateStatusOf(t, e.st, e.ids[name], "window"); got != want {
+			t.Errorf("window of %s = %s, want %s", name, got, want)
+		}
+	}
 }
 
 func TestClaimBatchSerialisesAppsSharingAnApplication(t *testing.T) {
@@ -1003,5 +1023,44 @@ func TestClaimBatchConcurrent(t *testing.T) {
 	}
 	if n := queryInt(t, st, "SELECT count(*) FROM queue_entries"); n != apps {
 		t.Errorf("%d queue entries left, want %d", n, apps)
+	}
+}
+
+func TestClaimBatchSupersedingRacesAReport(t *testing.T) {
+	t.Parallel()
+
+	e := newBatchEnv(t, 1)
+	for i := range 30 {
+		app := fmt.Sprintf("web-%d", i)
+		e.deploy("c1", app, core.PriorityNormal)
+		e.deploy("hotfix", app, core.PriorityUrgent)
+		c1, err := e.st.GetDeployment(t.Context(), e.ids["c1"])
+		if err != nil {
+			t.Fatalf("GetDeployment: %v", err)
+		}
+		mustExec(t, e.st, delayEntry, c1.ID)
+		mustRecord(t, e.st, externalResult(c1.ID, core.GatePending))
+
+		var (
+			wg        sync.WaitGroup
+			reportErr error
+			claimErr  error
+			claimed   store.ClaimedBatch
+		)
+		wg.Go(func() {
+			_, _, reportErr = e.st.SaveGateReport(t.Context(), gateReport(c1.ID, core.GatePassed), reportAudit(c1, core.GatePassed))
+		})
+		wg.Go(func() {
+			claimed, _, claimErr = e.st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 1 }, nil)
+		})
+		wg.Wait()
+
+		if claimErr != nil || claimed.Deployment.ID != e.ids["hotfix"] || !slices.Equal(claimed.Superseded, []core.DeploymentID{c1.ID}) {
+			t.Fatalf("round %d: ClaimBatch = %+v, %v; want hotfix superseding c1", i, claimed, claimErr)
+		}
+		if reportErr != nil && !errors.Is(reportErr, core.ErrGateDecided) {
+			t.Fatalf("round %d: report = %v, want it saved or refused as decided", i, reportErr)
+		}
+		e.exec(completeEntry, "hotfix")
 	}
 }

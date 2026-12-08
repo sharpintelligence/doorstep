@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +30,7 @@ type GateStatusApp struct {
 
 type GateResults interface {
 	ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error)
+	MarkGatePosted(ctx context.Context, id core.DeploymentID, gate string, status core.GateStatus, outcome core.GatePostOutcome) error
 }
 
 type GateStatusOptions struct {
@@ -81,6 +82,8 @@ type gateStatus struct {
 	sha        string
 	app        string
 	deployment core.DeploymentID
+	gate       string
+	status     core.GateStatus
 	request    github.CommitStatusRequest
 }
 
@@ -133,7 +136,7 @@ func (g *GateStatuses) GateRecorded(ctx context.Context, d core.Deployment, r co
 		return nil
 	}
 	description := fixedGateDescription(r.Status)
-	if message := strings.TrimSpace(r.Message); g.apps[d.Target.App].Messages && message != "" {
+	if message := strings.TrimSpace(r.Message); g.apps[d.Target.App].Messages && message != "" && r.Status != core.GateNotEvaluated {
 		description = message
 	}
 	if st, ok := g.status(d, r, state, description); ok {
@@ -165,32 +168,29 @@ func (g *GateStatuses) Notify(ctx context.Context, n core.Notification) {
 		)
 		return
 	}
-	g.settlePending(ctx, *d, results, description, math.MaxInt)
+	g.settlePending(ctx, *d, results, description)
 }
 
-func (g *GateStatuses) SettleEnded(ctx context.Context, ended []core.PendingGates, maxStatuses int) int {
+func (g *GateStatuses) SettleEnded(ctx context.Context, ended []core.PendingGates) int {
 	settled := 0
 	for _, e := range ended {
-		if ctx.Err() != nil || settled >= maxStatuses {
+		if ctx.Err() != nil {
 			break
 		}
-		ending, ok := endedIn(e.Deployment.State)
-		if _, enabled := g.apps[e.Deployment.Target.App]; !ok || !enabled {
+		_, enabled := g.apps[e.Deployment.Target.App]
+		if !enabled || !e.Deployment.State.SettlesGates() {
 			continue
 		}
-		description := g.settle(e.Deployment, ending)
-		settled += g.settlePending(ctx, e.Deployment, e.Results, description, maxStatuses-settled)
+		description := g.settle(e.Deployment, string(e.Deployment.State))
+		settled += g.settlePending(ctx, e.Deployment, e.Results, description)
 	}
 	return settled
 }
 
-func (g *GateStatuses) settlePending(ctx context.Context, d core.Deployment, results []core.GateResult, description string, limit int) int {
+func (g *GateStatuses) settlePending(ctx context.Context, d core.Deployment, results []core.GateResult, description string) int {
 	settled := 0
 	for _, r := range results {
-		if settled >= limit {
-			break
-		}
-		if r.Status != core.GatePending {
+		if r.Status != core.GatePending && r.Status != core.GateNotEvaluated {
 			continue
 		}
 		if st, ok := g.status(d, r, github.CommitStatusError, description); ok {
@@ -231,6 +231,8 @@ func (g *GateStatuses) status(d core.Deployment, r core.GateResult, state github
 		sha:        d.Commit.SHA,
 		app:        d.Target.App,
 		deployment: d.ID,
+		gate:       r.Name,
+		status:     r.Status,
 		request: github.CommitStatusRequest{
 			State:       state,
 			Context:     GateStatusContext(d.Target.App, r.Phase, r.Name),
@@ -248,7 +250,7 @@ func (g *GateStatuses) enqueue(ctx context.Context, st gateStatus) {
 		g.drop(ctx, st, "mirror is closed")
 		return
 	}
-	if description, settled := g.settled[st.deployment]; settled && st.request.State == github.CommitStatusPending {
+	if description, settled := g.settled[st.deployment]; settled && (st.request.State == github.CommitStatusPending || st.request.State == github.CommitStatusError) {
 		st.request.State = github.CommitStatusError
 		st.request.Description = description
 	}
@@ -319,7 +321,11 @@ func (g *GateStatuses) deliver(ctx context.Context, st gateStatus) {
 	if err == nil {
 		g.observer.Delivered(TypeGitHub, ResultSent)
 		g.logger.LogAttrs(ctx, slog.LevelDebug, "gate commit status sent", attrs...)
+		g.markPosted(ctx, st, core.GatePostAccepted, attrs)
 		return
+	}
+	if _, refused := errors.AsType[permanentError](err); refused && !isReported(err) {
+		g.markPosted(ctx, st, core.GatePostRefused, attrs)
 	}
 	g.observer.Delivered(TypeGitHub, ResultFailed)
 	level := slog.LevelWarn
@@ -327,6 +333,12 @@ func (g *GateStatuses) deliver(ctx context.Context, st gateStatus) {
 		level = slog.LevelDebug
 	}
 	g.logger.LogAttrs(ctx, level, "gate commit status failed", append(attrs, slog.Any("error", err))...)
+}
+
+func (g *GateStatuses) markPosted(ctx context.Context, st gateStatus, outcome core.GatePostOutcome, attrs []slog.Attr) {
+	if err := g.results.MarkGatePosted(ctx, st.deployment, st.gate, st.status, outcome); err != nil {
+		g.logger.LogAttrs(ctx, slog.LevelWarn, "cannot record a posted gate commit status", append(attrs, slog.Any("error", err))...)
+	}
 }
 
 func (g *GateStatuses) send(ctx context.Context, st gateStatus) error {
@@ -369,6 +381,15 @@ func gateStatusAttrs(st gateStatus) []slog.Attr {
 	}
 }
 
+func (g *GateStatuses) Apps() []string {
+	apps := make([]string, 0, len(g.apps))
+	for app := range g.apps {
+		apps = append(apps, app)
+	}
+	slices.Sort(apps)
+	return apps
+}
+
 func GateStatusContext(app string, phase core.GatePhase, gate string) string {
 	return GateStatusContextPrefix + app + "/" + string(phase) + "/" + gate
 }
@@ -381,6 +402,8 @@ func commitStatusState(status core.GateStatus) (github.CommitStatusState, bool) 
 		return github.CommitStatusSuccess, true
 	case core.GateFailed:
 		return github.CommitStatusFailure, true
+	case core.GateNotEvaluated:
+		return github.CommitStatusError, true
 	}
 	return "", false
 }
@@ -412,16 +435,6 @@ func endedAs(kind core.NotificationKind) (string, bool) {
 	return "", false
 }
 
-func endedIn(state core.State) (string, bool) {
-	switch state {
-	case core.StateFailed, core.StateCancelled, core.StateSuperseded, core.StateSkipped:
-		return string(state), true
-	case core.StateQueued, core.StateResolving, core.StateStaging, core.StatePinning, core.StateSyncing, core.StateVerifying, core.StateSucceeded:
-		return "", false
-	}
-	return "", false
-}
-
 func fixedGateDescription(status core.GateStatus) string {
 	switch status {
 	case core.GatePending:
@@ -432,6 +445,8 @@ func fixedGateDescription(status core.GateStatus) string {
 		return "Gate skipped"
 	case core.GateFailed:
 		return "Gate failed"
+	case core.GateNotEvaluated:
+		return "Not evaluated"
 	}
 	return string(status)
 }

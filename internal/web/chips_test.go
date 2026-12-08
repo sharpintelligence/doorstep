@@ -131,6 +131,7 @@ func TestChipLooks(t *testing.T) {
 		{gateChip(core.GatePassed), chip{Role: roleOK, Icon: iconCheck, Word: "passed"}},
 		{gateChip(core.GateFailed), chip{Role: roleFail, Icon: iconX, Word: "failed"}},
 		{gateChip(core.GateSkipped), chip{Role: roleSkip, Icon: iconSkip, Word: "skipped"}},
+		{gateChip(core.GateNotEvaluated), chip{Role: roleNeutral, Icon: iconBan, Word: "not evaluated"}},
 		{verdictChip("version"), chip{Role: roleFail, Icon: iconX, Word: "version"}},
 		{verdictChip("configuration"), chip{Role: roleWait, Icon: iconAlert, Word: "configuration"}},
 		{verdictChip("transient"), chip{Role: roleRun, Icon: iconRetry, Word: "transient"}},

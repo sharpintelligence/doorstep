@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,9 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
 	"github.com/sharpintelligence/doorstep/internal/metrics"
+	"github.com/sharpintelligence/doorstep/internal/notify"
+	"github.com/sharpintelligence/doorstep/internal/store"
+	"github.com/sharpintelligence/doorstep/internal/store/storetest"
 )
 
 func TestNewGateStatusMirrorWithoutGitHub(t *testing.T) {
@@ -33,6 +37,10 @@ type gateResults map[core.DeploymentID][]core.GateResult
 
 func (r gateResults) ListGateResults(_ context.Context, id core.DeploymentID) ([]core.GateResult, error) {
 	return r[id], nil
+}
+
+func (gateResults) MarkGatePosted(context.Context, core.DeploymentID, string, core.GateStatus, core.GatePostOutcome) error {
+	return nil
 }
 
 func TestEngineNotifierSettlesPendingGates(t *testing.T) {
@@ -162,15 +170,23 @@ func TestNewGateStatusMirrorInvalidAPIURL(t *testing.T) {
 }
 
 type endedStore struct {
-	pending []core.PendingGates
-	err     error
-	within  time.Duration
-	limit   int
+	settled     int64
+	unposted    []core.PendingGates
+	err         error
+	unpostedErr error
+	within      time.Duration
+	limit       int
+	apps        []string
 }
 
-func (s *endedStore) EndedWithPendingGates(_ context.Context, within time.Duration, limit int) ([]core.PendingGates, error) {
-	s.within, s.limit = within, limit
-	return s.pending, s.err
+func (s *endedStore) SettleEndedGates(_ context.Context, within time.Duration) (int64, error) {
+	s.within = within
+	return s.settled, s.err
+}
+
+func (s *endedStore) EndedWithUnpostedGates(_ context.Context, apps []string, within time.Duration, limit int) ([]core.PendingGates, error) {
+	s.apps, s.limit = apps, limit
+	return s.unposted, s.unpostedErr
 }
 
 func failedWithPending(id core.DeploymentID, results ...core.GateResult) core.PendingGates {
@@ -183,27 +199,48 @@ func TestSettleEnded(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		store   *endedStore
-		want    []githubtest.Status
-		wantLog string
+		name      string
+		store     *endedStore
+		noMirror  bool
+		want      []githubtest.Status
+		wantLimit int
+		wantLog   string
 	}{
 		{
-			name: "settles pending gates",
-			store: &endedStore{pending: []core.PendingGates{
-				failedWithPending(4, core.GateResult{DeploymentID: 4, Name: "staging-health", Type: "health", Phase: core.GatePhaseStaging, Status: core.GatePending}),
+			name: "posts unposted gates",
+			store: &endedStore{settled: 1, unposted: []core.PendingGates{
+				failedWithPending(4, core.GateResult{DeploymentID: 4, Name: "staging-health", Type: "health", Phase: core.GatePhaseStaging, Status: core.GateNotEvaluated}),
 				failedWithPending(5, core.GateResult{DeploymentID: 5, Name: "soak", Type: "soak", Phase: core.GatePhaseAfter, Status: core.GatePending}),
 			}},
 			want: []githubtest.Status{
 				{Context: "doorstep/blog/staging/staging-health", State: "error", Description: "Not evaluated: deployment failed"},
 				{Context: "doorstep/blog/after/soak", State: "error", Description: "Not evaluated: deployment failed"},
 			},
-			wantLog: `msg="settled pending gate commit statuses of ended deployments" deployments=2 statuses=2`,
+			wantLimit: settleEndedDeployments,
+			wantLog:   `msg="settled gates of ended deployments" gates=1 deployments=2 statuses=2`,
 		},
 		{
-			name:    "store fails",
+			name:      "everything posted",
+			store:     &endedStore{},
+			wantLimit: settleEndedDeployments,
+			wantLog:   `msg="settled gates of ended deployments" gates=0 deployments=0 statuses=0`,
+		},
+		{
+			name:     "settles the database without the mirror",
+			store:    &endedStore{settled: 3},
+			noMirror: true,
+			wantLog:  `msg="settled gates of ended deployments" gates=3 deployments=0 statuses=0`,
+		},
+		{
+			name:    "settling fails",
 			store:   &endedStore{err: errors.New("database is down")},
-			wantLog: `level=WARN msg="cannot find ended deployments with pending gate commit statuses" error="database is down"`,
+			wantLog: `level=WARN msg="cannot settle pending gates of ended deployments" error="database is down"`,
+		},
+		{
+			name:      "finding unposted gates fails",
+			store:     &endedStore{unpostedErr: errors.New("database is down")},
+			wantLimit: settleEndedDeployments,
+			wantLog:   `level=WARN msg="cannot find unposted gate commit statuses of ended deployments" error="database is down"`,
 		},
 	}
 	for _, tt := range tests {
@@ -222,15 +259,22 @@ func TestSettleEnded(t *testing.T) {
 				t.Fatalf("newGateStatusMirror = %v, %v", mirror, err)
 			}
 			var logs bytes.Buffer
-			settleEnded(t.Context(), mirror, tt.store, slog.New(slog.NewTextHandler(&logs, nil)))
+			sweepMirror := mirror
+			if tt.noMirror {
+				sweepMirror = nil
+			}
+			settleEnded(t.Context(), sweepMirror, tt.store, slog.New(slog.NewTextHandler(&logs, nil)))
 			closeCtx, stop := context.WithTimeout(t.Context(), 30*time.Second)
 			defer stop()
 			if err := mirror.Close(closeCtx); err != nil {
 				t.Fatalf("Close: %v", err)
 			}
 
-			if tt.store.within != settleEndedWithin || tt.store.limit != settleEndedDeployments {
-				t.Errorf("query within %s limit %d, want %s and %d", tt.store.within, tt.store.limit, settleEndedWithin, settleEndedDeployments)
+			if tt.store.within != settleEndedWithin || tt.store.limit != tt.wantLimit {
+				t.Errorf("query within %s limit %d, want %s and %d", tt.store.within, tt.store.limit, settleEndedWithin, tt.wantLimit)
+			}
+			if tt.wantLimit > 0 && !slices.Equal(tt.store.apps, []string{"blog"}) {
+				t.Errorf("apps = %v, want the apps with commit statuses", tt.store.apps)
 			}
 			if posted := srv.PostedStatuses("example-user", "blog", notifyTestSHA); !slices.Equal(posted, tt.want) {
 				t.Errorf("statuses = %+v, want %+v", posted, tt.want)
@@ -263,7 +307,122 @@ func TestSettleEndedAtStartRunsUntilShutdown(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Errorf("settleEndedAtStart = %v, want nil", err)
 	}
-	if store.limit != settleEndedDeployments {
-		t.Errorf("limit = %d, want the sweep to have run", store.limit)
+	if store.within != settleEndedWithin {
+		t.Errorf("within = %s, want the sweep to have run", store.within)
+	}
+}
+
+func TestSettleEndedPostsWhatWasNeverPosted(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	srv := githubtest.NewServer(t)
+	srv.Install("example-user", "blog", 1)
+	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
+	if err != nil {
+		t.Fatalf("github.New: %v", err)
+	}
+	newMirror := func(maxPending int) *notify.GateStatuses {
+		t.Helper()
+		m, err := notify.NewGateStatuses(notify.GateStatusOptions{Repos: app, Results: st, Apps: map[string]notify.GateStatusApp{"blog": {}}, MaxPending: maxPending})
+		if err != nil {
+			t.Fatalf("NewGateStatuses: %v", err)
+		}
+		t.Cleanup(func() { _ = m.Close(context.Background()) })
+		return m
+	}
+	closeMirror := func(m *notify.GateStatuses) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		if err := m.Close(ctx); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	}
+	cancelled := func(sha string, names ...string) core.Deployment {
+		t.Helper()
+		d, _, err := st.EnqueueDeployment(t.Context(), core.Deployment{
+			Target: core.AppTarget("blog"), Kind: core.KindDeploy, Source: core.SourceWebhook, RequestedBy: "octocat",
+			Commit: core.Commit{Repository: "example-user/blog", SHA: sha},
+			Image:  core.ImageRef{Repository: "ghcr.io/example-user/blog", Tag: sha},
+		}, core.PriorityNormal)
+		if err != nil {
+			t.Fatalf("EnqueueDeployment: %v", err)
+		}
+		for _, name := range names {
+			r := core.GateResult{DeploymentID: d.ID, Name: name, Type: "window", Phase: core.GatePhaseBefore, Status: core.GatePending}
+			if _, _, err := st.RecordGateResult(t.Context(), r); err != nil {
+				t.Fatalf("RecordGateResult: %v", err)
+			}
+		}
+		d, err = st.TransitionDeployment(t.Context(), store.Transition{ID: d.ID, From: core.StateQueued, To: core.StateCancelled, Actor: "octocat"})
+		if err != nil {
+			t.Fatalf("TransitionDeployment: %v", err)
+		}
+		return d
+	}
+	contexts := func(sha string) []string {
+		var out []string
+		for _, s := range srv.PostedStatuses("example-user", "blog", sha) {
+			out = append(out, s.Context+"="+s.State)
+		}
+		return out
+	}
+	shaCrash, shaFull, shaClosed := strings.Repeat("1", 40), strings.Repeat("2", 40), strings.Repeat("3", 40)
+
+	cancelled(shaCrash, "health")
+
+	release, entered := make(chan struct{}), make(chan struct{})
+	srv.OnCreateStatus(func(_ *http.Request, s githubtest.Status) *githubtest.StatusReply {
+		if s.Context != "doorstep/blog/before/blocker" {
+			return nil
+		}
+		close(entered)
+		<-release
+		return nil
+	})
+	full := newMirror(1)
+	blocker := core.Deployment{ID: 1 << 40, Target: core.AppTarget("blog"), Commit: core.Commit{Repository: "example-user/blog", SHA: strings.Repeat("9", 40)}}
+	if err := full.GateRecorded(t.Context(), blocker, core.GateResult{Name: "blocker", Phase: core.GatePhaseBefore, Status: core.GatePassed}); err != nil {
+		t.Fatalf("GateRecorded: %v", err)
+	}
+	<-entered
+	d := cancelled(shaFull, "a", "b")
+	full.Notify(t.Context(), core.Notification{Kind: core.NotificationDeployCancelled, Target: d.Target, Deployment: &d})
+	close(release)
+	closeMirror(full)
+	d = cancelled(shaClosed, "window")
+	full.Notify(t.Context(), core.Notification{Kind: core.NotificationDeployCancelled, Target: d.Target, Deployment: &d})
+
+	if got := contexts(shaFull); !slices.Equal(got, []string{"doorstep/blog/before/a=error"}) {
+		t.Fatalf("before the restart %s = %v, want only a: b did not fit in the queue", shaFull, got)
+	}
+	if got := len(contexts(shaCrash)) + len(contexts(shaClosed)); got != 0 {
+		t.Fatalf("posted %d statuses for the crashed and closed deployments before the restart", got)
+	}
+
+	restart := newMirror(0)
+	settleEnded(t.Context(), restart, st, slog.New(slog.DiscardHandler))
+	closeMirror(restart)
+	for sha, want := range map[string][]string{
+		shaCrash:  {"doorstep/blog/before/health=error"},
+		shaFull:   {"doorstep/blog/before/a=error", "doorstep/blog/before/b=error"},
+		shaClosed: {"doorstep/blog/before/window=error"},
+	} {
+		if got := contexts(sha); !slices.Equal(got, want) {
+			t.Errorf("after the restart %s = %v, want %v", sha, got, want)
+		}
+	}
+
+	calls := srv.StatusCalls()
+	var logs bytes.Buffer
+	again := newMirror(0)
+	settleEnded(t.Context(), again, st, slog.New(slog.NewTextHandler(&logs, nil)))
+	closeMirror(again)
+	if srv.StatusCalls() != calls {
+		t.Errorf("a restart with everything posted made %d status calls", srv.StatusCalls()-calls)
+	}
+	if want := "deployments=0 statuses=0"; !strings.Contains(logs.String(), want) {
+		t.Errorf("logs = %s, want %s", logs.String(), want)
 	}
 }

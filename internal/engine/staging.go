@@ -163,7 +163,7 @@ func (e *Engine) runStaging(ctx context.Context, d core.Deployment, run core.Sta
 	case core.GateFailed:
 		next, result, err := e.failStaging(ctx, d, run, Failure{Class: core.FailureVersion, Reason: "staging gates failed: " + gateSummary(outcome), Gates: &outcome})
 		return next, result, false, err
-	case core.GatePending:
+	case core.GatePending, core.GateNotEvaluated:
 		e.logFor(d).DebugContext(ctx, "staging gates pending", slog.Duration("retry_in", e.verifyPoll))
 		return d, Result{RequeueAfter: e.verifyPoll}, false, nil
 	default:

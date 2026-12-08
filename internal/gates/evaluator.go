@@ -374,7 +374,7 @@ func cleared(status core.GateStatus) bool {
 }
 
 func validateEvaluation(ev Evaluation) error {
-	if !ev.Status.Valid() {
+	if !ev.Status.Valid() || ev.Status == core.GateNotEvaluated {
 		return fmt.Errorf("gate returned unknown status %q", ev.Status)
 	}
 	return core.ValidateGateEvidence(ev.Evidence)
@@ -393,7 +393,7 @@ func metricsResult(status core.GateStatus) (metrics.GateResult, bool) {
 		return metrics.GateResultPassed, true
 	case core.GateFailed:
 		return metrics.GateResultFailed, true
-	case core.GatePending, core.GateSkipped:
+	case core.GatePending, core.GateSkipped, core.GateNotEvaluated:
 		return "", false
 	default:
 		return "", false
