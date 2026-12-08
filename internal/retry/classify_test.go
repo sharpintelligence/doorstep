@@ -52,6 +52,14 @@ func stayedDegraded(message string, change func(*core.Deployment)) engine.Failur
 	return f
 }
 
+func crashLooping(change func(*core.Deployment)) engine.Failure {
+	f := syncFailure(core.SyncReasonCrashLooping, core.FailureVersion, "pod blog/a of the new version on node pi-1 has been in CrashLoopBackOff for 1m0s: container app exited with code 1")
+	if change != nil {
+		change(&f.Deployment)
+	}
+	return f
+}
+
 const pinCommit = "89abcdef0123456789abcdef0123456789abcdef"
 
 func secondAttempt(f engine.Failure) engine.Failure {
@@ -251,6 +259,37 @@ func TestClassify(t *testing.T) {
 			wantVerdict:  core.FailureVersion,
 			wantSignals:  []retry.Signal{retry.SignalCrashLoop},
 			wantEvidence: "earlier attempt",
+		},
+		{
+			name:         "crash looping new pods are the version on the first attempt",
+			in:           retry.Input{Failure: crashLooping(nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
+			wantVerdict:  core.FailureVersion,
+			wantSignals:  []retry.Signal{retry.SignalCrashLoop},
+			wantEvidence: "kept crashing",
+		},
+		{
+			name:        "crash looping new pods are the version from the text when pod reads fail at classification",
+			in:          retry.Input{Failure: crashLooping(nil)},
+			wantVerdict: core.FailureVersion,
+			wantSignals: []retry.Signal{retry.SignalCrashLoop},
+			wantSummary: "version: crash loop; the new version's pods kept crashing during the sync",
+		},
+		{
+			name:        "crash looping new pods that have come up since are still the version",
+			in:          retry.Input{Failure: crashLooping(nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew)}, PodsInspected: true},
+			wantVerdict: core.FailureVersion,
+			wantSignals: []retry.Signal{retry.SignalNotReady},
+		},
+		{
+			name:         "crash looping new pods next to an unhealthy previous pod are the hardware",
+			in:           retry.Input{Failure: crashLooping(nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1)), pod("b", "pi-1", digestOld)}, PodsInspected: true},
+			wantVerdict:  core.FailureTransient,
+			wantEvidence: "previous version is also unhealthy",
+		},
+		{
+			name:        "crash looping pods on a rollback are unknown",
+			in:          retry.Input{Failure: crashLooping(rollback), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
+			wantVerdict: core.FailureUnknown,
 		},
 		{
 			name:         "stayed degraded with pods crash-looping on one node is the version on the first attempt",

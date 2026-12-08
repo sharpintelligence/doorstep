@@ -242,7 +242,7 @@ func TestHandleDoesNotRollBackAutomatically(t *testing.T) {
 			name:    "configuration sync failure",
 			enabled: true,
 			setup: func(h *harness) core.Deployment {
-				h.sync.waitFn = func(context.Context, string) (core.SyncStatus, error) {
+				h.sync.waitFn = func(context.Context, string, core.Digest) (core.SyncStatus, error) {
 					return core.SyncStatus{Failure: &core.SyncFailure{Reason: core.SyncReasonForbidden, Class: core.FailureConfiguration, Message: "rbac"}},
 						fmt.Errorf("argocd: %w", core.ErrSyncForbidden)
 				}

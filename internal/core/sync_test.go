@@ -99,6 +99,8 @@ func TestSyncFailureReasonClass(t *testing.T) {
 		{SyncReasonError, FailureTransient, FailureTransient},
 		{SyncReasonFailed, FailureUnknown, FailureUnknown},
 		{SyncReasonDegraded, FailureVersion, FailureVersion},
+		{SyncReasonStayedDegraded, FailureVersion, FailureVersion},
+		{SyncReasonCrashLooping, FailureVersion, FailureVersion},
 		{SyncReasonProgressing, FailureUnknown, FailureUnknown},
 		{SyncReasonSuspended, FailureUnknown, FailureUnknown},
 		{SyncReasonMissing, FailureUnknown, FailureUnknown},

@@ -14,6 +14,7 @@ type PodStatus struct {
 	Name        string
 	Node        string
 	Workload    Workload
+	Revision    string
 	Images      []string
 	Phase       string
 	Reason      string

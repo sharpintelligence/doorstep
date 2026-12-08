@@ -103,7 +103,7 @@ func Classify(in Input) Diagnosis {
 	d.Nodes = nodesOf(findings)
 	if len(findings) == 0 {
 		d.Verdict = core.FailureUnknown
-		if sync.Reason != core.SyncReasonDegraded && sync.Reason != core.SyncReasonStayedDegraded {
+		if sync.Reason != core.SyncReasonDegraded && !afterSync(sync.Reason) {
 			d.Verdict = orUnknown(sync.Class)
 		}
 		detail := string(sync.Reason) + ": " + cut(sync.Message)
@@ -116,7 +116,7 @@ func Classify(in Input) Diagnosis {
 
 	verdict, evidence := judge(findings, previous, in)
 	slow := !slices.ContainsFunc(findings, func(f Finding) bool { return !f.Signal.slow() })
-	if sync.Reason == core.SyncReasonStayedDegraded && slow {
+	if afterSync(sync.Reason) && slow {
 		verdict, evidence = core.FailureUnknown, []string{"pods that never become ready do not show whether the node or the release is at fault"}
 	}
 	if blame := versionBlame(in, fromPods && matched && !slow); verdict == core.FailureUnknown && blame != "" {
@@ -132,10 +132,17 @@ func Classify(in Input) Diagnosis {
 	return d
 }
 
+func afterSync(r core.SyncFailureReason) bool {
+	return r == core.SyncReasonStayedDegraded || r == core.SyncReasonCrashLooping
+}
+
 func versionBlame(in Input, fromPods bool) string {
 	f := in.Failure
-	if f.Sync.Reason != core.SyncReasonStayedDegraded || f.Deployment.Kind != core.KindDeploy {
+	if !afterSync(f.Sync.Reason) || f.Deployment.Kind != core.KindDeploy {
 		return ""
+	}
+	if f.Sync.Reason == core.SyncReasonCrashLooping {
+		return "the new version's pods kept crashing during the sync"
 	}
 	if fromPods {
 		return "the new version's pods fail while the Application stayed degraded after the sync"

@@ -675,7 +675,7 @@ func TestHandleSyncFailures(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			h := newHarness()
-			h.sync.waitFn = func(context.Context, string) (core.SyncStatus, error) {
+			h.sync.waitFn = func(context.Context, string, core.Digest) (core.SyncStatus, error) {
 				return core.SyncStatus{Failure: tt.failure}, tt.err
 			}
 			d := h.store.add(in(core.StateSyncing, deploy()))
@@ -709,7 +709,7 @@ func TestHandleSyncTransientErrorRetries(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness()
-	h.sync.waitFn = func(context.Context, string) (core.SyncStatus, error) {
+	h.sync.waitFn = func(context.Context, string, core.Digest) (core.SyncStatus, error) {
 		return core.SyncStatus{}, errors.New("watch closed")
 	}
 	d := h.store.add(in(core.StateSyncing, deploy()))
@@ -796,7 +796,7 @@ func TestHandleSyncOwnDeadlineChecksOnceMore(t *testing.T) {
 			t.Parallel()
 			h := newHarness()
 			h.options.SyncGrace = 20 * time.Millisecond
-			h.sync.waitFn = func(ctx context.Context, _ string) (core.SyncStatus, error) {
+			h.sync.waitFn = func(ctx context.Context, _ string, _ core.Digest) (core.SyncStatus, error) {
 				<-ctx.Done()
 				return outOfSync, ctx.Err()
 			}
@@ -823,7 +823,7 @@ func TestHandleSyncUnobservedDeadlineReportsTheReadError(t *testing.T) {
 
 	h := newHarness()
 	h.options.SyncGrace = 20 * time.Millisecond
-	h.sync.waitFn = func(ctx context.Context, _ string) (core.SyncStatus, error) {
+	h.sync.waitFn = func(ctx context.Context, _ string, _ core.Digest) (core.SyncStatus, error) {
 		<-ctx.Done()
 		return core.SyncStatus{}, ctx.Err()
 	}
@@ -860,7 +860,7 @@ func TestHandleShutdownIsNotAFailure(t *testing.T) {
 				cancel()
 				return engine.PinResult{}, ctx.Err()
 			}
-			h.sync.waitFn = func(ctx context.Context, _ string) (core.SyncStatus, error) {
+			h.sync.waitFn = func(ctx context.Context, _ string, _ core.Digest) (core.SyncStatus, error) {
 				cancel()
 				return core.SyncStatus{}, ctx.Err()
 			}
@@ -1249,9 +1249,9 @@ func TestHandleStopsWhenAnotherWorkerHoldsTheLease(t *testing.T) {
 				takeOver()
 				return engine.PinResult{Commit: core.Commit{Repository: gitopsRepo, SHA: pinSHA}, Changed: true}, nil
 			}
-			h.sync.waitFn = func(ctx context.Context, revision string) (core.SyncStatus, error) {
+			h.sync.waitFn = func(ctx context.Context, revision string, _ core.Digest) (core.SyncStatus, error) {
 				takeOver()
-				return degradedSync(ctx, revision)
+				return degradedSync(ctx, revision, "")
 			}
 			h.policy.decide = func(engine.Failure) engine.Decision {
 				return engine.Decision{Action: engine.FailureActionFail, Reason: engine.DecisionVersionCaused, Class: core.FailureVersion}
@@ -1321,7 +1321,7 @@ func TestHandleStopsWhenTheLeaseIsLostWhileRecording(t *testing.T) {
 		}},
 		{name: "after gates again for a rollback re-pin", setup: func(h *harness) core.Deployment {
 			h.pins.pinFn = repin
-			h.sync.waitFn = func(context.Context, string) (core.SyncStatus, error) {
+			h.sync.waitFn = func(context.Context, string, core.Digest) (core.SyncStatus, error) {
 				h.store.takeOver()
 				return syncedStatus(), nil
 			}
@@ -1534,7 +1534,9 @@ func TestHandleRollbackRepinFailures(t *testing.T) {
 				return repin(ctx, n, req)
 			}
 			if tt.waitErr != nil {
-				h.sync.waitFn = func(context.Context, string) (core.SyncStatus, error) { return core.SyncStatus{}, tt.waitErr }
+				h.sync.waitFn = func(context.Context, string, core.Digest) (core.SyncStatus, error) {
+					return core.SyncStatus{}, tt.waitErr
+				}
 			}
 
 			_, err := h.run(t, t.Context(), d.ID)
