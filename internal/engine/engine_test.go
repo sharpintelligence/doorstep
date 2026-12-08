@@ -1164,6 +1164,95 @@ func TestHandleInterruptedWhilePinning(t *testing.T) {
 	}
 }
 
+func TestHandleStopsWhenAnotherWorkerHoldsTheLease(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		state       core.State
+		rollbacks   bool
+		cancelled   bool
+		wantAbandon bool
+	}{
+		{name: "moving on from the pin", state: core.StatePinning},
+		{name: "after the new holder cancelled it", state: core.StatePinning, cancelled: true, wantAbandon: true},
+		{name: "failing a sync", state: core.StateSyncing},
+		{name: "failing a sync with an automatic rollback", state: core.StateSyncing, rollbacks: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			var rollbacks *fakeRollbacks
+			if tt.rollbacks {
+				rollbacks = withRollbacks(h, true)
+			}
+			d := h.store.add(in(tt.state, deploy()))
+			takeOver := func() {
+				h.store.lease("worker-2")
+				if tt.cancelled {
+					h.store.setState(d.ID, core.StateCancelled)
+				}
+			}
+			h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
+				takeOver()
+				return engine.PinResult{Commit: core.Commit{Repository: gitopsRepo, SHA: pinSHA}, Changed: true}, nil
+			}
+			h.sync.waitFn = func(ctx context.Context, revision string) (core.SyncStatus, error) {
+				takeOver()
+				return degradedSync(ctx, revision)
+			}
+			h.policy.decide = func(engine.Failure) engine.Decision {
+				return engine.Decision{Action: engine.FailureActionFail, Reason: engine.DecisionVersionCaused, Class: core.FailureVersion}
+			}
+			if tt.rollbacks {
+				to := good(h)
+				rollbacks.plan = engine.RollbackPlan{Outcome: engine.RollbackQueued, To: &to, Rollback: rollbackOf(d, to)}
+			}
+
+			result, err := h.run(t, t.Context(), d.ID)
+			if err != nil || result != (engine.Result{}) {
+				t.Fatalf("Handle = %+v, %v; want a quiet stop", result, err)
+			}
+			want := tt.state
+			if tt.cancelled {
+				want = core.StateCancelled
+			}
+			if got := h.store.deployment(d.ID).State; got != want {
+				t.Errorf("state = %s, want %s", got, want)
+			}
+			if got := h.store.recorded(); len(got) != 0 {
+				t.Errorf("transitions = %+v, want none", got)
+			}
+			if got := len(h.pins.abandoned()) == 1; got != tt.wantAbandon {
+				t.Errorf("abandoned = %+v, want abandon %t", h.pins.abandoned(), tt.wantAbandon)
+			}
+			if len(h.notifier.kinds()) != 0 || len(h.metrics.outcomes()) != 0 {
+				t.Errorf("lost lease announced %v %v", h.notifier.kinds(), h.metrics.outcomes())
+			}
+		})
+	}
+}
+
+func TestHandleMovesUnderTheLeaseOfTheClaim(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness()
+	d := h.store.add(deploy())
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	recorded := h.store.recorded()
+	if got := h.store.deployment(d.ID).State; got != core.StateSucceeded || len(recorded) == 0 {
+		t.Fatalf("state = %s after %d transitions, want succeeded", got, len(recorded))
+	}
+	for _, tr := range recorded {
+		if tr.LeaseHolder != worker {
+			t.Errorf("%s -> %s moved under lease %q, want %q", tr.From, tr.To, tr.LeaseHolder, worker)
+		}
+	}
+}
+
 func verifyingRollback(h *harness) core.Deployment {
 	bad := h.store.add(in(core.StateCancelled, deploy()))
 	rb := deploy()

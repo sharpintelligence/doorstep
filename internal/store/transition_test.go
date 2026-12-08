@@ -374,3 +374,56 @@ func TestTransitionDeploymentComposesInOuterTransaction(t *testing.T) {
 func containsText(err error, text string) bool {
 	return err != nil && strings.Contains(err.Error(), text)
 }
+
+func TestTransitionDeploymentNeedsTheLeaseOfItsHolder(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustEnqueue(t, st, newDeployment("web"), core.PriorityNormal)
+	claim := func(worker string) {
+		t.Helper()
+		got, _, ok, err := st.Claim(t.Context(), worker, testLease)
+		if err != nil || !ok || got.ID != d.ID {
+			t.Fatalf("Claim(%s) = %d, %v, %v; want deployment %d", worker, got.ID, ok, err, d.ID)
+		}
+	}
+	move := func(from, to core.State, holder string) error {
+		t.Helper()
+		tr := store.Transition{ID: d.ID, From: from, To: to, Actor: "doorstep", LeaseHolder: holder}
+		if to == core.StateFailed {
+			tr.FailureReason = "sync timed out"
+		}
+		_, err := st.TransitionDeployment(t.Context(), tr)
+		return err
+	}
+
+	claim("a")
+	if err := move(core.StateQueued, core.StateResolving, "a"); err != nil {
+		t.Fatalf("move by the holder: %v", err)
+	}
+	mustExec(t, st, expireLease, d.ID)
+	if err := move(core.StateResolving, core.StateFailed, "a"); !errors.Is(err, core.ErrLeaseLost) {
+		t.Errorf("move after the lease expired = %v, want ErrLeaseLost", err)
+	}
+	claim("b")
+	events := countEvents(t, st, d.ID)
+	if err := move(core.StateResolving, core.StateFailed, "a"); !errors.Is(err, core.ErrLeaseLost) {
+		t.Errorf("late move by the previous holder = %v, want ErrLeaseLost", err)
+	}
+	if got := countEvents(t, st, d.ID); got != events {
+		t.Errorf("refused move recorded %d events", got-events)
+	}
+	if n := queueEntries(t, st, d.ID); n != 1 {
+		t.Errorf("refused move left %d queue entries, want 1", n)
+	}
+	if err := move(core.StateResolving, core.StatePinning, "b"); err != nil {
+		t.Fatalf("move by the new holder: %v", err)
+	}
+	if err := move(core.StatePinning, core.StateCancelled, ""); err != nil {
+		t.Fatalf("move without a lease while another worker holds it: %v", err)
+	}
+	got, err := st.GetDeployment(t.Context(), d.ID)
+	if err != nil || got.State != core.StateCancelled {
+		t.Fatalf("deployment = %s, %v; want cancelled", got.State, err)
+	}
+}

@@ -57,6 +57,7 @@ type Claimed struct {
 	Priority       core.Priority
 	PreviousHolder string
 	Superseded     []core.DeploymentID
+	LeaseHolder    string
 }
 
 func New(opts Options) *Queue {
@@ -130,6 +131,7 @@ func (q *Queue) Claim(ctx context.Context, workerID string) (Claimed, bool, erro
 		Priority:       got.Claim.Priority,
 		PreviousHolder: got.Claim.PreviousHolder,
 		Superseded:     got.Superseded,
+		LeaseHolder:    workerID,
 	}, true, nil
 }
 

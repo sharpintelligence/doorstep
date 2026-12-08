@@ -22,6 +22,7 @@ const (
 	repinSHA   = "fedcba9876543210fedcba9876543210fedcba98"
 	argoSHA    = "1111111111111111111111111111111111111111"
 	gitopsRepo = "example-user/homelab"
+	worker     = "worker-1"
 
 	digestNew = core.Digest("sha256:2222222222222222222222222222222222222222222222222222222222222222")
 	digestOld = core.Digest("sha256:1111111111111111111111111111111111111111111111111111111111111111")
@@ -53,6 +54,7 @@ type fakeStore struct {
 	failRetry    error
 	failBaseline error
 	gateResults  []core.GateResult
+	leaseHolder  string
 }
 
 func newFakeStore(c *clocktest.Clock) *fakeStore {
@@ -60,6 +62,7 @@ func newFakeStore(c *clocktest.Clock) *fakeStore {
 		clock:       c,
 		deployments: map[core.DeploymentID]core.Deployment{},
 		entered:     map[enteredKey]time.Time{},
+		leaseHolder: worker,
 	}
 }
 
@@ -93,6 +96,12 @@ func (s *fakeStore) setState(id core.DeploymentID, state core.State) {
 		d.FinishedAt = &now
 	}
 	s.deployments[id] = d
+}
+
+func (s *fakeStore) lease(holder string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.leaseHolder = holder
 }
 
 func (s *fakeStore) deployment(id core.DeploymentID) core.Deployment {
@@ -135,6 +144,8 @@ func (s *fakeStore) Transition(_ context.Context, t engine.Transition) (core.Dep
 	switch {
 	case !ok:
 		return core.Deployment{}, core.ErrNotFound
+	case t.LeaseHolder != s.leaseHolder:
+		return core.Deployment{}, fmt.Errorf("%w: %q no longer holds deployment %d", core.ErrLeaseLost, t.LeaseHolder, t.ID)
 	case d.State != t.From:
 		return core.Deployment{}, fmt.Errorf("%w: deployment %d is %s, expected %s", core.ErrStateConflict, t.ID, d.State, t.From)
 	case t.ExpectRetries != nil && s.retryState(t.ID).Retries != *t.ExpectRetries:
@@ -809,7 +820,7 @@ func (h *harness) engine(t *testing.T) *engine.Engine {
 
 func (h *harness) run(t *testing.T, ctx context.Context, id core.DeploymentID, superseded ...core.DeploymentID) (engine.Result, error) {
 	t.Helper()
-	return h.engine(t).Handle(ctx, engine.Claim{Deployment: h.store.deployment(id), Attempt: 1, Superseded: superseded})
+	return h.engine(t).Handle(ctx, engine.Claim{Deployment: h.store.deployment(id), Attempt: 1, Superseded: superseded, LeaseHolder: worker})
 }
 
 func deploy() core.Deployment {

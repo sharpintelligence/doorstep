@@ -165,7 +165,7 @@ func enginePromoter(writer *gitops.Writer, promotions *promote.Service) engine.P
 
 func queueHandler(e *engine.Engine) queue.Handler {
 	return func(ctx context.Context, c queue.Claimed) (queue.Result, error) {
-		result, err := e.Handle(ctx, engine.Claim{Deployment: c.Deployment, Attempt: c.Attempt, Priority: c.Priority, Superseded: c.Superseded})
+		result, err := e.Handle(ctx, engine.Claim{Deployment: c.Deployment, Attempt: c.Attempt, Priority: c.Priority, Superseded: c.Superseded, LeaseHolder: c.LeaseHolder})
 		return queue.Result{RequeueAfter: result.RequeueAfter}, err
 	}
 }
@@ -194,6 +194,7 @@ func storeTransition(t engine.Transition) store.Transition {
 		SupersededByID: t.SupersededByID,
 		Lineage:        t.Lineage,
 		ExpectRetries:  t.ExpectRetries,
+		LeaseHolder:    t.LeaseHolder,
 	}
 }
 

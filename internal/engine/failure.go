@@ -172,7 +172,7 @@ func (e *Engine) retryAttempt(ctx context.Context, d core.Deployment, f Failure,
 	}
 	plan := fmt.Sprintf("retrying (attempt %d of %d) %s", next, maxAttempts, after(delay))
 	retries := f.Attempt - 1
-	retried, err := e.store.Transition(ctx, Transition{
+	retried, err := e.move(ctx, Transition{
 		ID:            d.ID,
 		From:          core.StateSyncing,
 		To:            core.StateSyncing,
@@ -219,7 +219,7 @@ func (e *Engine) failPlain(ctx context.Context, d core.Deployment, f Failure, de
 	if err != nil {
 		return d, Result{}, err
 	}
-	failed, err := e.store.Transition(ctx, t)
+	failed, err := e.move(ctx, t)
 	if err != nil {
 		return d, Result{}, err
 	}
