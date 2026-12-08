@@ -30,6 +30,7 @@ type fakeHistory struct {
 	mu      sync.Mutex
 	filters []store.DeploymentFilter
 	ids     []core.DeploymentID
+	targets []core.Target
 	page    store.DeploymentPage
 	history store.DeploymentHistory
 	err     error
@@ -47,6 +48,19 @@ func (f *fakeHistory) GetDeploymentHistory(_ context.Context, id core.Deployment
 	defer f.mu.Unlock()
 	f.ids = append(f.ids, id)
 	return f.history, f.err
+}
+
+func (f *fakeHistory) GetDeploymentByNumber(_ context.Context, t core.Target, number core.DeploymentNumber) (core.Deployment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.targets = append(f.targets, t)
+	if f.err != nil {
+		return core.Deployment{}, f.err
+	}
+	if d := f.history.Deployment; d.Target == t && d.Number == number {
+		return d, nil
+	}
+	return core.Deployment{}, fmt.Errorf("deployment %s of %s: %w", number.Ref(), t, core.ErrNotFound)
 }
 
 func serveHistory(t *testing.T, opts api.Options, method, target string) *httptest.ResponseRecorder {
@@ -252,63 +266,68 @@ func fixture() (core.Deployment, core.Deployment) {
 	parent := core.DeploymentID(3)
 	superseded := core.DeploymentID(12)
 	full := core.Deployment{
-		ID:               10,
-		Target:           core.Target{App: "web", Environment: "prod"},
-		Kind:             core.KindDeploy,
-		State:            core.StateFailed,
-		Source:           core.SourceWebhook,
-		RequestedBy:      "octocat",
-		Commit:           core.Commit{Repository: "acme/web", SHA: testSHA},
-		Change:           core.Change{Subject: "Fix search (#7)", PullNumber: 7, PullTitle: "Fix search"},
-		Image:            core.ImageRef{Repository: "ghcr.io/acme/web", Tag: testSHA},
-		Digest:           testDigest,
-		PreviousDigest:   testDigest,
-		PinCommitSHA:     otherSHA,
-		GitOpsRepository: "acme/gitops",
-		ArgoCDRevision:   otherSHA,
-		ParentID:         &parent,
-		SupersededByID:   &superseded,
-		FailureReason:    "health gate failed",
-		CreatedAt:        created,
-		UpdatedAt:        finished,
-		StartedAt:        &started,
-		FinishedAt:       &finished,
+		ID:                 10,
+		Number:             4,
+		ParentNumber:       2,
+		SupersededByNumber: 5,
+		Target:             core.Target{App: "web", Environment: "prod"},
+		Kind:               core.KindDeploy,
+		State:              core.StateFailed,
+		Source:             core.SourceWebhook,
+		RequestedBy:        "octocat",
+		Commit:             core.Commit{Repository: "acme/web", SHA: testSHA},
+		Change:             core.Change{Subject: "Fix search (#7)", PullNumber: 7, PullTitle: "Fix search"},
+		Image:              core.ImageRef{Repository: "ghcr.io/acme/web", Tag: testSHA},
+		Digest:             testDigest,
+		PreviousDigest:     testDigest,
+		PinCommitSHA:       otherSHA,
+		GitOpsRepository:   "acme/gitops",
+		ArgoCDRevision:     otherSHA,
+		ParentID:           &parent,
+		SupersededByID:     &superseded,
+		FailureReason:      "health gate failed",
+		CreatedAt:          created,
+		UpdatedAt:          finished,
+		StartedAt:          &started,
+		FinishedAt:         &finished,
 	}
 	origin := core.DeploymentID(10)
 	minimal := core.Deployment{
-		ID:           11,
-		Target:       core.Target{App: "web", Environment: "prod"},
-		Kind:         core.KindRollback,
-		State:        core.StateQueued,
-		Source:       core.SourceSystem,
-		Commit:       core.Commit{Repository: "acme/web", SHA: testSHA},
-		Image:        core.ImageRef{Repository: "ghcr.io/acme/web", Tag: testSHA},
-		RollbackOfID: &origin,
-		CreatedAt:    created.UTC(),
-		UpdatedAt:    created.UTC(),
+		ID:               11,
+		Number:           5,
+		RollbackOfNumber: 4,
+		Target:           core.Target{App: "web", Environment: "prod"},
+		Kind:             core.KindRollback,
+		State:            core.StateQueued,
+		Source:           core.SourceSystem,
+		Commit:           core.Commit{Repository: "acme/web", SHA: testSHA},
+		Image:            core.ImageRef{Repository: "ghcr.io/acme/web", Tag: testSHA},
+		RollbackOfID:     &origin,
+		CreatedAt:        created.UTC(),
+		UpdatedAt:        created.UTC(),
 	}
 	return full, minimal
 }
 
 const fullJSON = `{
-	"id": 10, "app": "web", "environment": "prod", "kind": "deploy", "state": "failed",
+	"id": 10, "number": 4, "app": "web", "environment": "prod", "kind": "deploy", "state": "failed",
 	"trigger": {"source": "webhook", "requested_by": "octocat"},
 	"commit": {"repository": "acme/web", "sha": "` + testSHA + `"},
 	"change": {"subject": "Fix search (#7)", "pull_number": 7, "pull_title": "Fix search"},
 	"image": {"repository": "ghcr.io/acme/web", "tag": "` + testSHA + `", "digest": "` + testDigest + `", "previous_digest": "` + testDigest + `"},
 	"gitops": {"repository": "acme/gitops", "commit_sha": "` + otherSHA + `"},
 	"argocd": {"revision": "` + otherSHA + `"},
-	"parent_id": 3, "superseded_by_id": 12, "failure_reason": "health gate failed",
+	"parent_id": 3, "superseded_by_id": 12, "parent_number": 2, "superseded_by_number": 5, "failure_reason": "health gate failed",
 	"created_at": "2026-03-01T11:00:00Z", "updated_at": "2026-03-01T11:05:00Z",
 	"started_at": "2026-03-01T11:01:00Z", "finished_at": "2026-03-01T11:05:00Z"
 }`
 
 const minimalJSON = `{
-	"id": 11, "app": "web", "environment": "prod", "kind": "rollback", "state": "queued",
+	"id": 11, "number": 5, "app": "web", "environment": "prod", "kind": "rollback", "state": "queued",
 	"trigger": {"source": "system"},
 	"commit": {"repository": "acme/web", "sha": "` + testSHA + `"},
 	"image": {"repository": "ghcr.io/acme/web", "tag": "` + testSHA + `"},
-	"gitops": {}, "argocd": {}, "rollback_of_id": 10,
+	"gitops": {}, "argocd": {}, "rollback_of_id": 10, "rollback_of_number": 4,
 	"created_at": "2026-03-01T11:00:00Z", "updated_at": "2026-03-01T11:00:00Z"
 }`
 
@@ -478,6 +497,50 @@ func TestHistoryRoutes(t *testing.T) {
 			if rec.Code != tt.want {
 				t.Errorf("%s %s = %d, want %d", tt.method, tt.path, rec.Code, tt.want)
 			}
+		})
+	}
+}
+
+func TestGetAppDeployment(t *testing.T) {
+	t.Parallel()
+
+	full, _ := fixture()
+	tests := []struct {
+		name       string
+		path       string
+		wantStatus int
+		wantCode   string
+		wantTarget core.Target
+	}{
+		{name: "number in the environment", path: "/api/v1/apps/web/deployments/4?environment=prod", wantStatus: http.StatusOK, wantTarget: core.Target{App: "web", Environment: "prod"}},
+		{name: "number in the default environment", path: "/api/v1/apps/web/deployments/4", wantStatus: http.StatusNotFound, wantCode: "not_found", wantTarget: core.AppTarget("web")},
+		{name: "unknown number", path: "/api/v1/apps/web/deployments/9?environment=prod", wantStatus: http.StatusNotFound, wantCode: "not_found", wantTarget: core.Target{App: "web", Environment: "prod"}},
+		{name: "zero", path: "/api/v1/apps/web/deployments/0", wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "not a number", path: "/api/v1/apps/web/deployments/%2304", wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "unknown parameter", path: "/api/v1/apps/web/deployments/4?limit=1", wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "blank environment", path: "/api/v1/apps/web/deployments/4?environment=", wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := &fakeHistory{history: store.DeploymentHistory{Deployment: full}}
+			rec := serveHistory(t, api.Options{History: h}, http.MethodGet, tt.path)
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d (%s)", rec.Code, tt.wantStatus, rec.Body.String())
+			}
+			if tt.wantCode != "" {
+				assertError(t, rec, tt.wantStatus, tt.wantCode, "")
+			}
+			if tt.wantTarget != (core.Target{}) && (len(h.targets) != 1 || h.targets[0] != tt.wantTarget) {
+				t.Errorf("looked up %v, want %v", h.targets, tt.wantTarget)
+			}
+			if tt.wantStatus != http.StatusOK {
+				return
+			}
+			if len(h.ids) != 1 || h.ids[0] != full.ID {
+				t.Errorf("history read for %v, want [%d]", h.ids, full.ID)
+			}
+			assertJSON(t, rec.Body.Bytes(), `{"deployment": `+fullJSON+`, "events": [], "events_truncated": false, "gates": [], "rollbacks": [], "retries": []}`)
 		})
 	}
 }

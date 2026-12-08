@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"strings"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -32,7 +31,7 @@ func (e *Engine) failAndRollBack(ctx context.Context, d core.Deployment, f Failu
 	result, err := e.rollbacks.FailAndRollBack(ctx, AutoRollbackRequest{
 		Deployment: d,
 		Trigger:    trigger,
-		Reason:     blockReason(d.ID, f.Reason),
+		Reason:     blockReason(d.Number, f.Reason),
 		Fail: func(plan RollbackPlan) (Transition, error) {
 			t, err := failureTransition(f, decision, &plan)
 			t.LeaseHolder = e.leaseHolder
@@ -55,7 +54,7 @@ func (e *Engine) failAndRollBack(ctx context.Context, d core.Deployment, f Failu
 		attrs = append(attrs, slog.Int64("to_id", int64(plan.To.ID)), slog.String("digest", string(plan.To.Digest)))
 	}
 	if len(plan.Migrations) > 0 {
-		attrs = append(attrs, slog.Any("migration_deployment_ids", plan.Migrations))
+		attrs = append(attrs, slog.Any("migration_deployment_ids", deploymentIDs(plan.Migrations)))
 	}
 	e.logFor(d).WarnContext(ctx, "automatic rollback", attrs...)
 	e.announceFailure(ctx, result.Failed, f, decision, rollbackMessage(plan))
@@ -70,7 +69,7 @@ func autoRollbackFor(plan *RollbackPlan) *autoRollbackData {
 	if plan == nil {
 		return nil
 	}
-	data := &autoRollbackData{Outcome: plan.Outcome, MigrationDeploymentIDs: plan.Migrations}
+	data := &autoRollbackData{Outcome: plan.Outcome, MigrationDeploymentIDs: deploymentIDs(plan.Migrations)}
 	if plan.Rollback != nil {
 		data.RollbackID = &plan.Rollback.ID
 	}
@@ -86,10 +85,10 @@ func rollbackMessage(plan RollbackPlan) string {
 	case RollbackQueued:
 		message := "rolling back automatically"
 		if plan.To != nil {
-			message += fmt.Sprintf(" to %s (deployment %d)", versionName(*plan.To), plan.To.ID)
+			message += fmt.Sprintf(" to %s (deployment %s)", versionName(*plan.To), plan.To.Number.Ref())
 		}
 		if plan.Rollback != nil {
-			message += fmt.Sprintf(" as deployment %d", plan.Rollback.ID)
+			message += " as deployment " + plan.Rollback.Number.Ref()
 		}
 		return message
 	case RollbackWithheldMigrations:
@@ -104,16 +103,27 @@ func rollbackMessage(plan RollbackPlan) string {
 	return "automatic rollback: " + string(plan.Outcome)
 }
 
-func inDeployments(ids []core.DeploymentID) string {
-	if len(ids) == 0 {
+func deploymentIDs(ds []core.Deployment) []core.DeploymentID {
+	if len(ds) == 0 {
+		return nil
+	}
+	ids := make([]core.DeploymentID, len(ds))
+	for i, d := range ds {
+		ids[i] = d.ID
+	}
+	return ids
+}
+
+func inDeployments(ds []core.Deployment) string {
+	if len(ds) == 0 {
 		return ""
 	}
-	parts := make([]string, len(ids))
-	for i, id := range ids {
-		parts[i] = strconv.FormatInt(int64(id), 10)
+	parts := make([]string, len(ds))
+	for i, d := range ds {
+		parts[i] = d.Number.Ref()
 	}
 	word := "deployment "
-	if len(ids) > 1 {
+	if len(ds) > 1 {
 		word = "deployments "
 	}
 	return " (" + word + strings.Join(parts, ", ") + ")"
@@ -123,8 +133,8 @@ func withheldReason(reason string) string {
 	return truncate(reason, maxFailureReason-len([]rune(withheldSuffix))) + withheldSuffix
 }
 
-func blockReason(id core.DeploymentID, reason string) string {
-	return truncate(fmt.Sprintf("automatic rollback of deployment %d: %s", id, reason), core.MaxBlockReasonLength)
+func blockReason(number core.DeploymentNumber, reason string) string {
+	return truncate(fmt.Sprintf("automatic rollback of deployment %s: %s", number.Ref(), reason), core.MaxBlockReasonLength)
 }
 
 func versionName(d core.Deployment) string {

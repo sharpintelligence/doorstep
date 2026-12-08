@@ -26,29 +26,33 @@ type deploymentDetail struct {
 }
 
 type deployment struct {
-	ID              core.DeploymentID  `json:"id"`
-	App             string             `json:"app"`
-	Environment     string             `json:"environment"`
-	Kind            core.Kind          `json:"kind"`
-	State           core.State         `json:"state"`
-	Trigger         trigger            `json:"trigger"`
-	Commit          commit             `json:"commit"`
-	Change          *change            `json:"change,omitempty"`
-	Image           image              `json:"image"`
-	ContentVersion  string             `json:"content_version,omitempty"`
-	GitOps          gitops             `json:"gitops"`
-	ArgoCD          argocd             `json:"argocd"`
-	ParentID        *core.DeploymentID `json:"parent_id,omitempty"`
-	RollbackOfID    *core.DeploymentID `json:"rollback_of_id,omitempty"`
-	SupersededByID  *core.DeploymentID `json:"superseded_by_id,omitempty"`
-	FailureReason   string             `json:"failure_reason,omitempty"`
-	Migration       bool               `json:"migration,omitempty"`
-	MigrationReason string             `json:"migration_reason,omitempty"`
-	SkipReason      string             `json:"skip_reason,omitempty"`
-	CreatedAt       time.Time          `json:"created_at"`
-	UpdatedAt       time.Time          `json:"updated_at"`
-	StartedAt       *time.Time         `json:"started_at,omitempty"`
-	FinishedAt      *time.Time         `json:"finished_at,omitempty"`
+	ID                 core.DeploymentID     `json:"id"`
+	Number             core.DeploymentNumber `json:"number"`
+	App                string                `json:"app"`
+	Environment        string                `json:"environment"`
+	Kind               core.Kind             `json:"kind"`
+	State              core.State            `json:"state"`
+	Trigger            trigger               `json:"trigger"`
+	Commit             commit                `json:"commit"`
+	Change             *change               `json:"change,omitempty"`
+	Image              image                 `json:"image"`
+	ContentVersion     string                `json:"content_version,omitempty"`
+	GitOps             gitops                `json:"gitops"`
+	ArgoCD             argocd                `json:"argocd"`
+	ParentID           *core.DeploymentID    `json:"parent_id,omitempty"`
+	RollbackOfID       *core.DeploymentID    `json:"rollback_of_id,omitempty"`
+	SupersededByID     *core.DeploymentID    `json:"superseded_by_id,omitempty"`
+	ParentNumber       core.DeploymentNumber `json:"parent_number,omitempty"`
+	RollbackOfNumber   core.DeploymentNumber `json:"rollback_of_number,omitempty"`
+	SupersededByNumber core.DeploymentNumber `json:"superseded_by_number,omitempty"`
+	FailureReason      string                `json:"failure_reason,omitempty"`
+	Migration          bool                  `json:"migration,omitempty"`
+	MigrationReason    string                `json:"migration_reason,omitempty"`
+	SkipReason         string                `json:"skip_reason,omitempty"`
+	CreatedAt          time.Time             `json:"created_at"`
+	UpdatedAt          time.Time             `json:"updated_at"`
+	StartedAt          *time.Time            `json:"started_at,omitempty"`
+	FinishedAt         *time.Time            `json:"finished_at,omitempty"`
 }
 
 type trigger struct {
@@ -166,29 +170,33 @@ func newDeployments(ds []core.Deployment) []deployment {
 
 func newDeployment(d core.Deployment) deployment {
 	return deployment{
-		ID:              d.ID,
-		App:             d.Target.App,
-		Environment:     d.Target.Environment,
-		Kind:            d.Kind,
-		State:           d.State,
-		Trigger:         trigger{Source: d.Source, RequestedBy: d.RequestedBy},
-		Commit:          commit{Repository: d.Commit.Repository, SHA: d.Commit.SHA},
-		Change:          newChange(d.Change),
-		Image:           image{Repository: d.Image.Repository, Tag: d.Image.Tag, Digest: d.Digest, PreviousDigest: d.PreviousDigest},
-		ContentVersion:  d.ContentVersion,
-		GitOps:          gitops{Repository: d.GitOpsRepository, CommitSHA: d.PinCommitSHA},
-		ArgoCD:          argocd{Revision: d.ArgoCDRevision},
-		ParentID:        d.ParentID,
-		RollbackOfID:    d.RollbackOfID,
-		SupersededByID:  d.SupersededByID,
-		FailureReason:   d.FailureReason,
-		Migration:       d.Migration,
-		MigrationReason: d.MigrationReason,
-		SkipReason:      d.SkipReason,
-		CreatedAt:       d.CreatedAt.UTC(),
-		UpdatedAt:       d.UpdatedAt.UTC(),
-		StartedAt:       utc(d.StartedAt),
-		FinishedAt:      utc(d.FinishedAt),
+		ID:                 d.ID,
+		Number:             d.Number,
+		App:                d.Target.App,
+		Environment:        d.Target.Environment,
+		Kind:               d.Kind,
+		State:              d.State,
+		Trigger:            trigger{Source: d.Source, RequestedBy: d.RequestedBy},
+		Commit:             commit{Repository: d.Commit.Repository, SHA: d.Commit.SHA},
+		Change:             newChange(d.Change),
+		Image:              image{Repository: d.Image.Repository, Tag: d.Image.Tag, Digest: d.Digest, PreviousDigest: d.PreviousDigest},
+		ContentVersion:     d.ContentVersion,
+		GitOps:             gitops{Repository: d.GitOpsRepository, CommitSHA: d.PinCommitSHA},
+		ArgoCD:             argocd{Revision: d.ArgoCDRevision},
+		ParentID:           d.ParentID,
+		RollbackOfID:       d.RollbackOfID,
+		SupersededByID:     d.SupersededByID,
+		ParentNumber:       d.ParentNumber,
+		RollbackOfNumber:   d.RollbackOfNumber,
+		SupersededByNumber: d.SupersededByNumber,
+		FailureReason:      d.FailureReason,
+		Migration:          d.Migration,
+		MigrationReason:    d.MigrationReason,
+		SkipReason:         d.SkipReason,
+		CreatedAt:          d.CreatedAt.UTC(),
+		UpdatedAt:          d.UpdatedAt.UTC(),
+		StartedAt:          utc(d.StartedAt),
+		FinishedAt:         utc(d.FinishedAt),
 	}
 }
 

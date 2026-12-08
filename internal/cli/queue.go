@@ -18,17 +18,17 @@ type queueWaitInfo struct {
 }
 
 type queueEntryInfo struct {
-	Position     int            `json:"position"`
-	DeploymentID int64          `json:"deployment_id"`
-	Environment  string         `json:"environment"`
-	Kind         string         `json:"kind"`
-	State        string         `json:"state"`
-	Priority     string         `json:"priority"`
-	CommitSHA    string         `json:"commit_sha"`
-	RequestedBy  string         `json:"requested_by"`
-	EnqueuedAt   time.Time      `json:"enqueued_at"`
-	InFlight     bool           `json:"in_flight"`
-	WaitingFor   *queueWaitInfo `json:"waiting_for"`
+	Position         int            `json:"position"`
+	DeploymentNumber int64          `json:"deployment_number"`
+	Environment      string         `json:"environment"`
+	Kind             string         `json:"kind"`
+	State            string         `json:"state"`
+	Priority         string         `json:"priority"`
+	CommitSHA        string         `json:"commit_sha"`
+	RequestedBy      string         `json:"requested_by"`
+	EnqueuedAt       time.Time      `json:"enqueued_at"`
+	InFlight         bool           `json:"in_flight"`
+	WaitingFor       *queueWaitInfo `json:"waiting_for"`
 }
 
 type queueInfo struct {
@@ -89,14 +89,14 @@ func writeQueueTable(out io.Writer, app string, entries []queueEntryInfo) error 
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "POS\tID\tENVIRONMENT\tKIND\tSTATE\tPRIORITY\tCOMMIT\tBY\tENQUEUED\tWAITING FOR")
+	_, _ = fmt.Fprintln(w, "POS\tNUMBER\tENVIRONMENT\tKIND\tSTATE\tPRIORITY\tCOMMIT\tBY\tENQUEUED\tWAITING FOR")
 	for _, e := range entries {
 		state := valueOrDash(printable(e.State))
 		if e.InFlight {
 			state += " (in flight)"
 		}
-		_, _ = fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			e.Position, e.DeploymentID, valueOrDash(printable(e.Environment)), valueOrDash(printable(e.Kind)), state,
+		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			e.Position, valueOrDash(numberText(e.DeploymentNumber)), valueOrDash(printable(e.Environment)), valueOrDash(printable(e.Kind)), state,
 			valueOrDash(printable(e.Priority)), valueOrDash(shortSHA(printable(e.CommitSHA))), valueOrDash(printable(e.RequestedBy)),
 			e.EnqueuedAt.UTC().Format(time.RFC3339), valueOrDash(waitText(e.WaitingFor)))
 	}

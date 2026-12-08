@@ -87,8 +87,8 @@ func TestPinAlreadyWrittenReportsTheTrailersItCarries(t *testing.T) {
 func TestPinCommitFirstPin(t *testing.T) {
 	t.Parallel()
 
-	f := newFixture(t, Options{DeploymentURL: func(id core.DeploymentID) string {
-		return "https://doorstep.example/deployments/" + strconv.FormatInt(int64(id), 10)
+	f := newFixture(t, Options{DeploymentURL: func(app string, number core.DeploymentNumber) string {
+		return "https://doorstep.example" + core.DeploymentPath(app, number)
 	}})
 	f.repo.Seed("main", kustomizationPath, kustomization(""))
 
@@ -109,7 +109,7 @@ func TestPinCommitFirstPin(t *testing.T) {
 	}
 	trailers := ParseMessage(message)
 	if trailers.Deployment != 42 || trailers.Digest != digestB || trailers.PreviousDigest != "" ||
-		trailers.URL != "https://doorstep.example/deployments/42" {
+		trailers.URL != "https://doorstep.example/apps/blog/deployments/7" {
 		t.Fatalf("trailers = %+v", trailers)
 	}
 }

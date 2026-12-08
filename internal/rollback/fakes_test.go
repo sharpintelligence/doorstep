@@ -106,6 +106,12 @@ func (f *fakeRepo) insert(d core.Deployment) core.Deployment {
 	defer f.mu.Unlock()
 	d.ID = f.state.nextID
 	f.state.nextID++
+	d.Number = 1
+	for _, existing := range f.state.deployments {
+		if existing.Target == d.Target {
+			d.Number++
+		}
+	}
 	if d.Kind == "" {
 		d.Kind = core.KindDeploy
 	}
@@ -252,6 +258,17 @@ func (f *fakeRepo) GetDeployment(_ context.Context, id core.DeploymentID) (core.
 		}
 	}
 	return core.Deployment{}, fmt.Errorf("deployment %d: %w", id, core.ErrNotFound)
+}
+
+func (f *fakeRepo) GetDeploymentByNumber(_ context.Context, t core.Target, number core.DeploymentNumber) (core.Deployment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, d := range f.state.deployments {
+		if d.Target == t && d.Number == number {
+			return d, nil
+		}
+	}
+	return core.Deployment{}, fmt.Errorf("deployment %s of %s: %w", number.Ref(), t, core.ErrNotFound)
 }
 
 func (f *fakeRepo) ListDeployments(_ context.Context, filter store.DeploymentFilter) (store.DeploymentPage, error) {

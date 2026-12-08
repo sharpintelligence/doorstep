@@ -196,7 +196,7 @@ func TestQueueAppEntriesShowAWaitForAnAppSharingTheApplication(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("Entries = %v, %v; want one entry", entries, err)
 	}
-	want := core.QueueWait{Reason: core.WaitSharedApplication, App: "prometheus", DeploymentID: c.Deployment.ID, ArgoCDApplication: "argocd/monitoring"}
+	want := core.QueueWait{Reason: core.WaitSharedApplication, App: "prometheus", DeploymentID: c.Deployment.ID, DeploymentNumber: c.Deployment.Number, ArgoCDApplication: "argocd/monitoring"}
 	if got := entries[0].WaitingFor; got == nil || *got != want {
 		t.Errorf("WaitingFor = %+v, want %+v", got, want)
 	}

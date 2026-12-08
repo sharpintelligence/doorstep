@@ -1,6 +1,6 @@
 {{define "content"}}
 {{$app := .Content.App}}
-<p class="warning" role="alert">Rolling back to <a href="/deployments/{{.Content.To.ID}}">deployment #{{.Content.To.ID}}</a> ({{with .Content.To.Change.Summary}}<bdi>{{.}}</bdi>, {{end}}commit {{template "link" (commitLink .Content.To.Commit.Repository .Content.To.Commit.SHA)}}{{with .Content.To.Digest}}, <code title="{{.}}">{{shortDigest .}}</code>{{end}}) undoes releases flagged as not safely reversible. The earlier version may not work with what they changed. Nothing has been changed yet.</p>
+<p class="warning" role="alert">Rolling back to <a href="{{.Content.To.Path}}">deployment #{{.Content.To.Number}}</a> ({{with .Content.To.Change.Summary}}<bdi>{{.}}</bdi>, {{end}}commit {{template "link" (commitLink .Content.To.Commit.Repository .Content.To.Commit.SHA)}}{{with .Content.To.Digest}}, <code title="{{.}}">{{shortDigest .}}</code>{{end}}) undoes releases flagged as not safely reversible. The earlier version may not work with what they changed. Nothing has been changed yet.</p>
 <div class="table-scroll" role="region" aria-labelledby="migrations-caption" tabindex="0">
 <table>
 <caption id="migrations-caption">Releases flagged as not safely reversible that the rollback crosses</caption>
@@ -8,7 +8,7 @@
 <tbody>
 {{range .Content.Migrations}}
 <tr>
-<th scope="row"><a href="/deployments/{{.ID}}">#{{.ID}}</a></th>
+<th scope="row"><a href="{{.Path}}">#{{.Number}}</a></th>
 <td>{{with change .Commit.Repository .Change}}{{template "change" .}}{{end}}<div class="change-version">{{template "link" (commitLink .Commit.Repository .Commit.SHA)}}</div></td>
 <td>{{.MigrationReason}}</td>
 </tr>
@@ -18,7 +18,7 @@
 </div>
 <form method="post" action="/apps/{{pathEscape $app.Name}}/rollback" class="card">
 {{template "csrf" .}}
-<input type="hidden" name="to_deployment_id" value="{{.Content.ToDeploymentID}}">
+<input type="hidden" name="to_deployment_number" value="{{.Content.ToNumber}}">
 <input type="hidden" name="confirm_migration_rollback" value="1">
 <label for="confirm_reason">Reason (optional)</label>
 <input id="confirm_reason" name="reason" maxlength="500" value="{{.Content.Reason}}">

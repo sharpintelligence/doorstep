@@ -149,21 +149,23 @@ type webhookPayload struct {
 }
 
 type webhookDeployment struct {
-	ID             int64         `json:"id"`
-	Kind           string        `json:"kind"`
-	State          string        `json:"state"`
-	Source         string        `json:"source,omitempty"`
-	RequestedBy    string        `json:"requested_by,omitempty"`
-	Commit         webhookCommit `json:"commit"`
-	Image          string        `json:"image,omitempty"`
-	Digest         string        `json:"digest,omitempty"`
-	PreviousDigest string        `json:"previous_digest,omitempty"`
-	PinCommitSHA   string        `json:"pin_commit_sha,omitempty"`
-	FailureReason  string        `json:"failure_reason,omitempty"`
-	RollbackOfID   *int64        `json:"rollback_of_id,omitempty"`
-	StartedAt      *time.Time    `json:"started_at,omitempty"`
-	FinishedAt     *time.Time    `json:"finished_at,omitempty"`
-	URL            string        `json:"url,omitempty"`
+	ID               int64         `json:"id"`
+	Number           int64         `json:"number,omitempty"`
+	Kind             string        `json:"kind"`
+	State            string        `json:"state"`
+	Source           string        `json:"source,omitempty"`
+	RequestedBy      string        `json:"requested_by,omitempty"`
+	Commit           webhookCommit `json:"commit"`
+	Image            string        `json:"image,omitempty"`
+	Digest           string        `json:"digest,omitempty"`
+	PreviousDigest   string        `json:"previous_digest,omitempty"`
+	PinCommitSHA     string        `json:"pin_commit_sha,omitempty"`
+	FailureReason    string        `json:"failure_reason,omitempty"`
+	RollbackOfID     *int64        `json:"rollback_of_id,omitempty"`
+	RollbackOfNumber int64         `json:"rollback_of_number,omitempty"`
+	StartedAt        *time.Time    `json:"started_at,omitempty"`
+	FinishedAt       *time.Time    `json:"finished_at,omitempty"`
+	URL              string        `json:"url,omitempty"`
 }
 
 type webhookCommit struct {
@@ -194,6 +196,7 @@ func webhookPayloadFor(n core.Notification, id string, links Links) webhookPaylo
 	if d := n.Deployment; d != nil {
 		wd := &webhookDeployment{
 			ID:             int64(d.ID),
+			Number:         int64(d.Number),
 			Kind:           string(d.Kind),
 			State:          string(d.State),
 			Source:         string(d.Source),
@@ -210,8 +213,9 @@ func webhookPayloadFor(n core.Notification, id string, links Links) webhookPaylo
 		if d.Image.Repository != "" {
 			wd.Image = d.Image.String()
 		}
-		if rollbackOf, ok := rollbackOfID(n); ok {
-			wd.RollbackOfID = new(int64(rollbackOf))
+		if of, ok := rollbackOf(n); ok {
+			wd.RollbackOfID = new(int64(of.ID))
+			wd.RollbackOfNumber = int64(of.Number)
 		}
 		p.Deployment = wd
 	}

@@ -244,6 +244,7 @@ func TestRollbackInProgressError(t *testing.T) {
 
 	err := fmt.Errorf("wrapped: %w", &RollbackInProgressError{Deployment: Deployment{
 		ID:     7,
+		Number: 3,
 		Target: Target{App: "blog", Environment: "production"},
 		State:  StateSyncing,
 	}})
@@ -253,7 +254,7 @@ func TestRollbackInProgressError(t *testing.T) {
 	if errors.Is(err, ErrNoRollbackTarget) {
 		t.Fatalf("errors.Is(ErrNoRollbackTarget) = true")
 	}
-	want := "wrapped: rollback 7 of blog/production is already syncing"
+	want := "wrapped: rollback #3 of blog/production is already syncing"
 	if err.Error() != want {
 		t.Fatalf("Error() = %q, want %q", err.Error(), want)
 	}

@@ -1627,7 +1627,7 @@ func TestHandleAnnouncesSuperseded(t *testing.T) {
 	h := newHarness()
 	d := h.store.add(deploy())
 	older := in(core.StateSuperseded, deploy())
-	older.SupersededByID = &d.ID
+	older.SupersededByID, older.SupersededByNumber = &d.ID, d.Number
 	older.StartedAt = nil
 	first := h.store.add(older)
 	second := h.store.add(older)
@@ -1648,7 +1648,7 @@ func TestHandleAnnouncesSuperseded(t *testing.T) {
 		t.Fatalf("notifications = %v, want two superseded", h.notifier.kinds())
 	}
 	for i, id := range []core.DeploymentID{first.ID, second.ID} {
-		if notes[i].Kind != core.NotificationDeploySuperseded || notes[i].Deployment.ID != id || !strings.Contains(notes[i].Message, fmt.Sprint(d.ID)) {
+		if notes[i].Kind != core.NotificationDeploySuperseded || notes[i].Deployment.ID != id || notes[i].Message != "superseded by deployment "+d.Number.Ref() {
 			t.Errorf("notification %d = %s for %d %q", i, notes[i].Kind, notes[i].Deployment.ID, notes[i].Message)
 		}
 	}

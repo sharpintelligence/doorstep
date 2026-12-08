@@ -55,21 +55,21 @@ func TestMigrationRollbackError(t *testing.T) {
 		{
 			name: "one crossed deployment with reason",
 			err: &MigrationRollbackError{
-				To:         Deployment{ID: 41},
-				Migrations: []Deployment{{ID: 44, Migration: true, MigrationReason: "label db-migration on #12 (abc1234)"}},
+				To:         Deployment{ID: 41, Number: 11},
+				Migrations: []Deployment{{ID: 44, Number: 14, Migration: true, MigrationReason: "label db-migration on #12 (abc1234)"}},
 			},
-			wantParts: []string{"deployment 41", "deployment 44 (label db-migration on #12 (abc1234))", "confirm_migration_rollback=true", "--confirm-migration-rollback"},
+			wantParts: []string{"deployment #11 (id 41)", "deployment #14 (label db-migration on #12 (abc1234))", "confirm_migration_rollback=true", "--confirm-migration-rollback"},
 			wantIDs:   []DeploymentID{44},
 		},
 		{
 			name: "several crossed deployments, one without reason",
 			err: &MigrationRollbackError{
-				To:         Deployment{ID: 3},
-				Migrations: []Deployment{{ID: 5, Migration: true}, {ID: 9, Migration: true, MigrationReason: "trailer"}},
+				To:         Deployment{ID: 3, Number: 1},
+				Migrations: []Deployment{{ID: 5, Number: 2, Migration: true}, {ID: 9, Number: 4, Migration: true, MigrationReason: "trailer"}},
 			},
-			wantParts:  []string{"deployment 3", "deployment 5, deployment 9 (trailer)"},
+			wantParts:  []string{"deployment #1", "deployment #2, deployment #4 (trailer)"},
 			wantIDs:    []DeploymentID{5, 9},
-			wantAbsent: "deployment 5 (",
+			wantAbsent: "deployment #2 (",
 		},
 	}
 	for _, tt := range tests {

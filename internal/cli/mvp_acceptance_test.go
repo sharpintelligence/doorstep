@@ -48,10 +48,11 @@ apps:
 `
 
 type apiDeployment struct {
-	ID      core.DeploymentID `json:"id"`
-	App     string            `json:"app"`
-	Kind    core.Kind         `json:"kind"`
-	State   core.State        `json:"state"`
+	ID      core.DeploymentID     `json:"id"`
+	Number  core.DeploymentNumber `json:"number"`
+	App     string                `json:"app"`
+	Kind    core.Kind             `json:"kind"`
+	State   core.State            `json:"state"`
 	Trigger struct {
 		Source      core.Source `json:"source"`
 		RequestedBy string      `json:"requested_by"`
@@ -304,7 +305,7 @@ func (s *engineServe) assertPinned(got apiDeployment, id core.DeploymentID, kind
 	if trailers.App != "blog" || trailers.Deployment != id || trailers.Kind != kind || trailers.Digest != digest ||
 		trailers.PreviousDigest != previous || trailers.Image != got.Image.Repository ||
 		trailers.AppCommit != (core.Commit{Repository: "example-user/blog", SHA: sha}) ||
-		trailers.URL != mvpPublicURL+"/deployments/"+strconv.FormatInt(int64(id), 10) {
+		trailers.URL != mvpPublicURL+core.DeploymentPath("blog", got.Number) {
 		t.Errorf("pin commit %s trailers = %+v, want %s %d of example-user/blog@%s at %s over %q", got.GitOps.CommitSHA, trailers, kind, id, sha, digest, previous)
 	}
 }
@@ -361,10 +362,11 @@ func TestMVPDeploysAMergedPullRequestAndRollsBack(t *testing.T) {
 		t.Errorf("second deployment pin commit = %s, want GitOps HEAD %s", secondDetail.Deployment.GitOps.CommitSHA, secondPin)
 	}
 
-	secondURL := mvpPublicURL + "/deployments/" + strconv.FormatInt(int64(second), 10)
+	secondNumber := secondDetail.Deployment.Number
+	secondURL := mvpPublicURL + core.DeploymentPath("blog", secondNumber)
 	awaitSlack(t, slack, "for the succeeded second deploy", func(p slackPost) bool {
 		return p.path == slackPath && p.mentions(
-			"blog: deploy #"+strconv.FormatInt(int64(second), 10)+" succeeded",
+			"blog: deploy "+secondNumber.Ref()+" succeeded",
 			"<"+secondURL+"|View deployment>",
 			"/example-user/blog/commit/"+secondSHA+"|",
 		)
@@ -433,20 +435,21 @@ func TestMVPDeploysAMergedPullRequestAndRollsBack(t *testing.T) {
 	if len(cliHistory.Items) != 1 || cliHistory.Items[0].ID != rollbackID || cliHistory.Items[0].RollbackOfID == nil || *cliHistory.Items[0].RollbackOfID != second {
 		t.Errorf("doorstep deployments --kind rollback = %+v, want only rollback %d of %d", cliHistory.Items, rollbackID, second)
 	}
-	code, out, errOut = s.cli(viewer, "deployment", strconv.FormatInt(int64(rollbackID), 10))
+	rollbackNumber := cliHistory.Items[0].Number
+	code, out, errOut = s.cli(viewer, "deployment", "blog", strconv.FormatInt(int64(rollbackNumber), 10))
 	if code != 0 {
 		t.Fatalf("doorstep deployment = %d: %s", code, errOut)
 	}
-	wantHeader := "deployment " + strconv.FormatInt(int64(rollbackID), 10) + ": rollback of blog"
+	wantHeader := "deployment " + rollbackNumber.Ref() + ": rollback of blog"
 	if !strings.HasPrefix(out, wantHeader) || !strings.Contains(out, string(firstDigest)) || !strings.Contains(out, string(secondDigest)) {
 		t.Errorf("doorstep deployment output =\n%s\nwant header %q and digests %s and %s", out, wantHeader, firstDigest, secondDigest)
 	}
 
 	awaitSlack(t, slack, "for the rollback", func(p slackPost) bool {
 		return p.mentions(
-			"blog: deploy #"+strconv.FormatInt(int64(second), 10)+" rolled back",
+			"blog: deploy "+secondNumber.Ref()+" rolled back",
 			"<"+secondURL+"|",
-			"<"+mvpPublicURL+"/deployments/"+strconv.FormatInt(int64(rollbackID), 10)+"|View deployment>",
+			"<"+mvpPublicURL+core.DeploymentPath("blog", rollbackNumber)+"|View deployment>",
 		)
 	})
 

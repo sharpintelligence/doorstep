@@ -110,7 +110,7 @@ func TestAutoRollbacksFailAndRollBack(t *testing.T) {
 			name:    "withheld after a sync failure",
 			trigger: engine.RollbackTriggerSyncFailed,
 			plan:    rollback.Plan{Outcome: rollback.OutcomeWithheldMigrations, To: &to, Migrations: []core.Deployment{{ID: 40}, {ID: 42}}},
-			want:    engine.RollbackPlan{Outcome: engine.RollbackWithheldMigrations, To: &to, Migrations: []core.DeploymentID{40, 42}},
+			want:    engine.RollbackPlan{Outcome: engine.RollbackWithheldMigrations, To: &to, Migrations: []core.Deployment{{ID: 40}, {ID: 42}}},
 		},
 		{
 			name:    "no target",

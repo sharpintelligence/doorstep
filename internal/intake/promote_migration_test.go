@@ -22,7 +22,7 @@ func newPromotedMigrationHarness(t *testing.T, policy intake.MigrationPolicy) *m
 		harness:   &harness{commits: newFakeCommits(), checks: newFakeChecks(), branches: newFakeBranches()},
 		source:    newFakeMigrations(),
 		changes:   newFakeChanges(),
-		baselines: &fakeBaselines{commits: map[core.Target]core.Commit{}, unreleased: map[core.Target][]core.DeploymentID{}},
+		baselines: &fakeBaselines{commits: map[core.Target]core.Commit{}, unreleased: map[core.Target][]core.DeploymentNumber{}},
 		observer:  &fakeObserver{},
 	}
 	svc, err := intake.New(intake.Options{

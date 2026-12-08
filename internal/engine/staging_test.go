@@ -377,7 +377,7 @@ func TestHandleStagingRechecksTheSharedApplicationBeforeThePin(t *testing.T) {
 				}
 				return
 			}
-			want := "Argo CD Application already " + string(tt.health) + " (last failure: app prometheus, deployment 41); roll back or fix prometheus, then deploy again"
+			want := "Argo CD Application already " + string(tt.health) + " (last failure: app prometheus, deployment #1); roll back or fix prometheus, then deploy again"
 			if got.State != core.StateFailed || got.FailureReason != want {
 				t.Errorf("deployment = %s %q, want failed %q", got.State, got.FailureReason, want)
 			}

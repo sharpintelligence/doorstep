@@ -967,12 +967,13 @@ func TestEngineRefusesToDeployIntoAnApplicationAnotherAppLeftUnhealthy(t *testin
 	s := startEngineServeWith(t, f, cfg)
 
 	failed, _ := s.push(strings.Repeat("a", 40))
-	if d := s.awaitState(failed, core.StateSucceeded, core.StateFailed); d.State != core.StateFailed {
-		t.Fatalf("blog deployment = %+v, want failed by the sync", d)
+	blog := s.awaitState(failed, core.StateSucceeded, core.StateFailed)
+	if blog.State != core.StateFailed {
+		t.Fatalf("blog deployment = %+v, want failed by the sync", blog)
 	}
 	worker, _ := s.pushTo("worker", strings.Repeat("b", 40))
 	d := s.awaitState(worker, core.StateSucceeded, core.StateFailed)
-	want := "Argo CD Application already degraded (last failure: app blog, deployment " + strconv.FormatInt(int64(failed), 10) + ")"
+	want := "Argo CD Application already degraded (last failure: app blog, deployment " + blog.Number.Ref() + ")"
 	if d.State != core.StateFailed || !strings.Contains(d.FailureReason, want) {
 		t.Fatalf("worker deployment = %s %q, want failed with %q", d.State, d.FailureReason, want)
 	}

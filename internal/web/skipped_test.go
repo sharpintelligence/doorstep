@@ -35,7 +35,7 @@ func TestAppHistoryShowsSkippedDeployments(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`<a href="/deployments/7">#7</a>`,
+		`<a href="/apps/blog/deployments/7">#7</a>`,
 		chipHTML(roleSkip, iconSkip, "skipped"),
 		`<div class="app-note">` + skipReason + `</div>`,
 	} {
@@ -46,7 +46,7 @@ func TestAppHistoryShowsSkippedDeployments(t *testing.T) {
 	if strings.Contains(body, `value="7"`) || strings.Contains(body, "rollback=7") {
 		t.Error("app page offers to roll back to a skipped deployment")
 	}
-	if !strings.Contains(body, `<a href="/apps/blog?rollback=6#rollback">Roll back to this</a>`) || !strings.Contains(body, `<option value="6">`) {
+	if !strings.Contains(body, `<a href="/apps/blog?rollback_to=6#rollback">Roll back to this</a>`) || !strings.Contains(body, `<option value="6">`) {
 		t.Error("app page no longer offers to roll back to the succeeded deployment")
 	}
 }
@@ -65,7 +65,7 @@ func TestDeploymentPageShowsASkippedDeployment(t *testing.T) {
 	}
 	mux := newMux(t, f.options(io.Discard))
 
-	rec := serve(t, mux, call{path: "/deployments/7", principal: &deployer})
+	rec := serve(t, mux, call{path: "/apps/blog/deployments/7", principal: &deployer})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -79,7 +79,7 @@ func TestDeploymentPageShowsASkippedDeployment(t *testing.T) {
 			t.Errorf("deployment page lacks %q", want)
 		}
 	}
-	if strings.Contains(body, "/deployments/7/cancel") || strings.Contains(body, `hx-get="/deployments/7"`) {
+	if strings.Contains(body, "/apps/blog/deployments/7/cancel") || strings.Contains(body, `hx-get="/apps/blog/deployments/7"`) {
 		t.Error("deployment page offers to cancel or keeps refreshing a skipped deployment")
 	}
 }

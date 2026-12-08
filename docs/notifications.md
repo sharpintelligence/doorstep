@@ -36,17 +36,17 @@ A `POST` with headers `X-Doorstep-Event`, `X-Doorstep-Delivery` (the same on ret
   "environment": "default",
   "actor": "token:ops",
   "deployment": {
-    "id": 42, "kind": "deploy", "state": "failed", "source": "api", "requested_by": "token:ops",
+    "id": 42, "number": 7, "kind": "deploy", "state": "failed", "source": "api", "requested_by": "token:ops",
     "commit": {"repository": "example-user/blog", "sha": "0123456789abcdef0123456789abcdef01234567"},
     "image": "ghcr.io/example-user/blog:0123456789abcdef0123456789abcdef01234567",
     "digest": "sha256:9b2c...", "previous_digest": "sha256:1a3c...",
     "failure_reason": "health gate: Application blog is Degraded",
-    "url": "https://doorstep.example.com/deployments/42"
+    "url": "https://doorstep.example.com/apps/blog/deployments/7"
   }
 }
 ```
 
-Lock events carry `lock` (`owner`, `reason`, `change`, `expires_at`) instead of `deployment`. New fields may appear within version 1. Verify the signature over the raw body before parsing; the scheme matches GitHub's, so tools that verify GitHub webhooks verify these. Answer `2xx`. Each delivery gets up to 4 attempts; `4xx` other than `408` and `429` are not retried.
+`number` is the deployment's number in its app, shown as `#7` in messages; `id` is unique across apps ([api.md](api.md#deployment-numbers)). A rollback also has `rollback_of_id` and `rollback_of_number`. Lock events carry `lock` (`owner`, `reason`, `change`, `expires_at`) instead of `deployment`. New fields may appear within version 1. Verify the signature over the raw body before parsing; the scheme matches GitHub's, so tools that verify GitHub webhooks verify these. Answer `2xx`. Each delivery gets up to 4 attempts; `4xx` other than `408` and `429` are not retried.
 
 ```python
 import hashlib, hmac
@@ -85,4 +85,4 @@ The file holds `Bearer tk_...`. ntfy uses the request body as the message, so it
 
 ## GitHub deployments
 
-Each deployment is mirrored as a GitHub deployment on the app's repository, with environment = app name, so commits and the *Environments* page show what runs where. Statuses are `queued`, `in_progress`, `success`, `failure` or `inactive`; failure reasons are never posted. A deploy skipped after it was queued ends `inactive` with `Skipped: no code changes`; a commit skipped before it was queued gets no GitHub deployment. For a promoted app the deployment is created in the GitOps repository, with `ref` the merged commit on `main`. It needs *Deployments* write; set `source.deployments: false` if `on: deployment` workflows should not run.
+Each deployment is mirrored as a GitHub deployment on the app's repository, with environment = app name, so commits and the *Environments* page show what runs where. Statuses are `queued`, `in_progress`, `success`, `failure` or `inactive`; failure reasons are never posted. Descriptions name deployments by their number in the app (`doorstep deploy #7`, `Rollback of #6`, `Superseded by #8`), and each status links to the deployment's page. A deploy skipped after it was queued ends `inactive` with `Skipped: no code changes`; a commit skipped before it was queued gets no GitHub deployment. For a promoted app the deployment is created in the GitOps repository, with `ref` the merged commit on `main`. It needs *Deployments* write; set `source.deployments: false` if `on: deployment` workflows should not run.

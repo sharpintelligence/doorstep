@@ -33,7 +33,7 @@ type Options struct {
 	MergeTimeout  time.Duration
 	MaxAttempts   int
 	Wait          func(ctx context.Context, d time.Duration) error
-	DeploymentURL func(core.DeploymentID) string
+	DeploymentURL func(app string, number core.DeploymentNumber) string
 	Logger        *slog.Logger
 }
 
@@ -211,8 +211,8 @@ func (w *Writer) pinCommits(ctx context.Context, repo *github.Repo, req Request,
 
 func (w *Writer) message(req Request, previous core.Digest) (string, string, error) {
 	url := ""
-	if w.opts.DeploymentURL != nil {
-		url = w.opts.DeploymentURL(req.Deployment)
+	if w.opts.DeploymentURL != nil && req.Number > 0 {
+		url = w.opts.DeploymentURL(req.Target.App, req.Number)
 	}
 	return FormatMessage(req, previous, url)
 }

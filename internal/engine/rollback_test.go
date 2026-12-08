@@ -44,7 +44,7 @@ func withRollbacks(h *harness, enabled bool) *fakeRollbacks {
 
 func good(h *harness) core.Deployment {
 	d := in(core.StateSucceeded, deploy())
-	d.ID = 41
+	d.ID, d.Number = 41, 4
 	d.Digest = digestOld
 	d.Commit.SHA = repinSHA
 	return h.store.add(d)
@@ -53,6 +53,7 @@ func good(h *harness) core.Deployment {
 func rollbackOf(bad core.Deployment, to core.Deployment) *core.Deployment {
 	return &core.Deployment{
 		ID:           43,
+		Number:       6,
 		Target:       bad.Target,
 		Kind:         core.KindRollback,
 		Source:       core.SourceSystem,
@@ -89,7 +90,7 @@ func TestHandleRollsBackAutomaticallyWhenAnAfterGateFails(t *testing.T) {
 	if req.Deployment.ID != d.ID || req.Trigger != engine.RollbackTriggerGateFailed {
 		t.Errorf("request = deployment %d trigger %s, want %d gate_failed", req.Deployment.ID, req.Trigger, d.ID)
 	}
-	if want := fmt.Sprintf("automatic rollback of deployment %d: after gates failed:", d.ID); !strings.HasPrefix(req.Reason, want) || !strings.Contains(req.Reason, "checkout broken") {
+	if want := fmt.Sprintf("automatic rollback of deployment #%d: after gates failed:", d.Number); !strings.HasPrefix(req.Reason, want) || !strings.Contains(req.Reason, "checkout broken") {
 		t.Errorf("block reason = %q, want it to start with %q and name the gate", req.Reason, want)
 	}
 
@@ -99,7 +100,7 @@ func TestHandleRollsBackAutomaticallyWhenAnAfterGateFails(t *testing.T) {
 	}
 	recorded := h.store.recorded()
 	last := recorded[len(recorded)-1]
-	sentence := "rolling back automatically to sha256:111111111111 (deployment 41) as deployment 43"
+	sentence := "rolling back automatically to sha256:111111111111 (deployment #4) as deployment #6"
 	if want := "failed while verifying; " + sentence; last.Message != want {
 		t.Errorf("event message = %q, want %q", last.Message, want)
 	}
@@ -325,7 +326,7 @@ func TestHandleDoesNotRollBackAutomatically(t *testing.T) {
 func TestHandleAutomaticRollbackOutcomes(t *testing.T) {
 	t.Parallel()
 
-	to := core.Deployment{ID: 41, Digest: digestOld}
+	to := core.Deployment{ID: 41, Number: 4, Digest: digestOld}
 	tests := []struct {
 		name        string
 		plan        engine.RollbackPlan
@@ -336,17 +337,17 @@ func TestHandleAutomaticRollbackOutcomes(t *testing.T) {
 	}{
 		{
 			name:        "withheld for migrations",
-			plan:        engine.RollbackPlan{Outcome: engine.RollbackWithheldMigrations, To: &to, Migrations: []core.DeploymentID{44}},
+			plan:        engine.RollbackPlan{Outcome: engine.RollbackWithheldMigrations, To: &to, Migrations: []core.Deployment{{ID: 44, Number: 7}}},
 			gateMessage: "checkout broken",
-			wantMessage: "automatic rollback withheld: release flagged as not safely reversible (deployment 44); roll back with --confirm-migration-rollback",
+			wantMessage: "automatic rollback withheld: release flagged as not safely reversible (deployment #7); roll back with --confirm-migration-rollback",
 			wantData:    autoRollbackEvent{Outcome: engine.RollbackWithheldMigrations, ToDeploymentID: &to.ID, Digest: digestOld, MigrationDeploymentIDs: []core.DeploymentID{44}},
 			withheld:    true,
 		},
 		{
 			name:        "withheld keeps the hint after a long reason",
-			plan:        engine.RollbackPlan{Outcome: engine.RollbackWithheldMigrations, To: &to, Migrations: []core.DeploymentID{44, 46}},
+			plan:        engine.RollbackPlan{Outcome: engine.RollbackWithheldMigrations, To: &to, Migrations: []core.Deployment{{ID: 44, Number: 7}, {ID: 46, Number: 8}}},
 			gateMessage: strings.Repeat("é", 600),
-			wantMessage: "automatic rollback withheld: release flagged as not safely reversible (deployments 44, 46); roll back with --confirm-migration-rollback",
+			wantMessage: "automatic rollback withheld: release flagged as not safely reversible (deployments #7, #8); roll back with --confirm-migration-rollback",
 			wantData:    autoRollbackEvent{Outcome: engine.RollbackWithheldMigrations, ToDeploymentID: &to.ID, Digest: digestOld, MigrationDeploymentIDs: []core.DeploymentID{44, 46}},
 			withheld:    true,
 		},

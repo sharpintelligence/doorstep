@@ -130,7 +130,7 @@ func TestAttemptsFrom(t *testing.T) {
 func TestAttemptsSectionHasNoDisclosures(t *testing.T) {
 	t.Parallel()
 
-	html := body(t, get(t, "/deployments/10", viewer))
+	html := body(t, get(t, "/apps/blog/deployments/10", viewer))
 	start, end := strings.Index(html, `id="attempts-heading"`), strings.Index(html, `id="timeline-heading"`)
 	if start < 0 || end < start {
 		t.Fatalf("no attempts section:\n%s", html)

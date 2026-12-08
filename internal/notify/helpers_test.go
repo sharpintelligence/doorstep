@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -32,8 +31,8 @@ var (
 
 func testLinks() Links {
 	return Links{
-		DeploymentURL: func(id core.DeploymentID) string {
-			return "https://doorstep.example.com/deployments/" + strconv.FormatInt(int64(id), 10)
+		DeploymentURL: func(app string, number core.DeploymentNumber) string {
+			return "https://doorstep.example.com" + core.DeploymentPath(app, number)
 		},
 		CommitURL: func(repository, sha string) string {
 			return "https://github.com/" + repository + "/commit/" + sha
@@ -45,6 +44,7 @@ func baseDeployment(id core.DeploymentID, state core.State) *core.Deployment {
 	started := testTime.Add(-95 * time.Second)
 	return &core.Deployment{
 		ID:             id,
+		Number:         core.DeploymentNumber(id) - 30,
 		Target:         testTarget,
 		Kind:           core.KindDeploy,
 		State:          state,
@@ -71,6 +71,7 @@ func rollbackDeployment(state core.State) *core.Deployment {
 	d.Source = core.SourceSystem
 	d.RequestedBy = "doorstep"
 	d.RollbackOfID = new(core.DeploymentID(42))
+	d.RollbackOfNumber = 12
 	d.Commit.SHA = "fedcba9876543210fedcba9876543210fedcba98"
 	d.Image.Tag = d.Commit.SHA
 	d.Digest, d.PreviousDigest = testPrevious, testDigest
@@ -104,6 +105,7 @@ func samples() []sample {
 	rollbackFailed.FailureReason = "argocd: sync timed out after 10m0s"
 	superseded := finished(baseDeployment(42, core.StateSuperseded))
 	superseded.SupersededByID = new(core.DeploymentID(44))
+	superseded.SupersededByNumber = 14
 	queued := baseDeployment(42, core.StateQueued)
 	queued.StartedAt = nil
 

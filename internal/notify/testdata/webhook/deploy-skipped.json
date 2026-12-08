@@ -9,6 +9,7 @@
   "message": "No code changes since #41, which is already running. 1 file changed: README.md.",
   "deployment": {
     "id": 42,
+    "number": 12,
     "kind": "deploy",
     "state": "skipped",
     "source": "webhook",
@@ -19,6 +20,6 @@
     },
     "image": "ghcr.io/example-user/blog:0123456789abcdef0123456789abcdef01234567",
     "finished_at": "2026-11-23T10:30:00Z",
-    "url": "https://doorstep.example.com/deployments/42"
+    "url": "https://doorstep.example.com/apps/blog/deployments/12"
   }
 }

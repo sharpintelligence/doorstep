@@ -23,6 +23,7 @@ func deployRequest() Request {
 		},
 		Digest:     digestB,
 		Deployment: 42,
+		Number:     7,
 		Kind:       core.KindDeploy,
 		AppCommit:  core.Commit{Repository: "acme/blog", SHA: appSHA},
 	}
@@ -33,6 +34,7 @@ func rollbackRequest() Request {
 	req.Kind = core.KindRollback
 	of := core.DeploymentID(41)
 	req.RollbackOf = &of
+	req.RollbackOfNumber = 6
 	req.Digest = digestA
 	req.Blocks = []core.Digest{digestB, digestC}
 	return req
@@ -54,7 +56,7 @@ func TestFormatMessage(t *testing.T) {
 			req:         deployRequest(),
 			previous:    digestA,
 			wantSubject: "deploy(blog): pin ghcr.io/acme/blog@sha256:bbbbbbbbbbbb",
-			wantBody: "Deploy ghcr.io/acme/blog@" + string(digestB) + " to blog, built from acme/blog@" + appSHA + ".\n\n" +
+			wantBody: "Deploy ghcr.io/acme/blog@" + string(digestB) + " to blog as deployment 7, built from acme/blog@" + appSHA + ".\n\n" +
 				"Doorstep-App: blog\n" +
 				"Doorstep-Deployment: 42\n" +
 				"Doorstep-Kind: deploy\n" +
@@ -66,23 +68,23 @@ func TestFormatMessage(t *testing.T) {
 		{
 			name:        "first deploy with a url",
 			req:         deployRequest(),
-			url:         "https://doorstep.example/deployments/42",
+			url:         "https://doorstep.example/apps/blog/deployments/7",
 			wantSubject: "deploy(blog): pin ghcr.io/acme/blog@sha256:bbbbbbbbbbbb",
-			wantBody: "Deploy ghcr.io/acme/blog@" + string(digestB) + " to blog, built from acme/blog@" + appSHA + ".\n\n" +
+			wantBody: "Deploy ghcr.io/acme/blog@" + string(digestB) + " to blog as deployment 7, built from acme/blog@" + appSHA + ".\n\n" +
 				"Doorstep-App: blog\n" +
 				"Doorstep-Deployment: 42\n" +
 				"Doorstep-Kind: deploy\n" +
 				"Doorstep-App-Commit: acme/blog@" + appSHA + "\n" +
 				"Doorstep-Image: ghcr.io/acme/blog\n" +
 				"Doorstep-Digest: " + string(digestB) + "\n" +
-				"Doorstep-URL: https://doorstep.example/deployments/42",
+				"Doorstep-URL: https://doorstep.example/apps/blog/deployments/7",
 		},
 		{
 			name:        "rollback with blocks",
 			req:         rollbackRequest(),
 			previous:    digestB,
 			wantSubject: "rollback(blog): pin ghcr.io/acme/blog@sha256:aaaaaaaaaaaa",
-			wantBody: "Roll blog back to ghcr.io/acme/blog@" + string(digestA) + ", reverting deployment 41.\n\n" +
+			wantBody: "Roll blog back to ghcr.io/acme/blog@" + string(digestA) + " as deployment 7, reverting deployment 6.\n\n" +
 				"Doorstep-App: blog\n" +
 				"Doorstep-Deployment: 42\n" +
 				"Doorstep-Kind: rollback\n" +
@@ -103,7 +105,7 @@ func TestFormatMessage(t *testing.T) {
 				return req
 			}(),
 			wantSubject: "deploy(blog): pin ghcr.io/acme/blog@sha256:bbbbbbbbbbbb",
-			wantBody: "Deploy ghcr.io/acme/blog@" + string(digestB) + " to blog, built from acme/blog@" + appSHA + ".\n\n" +
+			wantBody: "Deploy ghcr.io/acme/blog@" + string(digestB) + " to blog as deployment 7, built from acme/blog@" + appSHA + ".\n\n" +
 				"Doorstep-App: blog\n" +
 				"Doorstep-Deployment: 42\n" +
 				"Doorstep-Kind: deploy\n" +

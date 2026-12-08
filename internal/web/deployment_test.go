@@ -103,7 +103,7 @@ func steps(t *testing.T, html string) []string {
 func TestDeploymentPageShowsAfterGateProgress(t *testing.T) {
 	t.Parallel()
 
-	html := pageAs(t, deploymentFakes(), "/deployments/20", deployer)
+	html := pageAs(t, deploymentFakes(), "/apps/blog/deployments/20", deployer)
 	if got, want := strings.Join(steps(t, html), " "), "done done done done current todo"; got != want {
 		t.Errorf("steps = %s, want %s", got, want)
 	}
@@ -124,7 +124,7 @@ func TestDeploymentPageShowsAfterGateProgress(t *testing.T) {
 		`<ul class="gate-passed"><li>` + chipHTML(roleOK, iconCheck, "passed") + ` <strong>checks</strong> <span class="gate-type">checks</span></li>`,
 		`<aside class="deploy-side" aria-label="Deployment details">`,
 		`<div><dt>Replaced digest</dt><dd><code>` + string(digestA) + `</code></dd></div>`,
-		`action="/deployments/20/cancel"`,
+		`action="/apps/blog/deployments/20/cancel"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page lacks %q", want)
@@ -149,7 +149,7 @@ func TestDeploymentPageShowsAfterGateProgress(t *testing.T) {
 func TestDeploymentPageShowsWhereAFailedDeploymentStopped(t *testing.T) {
 	t.Parallel()
 
-	html := pageAs(t, deploymentFakes(), "/deployments/21", viewer)
+	html := pageAs(t, deploymentFakes(), "/apps/blog/deployments/21", viewer)
 	if got, want := strings.Join(steps(t, html), " "), "done done done stopped todo todo"; got != want {
 		t.Errorf("steps = %s, want %s", got, want)
 	}
@@ -183,7 +183,7 @@ func TestDeploymentPageShowsGatesThatWereNotEvaluated(t *testing.T) {
 	h.Gates[4].Status, h.Gates[4].FinishedAt = core.GateFailed, &finished
 	f.history.histories[20] = h
 
-	html := pageAs(t, f, "/deployments/20", viewer)
+	html := pageAs(t, f, "/apps/blog/deployments/20", viewer)
 	for _, want := range []string{
 		`<h2 id="after-heading">After gates <span class="gate-summary">1 failed, 1 not evaluated, 1 passed</span></h2>`,
 		chipHTML(roleNeutral, iconBan, "not evaluated"),
@@ -332,7 +332,7 @@ func TestDeploymentPageShowsStagingGates(t *testing.T) {
 		},
 	}
 
-	html := pageAs(t, f, "/deployments/22", deployer)
+	html := pageAs(t, f, "/apps/blog/deployments/22", deployer)
 	for _, want := range []string{`<h2 id="staging-heading">Staging gates`, "staging-health"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page lacks %q", want)

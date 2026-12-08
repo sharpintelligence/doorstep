@@ -183,7 +183,7 @@ func (s *Service) automaticOnce(ctx context.Context, req AutomaticRequest) (Auto
 		if err != nil {
 			return err
 		}
-		result = AutomaticResult{Plan: plan, Failed: failed, Block: block, Cancelled: cancelled}
+		result = AutomaticResult{Plan: plan, Failed: failed, Block: block, Cancelled: deploymentIDs(cancelled)}
 		detail := rollbackDetail(Result{Rollback: rb, RolledBack: failed, To: to, Block: block, Cancelled: cancelled}, req.Reason)
 		detail["automatic"] = true
 		detail["trigger"] = req.Trigger

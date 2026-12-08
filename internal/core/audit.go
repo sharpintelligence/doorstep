@@ -63,14 +63,15 @@ func isNotActionRune(r rune) bool {
 }
 
 type AuditEntry struct {
-	ID           int64
-	OccurredAt   time.Time
-	Actor        Actor
-	Role         Role
-	Action       AuditAction
-	Target       *Target
-	DeploymentID *DeploymentID
-	Detail       json.RawMessage
+	ID               int64
+	OccurredAt       time.Time
+	Actor            Actor
+	Role             Role
+	Action           AuditAction
+	Target           *Target
+	DeploymentID     *DeploymentID
+	DeploymentNumber DeploymentNumber
+	Detail           json.RawMessage
 }
 
 func (e AuditEntry) Validate() error {

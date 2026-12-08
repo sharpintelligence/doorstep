@@ -3,11 +3,27 @@ package core
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
+	"strconv"
 	"time"
 )
 
 type DeploymentID int64
+
+type DeploymentNumber int64
+
+func (n DeploymentNumber) Ref() string {
+	return "#" + strconv.FormatInt(int64(n), 10)
+}
+
+func DeploymentPath(app string, number DeploymentNumber) string {
+	return "/apps/" + url.PathEscape(app) + "/deployments/" + strconv.FormatInt(int64(number), 10)
+}
+
+func (d Deployment) Path() string {
+	return DeploymentPath(d.Target.App, d.Number)
+}
 
 type Kind string
 
@@ -43,32 +59,36 @@ func (s Source) Valid() bool {
 }
 
 type Deployment struct {
-	ID               DeploymentID
-	Target           Target
-	Kind             Kind
-	State            State
-	Source           Source
-	RequestedBy      string
-	Commit           Commit
-	Change           Change
-	Image            ImageRef
-	Digest           Digest
-	PreviousDigest   Digest
-	PinCommitSHA     string
-	GitOpsRepository string
-	ArgoCDRevision   string
-	ContentVersion   string
-	ParentID         *DeploymentID
-	RollbackOfID     *DeploymentID
-	SupersededByID   *DeploymentID
-	FailureReason    string
-	Migration        bool
-	MigrationReason  string
-	SkipReason       string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	StartedAt        *time.Time
-	FinishedAt       *time.Time
+	ID                 DeploymentID
+	Number             DeploymentNumber
+	Target             Target
+	Kind               Kind
+	State              State
+	Source             Source
+	RequestedBy        string
+	Commit             Commit
+	Change             Change
+	Image              ImageRef
+	Digest             Digest
+	PreviousDigest     Digest
+	PinCommitSHA       string
+	GitOpsRepository   string
+	ArgoCDRevision     string
+	ContentVersion     string
+	ParentID           *DeploymentID
+	RollbackOfID       *DeploymentID
+	SupersededByID     *DeploymentID
+	ParentNumber       DeploymentNumber
+	RollbackOfNumber   DeploymentNumber
+	SupersededByNumber DeploymentNumber
+	FailureReason      string
+	Migration          bool
+	MigrationReason    string
+	SkipReason         string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	StartedAt          *time.Time
+	FinishedAt         *time.Time
 }
 
 func (d Deployment) Validate() error {

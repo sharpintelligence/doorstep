@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/rollback"
@@ -12,18 +11,21 @@ import (
 const appRollbackPath = Prefix + "apps/{app}/rollback"
 
 type rollbackRequest struct {
-	ToDeploymentID           *core.DeploymentID `json:"to_deployment_id"`
-	ToDigest                 *string            `json:"to_digest"`
-	Reason                   string             `json:"reason"`
-	ConfirmMigrationRollback bool               `json:"confirm_migration_rollback"`
+	ToDeploymentID           *core.DeploymentID     `json:"to_deployment_id"`
+	ToDeploymentNumber       *core.DeploymentNumber `json:"to_deployment_number"`
+	ToDigest                 *string                `json:"to_digest"`
+	Reason                   string                 `json:"reason"`
+	ConfirmMigrationRollback bool                   `json:"confirm_migration_rollback"`
 }
 
 type rollbackResponse struct {
-	Deployment deployment          `json:"deployment"`
-	RolledBack deployment          `json:"rolled_back"`
-	Block      *blockResponse      `json:"block"`
-	Cancelled  []core.DeploymentID `json:"cancelled"`
-	Migrations []deployment        `json:"migrations"`
+	Deployment       deployment              `json:"deployment"`
+	RolledBack       deployment              `json:"rolled_back"`
+	To               deployment              `json:"to"`
+	Block            *blockResponse          `json:"block"`
+	Cancelled        []core.DeploymentID     `json:"cancelled"`
+	CancelledNumbers []core.DeploymentNumber `json:"cancelled_numbers"`
+	Migrations       []deployment            `json:"migrations"`
 }
 
 type migrationConfirmationResponse struct {
@@ -61,14 +63,19 @@ func (a *api) rollbackApp(w http.ResponseWriter, r *http.Request, caller Caller)
 	req := rollback.Request{
 		Target:           core.AppTarget(app),
 		ToDeployment:     body.ToDeploymentID,
+		ToNumber:         body.ToDeploymentNumber,
 		Reason:           body.Reason,
 		ConfirmMigration: body.ConfirmMigrationRollback,
 		Actor:            caller.Actor,
 		Role:             caller.Role,
 	}
+	if body.ToDeploymentID != nil && body.ToDeploymentNumber != nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "set at most one of to_deployment_id, to_deployment_number and to_digest")
+		return
+	}
 	if body.ToDigest != nil {
-		if body.ToDeploymentID != nil {
-			writeError(w, http.StatusBadRequest, codeInvalidRequest, "set at most one of to_deployment_id and to_digest")
+		if body.ToDeploymentID != nil || body.ToDeploymentNumber != nil {
+			writeError(w, http.StatusBadRequest, codeInvalidRequest, "set at most one of to_deployment_id, to_deployment_number and to_digest")
 			return
 		}
 		digest, err := core.ParseDigest(*body.ToDigest)
@@ -85,19 +92,22 @@ func (a *api) rollbackApp(w http.ResponseWriter, r *http.Request, caller Caller)
 		return
 	}
 	resp := rollbackResponse{
-		Deployment: newDeployment(result.Rollback),
-		RolledBack: newDeployment(result.RolledBack),
-		Cancelled:  result.Cancelled,
-		Migrations: newDeployments(result.Migrations),
+		Deployment:       newDeployment(result.Rollback),
+		RolledBack:       newDeployment(result.RolledBack),
+		To:               newDeployment(result.To),
+		Cancelled:        make([]core.DeploymentID, 0, len(result.Cancelled)),
+		CancelledNumbers: make([]core.DeploymentNumber, 0, len(result.Cancelled)),
+		Migrations:       newDeployments(result.Migrations),
 	}
-	if resp.Cancelled == nil {
-		resp.Cancelled = []core.DeploymentID{}
+	for _, d := range result.Cancelled {
+		resp.Cancelled = append(resp.Cancelled, d.ID)
+		resp.CancelledNumbers = append(resp.CancelledNumbers, d.Number)
 	}
 	if result.Block != nil {
 		b := newBlockResponse(*result.Block)
 		resp.Block = &b
 	}
-	w.Header().Set("Location", Prefix+"deployments/"+strconv.FormatInt(int64(result.Rollback.ID), 10))
+	w.Header().Set("Location", deploymentLocation(result.Rollback))
 	writeJSON(w, http.StatusCreated, resp)
 }
 

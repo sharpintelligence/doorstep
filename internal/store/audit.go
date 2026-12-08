@@ -29,7 +29,8 @@ INSERT INTO audit_log (actor_kind, actor_id, actor_name, actor_role, action, app
 VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7, $8, COALESCE($9::jsonb, '{}'))`
 
 const selectAuditSQL = `
-SELECT id, occurred_at, actor_kind, actor_id, actor_name, COALESCE(actor_role, ''), action, app, environment, deployment_id, detail
+SELECT id, occurred_at, actor_kind, actor_id, actor_name, COALESCE(actor_role, ''), action, app, environment, deployment_id,
+    COALESCE((SELECT d.number FROM deployments d WHERE d.id = audit_log.deployment_id), 0), detail
 FROM audit_log`
 
 func (s *Store) RecordAudit(ctx context.Context, e core.AuditEntry) error {
@@ -104,7 +105,7 @@ func scanAuditEntry(row pgx.CollectableRow) (core.AuditEntry, error) {
 	var e core.AuditEntry
 	var app, environment *string
 	err := row.Scan(&e.ID, &e.OccurredAt, &e.Actor.Kind, &e.Actor.ID, &e.Actor.Name, &e.Role, &e.Action,
-		&app, &environment, &e.DeploymentID, &e.Detail)
+		&app, &environment, &e.DeploymentID, &e.DeploymentNumber, &e.Detail)
 	if err != nil {
 		return core.AuditEntry{}, err
 	}

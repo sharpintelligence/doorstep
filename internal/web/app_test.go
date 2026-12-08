@@ -44,7 +44,7 @@ func appFakes() *fakes {
 		{Position: 2, Deployment: urgent, Priority: core.PriorityUrgent, EnqueuedAt: started},
 		{Position: 3, Deployment: queued, EnqueuedAt: started},
 	}
-	f.rollbacks.blocks = []core.Block{{ID: 1, Target: blog, Digest: digestB, Reason: "RSS feed returns 500", CreatedBy: "user:oidc:bob", RollbackID: new(core.DeploymentID(21)), CreatedAt: started}}
+	f.rollbacks.blocks = []core.Block{{ID: 1, Target: blog, Digest: digestB, Reason: "RSS feed returns 500", CreatedBy: "user:oidc:bob", RollbackID: new(core.DeploymentID(121)), RollbackNumber: 21, CreatedAt: started}}
 	return f
 }
 
@@ -55,9 +55,9 @@ func TestAppNowCardShowsTheRunningAndInFlightDeployments(t *testing.T) {
 	now := between(t, html, `<section class="app-now"`, `</section>`)
 	for _, want := range []string{
 		`<h3 class="app-now-label">Running</h3>`,
-		chipHTML(roleOK, iconCheck, "succeeded") + ` <a href="/deployments/20">#20</a>`,
+		chipHTML(roleOK, iconCheck, "succeeded") + ` <a href="/apps/blog/deployments/20">#20</a>`,
 		`<dt>Digest</dt><dd><code title="` + string(digestA) + `">` + shortDigest(digestA) + `</code></dd>`,
-		chipHTML(roleRun, iconArc, "verifying") + ` <a href="/deployments/25">#25</a>`,
+		chipHTML(roleRun, iconArc, "verifying") + ` <a href="/apps/blog/deployments/25">#25</a>`,
 		`<ol class="app-phases" aria-label="Phases of #25">`,
 		`<li class="app-phase app-phase-done"><span class="visually-hidden">syncing, done</span></li>`,
 		`<li class="app-phase app-phase-current"><span class="visually-hidden">after gates, in progress</span></li>`,
@@ -119,14 +119,14 @@ func TestAppQueueListsWaitingDeploymentsInOrder(t *testing.T) {
 	queue := between(t, html, `<section aria-labelledby="queue-heading">`, `</section>`)
 	for _, want := range []string{
 		`<h2 id="queue-heading">Queue <span class="app-count">2 waiting</span></h2>`,
-		`<td>1</td>` + "\n" + `<th scope="row" class="app-row-head">` + chipHTML(roleWait, iconClock, "queued") + ` <a href="/deployments/27">#27</a> deploy<div class="app-note">` + chipHTML(roleWait, iconAlert, "urgent") + `</div></th>`,
-		`<td>2</td>` + "\n" + `<th scope="row" class="app-row-head">` + chipHTML(roleWait, iconClock, "queued") + ` <a href="/deployments/26">#26</a> deploy</th>`,
+		`<td>1</td>` + "\n" + `<th scope="row" class="app-row-head">` + chipHTML(roleWait, iconClock, "queued") + ` <a href="/apps/blog/deployments/27">#27</a> deploy<div class="app-note">` + chipHTML(roleWait, iconAlert, "urgent") + `</div></th>`,
+		`<td>2</td>` + "\n" + `<th scope="row" class="app-row-head">` + chipHTML(roleWait, iconClock, "queued") + ` <a href="/apps/blog/deployments/26">#26</a> deploy</th>`,
 	} {
 		if !strings.Contains(queue, want) {
 			t.Errorf("queue lacks %q:\n%s", want, queue)
 		}
 	}
-	if strings.Contains(queue, "/deployments/25") {
+	if strings.Contains(queue, "/apps/blog/deployments/25") {
 		t.Error("queue repeats the deployment in flight")
 	}
 }
@@ -140,7 +140,7 @@ func TestAppBlockedVersionsAreCards(t *testing.T) {
 		`Blocked versions <span class="app-count">1</span>`,
 		chipHTML(roleLock, iconBan, "blocked"),
 		`RSS feed returns 500 · user:oidc:bob`,
-		`· by rollback <a href="/deployments/21">#21</a>`,
+		`· by rollback <a href="/apps/blog/deployments/21">#21</a>`,
 		`action="/apps/blog/unblock"`,
 	} {
 		if !strings.Contains(blocks, want) {
@@ -156,10 +156,10 @@ func TestAppHistoryFoldsConsecutiveSkippedRuns(t *testing.T) {
 	history := between(t, html, `<section aria-labelledby="history-heading">`, `</section>`)
 	for _, want := range []string{
 		chipHTML(roleSkip, iconSkip, "3 skipped"),
-		`<a href="/deployments/24">#24</a> to <a href="/deployments/22">#22</a>`,
+		`<a href="/apps/blog/deployments/24">#24</a> to <a href="/apps/blog/deployments/22">#22</a>`,
 		chipHTML(roleSkip, iconSkip, "2 skipped"),
-		`<a href="/deployments/16">#16</a> and <a href="/deployments/15">#15</a>`,
-		`<a href="/deployments/19">#19</a> deploy`,
+		`<a href="/apps/blog/deployments/16">#16</a> and <a href="/apps/blog/deployments/15">#15</a>`,
+		`<a href="/apps/blog/deployments/19">#19</a> deploy`,
 		`<span class="muted">Showing #25 to #17</span> <a href="/apps/blog?before=17">Older deployments</a>`,
 	} {
 		if !strings.Contains(history, want) {
@@ -182,7 +182,7 @@ func TestAppRollbackTargets(t *testing.T) {
 
 	html := pageAs(t, appFakes(), "/apps/blog", deployer)
 	history := between(t, html, `<section aria-labelledby="history-heading">`, `</section>`)
-	if want := `<td class="app-row-action"><a href="/apps/blog?rollback=17#rollback">Roll back to this</a></td>`; !strings.Contains(history, want) {
+	if want := `<td class="app-row-action"><a href="/apps/blog?rollback_to=17#rollback">Roll back to this</a></td>`; !strings.Contains(history, want) {
 		t.Errorf("history lacks %q", want)
 	}
 	if n := strings.Count(history, "Roll back to this"); n != 1 {
@@ -211,10 +211,10 @@ func TestAppRollbackLinkPreselectsTheTarget(t *testing.T) {
 		path     string
 		selected bool
 	}{
-		{"/apps/blog?rollback=17", true},
-		{"/apps/blog?before=17&rollback=17", true},
-		{"/apps/blog?rollback=18", false},
-		{"/apps/blog?rollback=x", false},
+		{"/apps/blog?rollback_to=17", true},
+		{"/apps/blog?before=17&rollback_to=17", true},
+		{"/apps/blog?rollback_to=18", false},
+		{"/apps/blog?rollback_to=x", false},
 	} {
 		html := pageAs(t, appFakes(), tt.path, deployer)
 		rail := between(t, html, `<aside class="app-rail"`, `</aside>`)
@@ -226,7 +226,7 @@ func TestAppRollbackLinkPreselectsTheTarget(t *testing.T) {
 		}
 	}
 	html := pageAs(t, appFakes(), "/apps/blog?before=17", deployer)
-	if want := `<a href="/apps/blog?before=17&amp;rollback=17#rollback">Roll back to this</a>`; !strings.Contains(html, want) {
+	if want := `<a href="/apps/blog?before=17&amp;rollback_to=17#rollback">Roll back to this</a>`; !strings.Contains(html, want) {
 		t.Errorf("older page lacks %q", want)
 	}
 }
@@ -238,7 +238,7 @@ func TestAppRollbackErrorKeepsTheTarget(t *testing.T) {
 	f.rollbacks.rollbackErr = func(rollback.Request) error { return core.ErrNoRollbackTarget }
 	rec := serve(t, newMux(t, f.options(io.Discard)), call{
 		method: http.MethodPost, path: "/apps/blog/rollback", principal: &deployer,
-		form: url.Values{"to_deployment_id": {"17"}, "reason": {"spike"}},
+		form: url.Values{"to_deployment_number": {"17"}, "reason": {"spike"}},
 	})
 	html := rec.Body.String()
 	if rec.Code != http.StatusConflict {
@@ -252,7 +252,7 @@ func TestAppRollbackErrorKeepsTheTarget(t *testing.T) {
 
 	rec = serve(t, newMux(t, f.options(io.Discard)), call{
 		method: http.MethodPost, path: "/apps/blog/rollback", principal: &deployer,
-		form: url.Values{"to_deployment_id": {"5"}},
+		form: url.Values{"to_deployment_number": {"5"}},
 	})
 	if want := `<option value="5" selected>#5, as chosen</option>`; !strings.Contains(rec.Body.String(), want) {
 		t.Errorf("a target from an older history page is lost after an error; want %q", want)
@@ -267,7 +267,7 @@ func TestAppRunningAndRollbackTargetsFollowTheReplacedDeployment(t *testing.T) {
 	f.history.current = &inFlight
 	html := pageAs(t, f, "/apps/blog", deployer)
 	now := between(t, html, `<section class="app-now"`, `</section>`)
-	if !strings.Contains(now, `<a href="/deployments/20">#20</a></p>`) || !strings.Contains(html, ">Running #20. #25 is verifying. 2 waiting.<") {
+	if !strings.Contains(now, `<a href="/apps/blog/deployments/20">#20</a></p>`) || !strings.Contains(html, ">Running #20. #25 is verifying. 2 waiting.<") {
 		t.Errorf("running side does not show the last succeeded deployment while #25 is in flight:\n%s", now)
 	}
 	rail := between(t, html, `<aside class="app-rail"`, `</aside>`)
@@ -284,7 +284,7 @@ func TestAppWithOnlyAQueuedDeployOffersNoRollbackTarget(t *testing.T) {
 	f.history.pages[0] = store.DeploymentPage{Items: []core.Deployment{deployment(1, core.StateQueued)}}
 	f.rollbacks.rollbackErr = func(rollback.Request) error { return core.ErrNoRollbackTarget }
 	html := pageAs(t, f, "/apps/blog", deployer)
-	for _, want := range []string{">Nothing deployed yet. 1 waiting.<", "Nothing has been deployed yet.", `<select id="rollback_to" name="to_deployment_id" aria-describedby="rollback_hint">` + "\n" + `<option value="">Last good version: the newest successful, unblocked one</option>` + "\n" + `</select>`} {
+	for _, want := range []string{">Nothing deployed yet. 1 waiting.<", "Nothing has been deployed yet.", `<select id="rollback_to" name="to_deployment_number" aria-describedby="rollback_hint">` + "\n" + `<option value="">Last good version: the newest successful, unblocked one</option>` + "\n" + `</select>`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("app page lacks %q", want)
 		}

@@ -410,7 +410,7 @@ func commitStatusState(status core.GateStatus) (github.CommitStatusState, bool) 
 
 func gateStatusDescription(d core.Deployment, description string) string {
 	if d.Kind == core.KindRollback {
-		description = "Rollback " + deploymentRef(d.ID) + ": " + description
+		description = "Rollback " + d.Number.Ref() + ": " + description
 	}
 	if utf8.RuneCountInString(description) <= maxStatusDescriptionRunes {
 		return description

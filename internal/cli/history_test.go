@@ -11,20 +11,20 @@ import (
 
 const (
 	historyListJSON = `{"items":[` +
-		`{"id":9,"app":"blog","environment":"prod","kind":"rollback","state":"succeeded","trigger":{"source":"rollback","requested_by":"user:alice"},` +
+		`{"id":9,"number":3,"app":"blog","environment":"prod","kind":"rollback","state":"succeeded","trigger":{"source":"rollback","requested_by":"user:alice"},` +
 		`"commit":{"repository":"acme/blog","sha":"` + cliBadSHA + `"},"image":{"repository":"ghcr.io/acme/blog","tag":"b","digest":"` + cliGoodDigest + `"},` +
 		`"change":{"subject":"Add search (#41)","pull_number":41,"pull_title":"Add search\u001b[31m to the blog"},` +
 		`"rollback_of_id":8,"created_at":"2026-11-23T12:05:00Z","finished_at":"2026-11-23T12:06:00Z"},` +
-		`{"id":8,"app":"blog","environment":"prod","kind":"deploy","state":"queued","trigger":{"source":"merge"},` +
+		`{"id":8,"number":2,"app":"blog","environment":"prod","kind":"deploy","state":"queued","trigger":{"source":"merge"},` +
 		`"commit":{"repository":"acme/blog","sha":"` + cliBadSHA + `"},"image":{"repository":"ghcr.io/acme/blog","tag":"c"},` +
 		`"created_at":"2026-11-23T12:00:00Z"}],"next_cursor":"8"}`
 
-	historyDetailJSON = `{"deployment":{"id":42,"app":"blog","environment":"prod","kind":"deploy","state":"failed",` +
+	historyDetailJSON = `{"deployment":{"id":42,"number":12,"app":"blog","environment":"prod","kind":"deploy","state":"failed",` +
 		`"trigger":{"source":"manual","requested_by":"user:alice"},` +
 		`"commit":{"repository":"acme/blog","sha":"` + cliBadSHA + `"},"change":{"subject":"Fix the feed\u0007 parser"},` +
 		`"image":{"repository":"ghcr.io/acme/blog","tag":"c","digest":"` + cliBadDigest + `","previous_digest":"` + cliGoodDigest + `"},` +
 		`"gitops":{"repository":"acme/gitops","commit_sha":"` + goodGitOpsSHA + `"},"argocd":{"revision":"` + goodGitOpsSHA + `"},` +
-		`"parent_id":41,"superseded_by_id":43,"failure_reason":"sync failed\u001b[31m: degraded\nsecond line",` +
+		`"parent_id":41,"superseded_by_id":43,"parent_number":11,"superseded_by_number":13,"failure_reason":"sync failed\u001b[31m: degraded\nsecond line",` +
 		`"migration":true,"migration_reason":"label db-migration",` +
 		`"created_at":"2026-11-23T12:00:00Z","started_at":"2026-11-23T12:01:00Z","finished_at":"2026-11-23T12:10:00Z"},` +
 		`"events":[` +
@@ -35,21 +35,21 @@ const (
 		`"events_truncated":false,` +
 		`"gates":[{"name":"checks","type":"required_checks","phase":"before","status":"passed","message":"all\u001b[2J green","evidence":{},"started_at":"2026-11-23T12:00:30Z","finished_at":"2026-11-23T12:00:40Z"},` +
 		`{"name":"errors","type":"prometheus","phase":"after","status":"running","started_at":"2026-11-23T12:09:00Z"}],` +
-		`"rollbacks":[{"id":44,"state":"succeeded","image":{"digest":"` + cliGoodDigest + `"},"created_at":"2026-11-23T12:20:00Z"}],` +
-		`"retries":[{"id":45,"state":"queued","image":{},"created_at":"2026-11-23T12:30:00Z"}]}`
+		`"rollbacks":[{"id":44,"number":14,"state":"succeeded","image":{"digest":"` + cliGoodDigest + `"},"created_at":"2026-11-23T12:20:00Z"}],` +
+		`"retries":[{"id":45,"number":15,"state":"queued","image":{},"created_at":"2026-11-23T12:30:00Z"}]}`
 
 	goodGitOpsSHA = "dddddddddddddddddddddddddddddddddddddddd"
 
-	historyMinimalJSON = `{"deployment":{"id":7,"app":"blog","kind":"deploy","state":"queued","trigger":{"source":"merge"},"commit":{},"image":{},"created_at":"2026-11-23T12:00:00Z"},` +
+	historyMinimalJSON = `{"deployment":{"id":7,"number":2,"app":"blog","kind":"deploy","state":"queued","trigger":{"source":"merge"},"commit":{},"image":{},"created_at":"2026-11-23T12:00:00Z"},` +
 		`"events":[],"events_truncated":false,"gates":[],"rollbacks":[],"retries":[]}`
 )
 
 func TestDeploymentsCommand(t *testing.T) {
 	t.Parallel()
 
-	const listTable = "ID  ENVIRONMENT  KIND      STATE      COMMIT        DIGEST               SOURCE    BY          CREATED               FINISHED              CHANGE\n" +
-		"9   prod         rollback  succeeded  cccccccccccc  sha256:bbbbbbbbbbbb  rollback  user:alice  2026-11-23T12:05:00Z  2026-11-23T12:06:00Z  PR #41 · Add search [31m to the blog\n" +
-		"8   prod         deploy    queued     cccccccccccc  -                    merge     -           2026-11-23T12:00:00Z  -                     -\n"
+	const listTable = "NUMBER  ENVIRONMENT  KIND      STATE      COMMIT        DIGEST               SOURCE    BY          CREATED               FINISHED              CHANGE\n" +
+		"#3      prod         rollback  succeeded  cccccccccccc  sha256:bbbbbbbbbbbb  rollback  user:alice  2026-11-23T12:05:00Z  2026-11-23T12:06:00Z  PR #41 · Add search [31m to the blog\n" +
+		"#2      prod         deploy    queued     cccccccccccc  -                    merge     -           2026-11-23T12:00:00Z  -                     -\n"
 
 	tests := []struct {
 		name       string
@@ -149,11 +149,12 @@ func TestDeploymentCommand(t *testing.T) {
 		name       string
 		args       []string
 		body       string
+		wantPath   string
 		wantStdout string
 		wantParts  []string
 	}{
-		{name: "full lineage", args: []string{"deployment", "42"}, body: historyDetailJSON, wantParts: []string{
-			"deployment 42: deploy of blog (prod) failed\n",
+		{name: "full lineage", args: []string{"deployment", "--id", "42"}, body: historyDetailJSON, wantPath: "/api/v1/deployments/42", wantParts: []string{
+			"deployment #12: deploy of blog (prod) failed\n",
 			"  digest:           " + cliBadDigest + "\n",
 			"  previous digest:  " + cliGoodDigest + "\n",
 			"  failure:          sync failed [31m: degraded second line\n",
@@ -161,16 +162,24 @@ func TestDeploymentCommand(t *testing.T) {
 			"\nROLLBACKS\n", "\nRETRIES\n",
 		}},
 		{
-			name: "minimal queued deployment", args: []string{"deployment", "7"}, body: historyMinimalJSON,
-			wantStdout: "deployment 7: deploy of blog queued\n  trigger:  merge\n  created:  2026-11-23T12:00:00Z\n",
+			name: "minimal queued deployment", args: []string{"deployment", "--id", "7"}, body: historyMinimalJSON, wantPath: "/api/v1/deployments/7",
+			wantStdout: "deployment #2: deploy of blog queued\n  trigger:  merge\n  created:  2026-11-23T12:00:00Z\n",
 		},
 		{
-			name: "truncated events", args: []string{"deployment", "7"},
+			name: "by app and number", args: []string{"deployment", "blog", "2"}, body: historyMinimalJSON, wantPath: "/api/v1/apps/blog/deployments/2",
+			wantStdout: "deployment #2: deploy of blog queued\n  trigger:  merge\n  created:  2026-11-23T12:00:00Z\n",
+		},
+		{
+			name: "number written as shown", args: []string{"deployment", "blog", "#2"}, body: historyMinimalJSON, wantPath: "/api/v1/apps/blog/deployments/2",
+			wantParts: []string{"deployment #2: deploy of blog queued\n"},
+		},
+		{
+			name: "truncated events", args: []string{"deployment", "--id", "7"}, wantPath: "/api/v1/deployments/7",
 			body:      strings.Replace(strings.Replace(historyMinimalJSON, `"events":[]`, `"events":[{"type":"note","message":"m","occurred_at":"2026-11-23T12:00:00Z"}]`, 1), `"events_truncated":false`, `"events_truncated":true`, 1),
 			wantParts: []string{"\nEVENTS (older events omitted)\n"},
 		},
 		{
-			name: "json passthrough", args: []string{"deployment", "7", "-o", "json"}, body: `{"deployment":{"id":7}}`,
+			name: "json passthrough", args: []string{"deployment", "--id", "7", "-o", "json"}, body: `{"deployment":{"id":7}}`, wantPath: "/api/v1/deployments/7",
 			wantStdout: "{\n  \"deployment\": {\n    \"id\": 7\n  }\n}\n",
 		},
 	}
@@ -197,8 +206,8 @@ func TestDeploymentCommand(t *testing.T) {
 				t.Errorf("stdout contains control characters: %q", stdout)
 			}
 			req := fake.only(t)
-			if req.method != http.MethodGet || req.path != "/api/v1/deployments/"+tt.args[1] || req.query != "" || req.auth != "Bearer tok-123" {
-				t.Errorf("request = %+v, want GET /api/v1/deployments/%s without query", req, tt.args[1])
+			if req.method != http.MethodGet || req.path != tt.wantPath || req.query != "" || req.auth != "Bearer tok-123" {
+				t.Errorf("request = %+v, want GET %s without query", req, tt.wantPath)
 			}
 		})
 	}
@@ -211,25 +220,25 @@ func TestDeploymentDetailTable(t *testing.T) {
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
 
-	code, stdout, stderr := runCLI(t, []string{"deployment", "42"}, map[string]string{EnvServerURL: srv.URL})
+	code, stdout, stderr := runCLI(t, []string{"deployment", "--id", "42"}, map[string]string{EnvServerURL: srv.URL})
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
 	for _, line := range []string{
-		"deployment 42: deploy of blog (prod) failed",
+		"deployment #12: deploy of blog (prod) failed",
 		"  trigger:          manual by user:alice",
 		"  change:           Fix the feed  parser",
 		"  commit:           acme/blog@" + cliBadSHA,
 		"  image:            ghcr.io/acme/blog:c",
 		"  gitops:           acme/gitops@" + goodGitOpsSHA,
-		"  retry of:         41",
-		"  superseded by:    43",
+		"  retry of:         #11",
+		"  superseded by:    #13",
 		"  flagged:          not safely reversible: label db-migration",
 		"checks  before  required_checks  passed   2026-11-23T12:00:40Z  all [2J green",
 		"errors  after   prometheus       running  -                     -",
 		"2026-11-23T12:01:00Z  transition  queued -> running   engine  -",
-		"44  succeeded  sha256:bbbbbbbbbbbb  2026-11-23T12:20:00Z",
-		"45  queued  -       2026-11-23T12:30:00Z",
+		"#14     succeeded  sha256:bbbbbbbbbbbb  2026-11-23T12:20:00Z",
+		"#15     queued  -       2026-11-23T12:30:00Z",
 	} {
 		if !strings.Contains(stdout, line+"\n") {
 			t.Errorf("stdout =\n%s\nmissing line %q", stdout, line)
@@ -270,12 +279,18 @@ func TestHistoryCommandsRejectBadInput(t *testing.T) {
 		{name: "cursor not canonical", args: []string{"deployments", "blog", "--cursor", "+5"}, wantStderr: "--cursor: must be a positive integer"},
 		{name: "deployments without app", args: []string{"deployments"}, wantStderr: "accepts 1 arg"},
 		{name: "deployments with two apps", args: []string{"deployments", "a", "b"}, wantStderr: "accepts 1 arg"},
-		{name: "deployment id zero", args: []string{"deployment", "0"}, wantStderr: `deployment id: must be a positive integer, got "0"`},
-		{name: "deployment id text", args: []string{"deployment", "x"}, wantStderr: `deployment id: must be a positive integer, got "x"`},
-		{name: "deployment id signed", args: []string{"deployment", "+1x"}, wantStderr: "deployment id: must be a positive integer"},
-		{name: "deployment bad output", args: []string{"deployment", "1", "-o", "yaml"}, wantStderr: "--output: must be table or json"},
-		{name: "deployment without id", args: []string{"deployment"}, wantStderr: "accepts 1 arg"},
-		{name: "deployment with two ids", args: []string{"deployment", "1", "2"}, wantStderr: "accepts 1 arg"},
+		{name: "deployment id zero", args: []string{"deployment", "--id", "0"}, wantStderr: `--id: deployment id: must be a positive integer, got "0"`},
+		{name: "deployment id text", args: []string{"deployment", "--id", "x"}, wantStderr: `--id: deployment id: must be a positive integer, got "x"`},
+		{name: "deployment id signed", args: []string{"deployment", "--id", "+1x"}, wantStderr: "--id: deployment id: must be a positive integer"},
+		{name: "deployment bad output", args: []string{"deployment", "blog", "1", "-o", "yaml"}, wantStderr: "--output: must be table or json"},
+		{name: "deployment a bare number", args: []string{"deployment", "7"}, wantStderr: "name the deployment as <app> <number>, for example blog 7, or by its id with --id"},
+		{name: "deployment both forms", args: []string{"deployment", "blog", "7", "--id", "42"}, wantStderr: "not both"},
+		{name: "deployment without id", args: []string{"deployment"}, wantStderr: "name the deployment as <app> <number>"},
+		{name: "deployment with three arguments", args: []string{"deployment", "blog", "1", "2"}, wantStderr: "accepts at most 2 arg(s)"},
+		{name: "deployment app that is not a name", args: []string{"deployment", "a/b", "1"}, wantStderr: "app name"},
+		{name: "deployment number zero", args: []string{"deployment", "blog", "0"}, wantStderr: `deployment number: must be a positive integer, got "0"`},
+		{name: "deployment number text", args: []string{"deployment", "blog", "x"}, wantStderr: `deployment number: must be a positive integer, got "x"`},
+		{name: "deployment number alone", args: []string{"deployment", "#2"}, wantStderr: "name the deployment as <app> <number>"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -319,7 +334,7 @@ func TestHistoryCommandsReportAPIErrors(t *testing.T) {
 			body: `{"error":{"code":"invalid_request","message":"unknown query parameter"}}`, wantStderr: "doorstep: unknown query parameter\n",
 		},
 		{
-			name: "not found", args: []string{"deployment", "42"}, status: http.StatusNotFound,
+			name: "not found", args: []string{"deployment", "--id", "42"}, status: http.StatusNotFound,
 			body: `{"error":{"code":"not_found","message":"deployment 42 not found"}}`, wantStderr: "doorstep: deployment 42 not found\n",
 		},
 		{
@@ -331,7 +346,7 @@ func TestHistoryCommandsReportAPIErrors(t *testing.T) {
 			body: `{"items":`, wantStderr: "decode response",
 		},
 		{
-			name: "malformed detail", args: []string{"deployment", "42"}, status: http.StatusOK,
+			name: "malformed detail", args: []string{"deployment", "blog", "4"}, status: http.StatusOK,
 			body: `[1]`, wantStderr: "decode response",
 		},
 	}

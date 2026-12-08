@@ -192,10 +192,10 @@ func TestGitHubSinkLifecycle(t *testing.T) {
 		t.Fatalf("creates = %d, lists = %d, deployments = %d; want one lookup and one deployment", creates, lists, len(deployments))
 	}
 	d := deployments[0]
-	if d.Ref != testSHA || d.Environment != "blog" || d.Task != "deploy" || d.Description != "doorstep deploy #42" {
+	if d.Ref != testSHA || d.Environment != "blog" || d.Task != "deploy" || d.Description != "doorstep deploy #12" {
 		t.Errorf("deployment = %+v", d)
 	}
-	if string(d.Payload) != `{"doorstep_deployment_id":42,"kind":"deploy"}` {
+	if string(d.Payload) != `{"doorstep_deployment_id":42,"doorstep_deployment_number":12,"kind":"deploy"}` {
 		t.Errorf("payload = %s", d.Payload)
 	}
 	wantStates := []string{"queued", "in_progress", "success"}
@@ -205,7 +205,7 @@ func TestGitHubSinkLifecycle(t *testing.T) {
 	}
 	for i, s := range statuses {
 		if s.deploymentID != d.ID || s.State != wantStates[i] || s.Description != wantDescriptions[i] ||
-			s.LogURL != "https://doorstep.example.com/deployments/42" || !s.AutoInactive {
+			s.LogURL != "https://doorstep.example.com/apps/blog/deployments/12" || !s.AutoInactive {
 			t.Errorf("status %d = %+v, want %s %q", i, s, wantStates[i], wantDescriptions[i])
 		}
 	}
@@ -250,10 +250,10 @@ func TestGitHubSinkRollback(t *testing.T) {
 		t.Fatalf("deployments = %+v, want the deploy and its rollback", deployments)
 	}
 	rollback := deployments[1]
-	if rollback.Description != "Rollback of #42" || rollback.Ref != "fedcba9876543210fedcba9876543210fedcba98" || rollback.Environment != "blog" {
+	if rollback.Description != "Rollback of #12" || rollback.Ref != "fedcba9876543210fedcba9876543210fedcba98" || rollback.Environment != "blog" {
 		t.Errorf("rollback deployment = %+v", rollback)
 	}
-	if string(rollback.Payload) != `{"doorstep_deployment_id":43,"kind":"rollback","rollback_of_id":42}` {
+	if string(rollback.Payload) != `{"doorstep_deployment_id":43,"doorstep_deployment_number":13,"kind":"rollback","rollback_of_id":42,"rollback_of_number":12}` {
 		t.Errorf("rollback payload = %s", rollback.Payload)
 	}
 	var got []string
@@ -264,7 +264,7 @@ func TestGitHubSinkRollback(t *testing.T) {
 		"1:in_progress:Deploying",
 		"1:failure:Failed",
 		"2:in_progress:Rolling back",
-		"2:success:Rolled back #42",
+		"2:success:Rolled back #12",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("statuses =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -311,7 +311,7 @@ func TestGitHubSinkInactiveStates(t *testing.T) {
 
 	for _, tt := range []struct{ sample, description string }{
 		{"deploy-cancelled", "Cancelled"},
-		{"deploy-superseded", "Superseded by #44"},
+		{"deploy-superseded", "Superseded by #14"},
 	} {
 		t.Run(tt.sample, func(t *testing.T) {
 			t.Parallel()

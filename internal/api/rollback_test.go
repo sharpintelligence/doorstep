@@ -46,7 +46,7 @@ func (f *fakeRollbacks) Rollback(_ context.Context, req rollback.Request) (rollb
 	rb := sampleDeployment(9, core.KindRollback, core.StateQueued, goodSHA, rollbackDigest)
 	rb.RollbackOfID = &bad.ID
 	block := sampleBlock()
-	result := rollback.Result{Rollback: rb, RolledBack: bad, Block: &block, Cancelled: []core.DeploymentID{7, 8}}
+	result := rollback.Result{Rollback: rb, RolledBack: bad, Block: &block, Cancelled: []core.Deployment{{ID: 7, Number: 3}, {ID: 8, Number: 4}}}
 	if req.ConfirmMigration {
 		result.Rollback.Migration, result.Rollback.MigrationReason = true, "rolls back across deployment 5"
 		result.Migrations = []core.Deployment{migrationDeployment()}
@@ -96,6 +96,7 @@ func (f *fakeRollbacks) ListBlocks(context.Context, core.Target) ([]core.Block, 
 func sampleDeployment(id core.DeploymentID, kind core.Kind, state core.State, sha string, digest core.Digest) core.Deployment {
 	return core.Deployment{
 		ID:          id,
+		Number:      core.DeploymentNumber(id) + 10,
 		Target:      web,
 		Kind:        kind,
 		State:       state,
@@ -195,8 +196,11 @@ func TestRollbackEndpoint(t *testing.T) {
 					block["commit"].(map[string]any)["sha"] != badSHA {
 					t.Errorf("block = %v", block)
 				}
-				if c := body["cancelled"].([]any); len(c) != 2 {
+				if c := body["cancelled"].([]any); len(c) != 2 || c[0] != float64(7) || c[1] != float64(8) {
 					t.Errorf("cancelled = %v", c)
+				}
+				if c := body["cancelled_numbers"].([]any); len(c) != 2 || c[0] != float64(3) || c[1] != float64(4) {
+					t.Errorf("cancelled_numbers = %v", c)
 				}
 				if m, ok := body["migrations"].([]any); !ok || len(m) != 0 {
 					t.Errorf("migrations = %v, want an empty array", body["migrations"])
@@ -237,7 +241,7 @@ func TestRollbackEndpoint(t *testing.T) {
 			check: func(t *testing.T, _ rollback.Request, body map[string]any) {
 				t.Helper()
 				msg := body["error"].(map[string]any)["message"].(string)
-				for _, part := range []string{"deployment 4", "deployment 5", "confirm_migration_rollback=true", "--confirm-migration-rollback"} {
+				for _, part := range []string{"deployment #14", "deployment #15", "confirm_migration_rollback=true", "--confirm-migration-rollback"} {
 					if !strings.Contains(msg, part) {
 						t.Errorf("message %q does not mention %q", msg, part)
 					}
@@ -263,6 +267,20 @@ func TestRollbackEndpoint(t *testing.T) {
 				}
 			},
 		},
+		{
+			name:       "explicit deployment number",
+			req:        request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_number":3}`},
+			wantStatus: http.StatusCreated,
+			wantCalled: true,
+			check: func(t *testing.T, req rollback.Request, _ map[string]any) {
+				t.Helper()
+				if req.ToNumber == nil || *req.ToNumber != 3 || req.ToDeployment != nil {
+					t.Errorf("request = %+v", req)
+				}
+			},
+		},
+		{name: "deployment id and number", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_id":4,"to_deployment_number":3}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "deployment number and digest", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_number":3,"to_digest":"` + string(rollbackDigest) + `"}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
 		{
 			name:       "explicit digest",
 			req:        request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_digest":"` + string(rollbackDigest) + `"}`},
@@ -353,7 +371,7 @@ func TestRollbackEndpoint(t *testing.T) {
 				t.Fatalf("service called %d times, want called %v", len(f.requests), tt.wantCalled)
 			}
 			if tt.wantStatus == http.StatusCreated {
-				if loc := rec.Header().Get("Location"); loc != "/api/v1/deployments/9" {
+				if loc := rec.Header().Get("Location"); loc != "/api/v1/apps/web/deployments/19" {
 					t.Errorf("Location = %q", loc)
 				}
 			}

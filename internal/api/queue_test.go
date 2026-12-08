@@ -49,6 +49,7 @@ func sampleEntries() []core.QueueEntry {
 	deployment := func(id core.DeploymentID, state core.State) core.Deployment {
 		return core.Deployment{
 			ID:          id,
+			Number:      core.DeploymentNumber(id) - 5,
 			Target:      core.Target{App: "web", Environment: "prod"},
 			Kind:        core.KindDeploy,
 			State:       state,
@@ -228,11 +229,11 @@ func TestGetQueueEntryFields(t *testing.T) {
 	})
 	rec, _ := serve(t, h, http.MethodGet, "/api/v1/apps/web/queue")
 	want := `{"app":"web","depth":1,"entries":[` +
-		`{"position":1,"deployment_id":7,"environment":"prod","kind":"deploy","state":"syncing","priority":"normal",` +
+		`{"position":1,"deployment_id":7,"deployment_number":2,"environment":"prod","kind":"deploy","state":"syncing","priority":"normal",` +
 		`"commit_sha":"` + sha + `","source":"webhook","requested_by":"octocat",` +
 		`"enqueued_at":"2026-11-01T19:00:00Z","available_at":"2026-11-01T19:00:00Z","attempts":3,"in_flight":true,` +
 		`"lease_expires_at":"2026-11-01T19:01:00Z"},` +
-		`{"position":2,"deployment_id":9,"environment":"prod","kind":"deploy","state":"queued","priority":"urgent",` +
+		`{"position":2,"deployment_id":9,"deployment_number":4,"environment":"prod","kind":"deploy","state":"queued","priority":"urgent",` +
 		`"commit_sha":"` + sha + `","source":"webhook","requested_by":"octocat",` +
 		`"enqueued_at":"2026-11-01T19:00:00Z","available_at":"2026-11-01T19:00:00Z","attempts":0,"in_flight":false,` +
 		`"lease_expires_at":null}]}` + "\n"
@@ -248,7 +249,7 @@ func sampleWaits() map[string]*core.QueueWait {
 	expires := time.Date(2026, 11, 1, 14, 0, 0, 0, time.FixedZone("MST", -7*3600))
 	retry := expires.Add(-time.Hour)
 	return map[string]*core.QueueWait{
-		"shared": {Reason: core.WaitSharedApplication, App: "grafana", DeploymentID: 41, ArgoCDApplication: "argocd/monitoring"},
+		"shared": {Reason: core.WaitSharedApplication, App: "grafana", DeploymentID: 41, DeploymentNumber: 6, ArgoCDApplication: "argocd/monitoring"},
 		"app lock": {Reason: core.WaitAppLocked, App: "web", Lock: core.Lock{
 			Target: core.Target{App: "web", Environment: "prod"}, Kind: core.LockFreeze, Owner: "alice", Reason: "release", ExpiresAt: &expires,
 		}},
@@ -261,8 +262,8 @@ func TestGetQueueWaitingFor(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]string{
-		"shared": `{"reason":"shared_argocd_application","app":"grafana","deployment_id":41,"argocd_application":"argocd/monitoring",` +
-			`"message":"waiting for grafana deployment #41, which shares Argo CD Application argocd/monitoring"}`,
+		"shared": `{"reason":"shared_argocd_application","app":"grafana","deployment_id":41,"deployment_number":6,"argocd_application":"argocd/monitoring",` +
+			`"message":"waiting for grafana deployment #6, which shares Argo CD Application argocd/monitoring"}`,
 		"app lock": `{"reason":"app_locked","app":"web","owner":"alice","lock_reason":"release","expires_at":"2026-11-01T21:00:00Z",` +
 			`"message":"waiting for the lock on web held by alice: release, until 2026-11-01T21:00:00Z"}`,
 		"global freeze": `{"reason":"global_freeze","owner":"bob","message":"waiting for the global freeze held by bob"}`,

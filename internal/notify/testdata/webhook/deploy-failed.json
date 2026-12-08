@@ -7,6 +7,7 @@
   "environment": "prod",
   "deployment": {
     "id": 42,
+    "number": 12,
     "kind": "deploy",
     "state": "failed",
     "source": "webhook",
@@ -22,6 +23,6 @@
     "failure_reason": "health gate: Application blog is Degraded",
     "started_at": "2026-11-23T10:28:25Z",
     "finished_at": "2026-11-23T10:30:00Z",
-    "url": "https://doorstep.example.com/deployments/42"
+    "url": "https://doorstep.example.com/apps/blog/deployments/12"
   }
 }

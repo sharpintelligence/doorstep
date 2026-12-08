@@ -38,13 +38,17 @@ INSERT INTO deployment_events (deployment_id, app_id, type, from_state, to_state
 VALUES ($1, $2, $3, NULLIF($4::text, ''), NULLIF($5::text, ''), $6, $7, $8::jsonb)`
 
 const deploymentColumns = `
-    d.id, a.name, a.environment, d.kind, d.state, d.source, d.requested_by,
+    d.id, d.number, a.name, a.environment, d.kind, d.state, d.source, d.requested_by,
     d.source_repository, d.commit_sha,
     d.change_subject, COALESCE(d.change_pull_number, 0), d.change_pull_title,
     d.image_repository, d.image_tag,
     COALESCE(d.image_digest, ''), COALESCE(d.previous_digest, ''), COALESCE(d.pin_commit_sha, ''),
     COALESCE(d.gitops_repository, ''), COALESCE(d.argocd_revision, ''), COALESCE(d.content_version, ''),
-    d.parent_id, d.rollback_of_id, d.superseded_by_id, d.failure_reason,
+    d.parent_id, d.rollback_of_id, d.superseded_by_id,
+    COALESCE((SELECT r.number FROM deployments r WHERE r.id = d.parent_id), 0),
+    COALESCE((SELECT r.number FROM deployments r WHERE r.id = d.rollback_of_id), 0),
+    COALESCE((SELECT r.number FROM deployments r WHERE r.id = d.superseded_by_id), 0),
+    d.failure_reason,
     d.migration, d.migration_reason,
     CASE WHEN d.state = 'skipped' THEN COALESCE((
         SELECT e.message FROM deployment_events e
@@ -62,15 +66,21 @@ const selectDeploymentSQL = `
 SELECT` + deploymentColumns + deploymentTables + `
 WHERE d.id = $1`
 
+const selectDeploymentByNumberSQL = `
+SELECT` + deploymentColumns + deploymentTables + `
+WHERE a.name = $1 AND a.environment = $2 AND d.number = $3`
+
 func deploymentFields(d *core.Deployment) []any {
 	return []any{
-		&d.ID, &d.Target.App, &d.Target.Environment, &d.Kind, &d.State, &d.Source, &d.RequestedBy,
+		&d.ID, &d.Number, &d.Target.App, &d.Target.Environment, &d.Kind, &d.State, &d.Source, &d.RequestedBy,
 		&d.Commit.Repository, &d.Commit.SHA,
 		&d.Change.Subject, &d.Change.PullNumber, &d.Change.PullTitle,
 		&d.Image.Repository, &d.Image.Tag,
 		&d.Digest, &d.PreviousDigest, &d.PinCommitSHA,
 		&d.GitOpsRepository, &d.ArgoCDRevision, &d.ContentVersion,
-		&d.ParentID, &d.RollbackOfID, &d.SupersededByID, &d.FailureReason,
+		&d.ParentID, &d.RollbackOfID, &d.SupersededByID,
+		&d.ParentNumber, &d.RollbackOfNumber, &d.SupersededByNumber,
+		&d.FailureReason,
 		&d.Migration, &d.MigrationReason,
 		&d.SkipReason,
 		&d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt,
@@ -190,6 +200,9 @@ func (s *Store) insertDeployment(ctx context.Context, d core.Deployment) (core.D
 	if err != nil {
 		return 0, 0, err
 	}
+	if err := s.lockApp(ctx, appID); err != nil {
+		return 0, 0, err
+	}
 	var id core.DeploymentID
 	err = s.db.QueryRow(ctx, insertDeploymentSQL,
 		appID, d.Kind, d.State, d.Source, d.RequestedBy,
@@ -223,6 +236,17 @@ func (s *Store) GetDeployment(ctx context.Context, id core.DeploymentID) (core.D
 	}
 	if err != nil {
 		return core.Deployment{}, fmt.Errorf("get deployment %d: %w", id, err)
+	}
+	return d, nil
+}
+
+func (s *Store) GetDeploymentByNumber(ctx context.Context, t core.Target, number core.DeploymentNumber) (core.Deployment, error) {
+	d, err := scanDeployment(s.db.QueryRow(ctx, selectDeploymentByNumberSQL, t.App, t.Environment, number))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return core.Deployment{}, fmt.Errorf("deployment %s of %s: %w", number.Ref(), t, core.ErrNotFound)
+	}
+	if err != nil {
+		return core.Deployment{}, fmt.Errorf("get deployment %s of %s: %w", number.Ref(), t, err)
 	}
 	return d, nil
 }

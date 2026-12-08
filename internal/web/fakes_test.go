@@ -42,7 +42,7 @@ var (
 func deployment(id core.DeploymentID, state core.State) core.Deployment {
 	created := testNow.Add(-time.Hour)
 	return core.Deployment{
-		ID: id, Target: blog, Kind: core.KindDeploy, State: state, Source: core.SourceWebhook, RequestedBy: "octocat",
+		ID: id, Number: core.DeploymentNumber(id), Target: blog, Kind: core.KindDeploy, State: state, Source: core.SourceWebhook, RequestedBy: "octocat",
 		Commit: core.Commit{Repository: "acme/blog", SHA: shaApp}, Image: core.ImageRef{Repository: "ghcr.io/acme/blog", Tag: shaApp},
 		CreatedAt: created, UpdatedAt: created,
 	}
@@ -94,6 +94,22 @@ func (f *fakeHistory) GetDeploymentHistory(_ context.Context, id core.Deployment
 		return store.DeploymentHistory{}, fmt.Errorf("deployment %d: %w", id, core.ErrNotFound)
 	}
 	return h, nil
+}
+
+func (f *fakeHistory) GetDeployment(ctx context.Context, id core.DeploymentID) (core.Deployment, error) {
+	h, err := f.GetDeploymentHistory(ctx, id)
+	return h.Deployment, err
+}
+
+func (f *fakeHistory) GetDeploymentByNumber(_ context.Context, t core.Target, number core.DeploymentNumber) (core.Deployment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, h := range f.histories {
+		if h.Deployment.Target == t && h.Deployment.Number == number {
+			return h.Deployment, nil
+		}
+	}
+	return core.Deployment{}, fmt.Errorf("deployment %s of %s: %w", number.Ref(), t, core.ErrNotFound)
 }
 
 func (f *fakeHistory) CurrentDeployment(context.Context, core.Target) (core.Deployment, error) {

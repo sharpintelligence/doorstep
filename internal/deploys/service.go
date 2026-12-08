@@ -265,7 +265,7 @@ func (s *Service) cancelOnce(ctx context.Context, req CancelRequest) (core.Deplo
 			return err
 		}
 		if current.State.Terminal() {
-			return fmt.Errorf("%w: deployment %d is already %s", ErrNotCancellable, current.ID, current.State)
+			return fmt.Errorf("%w: deployment %s of %s is already %s", ErrNotCancellable, current.Number.Ref(), current.Target.App, current.State)
 		}
 		if err := tx.LockTarget(ctx, current.Target); err != nil {
 			return err

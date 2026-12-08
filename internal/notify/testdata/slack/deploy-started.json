@@ -1,15 +1,15 @@
 {
-  "text": "blog (prod): deploy #42 started",
+  "text": "blog (prod): deploy #12 started",
   "attachments": [
     {
       "color": "#1D9BD1",
-      "fallback": "blog (prod): deploy #42 started",
+      "fallback": "blog (prod): deploy #12 started",
       "blocks": [
         {
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "*blog (prod)*: deploy #42 started"
+            "text": "*blog (prod)*: deploy #12 started"
           }
         },
         {
@@ -34,7 +34,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "<https://doorstep.example.com/deployments/42|View deployment>"
+              "text": "<https://doorstep.example.com/apps/blog/deployments/12|View deployment>"
             }
           ]
         }

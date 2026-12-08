@@ -23,8 +23,8 @@ func TestAppRollbackTargetsFollowThePinnedSourceRef(t *testing.T) {
 		pins bool
 		want string
 	}{
-		{name: "pinned offers the same image at another commit and refuses the blocked commit", pins: true, want: "rollback=29#"},
-		{name: "unpinned ignores a commit block and refuses the same image", want: "rollback=28#"},
+		{name: "pinned offers the same image at another commit and refuses the blocked commit", pins: true, want: "rollback_to=29#"},
+		{name: "unpinned ignores a commit block and refuses the same image", want: "rollback_to=28#"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

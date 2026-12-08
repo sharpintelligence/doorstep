@@ -158,7 +158,7 @@ doorstep `POST`s the same JSON on its first call and every poll (at most every 1
   "event": "backup.requested",
   "gate": "backup",
   "requested_at": "2026-11-24T12:00:00Z",
-  "deployment": {"id": 44, "app": "blog", "environment": "default", "kind": "deploy",
+  "deployment": {"id": 44, "number": 9, "app": "blog", "environment": "default", "kind": "deploy",
     "commit": {"repository": "example-user/blog", "sha": "0123..."},
     "image": {"repository": "ghcr.io/example-user/blog", "tag": "0123...", "digest": "sha256:..."},
     "migration": true, "migration_reason": "label db-migration on #12 (0123456)"}

@@ -80,7 +80,7 @@ func TestDeployAction(t *testing.T) {
 		{
 			name: "queued", path: "/apps/blog/deployments",
 			form:       url.Values{"commit_sha": {" " + strings.ToUpper(shaApp) + " "}, "urgent": {"1"}, "reason": {"hotfix"}},
-			wantStatus: http.StatusSeeOther, wantLocation: "/deployments/41?notice=deploy_queued",
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog/deployments/41?notice=deploy_queued",
 			check: func(t *testing.T, f *fakes) {
 				t.Helper()
 				want := deploys.Request{Target: blog, CommitSHA: strings.ToUpper(shaApp), Urgent: true, Reason: "hotfix", Actor: alice, Role: core.RoleDeployer}
@@ -92,7 +92,7 @@ func TestDeployAction(t *testing.T) {
 		{
 			name: "already queued", path: "/apps/blog/deployments", form: url.Values{"commit_sha": {shaApp}},
 			setup:      func(f *fakes) { f.deploys.created = false },
-			wantStatus: http.StatusSeeOther, wantLocation: "/deployments/41?notice=deploy_exists",
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog/deployments/41?notice=deploy_exists",
 		},
 		{
 			name: "unknown app", path: "/apps/shop/deployments", form: url.Values{"commit_sha": {shaApp}},
@@ -138,8 +138,8 @@ func TestCancelAction(t *testing.T) {
 
 	runActions(t, []actionCase{
 		{
-			name: "cancelled", path: "/deployments/9/cancel", form: url.Values{"reason": {"wrong"}},
-			wantStatus: http.StatusSeeOther, wantLocation: "/deployments/9?notice=deploy_cancelled",
+			name: "cancelled", path: "/apps/blog/deployments/9/cancel", form: url.Values{"reason": {"wrong"}},
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog/deployments/9?notice=deploy_cancelled",
 			check: func(t *testing.T, f *fakes) {
 				t.Helper()
 				want := deploys.CancelRequest{ID: 9, Reason: "wrong", Actor: alice, Role: core.RoleDeployer}
@@ -149,26 +149,26 @@ func TestCancelAction(t *testing.T) {
 			},
 		},
 		{
-			name: "finished", path: "/deployments/9/cancel", form: url.Values{},
+			name: "finished", path: "/apps/blog/deployments/9/cancel", form: url.Values{},
 			setup:      func(f *fakes) { f.deploys.cancelErr = deploys.ErrNotCancellable },
 			wantStatus: http.StatusConflict, wantBody: "already finished",
 		},
 		{
-			name: "unknown", path: "/deployments/404/cancel", form: url.Values{},
+			name: "unknown", path: "/apps/blog/deployments/404/cancel", form: url.Values{},
 			setup:      func(f *fakes) { f.deploys.cancelErr = core.ErrNotFound },
-			wantStatus: http.StatusNotFound, wantBody: "Deployment 404 does not exist",
+			wantStatus: http.StatusNotFound, wantBody: "blog has no deployment #404.",
 		},
 		{
 			name: "bad id", path: "/deployments/x/cancel", form: url.Values{},
 			wantStatus: http.StatusNotFound, wantBody: "positive whole numbers",
 		},
 		{
-			name: "reason too long", path: "/deployments/9/cancel", form: url.Values{"reason": {"long"}},
+			name: "reason too long", path: "/apps/blog/deployments/9/cancel", form: url.Values{"reason": {"long"}},
 			setup:      func(f *fakes) { f.deploys.cancelErr = deploys.ErrInvalidRequest },
 			wantStatus: http.StatusBadRequest, wantBody: `value="long"`,
 		},
 		{
-			name: "contended", path: "/deployments/9/cancel", form: url.Values{},
+			name: "contended", path: "/apps/blog/deployments/9/cancel", form: url.Values{},
 			setup:      func(f *fakes) { f.deploys.cancelErr = core.ErrStateConflict },
 			wantStatus: http.StatusServiceUnavailable, wantBody: "Try again",
 		},
@@ -189,41 +189,41 @@ func TestRollbackAction(t *testing.T) {
 	runActions(t, []actionCase{
 		{
 			name: "one click", path: "/apps/blog/rollback", form: url.Values{},
-			wantStatus: http.StatusSeeOther, wantLocation: "/deployments/31?notice=rollback_queued",
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog/deployments/31?notice=rollback_queued",
 			check: func(t *testing.T, f *fakes) {
 				t.Helper()
 				req := f.rollbacks.requests[0]
-				if req.Target != blog || req.ToDeployment != nil || req.ConfirmMigration || req.Actor != alice || req.Role != core.RoleDeployer {
+				if req.Target != blog || req.ToDeployment != nil || req.ToNumber != nil || req.ConfirmMigration || req.Actor != alice || req.Role != core.RoleDeployer {
 					t.Errorf("request = %+v", req)
 				}
 			},
 		},
 		{
-			name: "migration confirmation page", path: "/apps/blog/rollback", form: url.Values{"to_deployment_id": {"7"}, "reason": {"5xx <spike>"}},
+			name: "migration confirmation page", path: "/apps/blog/rollback", form: url.Values{"to_deployment_number": {"7"}, "reason": {"5xx <spike>"}},
 			setup:      func(f *fakes) { f.rollbacks.rollbackErr = crossing },
 			wantStatus: http.StatusConflict,
 			wantBody:   `<input type="hidden" name="confirm_migration_rollback" value="1">`,
 			check: func(t *testing.T, f *fakes) {
 				t.Helper()
-				if len(f.rollbacks.requests) != 1 || *f.rollbacks.requests[0].ToDeployment != 7 {
+				if len(f.rollbacks.requests) != 1 || *f.rollbacks.requests[0].ToNumber != 7 {
 					t.Errorf("requests = %+v", f.rollbacks.requests)
 				}
 			},
 		},
 		{
-			name: "confirmed", path: "/apps/blog/rollback", form: url.Values{"to_deployment_id": {"7"}, "reason": {"5xx"}, "confirm_migration_rollback": {"1"}},
+			name: "confirmed", path: "/apps/blog/rollback", form: url.Values{"to_deployment_number": {"7"}, "reason": {"5xx"}, "confirm_migration_rollback": {"1"}},
 			setup:      func(f *fakes) { f.rollbacks.rollbackErr = crossing },
-			wantStatus: http.StatusSeeOther, wantLocation: "/deployments/31?notice=rollback_queued",
+			wantStatus: http.StatusSeeOther, wantLocation: "/apps/blog/deployments/31?notice=rollback_queued",
 			check: func(t *testing.T, f *fakes) {
 				t.Helper()
-				if req := f.rollbacks.requests[0]; !req.ConfirmMigration || req.Reason != "5xx" || *req.ToDeployment != 7 {
+				if req := f.rollbacks.requests[0]; !req.ConfirmMigration || req.Reason != "5xx" || *req.ToNumber != 7 {
 					t.Errorf("request = %+v", req)
 				}
 			},
 		},
 		{
-			name: "bad target", path: "/apps/blog/rollback", form: url.Values{"to_deployment_id": {"seven"}},
-			wantStatus: http.StatusBadRequest, wantBody: "must be a deployment id",
+			name: "bad target", path: "/apps/blog/rollback", form: url.Values{"to_deployment_number": {"seven"}},
+			wantStatus: http.StatusBadRequest, wantBody: "must be a deployment number",
 		},
 		{
 			name: "in progress", path: "/apps/blog/rollback", form: url.Values{},
@@ -232,7 +232,7 @@ func TestRollbackAction(t *testing.T) {
 					return &core.RollbackInProgressError{Deployment: deployment(30, core.StateQueued)}
 				}
 			},
-			wantStatus: http.StatusConflict, wantBody: "rollback 30 of blog/default is already queued",
+			wantStatus: http.StatusConflict, wantBody: "rollback #30 of blog/default is already queued",
 		},
 		{
 			name: "nothing to roll back to", path: "/apps/blog/rollback", form: url.Values{},
@@ -271,7 +271,7 @@ func TestMigrationConfirmationRoundTrip(t *testing.T) {
 		return &core.MigrationRollbackError{To: deployment(7, core.StateSucceeded), Migrations: []core.Deployment{deployment(9, core.StateSucceeded)}}
 	}
 	mux := newMux(t, f.options(io.Discard))
-	first := serve(t, mux, call{method: http.MethodPost, path: "/apps/blog/rollback", form: url.Values{"to_deployment_id": {"7"}, "reason": {"spike"}}, principal: &deployer})
+	first := serve(t, mux, call{method: http.MethodPost, path: "/apps/blog/rollback", form: url.Values{"to_deployment_number": {"7"}, "reason": {"spike"}}, principal: &deployer})
 	if first.Code != http.StatusConflict {
 		t.Fatalf("first POST = %d", first.Code)
 	}
@@ -289,7 +289,7 @@ func TestMigrationConfirmationRoundTrip(t *testing.T) {
 	for _, m := range inputPattern.FindAllStringSubmatch(confirm, -1) {
 		fields.Set(m[1], m[2])
 	}
-	if fields.Get("to_deployment_id") != "7" || fields.Get("reason") != "spike" || fields.Get("confirm_migration_rollback") != "1" {
+	if fields.Get("to_deployment_number") != "7" || fields.Get("reason") != "spike" || fields.Get("confirm_migration_rollback") != "1" {
 		t.Fatalf("confirmation fields = %v", fields)
 	}
 	second := serve(t, mux, call{method: http.MethodPost, path: "/apps/blog/rollback", form: fields, principal: &deployer})

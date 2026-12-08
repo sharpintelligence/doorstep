@@ -126,7 +126,7 @@ WITH peers AS (
         ON a.name = p.name AND a.environment = p.environment
 ),
 peer_deployments AS NOT MATERIALIZED (
-    SELECT d.id, d.state, d.kind, p.name AS app
+    SELECT d.id, d.number, d.state, d.kind, p.name AS app
     FROM deployments d
     JOIN peers p ON p.id = d.app_id
     WHERE NOT (
@@ -137,13 +137,13 @@ peer_deployments AS NOT MATERIALIZED (
         )
     )
 )
-SELECT holder.id, holder.app
+SELECT holder.id, holder.number, holder.app
 FROM (
-    SELECT d.id, d.app, 0 AS rank
+    SELECT d.id, d.number, d.app, 0 AS rank
     FROM peer_deployments d
     WHERE d.state = ANY($3::text[])
     UNION ALL
-    SELECT q.deployment_id, d.app, 1
+    SELECT q.deployment_id, d.number, d.app, 1
     FROM queue_entries q
     JOIN peer_deployments d ON d.id = q.deployment_id
     WHERE q.lease_expires_at > now()
@@ -288,7 +288,7 @@ func (s *Store) sharedHolder(ctx context.Context, id core.DeploymentID, priority
 	w := core.QueueWait{Reason: core.WaitSharedApplication, ArgoCDApplication: shared.Key}
 	err := s.db.QueryRow(ctx, sharedHolderSQL, names, environments, core.ActiveStates(),
 		core.StateQueued, core.KindRollback, priority, id,
-		core.StateStaging, core.GatePhaseStaging, core.StagingLockGate, core.GatePending).Scan(&w.DeploymentID, &w.App)
+		core.StateStaging, core.GatePhaseStaging, core.StagingLockGate, core.GatePending).Scan(&w.DeploymentID, &w.DeploymentNumber, &w.App)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.QueueWait{}, false, nil
 	}

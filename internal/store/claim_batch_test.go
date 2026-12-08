@@ -133,7 +133,7 @@ func (e *batchEnv) assertSuperseded(name, by string) {
 	if err != nil {
 		e.t.Fatalf("GetDeployment(%s): %v", name, err)
 	}
-	if d.State != core.StateSuperseded || d.SupersededByID == nil || *d.SupersededByID != e.ids[by] || d.FinishedAt == nil {
+	if d.State != core.StateSuperseded || d.SupersededByID == nil || *d.SupersededByID != e.ids[by] || d.SupersededByNumber == 0 || d.FinishedAt == nil {
 		e.t.Errorf("%s = state %s, superseded by %v, finished %v; want superseded by %s", name, d.State, d.SupersededByID, d.FinishedAt, by)
 	}
 	if n := queryInt(e.t, e.st, "SELECT count(*) FROM queue_entries WHERE deployment_id = $1", d.ID); n != 0 {
@@ -141,7 +141,7 @@ func (e *batchEnv) assertSuperseded(name, by string) {
 	}
 	events := queryInt(e.t, e.st, `SELECT count(*) FROM deployment_events
 		WHERE deployment_id = $1 AND type = 'transition' AND from_state = 'queued' AND to_state = 'superseded'
-		AND actor = 'doorstep' AND message = $2`, d.ID, fmt.Sprintf("superseded by deployment %d", e.ids[by]))
+		AND actor = 'doorstep' AND message = $2`, d.ID, "superseded by deployment "+d.SupersededByNumber.Ref())
 	if events != 1 {
 		e.t.Errorf("%s has %d supersede events, want 1", name, events)
 	}

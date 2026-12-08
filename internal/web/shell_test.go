@@ -72,7 +72,7 @@ var freezePattern = regexp.MustCompile(`(?s)<div id="freeze"><section class="fre
 func TestFreezeStripOnEveryPage(t *testing.T) {
 	t.Parallel()
 
-	paths := []string{"/", "/apps/blog", "/apps/blog?before=7", "/deployments/9", "/deployments/7", "/locks", "/audit", "/tokens", "/nowhere"}
+	paths := []string{"/", "/apps/blog", "/apps/blog?before=7", "/apps/blog/deployments/9", "/apps/blog/deployments/7", "/locks", "/audit", "/tokens", "/nowhere"}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
@@ -121,8 +121,8 @@ func TestOnlyTheStatusSentenceIsALiveRegion(t *testing.T) {
 	}{
 		{path: "/", status: "Deploys are frozen. 1 deploy in flight, 1 waiting. 1 app locked."},
 		{path: "/apps/blog", status: "Deploys are frozen. Running #7. #9 is syncing. 1 waiting. blog is locked."},
-		{path: "/deployments/9", status: "Deploys are frozen. Deployment #9 is syncing."},
-		{path: "/deployments/7", status: "Deploys are frozen. Deployment #7 succeeded."},
+		{path: "/apps/blog/deployments/9", status: "Deploys are frozen. Deployment #9 is syncing."},
+		{path: "/apps/blog/deployments/7", status: "Deploys are frozen. Deployment #7 succeeded."},
 		{path: "/locks", status: "A global freeze and 1 app lock are stopping deploys. 1 version is blocked."},
 		{path: "/locks?notice=locked", status: "A global freeze and 1 app lock are stopping deploys. 1 version is blocked."},
 		{path: "/audit"},
@@ -207,7 +207,7 @@ func TestBreadcrumbsAndHeadings(t *testing.T) {
 		heading string
 	}{
 		{path: "/apps/blog", crumbs: `<li><a href="/">Apps</a></li><li><span aria-current="page">blog</span></li>`, heading: "blog"},
-		{path: "/deployments/9", crumbs: `<li><a href="/">Apps</a></li><li><a href="/apps/blog">blog</a></li><li>default</li>`, heading: "Deployment #9"},
+		{path: "/apps/blog/deployments/9", crumbs: `<li><a href="/">Apps</a></li><li><a href="/apps/blog">blog</a></li><li>default</li>`, heading: "Deployment #9 of blog"},
 		{path: "/", heading: "Apps"},
 		{path: "/locks", heading: "Locks and blocks"},
 		{path: "/audit", heading: "Audit log"},
@@ -236,7 +236,7 @@ var (
 func TestTablesScrollInsideLabelledRegions(t *testing.T) {
 	t.Parallel()
 
-	paths := []string{"/", "/apps/blog", "/deployments/9", "/deployments/10", "/locks", "/audit", "/tokens"}
+	paths := []string{"/", "/apps/blog", "/apps/blog/deployments/9", "/apps/blog/deployments/10", "/locks", "/audit", "/tokens"}
 	tables := 0
 	for _, path := range paths {
 		html := pageAs(t, richFakes(), path, admin)
@@ -294,7 +294,7 @@ func TestStatusSentenceWithoutAFreeze(t *testing.T) {
 func TestEachPageReadsLocksOnce(t *testing.T) {
 	t.Parallel()
 
-	for _, path := range []string{"/", "/apps/blog", "/locks", "/deployments/9", "/audit"} {
+	for _, path := range []string{"/", "/apps/blog", "/locks", "/apps/blog/deployments/9", "/audit"} {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
 			f := richFakes()
@@ -332,7 +332,7 @@ func TestNavigationBadgeIsInThePollResponse(t *testing.T) {
 func TestNavigationBadgeCountsLocksAndBlocks(t *testing.T) {
 	t.Parallel()
 
-	for _, path := range []string{"/", "/apps/blog", "/locks", "/deployments/9", "/audit"} {
+	for _, path := range []string{"/", "/apps/blog", "/locks", "/apps/blog/deployments/9", "/audit"} {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
 			if html := pageAs(t, richFakes(), path, viewer); !strings.Contains(html, lockBadge) {

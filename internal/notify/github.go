@@ -54,9 +54,11 @@ type GitHub struct {
 }
 
 type githubPayload struct {
-	DoorstepDeploymentID int64  `json:"doorstep_deployment_id"`
-	Kind                 string `json:"kind"`
-	RollbackOfID         *int64 `json:"rollback_of_id,omitempty"`
+	DoorstepDeploymentID     int64  `json:"doorstep_deployment_id"`
+	DoorstepDeploymentNumber int64  `json:"doorstep_deployment_number,omitempty"`
+	Kind                     string `json:"kind"`
+	RollbackOfID             *int64 `json:"rollback_of_id,omitempty"`
+	RollbackOfNumber         int64  `json:"rollback_of_number,omitempty"`
 }
 
 func NewGitHub(opts GitHubOptions) (*GitHub, error) {
@@ -168,9 +170,10 @@ func (g *GitHub) deploymentID(ctx context.Context, client *github.Client, owner,
 	if n.Kind == core.NotificationDeploySkipped {
 		return 0, errNoGitHubDeployment
 	}
-	payload := githubPayload{DoorstepDeploymentID: int64(d.ID), Kind: string(d.Kind)}
-	if rollbackOf, ok := rollbackOfID(n); ok {
-		payload.RollbackOfID = new(int64(rollbackOf))
+	payload := githubPayload{DoorstepDeploymentID: int64(d.ID), DoorstepDeploymentNumber: int64(d.Number), Kind: string(d.Kind)}
+	if of, ok := rollbackOf(n); ok {
+		payload.RollbackOfID = new(int64(of.ID))
+		payload.RollbackOfNumber = int64(of.Number)
 	}
 	created, err := client.CreateDeployment(ctx, owner, repo, github.DeploymentRequest{
 		Ref:         d.Commit.SHA,
@@ -302,8 +305,8 @@ func isTerminal(kind core.NotificationKind) bool {
 }
 
 func deploymentDescription(n core.Notification) string {
-	if id, ok := rollbackOfID(n); ok {
-		return "Rollback of " + deploymentRef(id)
+	if of, ok := rollbackOf(n); ok {
+		return "Rollback of " + of.Number.Ref()
 	}
 	return "doorstep " + deploymentNoun(n.Deployment)
 }
@@ -321,8 +324,8 @@ func statusDescription(n core.Notification) string {
 	case core.NotificationDeploySucceeded:
 		return "Deployed"
 	case core.NotificationDeployRolledBack:
-		if id, ok := rollbackOfID(n); ok {
-			return "Rolled back " + deploymentRef(id)
+		if of, ok := rollbackOf(n); ok {
+			return "Rolled back " + of.Number.Ref()
 		}
 		return "Rolled back"
 	case core.NotificationDeployFailed:
@@ -333,8 +336,8 @@ func statusDescription(n core.Notification) string {
 	case core.NotificationDeployCancelled:
 		return "Cancelled"
 	case core.NotificationDeploySuperseded:
-		if d.SupersededByID != nil {
-			return "Superseded by " + deploymentRef(*d.SupersededByID)
+		if d.SupersededByNumber != 0 {
+			return "Superseded by " + d.SupersededByNumber.Ref()
 		}
 		return "Superseded"
 	case core.NotificationDeploySkipped:

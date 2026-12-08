@@ -26,12 +26,14 @@ const (
 	flagDigest      = "digest"
 	flagLimit       = "limit"
 	flagCursor      = "cursor"
+	flagID          = "id"
 
 	maxTableChange = 60
 )
 
 type deploymentInfo struct {
 	ID          int64  `json:"id"`
+	Number      int64  `json:"number"`
 	App         string `json:"app"`
 	Environment string `json:"environment"`
 	Kind        string `json:"kind"`
@@ -63,16 +65,19 @@ type deploymentInfo struct {
 	ArgoCD struct {
 		Revision string `json:"revision"`
 	} `json:"argocd"`
-	ParentID        *int64     `json:"parent_id"`
-	RollbackOfID    *int64     `json:"rollback_of_id"`
-	SupersededByID  *int64     `json:"superseded_by_id"`
-	FailureReason   string     `json:"failure_reason"`
-	Migration       bool       `json:"migration"`
-	MigrationReason string     `json:"migration_reason"`
-	SkipReason      string     `json:"skip_reason"`
-	CreatedAt       time.Time  `json:"created_at"`
-	StartedAt       *time.Time `json:"started_at"`
-	FinishedAt      *time.Time `json:"finished_at"`
+	ParentID           *int64     `json:"parent_id"`
+	RollbackOfID       *int64     `json:"rollback_of_id"`
+	SupersededByID     *int64     `json:"superseded_by_id"`
+	ParentNumber       int64      `json:"parent_number"`
+	RollbackOfNumber   int64      `json:"rollback_of_number"`
+	SupersededByNumber int64      `json:"superseded_by_number"`
+	FailureReason      string     `json:"failure_reason"`
+	Migration          bool       `json:"migration"`
+	MigrationReason    string     `json:"migration_reason"`
+	SkipReason         string     `json:"skip_reason"`
+	CreatedAt          time.Time  `json:"created_at"`
+	StartedAt          *time.Time `json:"started_at"`
+	FinishedAt         *time.Time `json:"finished_at"`
 }
 
 func (d deploymentInfo) change() core.Change {
@@ -126,6 +131,45 @@ func parseDeploymentID(arg string) (int64, error) {
 		return 0, fmt.Errorf("deployment id: must be a positive integer, got %q", arg)
 	}
 	return id, nil
+}
+
+func parseDeploymentNumber(arg string) (int64, error) {
+	number, err := strconv.ParseInt(strings.TrimPrefix(arg, "#"), 10, 64)
+	if err != nil || number <= 0 {
+		return 0, fmt.Errorf("deployment number: must be a positive integer, got %q", arg)
+	}
+	return number, nil
+}
+
+func deploymentAPIPath(args []string, idFlag string) (string, error) {
+	if idFlag != "" {
+		if len(args) > 0 {
+			return "", fmt.Errorf("name the deployment either as <app> <number> or with --%s, not both", flagID)
+		}
+		id, err := parseDeploymentID(idFlag)
+		if err != nil {
+			return "", fmt.Errorf("--%s: %w", flagID, err)
+		}
+		return "/api/v1/deployments/" + strconv.FormatInt(id, 10), nil
+	}
+	if len(args) != 2 {
+		return "", fmt.Errorf("name the deployment as <app> <number>, for example blog 7, or by its id with --%s", flagID)
+	}
+	if err := config.ValidateAppName(args[0]); err != nil {
+		return "", fmt.Errorf("app name: %w", err)
+	}
+	number, err := parseDeploymentNumber(args[1])
+	if err != nil {
+		return "", err
+	}
+	return "/api/v1" + core.DeploymentPath(args[0], core.DeploymentNumber(number)), nil
+}
+
+func numberText(n int64) string {
+	if n <= 0 {
+		return ""
+	}
+	return "#" + strconv.FormatInt(n, 10)
 }
 
 func historyQuery(changed func(string) bool, o historyOptions) (url.Values, error) {
@@ -240,17 +284,18 @@ func newDeploymentsCommand(lookupEnv LookupEnv) *cobra.Command {
 }
 
 func newDeploymentCommand(lookupEnv LookupEnv) *cobra.Command {
-	var server, output string
+	var server, output, id string
 	cmd := &cobra.Command{
-		Use:   "deployment <id>",
+		Use:   "deployment <app> <number> | deployment --id <id>",
 		Short: "Show a deployment with its lineage, gates and events",
 		Long: "Show one deployment: what triggered it, the commit, image and digests it moved between, the GitOps commit and Argo CD revision, " +
-			"the gate results, the event timeline, and the rollbacks and retries that refer to it. With -o json the output is the API response, " +
-			"including the event data and gate evidence the table view leaves out.",
-		Example: "  doorstep deployment 42\n  doorstep deployment 42 -o json",
-		Args:    cobra.ExactArgs(1),
+			"the gate results, the event timeline, and the rollbacks and retries that refer to it. Name the deployment by its app and number, " +
+			"as the web UI and notifications show it (blog 7 or blog #7), or with --id by its id, unique across apps, as the API's id field and older links give it. " +
+			"With -o json the output is the API response, including the event data and gate evidence the table view leaves out.",
+		Example: "  doorstep deployment blog 7\n  doorstep deployment blog 7 -o json\n  doorstep deployment --id 42",
+		Args:    cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := parseDeploymentID(args[0])
+			path, err := deploymentAPIPath(args, id)
 			if err != nil {
 				return err
 			}
@@ -262,7 +307,7 @@ func newDeploymentCommand(lookupEnv LookupEnv) *cobra.Command {
 				return err
 			}
 			var raw json.RawMessage
-			if err := client.do(cmd.Context(), http.MethodGet, "/api/v1/deployments/"+strconv.FormatInt(id, 10), nil, &raw); err != nil {
+			if err := client.do(cmd.Context(), http.MethodGet, path, nil, &raw); err != nil {
 				return err
 			}
 			if output == outputJSON {
@@ -276,6 +321,7 @@ func newDeploymentCommand(lookupEnv LookupEnv) *cobra.Command {
 		},
 	}
 	addServerFlag(cmd.Flags(), &server)
+	cmd.Flags().StringVar(&id, flagID, "", "the deployment's id, unique across apps, instead of <app> <number>")
 	cmd.Flags().StringVarP(&output, flagOutput, "o", outputTable, "output format: table or json")
 	return cmd
 }
@@ -300,22 +346,15 @@ func writeDeploymentTable(out io.Writer, app string, items []deploymentInfo) err
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "ID\tENVIRONMENT\tKIND\tSTATE\tCOMMIT\tDIGEST\tSOURCE\tBY\tCREATED\tFINISHED\tCHANGE")
+	_, _ = fmt.Fprintln(w, "NUMBER\tENVIRONMENT\tKIND\tSTATE\tCOMMIT\tDIGEST\tSOURCE\tBY\tCREATED\tFINISHED\tCHANGE")
 	for _, d := range items {
-		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			d.ID, valueOrDash(printable(d.Environment)), valueOrDash(printable(d.Kind)), valueOrDash(printable(d.State)),
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			valueOrDash(numberText(d.Number)), valueOrDash(printable(d.Environment)), valueOrDash(printable(d.Kind)), valueOrDash(printable(d.State)),
 			valueOrDash(shortSHA(printable(d.Commit.SHA))), valueOrDash(shortDigest(printable(d.Image.Digest))),
 			valueOrDash(printable(d.Trigger.Source)), valueOrDash(printable(d.Trigger.RequestedBy)),
 			d.CreatedAt.UTC().Format(time.RFC3339), timeOrDash(d.FinishedAt), valueOrDash(printable(d.change().Short(maxTableChange))))
 	}
 	return w.Flush()
-}
-
-func idText(id *int64) string {
-	if id == nil {
-		return ""
-	}
-	return strconv.FormatInt(*id, 10)
 }
 
 func joinNonEmpty(sep string, parts ...string) string {
@@ -354,9 +393,9 @@ func lineageFields(d deploymentInfo) [][2]string {
 		{"content version", printable(d.ContentVersion)},
 		{"gitops", atText(printable(d.GitOps.Repository), printable(d.GitOps.CommitSHA))},
 		{"argocd revision", printable(d.ArgoCD.Revision)},
-		{"rollback of", idText(d.RollbackOfID)},
-		{"retry of", idText(d.ParentID)},
-		{"superseded by", idText(d.SupersededByID)},
+		{"rollback of", numberText(d.RollbackOfNumber)},
+		{"retry of", numberText(d.ParentNumber)},
+		{"superseded by", numberText(d.SupersededByNumber)},
 		{"flagged", migration},
 		{"failure", printable(d.FailureReason)},
 		{"not deployed", printable(d.SkipReason)},
@@ -368,7 +407,7 @@ func lineageFields(d deploymentInfo) [][2]string {
 
 func writeDeploymentDetail(out io.Writer, detail deploymentDetail) error {
 	d := detail.Deployment
-	header := fmt.Sprintf("deployment %d: %s of %s", d.ID, valueOrDash(printable(d.Kind)), printable(d.App))
+	header := fmt.Sprintf("deployment %s: %s of %s", valueOrDash(numberText(d.Number)), valueOrDash(printable(d.Kind)), printable(d.App))
 	if d.Environment != "" {
 		header += " (" + printable(d.Environment) + ")"
 	}
@@ -406,9 +445,9 @@ func writeDeploymentDetail(out io.Writer, detail deploymentDetail) error {
 	}
 	related := func(items []deploymentInfo) func(io.Writer) {
 		return func(w io.Writer) {
-			_, _ = fmt.Fprintln(w, "ID\tSTATE\tDIGEST\tCREATED")
+			_, _ = fmt.Fprintln(w, "NUMBER\tSTATE\tDIGEST\tCREATED")
 			for _, r := range items {
-				_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", r.ID, printable(r.State), valueOrDash(shortDigest(printable(r.Image.Digest))), r.CreatedAt.UTC().Format(time.RFC3339))
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", valueOrDash(numberText(r.Number)), printable(r.State), valueOrDash(shortDigest(printable(r.Image.Digest))), r.CreatedAt.UTC().Format(time.RFC3339))
 			}
 		}
 	}

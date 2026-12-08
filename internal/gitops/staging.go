@@ -321,7 +321,7 @@ func stagingMessage(verb, title string, run core.StagingRun, environment, image 
 	}
 	explanation := title + " staging environment " + environment
 	if run.Deployment > 0 {
-		explanation += " of deployment " + strconv.FormatInt(int64(run.Deployment), 10)
+		explanation += " of deployment id " + strconv.FormatInt(int64(run.Deployment), 10)
 	}
 	return subject + "\n\n" + explanation + ".\n\n" + trailers, nil
 }

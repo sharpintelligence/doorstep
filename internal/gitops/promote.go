@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,15 +68,17 @@ type DeployHead struct {
 }
 
 type PromoteRequest struct {
-	Branch         DeployBranch
-	Deployment     core.DeploymentID
-	Kind           core.Kind
-	AppCommit      core.Commit
-	RollbackOf     *core.DeploymentID
-	Blocks         []core.Commit
-	Unblocks       []core.Commit
-	Since          time.Time
-	BuildOnForeign bool
+	Branch           DeployBranch
+	Deployment       core.DeploymentID
+	Number           core.DeploymentNumber
+	Kind             core.Kind
+	AppCommit        core.Commit
+	RollbackOf       *core.DeploymentID
+	RollbackOfNumber core.DeploymentNumber
+	Blocks           []core.Commit
+	Unblocks         []core.Commit
+	Since            time.Time
+	BuildOnForeign   bool
 }
 
 type PromoteResult struct {
@@ -285,19 +286,19 @@ func (w *Writer) promotionMessage(req PromoteRequest) (string, string, error) {
 	if req.RollbackOf != nil {
 		t.RollbackOf = *req.RollbackOf
 	}
-	if w.opts.DeploymentURL != nil {
-		t.URL = w.opts.DeploymentURL(req.Deployment)
+	if w.opts.DeploymentURL != nil && req.Number > 0 {
+		t.URL = w.opts.DeploymentURL(req.Branch.App, req.Number)
 	}
 	trailers, err := t.Format()
 	if err != nil {
 		return "", "", err
 	}
 	subject := "promote(" + req.Branch.App + "): " + shortCommit(req.AppCommit)
-	explanation := "Promote " + formatAppCommit(req.AppCommit) + " to " + req.Branch.App + "."
+	explanation := "Promote " + formatAppCommit(req.AppCommit) + " to " + req.Branch.App + asDeployment(req.Number) + "."
 	if req.Kind == core.KindRollback {
 		subject = "rollback(" + req.Branch.App + "): " + shortCommit(req.AppCommit)
-		explanation = "Roll " + req.Branch.App + " back to " + formatAppCommit(req.AppCommit) + ", reverting deployment " +
-			strconv.FormatInt(int64(t.RollbackOf), 10) + "."
+		explanation = "Roll " + req.Branch.App + " back to " + formatAppCommit(req.AppCommit) + asDeployment(req.Number) + ", reverting " +
+			deploymentName(req.RollbackOfNumber, t.RollbackOf) + "."
 	}
 	return subject, explanation + "\n\n" + trailers, nil
 }

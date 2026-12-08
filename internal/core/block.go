@@ -29,6 +29,7 @@ type Block struct {
 	CreatedBy        string
 	DeploymentID     *DeploymentID
 	RollbackID       *DeploymentID
+	RollbackNumber   DeploymentNumber
 	CreatedAt        time.Time
 	BlockCommitSHA   string
 	ClearedAt        *time.Time

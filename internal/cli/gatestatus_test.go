@@ -123,12 +123,12 @@ func TestNewGateStatusMirror(t *testing.T) {
 	}
 
 	posted := srv.PostedStatuses("example-user", "blog", notifyTestSHA)
-	want := githubtest.Status{Context: "doorstep/blog/after/e2e", State: "success", Description: "Gate passed", TargetURL: "https://doorstep.example.com/deployments/3"}
+	want := githubtest.Status{Context: "doorstep/blog/after/e2e", State: "success", Description: "Gate passed", TargetURL: "https://doorstep.example.com/apps/blog/deployments/13"}
 	if len(posted) != 1 || posted[0] != want {
 		t.Errorf("blog statuses = %+v, want %+v", posted, want)
 	}
 	posted = srv.PostedStatuses("example-user", "docs", notifyTestSHA)
-	want = githubtest.Status{Context: "doorstep/docs/after/e2e", State: "success", Description: "green", TargetURL: "https://doorstep.example.com/deployments/3"}
+	want = githubtest.Status{Context: "doorstep/docs/after/e2e", State: "success", Description: "green", TargetURL: "https://doorstep.example.com/apps/docs/deployments/13"}
 	if len(posted) != 1 || posted[0] != want {
 		t.Errorf("docs statuses = %+v, want %+v", posted, want)
 	}

@@ -278,11 +278,7 @@ func (a autoRollbacks) FailAndRollBack(ctx context.Context, req engine.AutoRollb
 }
 
 func enginePlan(p rollback.Plan) engine.RollbackPlan {
-	plan := engine.RollbackPlan{Outcome: engine.RollbackOutcome(p.Outcome), Rollback: p.Rollback, To: p.To}
-	for _, d := range p.Migrations {
-		plan.Migrations = append(plan.Migrations, d.ID)
-	}
-	return plan
+	return engine.RollbackPlan{Outcome: engine.RollbackOutcome(p.Outcome), Rollback: p.Rollback, To: p.To, Migrations: p.Migrations}
 }
 
 type commitResolver interface {
@@ -387,15 +383,17 @@ func (p pinWriter) request(req engine.PinRequest) (gitops.Request, error) {
 		return gitops.Request{}, fmt.Errorf("%w: no GitOps target is configured for %s", engine.ErrPermanent, d.Target)
 	}
 	return gitops.Request{
-		Target:     target,
-		Digest:     req.Digest,
-		Deployment: d.ID,
-		Kind:       d.Kind,
-		AppCommit:  d.Commit,
-		RollbackOf: d.RollbackOfID,
-		Blocks:     req.Blocks,
-		Unblocks:   req.Unblocks,
-		Repin:      req.Repin,
+		Target:           target,
+		Digest:           req.Digest,
+		Deployment:       d.ID,
+		Number:           d.Number,
+		Kind:             d.Kind,
+		AppCommit:        d.Commit,
+		RollbackOf:       d.RollbackOfID,
+		RollbackOfNumber: d.RollbackOfNumber,
+		Blocks:           req.Blocks,
+		Unblocks:         req.Unblocks,
+		Repin:            req.Repin,
 	}, nil
 }
 
@@ -530,6 +528,10 @@ func (r announcingRollbacks) Rollback(ctx context.Context, req rollback.Request)
 	ctx, cancel := announceContext(ctx)
 	defer cancel()
 	r.announcer.Queued(ctx, result.Rollback.ID)
-	r.announcer.Cancelled(ctx, result.Cancelled...)
+	ids := make([]core.DeploymentID, 0, len(result.Cancelled))
+	for _, d := range result.Cancelled {
+		ids = append(ids, d.ID)
+	}
+	r.announcer.Cancelled(ctx, ids...)
 	return result, nil
 }

@@ -17,7 +17,7 @@ doorstep creates nothing in the cluster for staging. For each run it commits one
 3. doorstep waits until that Application exists, is synced and has no operation running, then evaluates `gates.staging` (default: `staging-health`, a [`health`](gates.md#health) gate on the staging Application).
 4. When the gates pass, doorstep moves the deployment to `pinning` and deletes the file. The ApplicationSet deletes the Application and Argo CD prunes everything in it, the namespace included. When they fail or time out, doorstep fails the deployment and deletes the file the same way.
 
-The environment name is `<app>-stage-<deployment id>-<nonce>`, for example `blog-stage-42-a1b2c3`, where the nonce is six random hex characters picked when the deployment enters `staging`. Every run gets a fresh namespace, so several apps can stage at once and a run never collides with an earlier one whose namespace is still terminating. App names are limited to 37 characters so the name fits in 63.
+The environment name is `<app>-stage-<deployment id>-<nonce>`, for example `blog-stage-42-a1b2c3`, where `42` is the deployment's id, unique across apps, rather than its number in the app ([api.md](api.md#deployment-numbers)), and the nonce is six random hex characters picked when the deployment enters `staging`. Every run gets a fresh namespace, so several apps can stage at once and a run never collides with an earlier one whose namespace is still terminating. App names are limited to 37 characters so the name fits in 63.
 
 Time in `staging` is limited by `staging.timeout` (default `30m`). It covers the ApplicationSet noticing the file, any database recovery, the sync and the staging gates. A staging gate without its own `timeout` runs until that limit.
 

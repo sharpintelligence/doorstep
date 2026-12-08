@@ -42,6 +42,7 @@ type Service struct {
 type Request struct {
 	Target           core.Target
 	ToDeployment     *core.DeploymentID
+	ToNumber         *core.DeploymentNumber
 	ToDigest         core.Digest
 	Reason           string
 	ConfirmMigration bool
@@ -54,7 +55,7 @@ type Result struct {
 	RolledBack core.Deployment
 	To         core.Deployment
 	Block      *core.Block
-	Cancelled  []core.DeploymentID
+	Cancelled  []core.Deployment
 	Migrations []core.Deployment
 }
 
@@ -122,11 +123,14 @@ func (s *Service) Rollback(ctx context.Context, req Request) (Result, error) {
 
 func (r Request) validate() error {
 	errs := []error{r.Target.Validate(), r.Actor.Validate()}
-	if r.ToDeployment != nil && r.ToDigest != "" {
+	if r.named() > 1 {
 		errs = append(errs, errors.New("name at most one of a deployment and a digest to roll back to"))
 	}
 	if r.ToDeployment != nil && *r.ToDeployment <= 0 {
 		errs = append(errs, fmt.Errorf("deployment id %d must be positive", *r.ToDeployment))
+	}
+	if r.ToNumber != nil && *r.ToNumber <= 0 {
+		errs = append(errs, fmt.Errorf("deployment number %d must be positive", *r.ToNumber))
 	}
 	if r.ToDigest != "" {
 		errs = append(errs, r.ToDigest.Validate())
@@ -136,6 +140,62 @@ func (r Request) validate() error {
 		return fmt.Errorf("%w: %w", core.ErrInvalidRollback, err)
 	}
 	return nil
+}
+
+func (r Request) named() int {
+	n := 0
+	if r.ToDeployment != nil {
+		n++
+	}
+	if r.ToNumber != nil {
+		n++
+	}
+	if r.ToDigest != "" {
+		n++
+	}
+	return n
+}
+
+func (r Request) namesDeployment() bool {
+	return r.ToDeployment != nil || r.ToNumber != nil
+}
+
+func requestedDeployment(ctx context.Context, tx Repository, req Request) (core.Deployment, error) {
+	var (
+		d    core.Deployment
+		err  error
+		name string
+	)
+	if req.ToNumber != nil {
+		name = req.ToNumber.Ref()
+		d, err = tx.GetDeploymentByNumber(ctx, req.Target, *req.ToNumber)
+	} else {
+		name = "with id " + strconv.FormatInt(int64(*req.ToDeployment), 10)
+		d, err = tx.GetDeployment(ctx, *req.ToDeployment)
+	}
+	if errors.Is(err, core.ErrNotFound) {
+		known, rangeErr := numberRange(ctx, tx, req.Target)
+		if rangeErr != nil {
+			return core.Deployment{}, rangeErr
+		}
+		return core.Deployment{}, fmt.Errorf("%w: %s has no deployment %s; %s", core.ErrInvalidRollback, req.Target.App, name, known)
+	}
+	return d, err
+}
+
+func numberRange(ctx context.Context, tx Repository, t core.Target) (string, error) {
+	page, err := tx.ListDeployments(ctx, store.DeploymentFilter{App: t.App, Environment: t.Environment, Limit: 1})
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case len(page.Items) == 0:
+		return "it has no deployments yet", nil
+	case page.Items[0].Number == 1:
+		return "its only deployment is #1", nil
+	default:
+		return "its deployments are #1 to " + page.Items[0].Number.Ref(), nil
+	}
 }
 
 func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error) {
@@ -186,14 +246,15 @@ func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error)
 		if reason == "" {
 			reason = "rolled back by " + actor
 		}
-		var cancelled []core.DeploymentID
+		var cancelled []core.Deployment
 		if !bad.State.Terminal() {
-			if _, err := tx.TransitionDeployment(ctx, store.Transition{
+			stopped, err := tx.TransitionDeployment(ctx, store.Transition{
 				ID: bad.ID, From: bad.State, To: core.StateCancelled, Actor: actor, Message: cancelledByRollback,
-			}); err != nil {
+			})
+			if err != nil {
 				return err
 			}
-			cancelled = append(cancelled, bad.ID)
+			cancelled = append(cancelled, stopped)
 		}
 
 		rb, _, err := tx.EnqueueDeployment(ctx, core.Deployment{
@@ -212,11 +273,11 @@ func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error)
 		if err != nil {
 			return err
 		}
-		recorded, ids, err := blockReplaced(ctx, tx, blockFor(req.Target, reason, req.Actor, bad, to, plan), rb.ID)
+		recorded, replaced, err := blockReplaced(ctx, tx, blockFor(req.Target, reason, req.Actor, bad, to, plan), rb.ID)
 		if err != nil {
 			return err
 		}
-		cancelled = append(cancelled, ids...)
+		cancelled = append(cancelled, replaced...)
 
 		bad, err = tx.GetDeployment(ctx, bad.ID)
 		if err != nil {
@@ -232,14 +293,14 @@ func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error)
 	return result, err
 }
 
-func blockReplaced(ctx context.Context, tx Repository, block core.Block, rollbackID core.DeploymentID) (*core.Block, []core.DeploymentID, error) {
-	var cancelled []core.DeploymentID
+func blockReplaced(ctx context.Context, tx Repository, block core.Block, rollbackID core.DeploymentID) (*core.Block, []core.Deployment, error) {
+	var cancelled []core.Deployment
 	if block.Commit.SHA != "" {
-		ids, err := cancelQueuedDeploys(ctx, tx, block.Target, block.Commit.SHA, *block.DeploymentID, block.CreatedBy)
+		queued, err := cancelQueuedDeploys(ctx, tx, block.Target, block.Commit.SHA, *block.DeploymentID, block.CreatedBy)
 		if err != nil {
 			return nil, nil, err
 		}
-		cancelled = ids
+		cancelled = queued
 	}
 	if block.Digest == "" && block.Commit.SHA == "" {
 		return nil, cancelled, nil
@@ -282,7 +343,7 @@ func (s *Service) selectTarget(ctx context.Context, tx Repository, req Request, 
 		return selectPromotedTarget(ctx, tx, req, bad)
 	}
 	running := s.version(bad)
-	if req.ToDeployment == nil && req.ToDigest == "" {
+	if !req.namesDeployment() && req.ToDigest == "" {
 		to, err := tx.LastSuccessfulDeployment(ctx, req.Target, s.successFilter(req.Target, running))
 		if errors.Is(err, core.ErrNotFound) {
 			return core.Deployment{}, fmt.Errorf("%w: no earlier successful deployment of %s with another unblocked version", core.ErrNoRollbackTarget, req.Target)
@@ -291,11 +352,8 @@ func (s *Service) selectTarget(ctx context.Context, tx Repository, req Request, 
 	}
 
 	var to core.Deployment
-	if req.ToDeployment != nil {
-		d, err := tx.GetDeployment(ctx, *req.ToDeployment)
-		if errors.Is(err, core.ErrNotFound) {
-			return core.Deployment{}, fmt.Errorf("%w: deployment %d does not exist", core.ErrInvalidRollback, *req.ToDeployment)
-		}
+	if req.namesDeployment() {
+		d, err := requestedDeployment(ctx, tx, req)
 		if err != nil {
 			return core.Deployment{}, err
 		}
@@ -321,11 +379,11 @@ func (s *Service) selectTarget(ctx context.Context, tx Repository, req Request, 
 	case to.Target != req.Target:
 		return core.Deployment{}, fmt.Errorf("%w: deployment %d belongs to %s, not %s", core.ErrInvalidRollback, to.ID, to.Target, req.Target)
 	case to.State != core.StateSucceeded:
-		return core.Deployment{}, fmt.Errorf("%w: deployment %d is %s; only a succeeded deployment can be rolled back to", core.ErrInvalidRollback, to.ID, to.State)
+		return core.Deployment{}, fmt.Errorf("%w: deployment %s is %s; only a succeeded deployment can be rolled back to", core.ErrInvalidRollback, to.Number.Ref(), to.State)
 	case to.Digest == "":
-		return core.Deployment{}, fmt.Errorf("%w: deployment %d has no digest", core.ErrInvalidRollback, to.ID)
+		return core.Deployment{}, fmt.Errorf("%w: deployment %s has no digest", core.ErrInvalidRollback, to.Number.Ref())
 	case to.ID == bad.ID, running.Matches(to):
-		return core.Deployment{}, fmt.Errorf("%w: %s is what deployment %d runs; pick an earlier version", core.ErrInvalidRollback, s.version(to), bad.ID)
+		return core.Deployment{}, fmt.Errorf("%w: %s is what deployment %s runs; pick an earlier version", core.ErrInvalidRollback, s.version(to), bad.Number.Ref())
 	}
 	block, found, err := tx.ActiveBlock(ctx, req.Target, blockRef(s.pinsSourceRef(req.Target), to))
 	if err != nil {
@@ -357,7 +415,7 @@ func blockFor(t core.Target, reason string, actor core.Actor, bad, to core.Deplo
 	return b
 }
 
-func cancelQueuedDeploys(ctx context.Context, tx Repository, t core.Target, sha string, skip core.DeploymentID, actor string) ([]core.DeploymentID, error) {
+func cancelQueuedDeploys(ctx context.Context, tx Repository, t core.Target, sha string, skip core.DeploymentID, actor string) ([]core.Deployment, error) {
 	page, err := tx.ListDeployments(ctx, store.DeploymentFilter{
 		App:         t.App,
 		Environment: t.Environment,
@@ -369,19 +427,20 @@ func cancelQueuedDeploys(ctx context.Context, tx Repository, t core.Target, sha 
 	if err != nil {
 		return nil, err
 	}
-	var ids []core.DeploymentID
+	var cancelled []core.Deployment
 	for _, d := range page.Items {
 		if d.ID == skip {
 			continue
 		}
-		if _, err := tx.TransitionDeployment(ctx, store.Transition{
+		stopped, err := tx.TransitionDeployment(ctx, store.Transition{
 			ID: d.ID, From: core.StateQueued, To: core.StateCancelled, Actor: actor, Message: cancelledBlockedQueue,
-		}); err != nil {
+		})
+		if err != nil {
 			return nil, err
 		}
-		ids = append(ids, d.ID)
+		cancelled = append(cancelled, stopped)
 	}
-	return ids, nil
+	return cancelled, nil
 }
 
 func rollbackAudit(req Request, r Result) (core.AuditEntry, error) {
@@ -404,7 +463,7 @@ func rollbackDetail(r Result, reason string) map[string]any {
 		"rolled_back_deployment_id": r.RolledBack.ID,
 		"to_deployment_id":          r.To.ID,
 		"digest":                    r.To.Digest,
-		"cancelled":                 nonNil(r.Cancelled),
+		"cancelled":                 nonNil(deploymentIDs(r.Cancelled)),
 	}
 	if r.Block != nil {
 		detail["block_id"] = r.Block.ID
@@ -548,7 +607,7 @@ func crossingReason(crossed []core.Deployment) string {
 	}
 	ids := make([]string, len(crossed))
 	for i, d := range crossed {
-		ids[i] = strconv.FormatInt(int64(d.ID), 10)
+		ids[i] = d.Number.Ref()
 	}
 	word := "deployment "
 	if len(crossed) > 1 {

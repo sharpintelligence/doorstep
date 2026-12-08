@@ -16,11 +16,11 @@ import (
 )
 
 type confirmMigrationView struct {
-	App            App
-	To             core.Deployment
-	Migrations     []core.Deployment
-	ToDeploymentID string
-	Reason         string
+	App        App
+	To         core.Deployment
+	Migrations []core.Deployment
+	ToNumber   string
+	Reason     string
 }
 
 func (h *Handler) formPrincipal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
@@ -59,10 +59,6 @@ func (h *Handler) renderFailure(w http.ResponseWriter, r *http.Request, app App,
 	h.renderApp(w, r, app, 0, status, message, appForm{})
 }
 
-func deploymentPath(id core.DeploymentID) string {
-	return "/deployments/" + strconv.FormatInt(int64(id), 10)
-}
-
 func (h *Handler) deploy(w http.ResponseWriter, r *http.Request) {
 	app, ok := h.lookupApp(w, r)
 	if !ok {
@@ -91,7 +87,7 @@ func (h *Handler) deploy(w http.ResponseWriter, r *http.Request) {
 		if !result.Created {
 			notice = "deploy_exists"
 		}
-		seeOther(w, deploymentPath(result.Deployment.ID), notice)
+		seeOther(w, result.Deployment.Path(), notice)
 		return
 	}
 	status, message := deployError(err, app)
@@ -127,23 +123,35 @@ func deployError(err error, app App) (int, string) {
 }
 
 func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
+	d, ok := h.lookupDeployment(w, r)
+	if !ok {
+		return
+	}
+	h.cancelDeployment(w, r, d.ID)
+}
+
+func (h *Handler) cancelByID(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r.PathValue("id"))
 	if err != nil {
 		h.renderError(w, r, http.StatusNotFound, "Unknown deployment", "Deployment ids are positive whole numbers.")
 		return
 	}
+	h.cancelDeployment(w, r, id)
+}
+
+func (h *Handler) cancelDeployment(w http.ResponseWriter, r *http.Request, id core.DeploymentID) {
 	principal, ok := h.formPrincipal(w, r)
 	if !ok {
 		return
 	}
 	reason := r.PostFormValue("reason")
-	_, err = h.deploys.Cancel(r.Context(), deploys.CancelRequest{ID: id, Reason: reason, Actor: principal.Actor, Role: principal.Role})
+	cancelled, err := h.deploys.Cancel(r.Context(), deploys.CancelRequest{ID: id, Reason: reason, Actor: principal.Actor, Role: principal.Role})
 	switch {
 	case err == nil:
-		seeOther(w, deploymentPath(id), "deploy_cancelled")
+		seeOther(w, cancelled.Path(), "deploy_cancelled")
 		return
 	case errors.Is(err, core.ErrNotFound):
-		h.renderError(w, r, http.StatusNotFound, "Unknown deployment", "Deployment "+strconv.FormatInt(int64(id), 10)+" does not exist.")
+		h.renderError(w, r, http.StatusNotFound, "Unknown deployment", "The deployment does not exist.")
 		return
 	case errors.Is(err, deploys.ErrInvalidRequest):
 		h.renderDeployment(w, r, id, http.StatusBadRequest, "Not cancelled: the reason must be at most 500 characters.", reason)
@@ -166,8 +174,12 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	toRaw := strings.TrimSpace(r.PostFormValue("to_deployment_id"))
-	form := appForm{RollbackTo: toRaw, RollbackReason: r.PostFormValue("reason"), Failed: "rollback"}
+	toRaw := strings.TrimSpace(r.PostFormValue("to_deployment_number"))
+	idRaw := ""
+	if toRaw == "" {
+		idRaw = strings.TrimSpace(r.PostFormValue("to_deployment_id"))
+	}
+	form := appForm{RollbackTo: toRaw, RollbackToID: idRaw, RollbackReason: r.PostFormValue("reason"), Failed: "rollback"}
 	req := rollback.Request{
 		Target:           app.Target,
 		Reason:           form.RollbackReason,
@@ -176,20 +188,31 @@ func (h *Handler) rollback(w http.ResponseWriter, r *http.Request) {
 		Role:             principal.Role,
 	}
 	if toRaw != "" {
-		to, err := parseID(toRaw)
+		to, err := parseNumber(toRaw)
 		if err != nil {
-			h.renderApp(w, r, app, 0, http.StatusBadRequest, "Not rolled back: the deployment to roll back to must be a deployment id.", form)
+			h.renderApp(w, r, app, 0, http.StatusBadRequest, "Not rolled back: the deployment to roll back to must be a deployment number.", form)
+			return
+		}
+		req.ToNumber = &to
+	}
+	if idRaw != "" {
+		to, err := parseID(idRaw)
+		if err != nil {
+			h.renderApp(w, r, app, 0, http.StatusBadRequest, "Not rolled back: the deployment to roll back to must be a deployment number.", appForm{RollbackReason: form.RollbackReason, Failed: "rollback"})
 			return
 		}
 		req.ToDeployment = &to
 	}
 	result, err := h.rollbacks.Rollback(r.Context(), req)
 	if err == nil {
-		seeOther(w, deploymentPath(result.Rollback.ID), "rollback_queued")
+		seeOther(w, result.Rollback.Path(), "rollback_queued")
 		return
 	}
 	if crossing, ok := errors.AsType[*core.MigrationRollbackError](err); ok {
-		view := confirmMigrationView{App: app, To: crossing.To, Migrations: crossing.Migrations, ToDeploymentID: toRaw, Reason: form.RollbackReason}
+		view := confirmMigrationView{App: app, To: crossing.To, Migrations: crossing.Migrations, ToNumber: toRaw, Reason: form.RollbackReason}
+		if idRaw != "" {
+			view.ToNumber = strconv.FormatInt(int64(crossing.To.Number), 10)
+		}
 		p := h.newPage(r, "Confirm rollback of "+app.Name, "apps", view)
 		p.Crumbs = []crumb{{Text: "Apps", URL: "/"}, {Text: app.Name, URL: "/apps/" + url.PathEscape(app.Name)}}
 		h.render(w, r, http.StatusConflict, "confirm_migration", p)

@@ -7,6 +7,7 @@
   "environment": "prod",
   "deployment": {
     "id": 43,
+    "number": 13,
     "kind": "rollback",
     "state": "resolving",
     "source": "system",
@@ -19,7 +20,8 @@
     "digest": "sha256:1a3c5e7a9d1f3b5c7e9a1d3f5b7c9e1a3d5f7b9c1e3a5d7f9b1c9b2c4e6a8d0f",
     "previous_digest": "sha256:9b2c4e6a8d0f1b3c5e7a9d1f3b5c7e9a1d3f5b7c9e1a3d5f7b9c1e3a5d7f9b1c",
     "rollback_of_id": 42,
+    "rollback_of_number": 12,
     "started_at": "2026-11-23T10:28:25Z",
-    "url": "https://doorstep.example.com/deployments/43"
+    "url": "https://doorstep.example.com/apps/blog/deployments/13"
   }
 }

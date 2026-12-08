@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -62,7 +61,7 @@ func TestEngineFlagsPromotedUpgradesThatAreNotSafelyReversible(t *testing.T) {
 	}
 
 	deployer := s.token(core.RoleDeployer)
-	id := strconv.FormatInt(int64(third.ID), 10)
+	id := third.Number.Ref()
 	code, _, stderr := s.cli(deployer, "rollback", "ntfy")
 	if code != 1 || !strings.Contains(stderr, "crosses releases flagged as not safely reversible: deployment "+id+" ("+wantReason+")") {
 		t.Fatalf("unconfirmed rollback: exit %d, stderr %q", code, stderr)

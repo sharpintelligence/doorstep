@@ -54,7 +54,7 @@ func (s Skip) Files() int {
 }
 
 func (s Skip) Reason() string {
-	return Reason(s.Baseline.ID, s.Paths, s.Builtin)
+	return Reason(s.Baseline.Number, s.Paths, s.Builtin)
 }
 
 func Check(ctx context.Context, r Request) (Skip, bool) {

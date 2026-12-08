@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -168,7 +167,7 @@ func TestReleaseStagingWaitsForAppsSharingTheApplication(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReleaseStaging() beside a peer in flight: %v", err)
 	}
-	want := fmt.Sprintf("waiting for api deployment %d, which shares Argo CD Application argocd/monitoring", syncing.ID)
+	want := "waiting for api deployment " + syncing.Number.Ref() + ", which shares Argo CD Application argocd/monitoring"
 	if waiting.Released || waiting.Deployment.State != core.StateStaging || waiting.Gate.Status != core.GatePending || waiting.Gate.Message != want {
 		t.Fatalf("ReleaseStaging() beside a peer in flight = %+v, want held with %q", waiting, want)
 	}
@@ -208,7 +207,7 @@ func TestReleaseStagingYieldsToAPeerRollback(t *testing.T) {
 	var seen [][]core.Lock
 
 	waiting, err := st.ReleaseStaging(t.Context(), sharedRelease(d, &seen))
-	want := fmt.Sprintf("waiting for api deployment %d, which shares Argo CD Application argocd/monitoring", rollback.ID)
+	want := "waiting for api deployment " + rollback.Number.Ref() + ", which shares Argo CD Application argocd/monitoring"
 	if err != nil || waiting.Released || waiting.Gate.Message != want {
 		t.Fatalf("ReleaseStaging() beside a queued peer rollback = %+v, %v; want held with %q", waiting, err, want)
 	}
@@ -348,7 +347,7 @@ func TestReleaseStagingAndAPeerClaimTakeTheApplicationInTurn(t *testing.T) {
 		if err != nil {
 			t.Fatalf("InTx: %v", err)
 		}
-		want := fmt.Sprintf("waiting for api deployment %d, which shares Argo CD Application argocd/monitoring", peer.ID)
+		want := "waiting for api deployment " + peer.Number.Ref() + ", which shares Argo CD Application argocd/monitoring"
 		if got := <-second; got.err != nil || got.got.Released || got.got.Gate.Message != want {
 			t.Errorf("ReleaseStaging() = %+v, %v; want held with %q", got.got, got.err, want)
 		}

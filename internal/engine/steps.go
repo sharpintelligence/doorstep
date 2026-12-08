@@ -68,8 +68,8 @@ func (e *Engine) unhealthyAfterPeerFailure(ctx context.Context, d core.Deploymen
 		return "", nil
 	}
 	last := failed[0]
-	return fmt.Sprintf("Argo CD Application already %s (last failure: app %s, deployment %d); roll back or fix %s, then deploy again",
-		health.Status, last.Target.App, last.ID, last.Target.App), nil
+	return fmt.Sprintf("Argo CD Application already %s (last failure: app %s, deployment %s); roll back or fix %s, then deploy again",
+		health.Status, last.Target.App, last.Number.Ref(), last.Target.App), nil
 }
 
 func (e *Engine) resolve(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {

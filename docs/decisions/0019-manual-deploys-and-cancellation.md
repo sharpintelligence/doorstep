@@ -1,7 +1,7 @@
 # 0019: Manual deploys and cancellation
 
 - Status: Accepted
-- Date: 2026-12-05
+- Date: 2026-12-08
 
 ## Context
 
@@ -14,7 +14,7 @@ Merges deploy themselves through intake. Operators still need to deploy a specif
 3. **Migrations and blocks as for merges.** Migration detection is intake's own (`intake.Service.MigrationFlag`, through a `Migrations` port). It runs before the transaction and fails closed: if it or GitHub cannot answer, nothing is queued and the request answers `503` with `Retry-After`; a file comparison that can never be read (a missing base commit, a truncated list) flags the deploy instead ([ADR 0015](0015-migration-aware-releases.md)). Inside the transaction, after locking the app's row, a block on the commit refuses the request with `409 blocked`. For a promoted app the request is not checked against content blocks; the engine refuses a blocked candidate in `resolving` ([ADR 0026](0026-promoted-app-versions-and-blocks.md)).
 4. **Deduplicated, optionally urgent, attributed to the API.** The deploy is queued through `EnqueueDeployment` at normal or urgent priority; an active deploy of the same commit is returned instead (`200`, `created: false`, priority raised when urgent). The source is `api` for all three entry points; `requested_by` tells a user from a token.
 5. **Any unfinished deployment can be cancelled.** Cancel refuses a terminal deployment with `409 not_cancellable`, locks the app's row and transitions from the state it read to `cancelled` with `cancelled by <actor>[: reason]`, retrying up to three times on a state conflict. Deploys and rollbacks alike, in any non-terminal state.
-6. **Endpoints.** `POST /api/v1/apps/{app}/deployments` (`{commit_sha, urgent, reason}`) and `POST /api/v1/deployments/{id}/cancel` (`{reason}`), both for `deployer`; `doorstep deploy` and `doorstep cancel` call them.
+6. **Endpoints.** `POST /api/v1/apps/{app}/deployments` (`{commit_sha, urgent, reason}`) and `POST /api/v1/apps/{app}/deployments/{number}/cancel` (`{reason}`), both for `deployer`; `POST /api/v1/deployments/{id}/cancel` cancels by the global id ([ADR 0005](0005-pin-commits-and-trailers.md)). `doorstep deploy` calls the first; `doorstep cancel <app> <number>` the second and `doorstep cancel --id <id>` the third. A created deployment answers with `Location` set to its app-scoped path.
 
 ## Options considered
 

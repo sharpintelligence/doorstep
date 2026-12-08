@@ -75,17 +75,14 @@ func selectPromotedTarget(ctx context.Context, tx Repository, req Request, bad c
 	if req.ToDigest != "" {
 		return core.Deployment{}, fmt.Errorf("%w: %s is a promoted app and has no digests; name a deployment to roll back to", core.ErrInvalidRollback, req.Target)
 	}
-	if req.ToDeployment == nil {
+	if !req.namesDeployment() {
 		to, err := tx.LastSuccessfulPromotion(ctx, req.Target, bad)
 		if errors.Is(err, core.ErrNotFound) {
 			return core.Deployment{}, fmt.Errorf("%w: no earlier successful deployment of %s with other unblocked content", core.ErrNoRollbackTarget, req.Target)
 		}
 		return to, err
 	}
-	to, err := tx.GetDeployment(ctx, *req.ToDeployment)
-	if errors.Is(err, core.ErrNotFound) {
-		return core.Deployment{}, fmt.Errorf("%w: deployment %d does not exist", core.ErrInvalidRollback, *req.ToDeployment)
-	}
+	to, err := requestedDeployment(ctx, tx, req)
 	if err != nil {
 		return core.Deployment{}, err
 	}
@@ -93,11 +90,11 @@ func selectPromotedTarget(ctx context.Context, tx Repository, req Request, bad c
 	case to.Target != req.Target:
 		return core.Deployment{}, fmt.Errorf("%w: deployment %d belongs to %s, not %s", core.ErrInvalidRollback, to.ID, to.Target, req.Target)
 	case to.State != core.StateSucceeded:
-		return core.Deployment{}, fmt.Errorf("%w: deployment %d is %s; only a succeeded deployment can be rolled back to", core.ErrInvalidRollback, to.ID, to.State)
+		return core.Deployment{}, fmt.Errorf("%w: deployment %s is %s; only a succeeded deployment can be rolled back to", core.ErrInvalidRollback, to.Number.Ref(), to.State)
 	case !to.Promoted():
-		return core.Deployment{}, fmt.Errorf("%w: deployment %d deployed an image, not promoted content", core.ErrInvalidRollback, to.ID)
+		return core.Deployment{}, fmt.Errorf("%w: deployment %s deployed an image, not promoted content", core.ErrInvalidRollback, to.Number.Ref())
 	case to.ID == bad.ID, to.SameVersion(bad):
-		return core.Deployment{}, fmt.Errorf("%w: deployment %d runs the content deployment %d runs; pick an earlier version", core.ErrInvalidRollback, to.ID, bad.ID)
+		return core.Deployment{}, fmt.Errorf("%w: deployment %s runs the content deployment %s runs; pick an earlier version", core.ErrInvalidRollback, to.Number.Ref(), bad.Number.Ref())
 	}
 	block, found, err := tx.ActiveBlock(ctx, req.Target, core.BlockRef{CommitSHA: to.Commit.SHA})
 	if err != nil {

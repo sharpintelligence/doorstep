@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -385,7 +384,11 @@ func TestPostgresBatchedReleaseKeepsSupersededMigrationFlag(t *testing.T) {
 	if claimed.Deployment.Commit.SHA != shaA || len(claimed.Superseded) != 1 {
 		t.Fatalf("claimed %s superseding %v, want the newest commit superseding the flagged one", claimed.Deployment.Commit.SHA[:4], claimed.Superseded)
 	}
-	want := "carries the flag of unreleased deployment " + strconv.FormatInt(int64(claimed.Superseded[0]), 10)
+	flagged, err := st.GetDeployment(t.Context(), claimed.Superseded[0])
+	if err != nil {
+		t.Fatalf("GetDeployment: %v", err)
+	}
+	want := "carries the flag of unreleased deployment " + flagged.Number.Ref()
 	if !claimed.Deployment.Migration || claimed.Deployment.MigrationReason != want {
 		t.Errorf("winner migration = %v %q, want true %q", claimed.Deployment.Migration, claimed.Deployment.MigrationReason, want)
 	}

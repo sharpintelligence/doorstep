@@ -39,7 +39,7 @@ func TestPromotedAppPage(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`content <code class="muted" title="` + strings.Repeat("c", 64) + `">ccccccc</code>`,
-		`<a href="/apps/ntfy?rollback=40#rollback">Roll back to this</a>`,
+		`<a href="/apps/ntfy?rollback_to=40#rollback">Roll back to this</a>`,
 		`<option value="40">#40 · ` + shaPin[:7],
 		`Writes the content of that version to <code>deploy/ntfy</code>`,
 		`with other content</option>`,
