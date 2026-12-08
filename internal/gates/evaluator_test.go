@@ -407,6 +407,7 @@ func TestEvaluateRejectsInvalidEvaluations(t *testing.T) {
 	}{
 		{name: "empty status", evaluation: gates.Evaluation{}, message: `evaluation error: gate returned unknown status ""`},
 		{name: "unknown status", evaluation: gates.Evaluation{Status: "running"}, message: `evaluation error: gate returned unknown status "running"`},
+		{name: "not evaluated", evaluation: gates.Evaluation{Status: core.GateNotEvaluated}, message: `evaluation error: gate returned unknown status "not_evaluated"`},
 		{name: "invalid JSON", evaluation: gates.Evaluation{Status: core.GatePassed, Evidence: json.RawMessage(`{"a":`)}, message: "evaluation error: gate evidence is not valid JSON"},
 		{name: "oversized evidence", evaluation: gates.Evaluation{Status: core.GatePassed, Evidence: json.RawMessage(`"` + strings.Repeat("x", core.MaxGateEvidenceBytes) + `"`)}, message: "evaluation error: gate evidence is 65538 bytes, over the 65536 byte limit"},
 		{name: "NUL in evidence", evaluation: gates.Evaluation{Status: core.GatePassed, Evidence: json.RawMessage(`{"a":"\u0000"}`)}, message: `evaluation error: gate evidence contains \u0000, which Postgres cannot store`},

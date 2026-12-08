@@ -57,7 +57,11 @@ func stateChip(s core.State) chip {
 }
 
 func gateChip(s core.GateStatus) chip {
-	return newChip(string(s), gateLook(s))
+	return newChip(gateWord(s), gateLook(s))
+}
+
+func gateWord(s core.GateStatus) string {
+	return strings.ReplaceAll(string(s), "_", " ")
 }
 
 func verdictChip(verdict string) chip {
@@ -111,6 +115,8 @@ func gateLook(s core.GateStatus) look {
 		return look{roleFail, iconX}
 	case core.GateSkipped:
 		return look{roleSkip, iconSkip}
+	case core.GateNotEvaluated:
+		return look{roleNeutral, iconBan}
 	}
 	return look{}
 }

@@ -95,6 +95,11 @@ func (s *Store) TransitionDeployment(ctx context.Context, t Transition) (core.De
 				return fmt.Errorf("dequeue deployment %d: %w", t.ID, err)
 			}
 		}
+		if t.To.SettlesGates() {
+			if err := tx.settleGates(ctx, []core.DeploymentID{t.ID}); err != nil {
+				return err
+			}
+		}
 		updated, err = tx.GetDeployment(ctx, t.ID)
 		return err
 	})

@@ -429,6 +429,25 @@ func (e *batchEnv) claimWithout(app string) (store.SkipReason, bool) {
 	return store.ClaimRejectReason(err)
 }
 
+func TestClaimBatchSettlesTheGatesOfSupersededDeployments(t *testing.T) {
+	t.Parallel()
+
+	e := newBatchEnv(t, 1)
+	e.deploy("c1", "web", core.PriorityNormal)
+	e.deploy("c2", "web", core.PriorityNormal)
+	e.deploy("hotfix", "web", core.PriorityUrgent)
+	mustRecord(t, e.st, core.GateResult{DeploymentID: e.ids["c1"], Name: "window", Type: "window", Phase: core.GatePhaseBefore, Status: core.GatePending})
+	mustRecord(t, e.st, core.GateResult{DeploymentID: e.ids["c2"], Name: "window", Type: "window", Phase: core.GatePhaseBefore, Status: core.GatePassed})
+	mustRecord(t, e.st, core.GateResult{DeploymentID: e.ids["hotfix"], Name: "window", Type: "window", Phase: core.GatePhaseBefore, Status: core.GatePending})
+	e.claim("hotfix", "c1", "c2")
+
+	for name, want := range map[string]core.GateStatus{"c1": core.GateNotEvaluated, "c2": core.GatePassed, "hotfix": core.GatePending} {
+		if got, _ := gateStatusOf(t, e.st, e.ids[name], "window"); got != want {
+			t.Errorf("window of %s = %s, want %s", name, got, want)
+		}
+	}
+}
+
 func TestClaimBatchSerialisesAppsSharingAnApplication(t *testing.T) {
 	t.Parallel()
 

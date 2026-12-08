@@ -194,6 +194,9 @@ func (s *Store) supersede(ctx context.Context, appID AppID, ids []core.Deploymen
 	if _, err := s.db.Exec(ctx, deleteQueueEntriesSQL, superseded); err != nil {
 		return nil, fmt.Errorf("dequeue deployments superseded by %d: %w", winner, err)
 	}
+	if err := s.settleGates(ctx, superseded); err != nil {
+		return nil, err
+	}
 	message := fmt.Sprintf("superseded by deployment %d", winner)
 	if _, err := s.db.Exec(ctx, insertSupersededEventsSQL, superseded, appID, supersedeActor, message); err != nil {
 		return nil, fmt.Errorf("record deployments superseded by %d: %w", winner, err)

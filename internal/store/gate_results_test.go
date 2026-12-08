@@ -514,7 +514,103 @@ func TestRecordGateResultConcurrentWriters(t *testing.T) {
 	}
 }
 
-func TestEndedWithPendingGates(t *testing.T) {
+func gateStatusOf(t *testing.T, st *store.Store, id core.DeploymentID, name string) (core.GateStatus, bool) {
+	t.Helper()
+	var (
+		status   core.GateStatus
+		finished bool
+	)
+	if err := store.QueryRowSQL(t.Context(), st, "SELECT status, finished_at IS NOT NULL FROM gate_results WHERE deployment_id = $1 AND name = $2", id, name).Scan(&status, &finished); err != nil {
+		t.Fatalf("read gate %s of deployment %d: %v", name, id, err)
+	}
+	return status, finished
+}
+
+func TestEndingADeploymentSettlesItsPendingGates(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		to   core.State
+		want core.GateStatus
+	}{
+		{to: core.StateFailed, want: core.GateNotEvaluated},
+		{to: core.StateCancelled, want: core.GateNotEvaluated},
+		{to: core.StateSuperseded, want: core.GateNotEvaluated},
+		{to: core.StateSkipped, want: core.GateNotEvaluated},
+		{to: core.StateSucceeded, want: core.GatePending},
+		{to: core.StateVerifying, want: core.GatePending},
+	}
+	st := storetest.Open(t)
+	for _, tt := range tests {
+		t.Run(string(tt.to), func(t *testing.T) {
+			t.Parallel()
+			d := mustCreate(t, st, newDeployment("app-"+string(tt.to)), 0)
+			mustRecord(t, st, gateResult(d.ID, "checks", core.GatePassed))
+			mustRecord(t, st, gateResult(d.ID, "health", core.GatePending))
+			mustAdvance(t, st, d, tt.to)
+
+			if status, finished := gateStatusOf(t, st, d.ID, "health"); status != tt.want || finished != (tt.want != core.GatePending) {
+				t.Errorf("health = %s, finished %v; want %s", status, finished, tt.want)
+			}
+			if status, _ := gateStatusOf(t, st, d.ID, "checks"); status != core.GatePassed {
+				t.Errorf("checks = %s, want passed", status)
+			}
+			results, err := st.ListGateResults(t.Context(), d.ID)
+			if err != nil || len(results) != 2 || results[1].Message != "health is pending" {
+				t.Errorf("ListGateResults = %+v, %v; want the last message kept", results, err)
+			}
+		})
+	}
+}
+
+func TestRecordGateResultAfterTheDeploymentEnded(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustAdvance(t, st, mustCreate(t, st, newDeployment("blog"), 0), core.StateCancelled)
+
+	stored, changed := mustRecord(t, st, gateResult(d.ID, "window", core.GatePending))
+	if stored.Status != core.GateNotEvaluated || stored.FinishedAt == nil || !changed {
+		t.Errorf("pending after the end = %+v, changed %v; want not_evaluated", stored, changed)
+	}
+	if _, changed := mustRecord(t, st, gateResult(d.ID, "window", core.GatePending)); changed {
+		t.Error("pending again changed the settled gate")
+	}
+	if stored, _ := mustRecord(t, st, gateResult(d.ID, "window", core.GatePassed)); stored.Status != core.GatePassed {
+		t.Errorf("passed after the end = %s, want passed", stored.Status)
+	}
+
+	active := mustCreate(t, st, newDeployment("shop"), 0)
+	if stored, _ := mustRecord(t, st, gateResult(active.ID, "window", core.GatePending)); stored.Status != core.GatePending {
+		t.Errorf("pending on a queued deployment = %s", stored.Status)
+	}
+}
+
+func TestRecordGateResultRacingTheEnd(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	for range 20 {
+		d := mustCreate(t, st, newDeployment("blog"), 0)
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if _, _, err := st.RecordGateResult(t.Context(), gateResult(d.ID, "health", core.GatePending)); err != nil {
+				t.Errorf("RecordGateResult: %v", err)
+			}
+		})
+		wg.Go(func() {
+			if _, err := st.TransitionDeployment(t.Context(), store.Transition{ID: d.ID, From: core.StateQueued, To: core.StateCancelled, Actor: "user"}); err != nil {
+				t.Errorf("TransitionDeployment: %v", err)
+			}
+		})
+		wg.Wait()
+		if status, _ := gateStatusOf(t, st, d.ID, "health"); status != core.GateNotEvaluated {
+			t.Fatalf("health = %s after racing the cancel, want not_evaluated", status)
+		}
+	}
+}
+
+func TestSettleEndedGates(t *testing.T) {
 	t.Parallel()
 
 	st := storetest.Open(t)
@@ -530,7 +626,9 @@ func TestEndedWithPendingGates(t *testing.T) {
 		for i, status := range statuses {
 			record(d, fmt.Sprintf("gate-%d", i), core.GatePhaseAfter, status)
 		}
-		return mustAdvance(t, st, d, to)
+		d = mustAdvance(t, st, d, to)
+		mustExec(t, st, "UPDATE gate_results SET status = 'pending', finished_at = NULL WHERE deployment_id = $1 AND status = 'not_evaluated'", d.ID)
+		return d
 	}
 	fresh := func(app string) core.Deployment { return deploymentOf(app, randomSHA(t)) }
 	failed := ended(fresh("blog"), core.StateFailed, core.GatePassed, core.GatePending)
@@ -538,7 +636,7 @@ func TestEndedWithPendingGates(t *testing.T) {
 	superseded := ended(fresh("wiki"), core.StateSuperseded, core.GatePending)
 	skipped := ended(fresh("mail"), core.StateSkipped, core.GatePending)
 	ended(fresh("docs"), core.StateFailed, core.GatePassed, core.GateFailed)
-	ended(fresh("chat"), core.StateSucceeded, core.GatePending)
+	succeeded := ended(fresh("chat"), core.StateSucceeded, core.GatePending)
 	old := ended(fresh("feed"), core.StateFailed, core.GatePending)
 	mustExec(t, st, "UPDATE deployments SET finished_at = now() - interval '8 days' WHERE id = $1", old.ID)
 
@@ -564,46 +662,63 @@ func TestEndedWithPendingGates(t *testing.T) {
 		mustExec(t, st, "UPDATE deployments SET finished_at = now() - make_interval(mins => $2) WHERE id = $1", d.ID, i)
 	}
 
-	got, err := st.EndedWithPendingGates(t.Context(), 7*24*time.Hour, 10)
-	if err != nil {
-		t.Fatalf("EndedWithPendingGates: %v", err)
-	}
-	var ids []core.DeploymentID
-	gates := map[core.DeploymentID][]string{}
-	for _, p := range got {
-		ids = append(ids, p.Deployment.ID)
-		for _, r := range p.Results {
-			if r.DeploymentID != p.Deployment.ID || r.Status != core.GatePending {
-				t.Errorf("deployment %d result = %+v", p.Deployment.ID, r)
-			}
-			gates[p.Deployment.ID] = append(gates[p.Deployment.ID], r.Name)
+	settle := func(within time.Duration, limit int, want ...core.Deployment) map[core.DeploymentID][]string {
+		t.Helper()
+		got, err := st.SettleEndedGates(t.Context(), within, limit)
+		if err != nil {
+			t.Fatalf("SettleEndedGates(%s, %d): %v", within, limit, err)
 		}
-	}
-	var want []core.DeploymentID
-	for _, d := range order {
-		want = append(want, d.ID)
-	}
-	if !slices.Equal(ids, want) {
-		t.Fatalf("ids = %v, want %v, newest first", ids, want)
-	}
-	if !slices.Equal(gates[partly.ID], []string{"gate-0"}) {
-		t.Errorf("gates of %d = %v, want gate-0 only: a later deployment of the commit owns gate-1", partly.ID, gates[partly.ID])
-	}
-	if !slices.Equal(gates[failed.ID], []string{"gate-1"}) {
-		t.Errorf("gates of %d = %v, want the pending gate-1", failed.ID, gates[failed.ID])
-	}
-	wantDeployment, err := st.GetDeployment(t.Context(), partly.ID)
-	if err != nil || !reflect.DeepEqual(got[0].Deployment, wantDeployment) {
-		t.Errorf("deployment = %+v, want %+v (%v)", got[0].Deployment, wantDeployment, err)
+		var ids, wantIDs []core.DeploymentID
+		gates := map[core.DeploymentID][]string{}
+		for _, p := range got {
+			ids = append(ids, p.Deployment.ID)
+			for _, r := range p.Results {
+				if r.DeploymentID != p.Deployment.ID || r.Status != core.GateNotEvaluated || r.FinishedAt == nil {
+					t.Errorf("deployment %d result = %+v", p.Deployment.ID, r)
+				}
+				gates[p.Deployment.ID] = append(gates[p.Deployment.ID], r.Name)
+			}
+		}
+		for _, d := range want {
+			wantIDs = append(wantIDs, d.ID)
+		}
+		if !slices.Equal(ids, wantIDs) {
+			t.Fatalf("SettleEndedGates(%s, %d) = %v, want %v, newest first", within, limit, ids, wantIDs)
+		}
+		return gates
 	}
 
-	limited, err := st.EndedWithPendingGates(t.Context(), 7*24*time.Hour, 2)
-	if err != nil || len(limited) != 2 || limited[1].Deployment.ID != retried.ID {
-		t.Errorf("EndedWithPendingGates(limit 2) = %+v, %v; want the two newest", limited, err)
+	recent := settle(90*time.Second, 10, partly, retried)
+	if !slices.Equal(recent[partly.ID], []string{"gate-0"}) {
+		t.Errorf("gates of %d = %v, want gate-0 only: a later deployment of the commit owns gate-1", partly.ID, recent[partly.ID])
 	}
-	recent, err := st.EndedWithPendingGates(t.Context(), 90*time.Second, 10)
-	if err != nil || len(recent) != 2 {
-		t.Errorf("EndedWithPendingGates(90s) = %+v, %v; want the two that ended within it", recent, err)
+	if status, _ := gateStatusOf(t, st, partly.ID, "gate-1"); status != core.GateNotEvaluated {
+		t.Errorf("gate-1 of %d = %s, want not_evaluated in the database", partly.ID, status)
+	}
+	settle(7*24*time.Hour, 2, skipped, superseded)
+	rest := settle(7*24*time.Hour, 10, cancelled, failed)
+	if !slices.Equal(rest[failed.ID], []string{"gate-1"}) {
+		t.Errorf("gates of %d = %v, want the pending gate-1", failed.ID, rest[failed.ID])
+	}
+	settle(7*24*time.Hour, 10)
+
+	for _, d := range []core.Deployment{old, succeeded, active, later} {
+		if n := queryInt(t, st, "SELECT count(*) FROM gate_results WHERE deployment_id = $1 AND status = 'pending'", d.ID); n == 0 {
+			t.Errorf("deployment %d has no pending gate left, want it untouched", d.ID)
+		}
+	}
+}
+
+func TestSettleEndedGatesReturnsTheDeployment(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustAdvance(t, st, mustCreate(t, st, newDeployment("blog"), 0), core.StateFailed)
+	mustExec(t, st, "INSERT INTO gate_results (deployment_id, name, type, phase, status) VALUES ($1, 'health', 'health', 'after', 'pending')", d.ID)
+
+	got, err := st.SettleEndedGates(t.Context(), time.Hour, 10)
+	if err != nil || len(got) != 1 || !reflect.DeepEqual(got[0].Deployment, d) {
+		t.Fatalf("SettleEndedGates = %+v, %v; want deployment %+v", got, err, d)
 	}
 }
 

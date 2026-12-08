@@ -147,11 +147,11 @@ func newEngine(in engineInput) (engineWiring, error) {
 		func(ctx context.Context) error {
 			return e.RunStagingSweep(ctx, in.store, engine.DefaultStagingSweepInterval)
 		},
+		settleEndedAtStart(statusMirror, in.store, in.logger),
 	}
 	var drains []func(context.Context) error
 	if statusMirror != nil {
 		drains = append(drains, statusMirror.Close)
-		runs = append(runs, settleEndedAtStart(statusMirror, in.store, in.logger))
 	}
 	return engineWiring{engine: e, drains: drains, runs: runs}, nil
 }

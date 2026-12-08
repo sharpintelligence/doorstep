@@ -429,7 +429,7 @@ A freeze does not stop a staging run, but it stops the pin after it. Once the st
 
 ## When staging fails
 
-A failure in `staging` fails the deployment before anything is pinned: production is untouched, nothing is rolled back and no block is created. The next merge or a [manual deploy](operating.md#deploys) tries again with a fresh run. The failure reason names the gate or the limit that ran out, and for a timeout what was still pending, and the staging gates' results stay on the deployment page and as `doorstep/<app>/staging/<gate>` commit statuses; a staging gate still pending when another one failed is set to `error` with `Not evaluated: deployment failed`, at the latest when doorstep next starts ([gates.md](gates.md#how-gates-behave)).
+A failure in `staging` fails the deployment before anything is pinned: production is untouched, nothing is rolled back and no block is created. The next merge or a [manual deploy](operating.md#deploys) tries again with a fresh run. The failure reason names the gate or the limit that ran out, and for a timeout what was still pending, and the staging gates' results stay on the deployment page and as `doorstep/<app>/staging/<gate>` commit statuses; a staging gate still pending when another one failed ends as `not_evaluated` and its status is set to `error` with `Not evaluated: deployment failed` ([gates.md](gates.md#how-gates-behave)).
 
 ## Cleanup
 

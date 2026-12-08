@@ -9,14 +9,15 @@ import (
 type GateStatus string
 
 const (
-	GatePending GateStatus = "pending"
-	GatePassed  GateStatus = "passed"
-	GateFailed  GateStatus = "failed"
-	GateSkipped GateStatus = "skipped"
+	GatePending      GateStatus = "pending"
+	GatePassed       GateStatus = "passed"
+	GateFailed       GateStatus = "failed"
+	GateSkipped      GateStatus = "skipped"
+	GateNotEvaluated GateStatus = "not_evaluated"
 )
 
 func GateStatuses() []GateStatus {
-	return []GateStatus{GatePending, GatePassed, GateFailed, GateSkipped}
+	return []GateStatus{GatePending, GatePassed, GateFailed, GateSkipped, GateNotEvaluated}
 }
 
 func (s GateStatus) Valid() bool {
@@ -24,7 +25,7 @@ func (s GateStatus) Valid() bool {
 }
 
 func (s GateStatus) Terminal() bool {
-	return s == GatePassed || s == GateFailed || s == GateSkipped
+	return s == GatePassed || s == GateFailed || s == GateSkipped || s == GateNotEvaluated
 }
 
 type PendingGates struct {

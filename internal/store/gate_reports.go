@@ -161,7 +161,7 @@ func (s *Store) checkGateUndecided(ctx context.Context, r core.GateReport) error
 }
 
 func (s *Store) checkReportAgrees(ctx context.Context, r core.GateResult) error {
-	if !r.Status.Terminal() {
+	if !r.Status.Terminal() || r.Status == core.GateNotEvaluated {
 		return nil
 	}
 	var reported core.GateStatus

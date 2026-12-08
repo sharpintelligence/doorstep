@@ -634,6 +634,7 @@ func TestGateStatusesSettlePendingGatesWhenDeploymentEnds(t *testing.T) {
 			}
 			smoke.Status, smoke.Message = core.GateFailed, "smoke failed"
 			record(t, g, d, smoke)
+			health.Status = core.GateNotEvaluated
 			f.results.set(d.ID, checks, smoke, health, soak)
 
 			g.Notify(t.Context(), ended(tt.kind, &d))
@@ -808,17 +809,17 @@ func TestGateStatusesSettleEnded(t *testing.T) {
 	other := baseDeployment(46, core.StateFailed)
 	other.Target.App = "other"
 	ended := []core.PendingGates{
-		pending(failed, gate("health", core.GatePhaseAfter, core.GatePending, ""), gate("checks", core.GatePhaseBefore, core.GatePassed, "")),
-		pending(baseDeployment(43, core.StateCancelled), gate("window", core.GatePhaseBefore, core.GatePending, "")),
-		pending(baseDeployment(44, core.StateVerifying), gate("soak", core.GatePhaseAfter, core.GatePending, "")),
-		pending(baseDeployment(45, core.StateSucceeded), gate("e2e", core.GatePhaseAfter, core.GatePending, "")),
-		pending(other, gate("lock", core.GatePhaseBefore, core.GatePending, "")),
+		pending(failed, gate("health", core.GatePhaseAfter, core.GateNotEvaluated, ""), gate("checks", core.GatePhaseBefore, core.GatePassed, "")),
+		pending(baseDeployment(43, core.StateCancelled), gate("window", core.GatePhaseBefore, core.GateNotEvaluated, "")),
+		pending(baseDeployment(44, core.StateVerifying), gate("soak", core.GatePhaseAfter, core.GateNotEvaluated, "")),
+		pending(baseDeployment(45, core.StateSucceeded), gate("e2e", core.GatePhaseAfter, core.GateNotEvaluated, "")),
+		pending(other, gate("lock", core.GatePhaseBefore, core.GateNotEvaluated, "")),
 	}
 
-	if got := g.SettleEnded(t.Context(), ended, 10); got != 2 {
+	if got := g.SettleEnded(t.Context(), ended); got != 2 {
 		t.Errorf("SettleEnded = %d, want 2", got)
 	}
-	if got := g.SettleEnded(t.Context(), ended, 10); got != 2 {
+	if got := g.SettleEnded(t.Context(), ended); got != 2 {
 		t.Errorf("SettleEnded again = %d, want 2", got)
 	}
 	record(t, g, *failed, gate("health", core.GatePhaseAfter, core.GatePending, ""))
@@ -848,27 +849,35 @@ func TestGateStatusesSettleEnded(t *testing.T) {
 	}
 }
 
-func TestGateStatusesSettleEndedWithinBudget(t *testing.T) {
+func TestGateStatusesPostNotEvaluatedAsError(t *testing.T) {
 	t.Parallel()
 
-	f := newStatusFixture(t)
-	g := f.mirror(t)
-	ended := []core.PendingGates{
-		{Deployment: *baseDeployment(42, core.StateFailed), Results: []core.GateResult{
-			gate("health", core.GatePhaseAfter, core.GatePending, ""),
-			gate("soak", core.GatePhaseAfter, core.GatePending, ""),
-			gate("e2e", core.GatePhaseAfter, core.GatePending, ""),
-		}},
-		{Deployment: *baseDeployment(43, core.StateSkipped), Results: []core.GateResult{gate("window", core.GatePhaseBefore, core.GatePending, "")}},
+	tests := []struct {
+		name     string
+		messages bool
+		settle   bool
+		want     string
+	}{
+		{name: "after the settle", settle: true, want: "error: Not evaluated: deployment cancelled"},
+		{name: "after a restart", want: "error: Not evaluated"},
+		{name: "after a restart with messages", messages: true, want: "error: Not evaluated"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newStatusFixture(t)
+			g := f.mirror(t, func(o *GateStatusOptions) { o.Apps = map[string]GateStatusApp{"blog": {Messages: tt.messages}} })
+			d := *baseDeployment(42, core.StateCancelled)
+			if tt.settle {
+				g.Notify(t.Context(), ended(core.NotificationDeployCancelled, &d))
+			}
+			record(t, g, d, gate("window", core.GatePhaseBefore, core.GateNotEvaluated, "outside the window"))
+			closeMirror(t, g)
 
-	if got := g.SettleEnded(t.Context(), ended, 2); got != 2 {
-		t.Errorf("SettleEnded = %d, want the budget of 2", got)
-	}
-	closeMirror(t, g)
-	got := finalStatuses(f.posted())
-	if len(got) != 2 || got["doorstep/blog/before/window"] != "" {
-		t.Errorf("final statuses = %v, want the first two gates of the first deployment", got)
+			if got := finalStatuses(f.posted())["doorstep/blog/before/window"]; got != tt.want {
+				t.Errorf("window = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -877,11 +886,11 @@ func TestGateStatusesSettleEndedStopsWhenCancelled(t *testing.T) {
 
 	f := newStatusFixture(t)
 	g := f.mirror(t)
-	ended := []core.PendingGates{{Deployment: *baseDeployment(42, core.StateFailed), Results: []core.GateResult{gate("health", core.GatePhaseAfter, core.GatePending, "")}}}
+	ended := []core.PendingGates{{Deployment: *baseDeployment(42, core.StateFailed), Results: []core.GateResult{gate("health", core.GatePhaseAfter, core.GateNotEvaluated, "")}}}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if got := g.SettleEnded(ctx, ended, 10); got != 0 {
+	if got := g.SettleEnded(ctx, ended); got != 0 {
 		t.Errorf("SettleEnded = %d, want 0", got)
 	}
 	closeMirror(t, g)

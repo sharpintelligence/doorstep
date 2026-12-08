@@ -48,8 +48,8 @@ func (r GateReport) Validate() error {
 	}
 	switch r.Status {
 	case GatePending, GatePassed, GateFailed:
-	case GateSkipped:
-		errs = append(errs, errors.New("status skipped cannot be reported (want pending, passed or failed)"))
+	case GateSkipped, GateNotEvaluated:
+		errs = append(errs, fmt.Errorf("status %s cannot be reported (want pending, passed or failed)", r.Status))
 	default:
 		errs = append(errs, fmt.Errorf("unknown status %q (want pending, passed or failed)", r.Status))
 	}

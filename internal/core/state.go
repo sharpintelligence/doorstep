@@ -67,6 +67,10 @@ func (s State) Active() bool {
 	return slices.Contains(ActiveStates(), s)
 }
 
+func (s State) SettlesGates() bool {
+	return s == StateFailed || s == StateCancelled || s == StateSuperseded || s == StateSkipped
+}
+
 func ActiveStates() []State {
 	return []State{StateResolving, StateStaging, StatePinning, StateSyncing, StateVerifying}
 }

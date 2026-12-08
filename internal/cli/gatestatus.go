@@ -37,11 +37,10 @@ func newGateStatusMirror(catalog config.Catalog, cfg config.Config, githubApp *g
 const (
 	settleEndedWithin      = 7 * 24 * time.Hour
 	settleEndedDeployments = 50
-	settleEndedStatuses    = 200
 )
 
 type endedDeployments interface {
-	EndedWithPendingGates(ctx context.Context, within time.Duration, limit int) ([]core.PendingGates, error)
+	SettleEndedGates(ctx context.Context, within time.Duration, limit int) ([]core.PendingGates, error)
 }
 
 func settleEndedAtStart(mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) func(context.Context) error {
@@ -53,17 +52,20 @@ func settleEndedAtStart(mirror *notify.GateStatuses, ended endedDeployments, log
 }
 
 func settleEnded(ctx context.Context, mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) {
-	pending, err := ended.EndedWithPendingGates(ctx, settleEndedWithin, settleEndedDeployments)
+	settled, err := ended.SettleEndedGates(ctx, settleEndedWithin, settleEndedDeployments)
 	if err != nil {
 		if ctx.Err() == nil {
-			logger.WarnContext(ctx, "cannot find ended deployments with pending gate commit statuses", slog.Any("error", err))
+			logger.WarnContext(ctx, "cannot settle pending gates of ended deployments", slog.Any("error", err))
 		}
 		return
 	}
-	settled := mirror.SettleEnded(ctx, pending, settleEndedStatuses)
-	logger.InfoContext(ctx, "settled pending gate commit statuses of ended deployments",
-		slog.Int("deployments", len(pending)),
-		slog.Int("statuses", settled),
+	statuses := 0
+	if mirror != nil {
+		statuses = mirror.SettleEnded(ctx, settled)
+	}
+	logger.InfoContext(ctx, "settled pending gates of ended deployments",
+		slog.Int("deployments", len(settled)),
+		slog.Int("statuses", statuses),
 	)
 }
 

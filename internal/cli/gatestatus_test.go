@@ -168,7 +168,7 @@ type endedStore struct {
 	limit   int
 }
 
-func (s *endedStore) EndedWithPendingGates(_ context.Context, within time.Duration, limit int) ([]core.PendingGates, error) {
+func (s *endedStore) SettleEndedGates(_ context.Context, within time.Duration, limit int) ([]core.PendingGates, error) {
 	s.within, s.limit = within, limit
 	return s.pending, s.err
 }
@@ -183,27 +183,36 @@ func TestSettleEnded(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		store   *endedStore
-		want    []githubtest.Status
-		wantLog string
+		name     string
+		store    *endedStore
+		noMirror bool
+		want     []githubtest.Status
+		wantLog  string
 	}{
 		{
 			name: "settles pending gates",
 			store: &endedStore{pending: []core.PendingGates{
-				failedWithPending(4, core.GateResult{DeploymentID: 4, Name: "staging-health", Type: "health", Phase: core.GatePhaseStaging, Status: core.GatePending}),
-				failedWithPending(5, core.GateResult{DeploymentID: 5, Name: "soak", Type: "soak", Phase: core.GatePhaseAfter, Status: core.GatePending}),
+				failedWithPending(4, core.GateResult{DeploymentID: 4, Name: "staging-health", Type: "health", Phase: core.GatePhaseStaging, Status: core.GateNotEvaluated}),
+				failedWithPending(5, core.GateResult{DeploymentID: 5, Name: "soak", Type: "soak", Phase: core.GatePhaseAfter, Status: core.GateNotEvaluated}),
 			}},
 			want: []githubtest.Status{
 				{Context: "doorstep/blog/staging/staging-health", State: "error", Description: "Not evaluated: deployment failed"},
 				{Context: "doorstep/blog/after/soak", State: "error", Description: "Not evaluated: deployment failed"},
 			},
-			wantLog: `msg="settled pending gate commit statuses of ended deployments" deployments=2 statuses=2`,
+			wantLog: `msg="settled pending gates of ended deployments" deployments=2 statuses=2`,
+		},
+		{
+			name: "settles the database without the mirror",
+			store: &endedStore{pending: []core.PendingGates{
+				failedWithPending(4, core.GateResult{DeploymentID: 4, Name: "staging-health", Type: "health", Phase: core.GatePhaseStaging, Status: core.GateNotEvaluated}),
+			}},
+			noMirror: true,
+			wantLog:  `msg="settled pending gates of ended deployments" deployments=1 statuses=0`,
 		},
 		{
 			name:    "store fails",
 			store:   &endedStore{err: errors.New("database is down")},
-			wantLog: `level=WARN msg="cannot find ended deployments with pending gate commit statuses" error="database is down"`,
+			wantLog: `level=WARN msg="cannot settle pending gates of ended deployments" error="database is down"`,
 		},
 	}
 	for _, tt := range tests {
@@ -222,7 +231,11 @@ func TestSettleEnded(t *testing.T) {
 				t.Fatalf("newGateStatusMirror = %v, %v", mirror, err)
 			}
 			var logs bytes.Buffer
-			settleEnded(t.Context(), mirror, tt.store, slog.New(slog.NewTextHandler(&logs, nil)))
+			sweepMirror := mirror
+			if tt.noMirror {
+				sweepMirror = nil
+			}
+			settleEnded(t.Context(), sweepMirror, tt.store, slog.New(slog.NewTextHandler(&logs, nil)))
 			closeCtx, stop := context.WithTimeout(t.Context(), 30*time.Second)
 			defer stop()
 			if err := mirror.Close(closeCtx); err != nil {

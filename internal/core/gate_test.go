@@ -37,6 +37,7 @@ func TestGateStatusTerminal(t *testing.T) {
 		{GatePassed, true},
 		{GateFailed, true},
 		{GateSkipped, true},
+		{GateNotEvaluated, true},
 		{"", false},
 		{"running", false},
 	}
@@ -82,6 +83,7 @@ func TestAggregateGateStatus(t *testing.T) {
 		{name: "failed wins over passed", statuses: []GateStatus{GateFailed, GatePassed}, want: GateFailed},
 		{name: "failed after pending and skipped", statuses: []GateStatus{GateSkipped, GatePending, GateFailed}, want: GateFailed},
 		{name: "unknown status holds", statuses: []GateStatus{GatePassed, "running"}, want: GatePending},
+		{name: "not evaluated holds", statuses: []GateStatus{GatePassed, GateNotEvaluated}, want: GatePending},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
