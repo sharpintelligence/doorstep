@@ -19,7 +19,14 @@ import (
 	"go.yaml.in/yaml/v3"
 	"sigs.k8s.io/kustomize/api/krusty"
 	"sigs.k8s.io/kustomize/kyaml/filesys"
+	"sigs.k8s.io/kustomize/kyaml/openapi"
+	kyaml "sigs.k8s.io/kustomize/kyaml/yaml"
 )
+
+func TestMain(m *testing.M) {
+	openapi.SchemaForResourceType(kyaml.TypeMeta{})
+	os.Exit(m.Run())
+}
 
 func render(t *testing.T, dir string) []document {
 	t.Helper()
