@@ -91,7 +91,7 @@ type PinWriter interface {
 }
 
 type SyncWatcher interface {
-	WaitSynced(ctx context.Context, t core.Target, revision string) (core.SyncStatus, error)
+	WaitSynced(ctx context.Context, t core.Target, revision string, digest core.Digest) (core.SyncStatus, error)
 	Check(ctx context.Context, t core.Target, revision string) (core.SyncStatus, error)
 	Health(ctx context.Context, t core.Target) (core.Health, error)
 }

@@ -51,3 +51,32 @@ func TestPodStatusHealthy(t *testing.T) {
 		})
 	}
 }
+
+func TestPodStatusCrashing(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		pod       PodStatus
+		container ContainerStatus
+		want      bool
+	}{
+		{name: "crash loop", container: ContainerStatus{Waiting: "CrashLoopBackOff", Terminated: "Error", ExitCode: 1, Restarts: 3}, want: true},
+		{name: "restarting after an OOM kill", container: ContainerStatus{Terminated: "OOMKilled", ExitCode: 137, Restarts: 2}, want: true},
+		{name: "OOM killed before any restart", container: ContainerStatus{Terminated: "OOMKilled", ExitCode: 137}},
+		{name: "running again after an OOM kill", pod: PodStatus{Ready: true}, container: ContainerStatus{Ready: true, Terminated: "OOMKilled", Restarts: 1}},
+		{name: "image pull back-off", container: ContainerStatus{Waiting: "ImagePullBackOff"}},
+		{name: "creating", container: ContainerStatus{Waiting: "ContainerCreating"}},
+		{name: "terminating", pod: PodStatus{Terminating: true}, container: ContainerStatus{Waiting: "CrashLoopBackOff", Restarts: 3}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			pod := tt.pod
+			pod.Containers = []ContainerStatus{tt.container}
+			if got := pod.Crashing(); got != tt.want {
+				t.Errorf("Crashing() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

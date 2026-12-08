@@ -32,6 +32,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if token := r.URL.Query().Get("continue"); token != "" {
 		key += "#" + token
 	}
+	if selector := r.URL.Query().Get("labelSelector"); selector != "" {
+		key += "?" + selector
+	}
 	body, ok := f.lists[key]
 	status := f.status
 	f.mu.Unlock()
@@ -45,6 +48,12 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		_, _ = w.Write([]byte(body))
 	}
+}
+
+func (f *fakeAPI) set(key, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lists[key] = body
 }
 
 func (f *fakeAPI) seen() []string {
@@ -164,7 +173,7 @@ func TestReaderPods(t *testing.T) {
 			Containers: []core.ContainerStatus{{Name: "app", Ready: true}},
 		},
 		{
-			Namespace: "blog", Name: "web-5d9c-abcde", Node: "pi-1", Workload: deployment,
+			Namespace: "blog", Name: "web-5d9c-abcde", Node: "pi-1", Workload: deployment, Revision: "5d9c",
 			Images: []string{newImage, "ghcr.io/example-user/blog@sha256:9999999999999999999999999999999999999999999999999999999999999999"},
 			Phase:  "Running", Scheduled: true,
 			Containers: []core.ContainerStatus{{Name: "app", Restarts: 5, Waiting: "CrashLoopBackOff", Terminated: "OOMKilled", ExitCode: 137, Message: "back-off 5m0s restarting failed container"}},
@@ -174,7 +183,7 @@ func TestReaderPods(t *testing.T) {
 			Phase: "Pending", Message: "0/3 nodes are available: 3 Insufficient memory.", Terminating: true,
 		},
 		{
-			Namespace: "blog", Name: "api-6f-1", Node: "pi-1", Workload: rollout, Images: []string{"busybox:1", newImage},
+			Namespace: "blog", Name: "api-6f-1", Node: "pi-1", Workload: rollout, Revision: "6f", Images: []string{"busybox:1", newImage},
 			Phase: "Running", Ready: true, Scheduled: true,
 			Containers: []core.ContainerStatus{{Name: "migrate", Terminated: "Completed"}, {Name: "app", Ready: true}},
 		},
@@ -316,5 +325,82 @@ func TestReaderPodsPages(t *testing.T) {
 				t.Errorf("made %d requests, want at most %d", len(requests), pods.MaxListPages)
 			}
 		})
+	}
+}
+
+func TestVersionPods(t *testing.T) {
+	t.Parallel()
+
+	const (
+		path     = "/api/v1/namespaces/blog/pods"
+		selected = path + "?pod-template-hash in (2b)"
+	)
+	digest := core.Digest("sha256:2222222222222222222222222222222222222222222222222222222222222222")
+	oldImage := "ghcr.io/example-user/blog@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	previous := podJSON("web-1a-x", "blog", "ReplicaSet", "web-1a", map[string]string{"pod-template-hash": "1a"}, func(p map[string]any) {
+		p["spec"].(map[string]any)["containers"] = []map[string]any{{"name": "app", "image": oldImage}}
+		p["status"].(map[string]any)["containerStatuses"] = []map[string]any{{"name": "app", "ready": true, "image": oldImage}}
+	})
+	current := podJSON("web-2b-y", "blog", "ReplicaSet", "web-2b", map[string]string{"pod-template-hash": "2b"}, nil)
+	api := &fakeAPI{lists: map[string]string{
+		path:     list(previous, current),
+		selected: list(current),
+	}}
+	version := newReader(t, api).Version(digest)
+	workloads := []core.Workload{{Group: "apps", Kind: "Deployment", Namespace: "blog", Name: "web"}}
+
+	poll := func() []string {
+		t.Helper()
+		found, err := version.Pods(t.Context(), workloads)
+		if err != nil {
+			t.Fatalf("Pods: %v", err)
+		}
+		var names []string
+		for _, p := range found {
+			names = append(names, p.Name)
+		}
+		return names
+	}
+	for range 2 {
+		if got := poll(); !reflect.DeepEqual(got, []string{"web-2b-y"}) {
+			t.Fatalf("Pods = %v, want only the pod running the digest", got)
+		}
+	}
+	api.set(selected, list())
+	if got := poll(); !reflect.DeepEqual(got, []string{"web-2b-y"}) {
+		t.Fatalf("Pods = %v, want the pod found by listing the namespace again", got)
+	}
+	want := []string{
+		"GET " + path + "?limit=500",
+		"GET " + path + "?labelSelector=pod-template-hash+in+%282b%29&limit=500",
+		"GET " + path + "?labelSelector=pod-template-hash+in+%282b%29&limit=500",
+		"GET " + path + "?limit=500",
+	}
+	if got := api.seen(); !reflect.DeepEqual(got, want) {
+		t.Errorf("requests =\n%v\nwant\n%v", got, want)
+	}
+}
+
+func TestVersionPodsWithoutACommonRevisionLabel(t *testing.T) {
+	t.Parallel()
+
+	web := podJSON("web-2b-y", "blog", "ReplicaSet", "web-2b", map[string]string{"pod-template-hash": "2b"}, nil)
+	db := podJSON("db-0", "blog", "StatefulSet", "db", map[string]string{"controller-revision-hash": "db-7c"}, nil)
+	api := &fakeAPI{lists: map[string]string{"/api/v1/namespaces/blog/pods": list(web, db)}}
+	version := newReader(t, api).Version(core.Digest("sha256:2222222222222222222222222222222222222222222222222222222222222222"))
+	workloads := []core.Workload{
+		{Group: "apps", Kind: "Deployment", Namespace: "blog", Name: "web"},
+		{Group: "apps", Kind: "StatefulSet", Namespace: "blog", Name: "db"},
+	}
+	for range 2 {
+		found, err := version.Pods(t.Context(), workloads)
+		if err != nil || len(found) != 2 {
+			t.Fatalf("Pods = %+v, %v, want both pods", found, err)
+		}
+	}
+	for _, request := range api.seen() {
+		if strings.Contains(request, "labelSelector") {
+			t.Errorf("request %s selects by label, want whole-namespace lists when the pods share no revision label", request)
+		}
 	}
 }

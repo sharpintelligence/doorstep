@@ -141,7 +141,7 @@ The base grants `get`, `list` and `watch` on `applications.argoproj.io` cluster-
 
 Outside a cluster, doorstep uses a kubeconfig only when named (`--kubeconfig`). Exec and auth-provider plugins are not supported; run `kubectl proxy` and point a kubeconfig at it.
 
-The `job` gate needs `components/job-gate`. Retry diagnostics need `components/pod-diagnostics` plus a RoleBinding to `doorstep-pods-reader` in each namespace your workloads run in; pod lists include container args and literal env values, so bind only what you need and keep secrets in Secrets. A binding for one namespace:
+The `job` gate needs `components/job-gate`. Retry diagnostics, and failing a deploy within a minute or two when its new pods crash-loop, need `components/pod-diagnostics` plus a RoleBinding to `doorstep-pods-reader` in each namespace your workloads run in; pod lists include container args and literal env values, so bind only what you need and keep secrets in Secrets. A binding for one namespace:
 
 ```yaml kubernetes
 apiVersion: rbac.authorization.k8s.io/v1

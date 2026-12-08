@@ -1,6 +1,9 @@
 package core
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type Workload struct {
 	Group     string
@@ -14,6 +17,7 @@ type PodStatus struct {
 	Name        string
 	Node        string
 	Workload    Workload
+	Revision    string
 	Images      []string
 	Phase       string
 	Reason      string
@@ -49,4 +53,12 @@ func (p PodStatus) Runs(digest Digest) bool {
 
 func (p PodStatus) Healthy() bool {
 	return p.Ready && !p.Terminating
+}
+
+func (p PodStatus) Crashing() bool {
+	return !p.Ready && !p.Terminating && slices.ContainsFunc(p.Containers, ContainerStatus.Crashing)
+}
+
+func (c ContainerStatus) Crashing() bool {
+	return !c.Ready && (c.Waiting == "CrashLoopBackOff" || (c.Terminated == "OOMKilled" && c.Restarts > 0))
 }

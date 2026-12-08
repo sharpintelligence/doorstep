@@ -18,6 +18,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/kube"
 	"github.com/sharpintelligence/doorstep/internal/logging"
+	"github.com/sharpintelligence/doorstep/internal/pods"
 )
 
 type repoOpener interface {
@@ -83,6 +84,13 @@ func newSyncWatcher(cfg config.Config, catalog config.Catalog, lookupEnv LookupE
 	opts := argocd.Options{Client: client, Applications: syncApplications(catalog), Logger: logger}
 	if githubApp != nil {
 		opts.Ancestry = githubAncestry{repos: githubApp, logger: logger}
+	}
+	if cfg.Kubernetes.PodDiagnostics {
+		reader, err := pods.New(client, logger)
+		if err != nil {
+			return nil, fmt.Errorf("pod diagnostics: %w", err)
+		}
+		opts.Pods = func(digest core.Digest) argocd.VersionPods { return reader.Version(digest) }
 	}
 	return argocd.New(opts)
 }

@@ -8,6 +8,7 @@ import (
 var (
 	ErrSyncTimeout        = errors.New("sync timed out")
 	ErrSyncDegraded       = errors.New("application stayed degraded")
+	ErrSyncCrashLooping   = errors.New("new pods kept crashing")
 	ErrSyncFailed         = errors.New("sync failed")
 	ErrSyncTargetNotFound = errors.New("sync target not found")
 	ErrSyncUnavailable    = errors.New("sync status unavailable")
@@ -112,6 +113,7 @@ const (
 	SyncReasonFailed         SyncFailureReason = "sync_failed"
 	SyncReasonDegraded       SyncFailureReason = "degraded"
 	SyncReasonStayedDegraded SyncFailureReason = "stayed_degraded"
+	SyncReasonCrashLooping   SyncFailureReason = "crash_looping"
 	SyncReasonProgressing    SyncFailureReason = "progressing"
 	SyncReasonSuspended      SyncFailureReason = "suspended"
 	SyncReasonMissing        SyncFailureReason = "missing"
@@ -134,7 +136,7 @@ func (r SyncFailureReason) Class(automatedSync bool) FailureClass {
 	switch r {
 	case SyncReasonNotObserved, SyncReasonError, SyncReasonUnavailable:
 		return FailureTransient
-	case SyncReasonDegraded, SyncReasonStayedDegraded:
+	case SyncReasonDegraded, SyncReasonStayedDegraded, SyncReasonCrashLooping:
 		return FailureVersion
 	case SyncReasonNotFound, SyncReasonForbidden, SyncReasonUntracked:
 		return FailureConfiguration

@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -19,6 +20,7 @@ import (
 
 const (
 	DefaultResyncInterval = 30 * time.Second
+	PodPollInterval       = 15 * time.Second
 
 	watchGrace     = 5 * time.Second
 	initialBackoff = time.Second
@@ -47,10 +49,15 @@ type API interface {
 	Stream(ctx context.Context, path string, query url.Values) (io.ReadCloser, error)
 }
 
+type VersionPods interface {
+	Pods(ctx context.Context, workloads []core.Workload) ([]core.PodStatus, error)
+}
+
 type Options struct {
 	Client         API
 	Applications   map[core.Target]Application
 	Ancestry       Ancestry
+	Pods           func(core.Digest) VersionPods
 	ResyncInterval time.Duration
 	DegradedGrace  time.Duration
 	Wait           func(ctx context.Context, d time.Duration) error
@@ -62,6 +69,7 @@ type Watcher struct {
 	client   API
 	apps     map[core.Target]Application
 	ancestry Ancestry
+	pods     func(core.Digest) VersionPods
 	resync   time.Duration
 	grace    time.Duration
 	wait     func(ctx context.Context, d time.Duration) error
@@ -98,6 +106,7 @@ func New(opts Options) (*Watcher, error) {
 		client:   opts.Client,
 		apps:     apps,
 		ancestry: opts.Ancestry,
+		pods:     opts.Pods,
 		resync:   opts.ResyncInterval,
 		grace:    opts.DegradedGrace,
 		wait:     opts.Wait,
@@ -181,7 +190,7 @@ func (w *Watcher) read(ctx context.Context, t core.Target, pin string) (core.Syn
 	return assessFor(obj, app, pin, contains.check(ctx), w.now()), nil
 }
 
-func (w *Watcher) WaitSynced(ctx context.Context, t core.Target, revision string) (core.SyncStatus, error) {
+func (w *Watcher) WaitSynced(ctx context.Context, t core.Target, revision string, digest core.Digest) (core.SyncStatus, error) {
 	if err := core.ValidateCommitSHA(revision); err != nil {
 		return core.SyncStatus{}, fmt.Errorf("argocd: %w", err)
 	}
@@ -192,12 +201,22 @@ func (w *Watcher) WaitSynced(ctx context.Context, t core.Target, revision string
 	waitCtx, cancel := context.WithTimeoutCause(ctx, app.SyncTimeout, core.ErrSyncTimeout)
 	defer cancel()
 	run := &waitRun{watcher: w, app: app, target: t, pin: revision, contains: newContainment(w, app, revision)}
-	status, err := run.loop(waitCtx)
+	loopCtx, stop := context.WithCancelCause(waitCtx)
+	var polling sync.WaitGroup
+	if w.pods != nil && digest != "" {
+		pods := w.pods(digest)
+		polling.Go(func() { run.pollPods(loopCtx, pods, stop) })
+	}
+	status, err := run.loop(loopCtx)
+	stop(context.Canceled)
+	polling.Wait()
 	switch {
 	case err == nil:
 		return status, nil
 	case ctx.Err() != nil:
 		return run.last, ctx.Err()
+	case errors.Is(err, context.Canceled) && errors.Is(context.Cause(loopCtx), core.ErrSyncCrashLooping):
+		return run.crashed(ctx)
 	case errors.Is(context.Cause(waitCtx), core.ErrSyncTimeout):
 		return run.timedOut(waitCtx)
 	default:
@@ -220,6 +239,11 @@ type waitRun struct {
 	revision string
 	reached  bool
 	degraded time.Time
+
+	mu        sync.Mutex
+	workloads []core.Workload
+	atPin     bool
+	crash     string
 }
 
 func (r *waitRun) loop(ctx context.Context) (core.SyncStatus, error) {
@@ -255,6 +279,9 @@ func (r *waitRun) observe(ctx context.Context, obj application) (core.SyncStatus
 	now := r.watcher.now()
 	status := assessFor(obj, r.app, r.pin, r.contains.check(ctx), now)
 	r.last, r.observed = status, true
+	r.mu.Lock()
+	r.workloads, r.atPin = workloads(obj), status.Reached
+	r.mu.Unlock()
 	r.logTransitions(ctx, status)
 	switch {
 	case status.Ready():
@@ -394,6 +421,102 @@ func (r *waitRun) timedOut(ctx context.Context) (core.SyncStatus, error) {
 		slog.String("message", status.Failure.Message),
 	)...)
 	return status, fmt.Errorf("argocd: %w after %s: %s", core.ErrSyncTimeout, timeout, status.Failure.Message)
+}
+
+func (r *waitRun) pollPods(ctx context.Context, pods VersionPods, stop context.CancelCauseFunc) {
+	crashing := make(map[string]time.Time)
+	for r.watcher.wait(ctx, PodPollInterval) == nil {
+		r.mu.Lock()
+		workloads, atPin := r.workloads, r.atPin
+		r.mu.Unlock()
+		if !atPin || len(workloads) == 0 {
+			continue
+		}
+		found, err := pods.Pods(ctx, workloads)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case kube.IsForbidden(err):
+			r.watcher.logger.WarnContext(ctx, "pod diagnostics cannot list the new version's pods; waiting on the Application alone", r.attrs(slog.String("error", err.Error()))...)
+			return
+		case err != nil:
+			r.watcher.logger.DebugContext(ctx, "listing the new version's pods failed", r.attrs(slog.String("error", err.Error()))...)
+			continue
+		}
+		if crash := r.crashPastGrace(found, crashing); crash != "" {
+			r.mu.Lock()
+			r.crash = crash
+			r.mu.Unlock()
+			stop(core.ErrSyncCrashLooping)
+			return
+		}
+	}
+}
+
+func (r *waitRun) crashPastGrace(found []core.PodStatus, crashing map[string]time.Time) string {
+	now := r.watcher.now()
+	unhealthy := make(map[string]bool, len(found))
+	var crash string
+	for _, p := range found {
+		key := p.Namespace + "/" + p.Name
+		if p.Healthy() {
+			continue
+		}
+		unhealthy[key] = true
+		if !p.Crashing() {
+			continue
+		}
+		since, ok := crashing[key]
+		if !ok || since.After(now) {
+			crashing[key] = now
+			continue
+		}
+		if crash == "" && now.Sub(since) >= r.watcher.grace {
+			crash = crashMessage(p, r.watcher.grace)
+		}
+	}
+	for key := range crashing {
+		if !unhealthy[key] {
+			delete(crashing, key)
+		}
+	}
+	return crash
+}
+
+func crashMessage(p core.PodStatus, grace time.Duration) string {
+	for _, c := range p.Containers {
+		if !c.Crashing() {
+			continue
+		}
+		state := "in " + c.Waiting
+		if c.Terminated == "OOMKilled" {
+			state = "restarting after OOMKilled"
+		}
+		text := fmt.Sprintf("pod %s/%s of the new version", p.Namespace, p.Name)
+		if p.Node != "" {
+			text += " on node " + p.Node
+		}
+		text += fmt.Sprintf(" has been %s for %s: container %s", state, grace, c.Name)
+		if c.ExitCode != 0 {
+			text += fmt.Sprintf(" exited with code %d", c.ExitCode)
+		}
+		if c.Message != "" {
+			text += ": " + c.Message
+		}
+		return cut(text)
+	}
+	return ""
+}
+
+func (r *waitRun) crashed(ctx context.Context) (core.SyncStatus, error) {
+	status := r.last
+	status.Failure = &core.SyncFailure{
+		Reason:  core.SyncReasonCrashLooping,
+		Class:   core.SyncReasonCrashLooping.Class(true),
+		Message: r.crash,
+	}
+	r.watcher.logger.WarnContext(ctx, "the new version's pods kept crashing", r.attrs(slog.String("argocd_revision", status.Revision), slog.String("message", r.crash))...)
+	return status, fmt.Errorf("argocd: %w at %s: %s", core.ErrSyncCrashLooping, status.Revision, r.crash)
 }
 
 func (r *waitRun) logTransitions(ctx context.Context, status core.SyncStatus) {

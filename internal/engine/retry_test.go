@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func lastEventData(t *testing.T, h *harness) eventData {
 	return decodeEventData(t, recorded[len(recorded)-1])
 }
 
-func degradedSync(context.Context, string) (core.SyncStatus, error) {
+func degradedSync(context.Context, string, core.Digest) (core.SyncStatus, error) {
 	return core.SyncStatus{Failure: &core.SyncFailure{Reason: core.SyncReasonDegraded, Class: core.FailureVersion, Message: "pod pending"}},
 		fmt.Errorf("argocd: %w after 10m", core.ErrSyncTimeout)
 }
@@ -136,9 +137,9 @@ func TestHandleRetryWaitsOutTheBackoff(t *testing.T) {
 	h := newHarness()
 	var failing atomic.Bool
 	failing.Store(true)
-	h.sync.waitFn = func(ctx context.Context, revision string) (core.SyncStatus, error) {
+	h.sync.waitFn = func(ctx context.Context, revision string, _ core.Digest) (core.SyncStatus, error) {
 		if failing.Load() {
-			return degradedSync(ctx, revision)
+			return degradedSync(ctx, revision, "")
 		}
 		return syncedStatus(), nil
 	}
@@ -380,9 +381,9 @@ func TestHandleRollbackIsRetried(t *testing.T) {
 
 	h := newHarness()
 	var calls atomic.Int32
-	h.sync.waitFn = func(ctx context.Context, revision string) (core.SyncStatus, error) {
+	h.sync.waitFn = func(ctx context.Context, revision string, _ core.Digest) (core.SyncStatus, error) {
 		if calls.Add(1) == 1 {
-			return degradedSync(ctx, revision)
+			return degradedSync(ctx, revision, "")
 		}
 		return syncedStatus(), nil
 	}
@@ -463,9 +464,9 @@ func TestHandleAfterGateFailureCountsEarlierAttempts(t *testing.T) {
 
 	h := newHarness()
 	var waits atomic.Int32
-	h.sync.waitFn = func(ctx context.Context, revision string) (core.SyncStatus, error) {
+	h.sync.waitFn = func(ctx context.Context, revision string, _ core.Digest) (core.SyncStatus, error) {
 		if waits.Add(1) == 1 {
-			return degradedSync(ctx, revision)
+			return degradedSync(ctx, revision, "")
 		}
 		return syncedStatus(), nil
 	}
@@ -542,9 +543,22 @@ type degradedRun struct {
 	pods    []core.PodStatus
 	grace   time.Duration
 	message string
+
+	mu      sync.Mutex
+	digests []core.Digest
 }
 
 func newDegradedRun(t *testing.T, pods []core.PodStatus) *degradedRun {
+	t.Helper()
+	return newWatchedRun(t, pods, false)
+}
+
+func newCrashLoopRun(t *testing.T, pods []core.PodStatus) *degradedRun {
+	t.Helper()
+	return newWatchedRun(t, pods, true)
+}
+
+func newWatchedRun(t *testing.T, pods []core.PodStatus, pollPods bool) *degradedRun {
 	t.Helper()
 	r := &degradedRun{
 		h:       newHarness(),
@@ -556,16 +570,30 @@ func newDegradedRun(t *testing.T, pods []core.PodStatus) *degradedRun {
 	app := argocdtest.Synced("argocd", "blog", "https://github.com/example-user/homelab", pinSHA)
 	app.Health = "Degraded"
 	app.HealthMessage = r.message
+	watcherOpts := argocd.Options{
+		Applications:  map[core.Target]argocd.Application{target: {Namespace: "argocd", Name: "blog", SyncTimeout: syncTimeout}},
+		DegradedGrace: r.grace,
+		Wait: func(ctx context.Context, d time.Duration) error {
+			return sleepFor(ctx, min(d, 10*time.Millisecond))
+		},
+	}
+	if pollPods {
+		app.Health, app.HealthMessage = "Progressing", ""
+		app.Resources = []argocdtest.Resource{{Group: "apps", Kind: "Deployment", Namespace: "blog", Name: "blog", Status: "Synced", Health: "Progressing"}}
+		watcherOpts.Pods = func(digest core.Digest) argocd.VersionPods {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.digests = append(r.digests, digest)
+			return versionPods(pods)
+		}
+	}
 	srv.Set(app)
 	client, err := kube.New(kube.Config{Server: srv.URL}, kube.Options{})
 	if err != nil {
 		t.Fatalf("kube.New: %v", err)
 	}
-	watcher, err := argocd.New(argocd.Options{
-		Client:        client,
-		Applications:  map[core.Target]argocd.Application{target: {Namespace: "argocd", Name: "blog", SyncTimeout: syncTimeout}},
-		DegradedGrace: r.grace,
-	})
+	watcherOpts.Client = client
+	watcher, err := argocd.New(watcherOpts)
 	if err != nil {
 		t.Fatalf("argocd.New: %v", err)
 	}
@@ -582,8 +610,8 @@ func newDegradedRun(t *testing.T, pods []core.PodStatus) *degradedRun {
 	if err != nil {
 		t.Fatalf("retry.New: %v", err)
 	}
-	r.h.sync.waitFn = func(ctx context.Context, revision string) (core.SyncStatus, error) {
-		return watcher.WaitSynced(ctx, target, revision)
+	r.h.sync.waitFn = func(ctx context.Context, revision string, digest core.Digest) (core.SyncStatus, error) {
+		return watcher.WaitSynced(ctx, target, revision, digest)
 	}
 	r.h.policy.decide = func(f engine.Failure) engine.Decision {
 		decision, err := policy.Decide(t.Context(), f)
@@ -597,6 +625,23 @@ func newDegradedRun(t *testing.T, pods []core.PodStatus) *degradedRun {
 
 func (r *degradedRun) Pods(context.Context, core.Deployment) ([]core.PodStatus, error) {
 	return r.pods, nil
+}
+
+type versionPods []core.PodStatus
+
+func (v versionPods) Pods(context.Context, []core.Workload) ([]core.PodStatus, error) {
+	return v, nil
+}
+
+func sleepFor(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (r *degradedRun) attempt(t *testing.T, id core.DeploymentID) engine.Result {
@@ -676,4 +721,63 @@ func TestHandleDegradedAppFailsAfterTheGraceNotTheSyncTimeout(t *testing.T) {
 		r.attempt(t, d.ID)
 		r.assertVersionFailure(t, d.ID, 2)
 	})
+}
+
+func TestHandleCrashLoopingPodsFailTheFirstAttempt(t *testing.T) {
+	t.Parallel()
+
+	crashing := core.PodStatus{
+		Namespace: "blog", Name: "blog-2b-a", Node: "pi-1", Phase: "Running", Scheduled: true,
+		Images:     []string{"ghcr.io/example-user/blog@" + string(digestNew)},
+		Containers: []core.ContainerStatus{{Name: "app", Restarts: 4, Waiting: "CrashLoopBackOff", Terminated: "Error", ExitCode: 1}},
+	}
+	r := newCrashLoopRun(t, []core.PodStatus{crashing})
+	d := r.h.store.add(in(core.StateSyncing, deploy()))
+	r.attempt(t, d.ID)
+
+	got := r.h.store.deployment(d.ID)
+	want := "the new version's pods kept crashing during the sync (crash_looping): pod blog/blog-2b-a of the new version on node pi-1 has been in CrashLoopBackOff for 200ms: container app exited with code 1"
+	if got.State != core.StateFailed || got.FailureReason != want {
+		t.Fatalf("deployment = %s %q, want failed with %q", got.State, got.FailureReason, want)
+	}
+	data := lastEventData(t, r.h)
+	if data.FailureClass != core.FailureVersion || data.SyncReason != core.SyncReasonCrashLooping || data.Decision != engine.DecisionVersionCaused || !data.RollbackEligible || data.Attempts != 1 {
+		t.Errorf("failed event data = %+v", data)
+	}
+	if retries := r.h.metrics.retries(); len(retries) != 0 {
+		t.Errorf("retries = %v, want none", retries)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.digests) != 1 || r.digests[0] != digestNew {
+		t.Errorf("pods polled for digests %v, want %s", r.digests, digestNew)
+	}
+}
+
+func TestHandleWatchesPodsOnlyForDeploys(t *testing.T) {
+	t.Parallel()
+
+	bad := in(core.StateFailed, deploy())
+	tests := []struct {
+		name       string
+		deployment core.Deployment
+		want       core.Digest
+	}{
+		{name: "deploy", deployment: in(core.StateSyncing, deploy()), want: digestNew},
+		{name: "rollback", deployment: in(core.StateSyncing, *rollbackOf(bad, in(core.StateSucceeded, deploy())))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			d := h.store.add(tt.deployment)
+			if _, err := h.run(t, t.Context(), d.ID); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			waits := h.sync.waitCalls()
+			if len(waits) != 1 || waits[0].digest != tt.want {
+				t.Errorf("waits = %+v, want one watching digest %q", waits, tt.want)
+			}
+		})
+	}
 }

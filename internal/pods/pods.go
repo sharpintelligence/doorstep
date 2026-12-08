@@ -46,7 +46,7 @@ func New(client Getter, logger *slog.Logger) (*Reader, error) {
 func (r *Reader) Pods(ctx context.Context, workloads []core.Workload) ([]core.PodStatus, error) {
 	var out []core.PodStatus
 	for _, namespace := range namespaces(workloads) {
-		found, err := r.list(ctx, namespace, workloads, MaxPods-len(out))
+		found, err := r.list(ctx, namespace, "", workloads, MaxPods-len(out))
 		if err != nil {
 			return nil, err
 		}
@@ -58,12 +58,112 @@ func (r *Reader) Pods(ctx context.Context, workloads []core.Workload) ([]core.Po
 	return out, nil
 }
 
-func (r *Reader) list(ctx context.Context, namespace string, workloads []core.Workload, room int) ([]core.PodStatus, error) {
+func (r *Reader) Version(digest core.Digest) *Version {
+	return &Version{reader: r, digest: digest, selectors: make(map[string]string)}
+}
+
+type Version struct {
+	reader    *Reader
+	digest    core.Digest
+	selectors map[string]string
+}
+
+func (v *Version) Pods(ctx context.Context, workloads []core.Workload) ([]core.PodStatus, error) {
+	var out []core.PodStatus
+	for _, namespace := range namespaces(workloads) {
+		found, err := v.list(ctx, namespace, workloads, MaxPods-len(out))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, found...)
+		if len(out) == MaxPods {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (v *Version) list(ctx context.Context, namespace string, workloads []core.Workload, room int) ([]core.PodStatus, error) {
+	if selector, ok := v.selectors[namespace]; ok {
+		found, err := v.reader.list(ctx, namespace, selector, workloads, room)
+		if err != nil {
+			return nil, err
+		}
+		if matched := running(found, v.digest); len(matched) > 0 {
+			return matched, nil
+		}
+		delete(v.selectors, namespace)
+	}
+	found, err := v.reader.list(ctx, namespace, "", workloads, MaxPods)
+	if err != nil {
+		return nil, err
+	}
+	matched := running(found, v.digest)
+	if selector, ok := revisionSelector(matched); ok {
+		v.selectors[namespace] = selector
+	}
+	return limit(matched, room), nil
+}
+
+func running(found []core.PodStatus, digest core.Digest) []core.PodStatus {
+	var out []core.PodStatus
+	for _, p := range found {
+		if p.Runs(digest) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func revisionSelector(found []core.PodStatus) (string, bool) {
+	var key string
+	var values []string
+	for _, p := range found {
+		k := revisionLabel(p.Workload.Kind)
+		if k == "" || p.Revision == "" || (key != "" && k != key) {
+			return "", false
+		}
+		key = k
+		if !slices.Contains(values, p.Revision) {
+			values = append(values, p.Revision)
+		}
+	}
+	if key == "" {
+		return "", false
+	}
+	slices.Sort(values)
+	return key + " in (" + strings.Join(values, ",") + ")", true
+}
+
+func revisionLabel(kind string) string {
+	switch kind {
+	case "Deployment":
+		return "pod-template-hash"
+	case "Rollout":
+		return "rollouts-pod-template-hash"
+	case "StatefulSet", "DaemonSet":
+		return "controller-revision-hash"
+	default:
+		return ""
+	}
+}
+
+func limit(found []core.PodStatus, n int) []core.PodStatus {
+	if len(found) > n {
+		return found[:n]
+	}
+	return found
+}
+
+func (r *Reader) list(ctx context.Context, namespace, selector string, workloads []core.Workload, room int) ([]core.PodStatus, error) {
 	if !validSegment(namespace) {
 		return nil, fmt.Errorf("pods: invalid namespace %q", namespace)
 	}
 	var out []core.PodStatus
 	query := url.Values{"limit": {strconv.Itoa(ListLimit)}}
+	if selector != "" {
+		query.Set("labelSelector", selector)
+	}
 	for range MaxListPages {
 		var list podList
 		if err := r.client.Get(ctx, "/api/v1/namespaces/"+url.PathEscape(namespace)+"/pods", query, &list); err != nil {
@@ -122,11 +222,8 @@ func owns(w core.Workload, owner ownerReference, labels map[string]string) bool 
 	switch w.Kind {
 	case "StatefulSet", "DaemonSet":
 		return owner.Kind == w.Kind && owner.Name == w.Name
-	case "Deployment":
-		hash := labels["pod-template-hash"]
-		return owner.Kind == "ReplicaSet" && hash != "" && owner.Name == w.Name+"-"+hash
-	case "Rollout":
-		hash := labels["rollouts-pod-template-hash"]
+	case "Deployment", "Rollout":
+		hash := labels[revisionLabel(w.Kind)]
 		return owner.Kind == "ReplicaSet" && hash != "" && owner.Name == w.Name+"-"+hash
 	default:
 		return false
@@ -224,6 +321,7 @@ func (p pod) status(w core.Workload) core.PodStatus {
 		Name:        p.Metadata.Name,
 		Node:        p.Spec.NodeName,
 		Workload:    w,
+		Revision:    p.Metadata.Labels[revisionLabel(w.Kind)],
 		Phase:       p.Status.Phase,
 		Reason:      p.Status.Reason,
 		Message:     cut(p.Status.Message),

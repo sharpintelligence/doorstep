@@ -272,7 +272,11 @@ func (e *Engine) syncElapsed(ctx context.Context, d core.Deployment) (time.Durat
 
 func (e *Engine) awaitSync(ctx context.Context, d core.Deployment, revision string, wait time.Duration) (core.SyncStatus, error) {
 	waitCtx, cancel := context.WithTimeoutCause(ctx, wait, errSyncDeadline)
-	status, err := e.sync.WaitSynced(waitCtx, d.Target, revision)
+	var digest core.Digest
+	if d.Kind == core.KindDeploy {
+		digest = d.Digest
+	}
+	status, err := e.sync.WaitSynced(waitCtx, d.Target, revision, digest)
 	ownDeadline := errors.Is(context.Cause(waitCtx), errSyncDeadline)
 	cancel()
 	if err == nil || ctx.Err() != nil || !ownDeadline {
@@ -345,7 +349,7 @@ func healthFailure(health core.Health, err error) core.SyncFailure {
 }
 
 func isSyncFailure(err error) bool {
-	for _, target := range []error{core.ErrSyncFailed, core.ErrSyncDegraded, core.ErrSyncTimeout, core.ErrSyncTargetNotFound, core.ErrSyncForbidden} {
+	for _, target := range []error{core.ErrSyncFailed, core.ErrSyncDegraded, core.ErrSyncCrashLooping, core.ErrSyncTimeout, core.ErrSyncTargetNotFound, core.ErrSyncForbidden} {
 		if errors.Is(err, target) {
 			return true
 		}
@@ -364,6 +368,8 @@ func (e *Engine) failSync(ctx context.Context, d core.Deployment, status core.Sy
 		summary = "Argo CD sync failed"
 	case errors.Is(err, core.ErrSyncDegraded):
 		summary = "Argo CD Application stayed degraded after the sync"
+	case errors.Is(err, core.ErrSyncCrashLooping):
+		summary = "the new version's pods kept crashing during the sync"
 	case errors.Is(err, core.ErrSyncTargetNotFound):
 		summary = "Argo CD Application not found"
 		failure = configurationFailure(failure, core.SyncReasonNotFound, err)

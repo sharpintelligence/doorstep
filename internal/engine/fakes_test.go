@@ -442,13 +442,14 @@ func (p *fakePins) abandoned() []engine.PinRequest {
 
 type waitCall struct {
 	revision string
+	digest   core.Digest
 	timeout  time.Duration
 }
 
 type fakeSync struct {
 	mu      sync.Mutex
 	waits   []waitCall
-	waitFn  func(ctx context.Context, revision string) (core.SyncStatus, error)
+	waitFn  func(ctx context.Context, revision string, digest core.Digest) (core.SyncStatus, error)
 	checkFn func(revision string) (core.SyncStatus, error)
 	checked []string
 	health  []core.Health
@@ -456,8 +457,8 @@ type fakeSync struct {
 	checks  int
 }
 
-func (s *fakeSync) WaitSynced(ctx context.Context, _ core.Target, revision string) (core.SyncStatus, error) {
-	call := waitCall{revision: revision}
+func (s *fakeSync) WaitSynced(ctx context.Context, _ core.Target, revision string, digest core.Digest) (core.SyncStatus, error) {
+	call := waitCall{revision: revision, digest: digest}
 	if deadline, ok := ctx.Deadline(); ok {
 		call.timeout = time.Until(deadline)
 	}
@@ -466,7 +467,7 @@ func (s *fakeSync) WaitSynced(ctx context.Context, _ core.Target, revision strin
 	fn := s.waitFn
 	s.mu.Unlock()
 	if fn != nil {
-		return fn(ctx, revision)
+		return fn(ctx, revision, digest)
 	}
 	return syncedStatus(), nil
 }
