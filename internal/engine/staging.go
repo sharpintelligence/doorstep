@@ -82,7 +82,7 @@ func (e *Engine) startStaging(ctx context.Context, d core.Deployment, resolved s
 	if err != nil {
 		return d, Result{}, err
 	}
-	staging, err := e.store.Transition(ctx, Transition{
+	staging, err := e.move(ctx, Transition{
 		ID:      d.ID,
 		From:    d.State,
 		To:      core.StateStaging,
@@ -205,11 +205,12 @@ func (e *Engine) stagingError(ctx context.Context, d core.Deployment, run core.S
 
 func (e *Engine) releaseStaging(ctx context.Context, d core.Deployment, run core.StagingRun) (core.Deployment, Result, error) {
 	pinning, released, err := e.stagingLock.Release(ctx, d, Transition{
-		ID:      d.ID,
-		From:    core.StateStaging,
-		To:      core.StatePinning,
-		Actor:   Actor,
-		Message: "staging gates passed",
+		ID:          d.ID,
+		From:        core.StateStaging,
+		To:          core.StatePinning,
+		Actor:       Actor,
+		Message:     "staging gates passed",
+		LeaseHolder: e.leaseHolder,
 	})
 	if err != nil {
 		return d, Result{}, err

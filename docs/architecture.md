@@ -88,7 +88,7 @@ doorstep's GitHub App holds *Contents* write on the GitOps repository and not *W
 
 ## Running more than one replica
 
-Replicas coordinate only through Postgres: queue claims are leases, locks and blocks are rows, and every deployment resumes from its stored state after a restart or handover. One replica is the default and is enough for a homelab.
+Replicas coordinate only through Postgres: queue claims are leases, locks and blocks are rows, and every deployment resumes from its stored state after a restart or handover. A replica moves a deployment only while it holds its lease, so one that lost its lease (a long pause, or a lost database connection) stops at its next step and leaves the deployment to the replica that took over, logging `queue lease lost` at `warn`. One replica is the default and is enough for a homelab.
 
 ## doorstep deploying itself
 

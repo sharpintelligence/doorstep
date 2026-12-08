@@ -207,7 +207,7 @@ func TestQueuedDeploysThatAreNeverSkipped(t *testing.T) {
 			tt.edit(h, &d)
 			queued := h.store.add(d)
 
-			claim := engine.Claim{Deployment: queued, Attempt: 1, Priority: tt.priority}
+			claim := engine.Claim{Deployment: queued, Attempt: 1, Priority: tt.priority, LeaseHolder: worker}
 			if _, err := h.engine(t).Handle(t.Context(), claim); err != nil {
 				t.Fatalf("Handle: %v", err)
 			}
@@ -294,7 +294,7 @@ func TestSkipLosesToAConcurrentChange(t *testing.T) {
 	claimed := h.store.deployment(d.ID)
 	h.store.setState(d.ID, core.StateCancelled)
 
-	result, err := h.engine(t).Handle(t.Context(), engine.Claim{Deployment: claimed, Attempt: 1})
+	result, err := h.engine(t).Handle(t.Context(), engine.Claim{Deployment: claimed, Attempt: 1, LeaseHolder: worker})
 	if err != nil || result != (engine.Result{}) {
 		t.Fatalf("Handle = %+v, %v; want a quiet stop", result, err)
 	}

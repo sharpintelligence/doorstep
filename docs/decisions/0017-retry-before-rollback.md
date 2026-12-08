@@ -1,7 +1,7 @@
 # 0017: Retry before rollback
 
 - Status: Accepted
-- Date: 2026-12-06
+- Date: 2026-12-08
 
 ## Context
 
@@ -44,4 +44,4 @@ Constraints: doorstep never writes deployment state to the cluster and holds no 
 - History shows each attempt, its reason and diagnosis, and automatic rollback acts on `decision` and `rollback_eligible` without parsing text ([ADR 0020](0020-automatic-rollback.md)).
 - Node evidence needs the `pod-diagnostics` component bound in the apps' namespaces, widening RBAC from Applications to listing pods there (or everywhere with the cluster-wide component).
 - A retry cannot fix a pod stuck on a bad node or a failed sync operation; it only delays the failure within the budget.
-- Two workers holding a claim after a lease expired cannot both record a retry: the transition carries the retry count it was decided on, and the store rejects it when the count moved.
+- Two workers holding a claim after a lease expired cannot both record a retry: the transition carries the worker's lease and the retry count it was decided on, and the store rejects it when the lease moved to another worker or the count moved ([ADR 0012](0012-deployment-engine.md), decision 2).

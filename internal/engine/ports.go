@@ -10,10 +10,11 @@ import (
 )
 
 type Claim struct {
-	Deployment core.Deployment
-	Attempt    int
-	Priority   core.Priority
-	Superseded []core.DeploymentID
+	Deployment  core.Deployment
+	Attempt     int
+	Priority    core.Priority
+	Superseded  []core.DeploymentID
+	LeaseHolder string
 }
 
 type Result struct {
@@ -31,6 +32,7 @@ type Transition struct {
 	SupersededByID *core.DeploymentID
 	Lineage        core.Lineage
 	ExpectRetries  *int
+	LeaseHolder    string
 }
 
 type PinRequest struct {

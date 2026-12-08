@@ -23,6 +23,7 @@ type Transition struct {
 	SupersededByID *core.DeploymentID
 	Lineage        core.Lineage
 	ExpectRetries  *int
+	LeaseHolder    string
 }
 
 const transitionDeploymentSQL = `
@@ -39,6 +40,15 @@ RETURNING app_id`
 const deleteQueueEntrySQL = `DELETE FROM queue_entries WHERE deployment_id = $1`
 
 const selectDeploymentStateSQL = `SELECT state FROM deployments WHERE id = $1`
+
+const leaseHeldSQL = `
+SELECT EXISTS (
+    SELECT 1
+    FROM queue_entries
+    WHERE deployment_id = $1
+      AND lease_owner = $2
+      AND lease_expires_at > now()
+)`
 
 const lockDeploymentSQL = `SELECT id FROM deployments WHERE id = $1 FOR UPDATE`
 
@@ -62,6 +72,9 @@ func (s *Store) TransitionDeployment(ctx context.Context, t Transition) (core.De
 	err = s.InTx(ctx, func(tx *Store) error {
 		appID, err := tx.lockAppOf(ctx, t.ID)
 		if err != nil {
+			return err
+		}
+		if err := tx.checkLease(ctx, t); err != nil {
 			return err
 		}
 		if err := tx.checkRetries(ctx, t); err != nil {
@@ -110,6 +123,20 @@ func (s *Store) TransitionDeployment(ctx context.Context, t Transition) (core.De
 		return core.Deployment{}, fmt.Errorf("transition deployment %d %s -> %s: %w", t.ID, t.From, t.To, err)
 	}
 	return updated, nil
+}
+
+func (s *Store) checkLease(ctx context.Context, t Transition) error {
+	if t.LeaseHolder == "" {
+		return nil
+	}
+	var held bool
+	if err := s.db.QueryRow(ctx, leaseHeldSQL, t.ID, t.LeaseHolder).Scan(&held); err != nil {
+		return fmt.Errorf("read the lease of deployment %d: %w", t.ID, err)
+	}
+	if !held {
+		return fmt.Errorf("%w: %s no longer holds deployment %d", core.ErrLeaseLost, t.LeaseHolder, t.ID)
+	}
+	return nil
 }
 
 func (s *Store) checkRetries(ctx context.Context, t Transition) error {

@@ -73,6 +73,7 @@ type Engine struct {
 	stagingLock StagingLock
 	logger      *slog.Logger
 	now         func() time.Time
+	leaseHolder string
 
 	beforePoll     time.Duration
 	verifyPoll     time.Duration
@@ -165,6 +166,12 @@ func orDefault(d, fallback time.Duration) time.Duration {
 }
 
 func (e *Engine) Handle(ctx context.Context, c Claim) (Result, error) {
+	claimed := *e
+	claimed.leaseHolder = c.LeaseHolder
+	return claimed.handle(ctx, c)
+}
+
+func (e *Engine) handle(ctx context.Context, c Claim) (Result, error) {
 	for _, id := range c.Superseded {
 		e.announceSuperseded(ctx, id)
 	}
@@ -216,8 +223,8 @@ func (e *Engine) stepFor(state core.State) (step, bool) {
 
 func (e *Engine) interrupted(ctx context.Context, d core.Deployment, err error) (Result, error) {
 	conflict := errors.Is(err, core.ErrStateConflict)
-	leaseLost := errors.Is(context.Cause(ctx), core.ErrLeaseLost)
-	if conflict || leaseLost {
+	leaseLost := errors.Is(err, core.ErrLeaseLost)
+	if conflict || leaseLost || errors.Is(context.Cause(ctx), core.ErrLeaseLost) {
 		e.cleanUpIfStopped(ctx, d)
 	}
 	switch {
@@ -225,6 +232,9 @@ func (e *Engine) interrupted(ctx context.Context, d core.Deployment, err error) 
 		return Result{}, ctx.Err()
 	case conflict:
 		e.logFor(d).InfoContext(ctx, "deployment changed by someone else; stopping", slog.String("error", err.Error()))
+		return Result{}, nil
+	case leaseLost:
+		e.logFor(d).WarnContext(ctx, "queue lease lost; stopping", slog.String("error", err.Error()))
 		return Result{}, nil
 	default:
 		return Result{}, err
@@ -262,7 +272,12 @@ func (e *Engine) abandon(ctx context.Context, d core.Deployment) {
 }
 
 func (e *Engine) transition(ctx context.Context, d core.Deployment, to core.State, message string, lineage core.Lineage) (core.Deployment, error) {
-	return e.store.Transition(ctx, Transition{ID: d.ID, From: d.State, To: to, Actor: Actor, Message: message, Lineage: lineage})
+	return e.move(ctx, Transition{ID: d.ID, From: d.State, To: to, Actor: Actor, Message: message, Lineage: lineage})
+}
+
+func (e *Engine) move(ctx context.Context, t Transition) (core.Deployment, error) {
+	t.LeaseHolder = e.leaseHolder
+	return e.store.Transition(ctx, t)
 }
 
 func (e *Engine) elapsed(ctx context.Context, d core.Deployment) (time.Duration, error) {

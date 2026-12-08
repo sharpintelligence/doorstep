@@ -509,7 +509,7 @@ func TestHandleRetryRecordedByAnotherWorker(t *testing.T) {
 	h.policy.decide = func(f engine.Failure) engine.Decision {
 		retries := 0
 		if _, err := h.store.Transition(t.Context(), engine.Transition{
-			ID: id, From: core.StateSyncing, To: core.StateSyncing, Actor: "other-worker",
+			ID: id, From: core.StateSyncing, To: core.StateSyncing, Actor: "other-worker", LeaseHolder: worker,
 			Data:          json.RawMessage(`{"retry":{"attempt":1,"next_attempt":2,"max_attempts":3,"delay_ms":60000}}`),
 			ExpectRetries: &retries,
 		}); err != nil {

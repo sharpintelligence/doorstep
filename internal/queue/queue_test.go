@@ -482,8 +482,8 @@ func TestRunnerRecoversCrashedWorker(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Errorf("Run = %v", err)
 	}
-	if got.Deployment.ID != r.Deployment.ID || got.Attempt != 2 || got.PreviousHolder != "crashed" {
-		t.Errorf("survivor handled %d at attempt %d from %q, want %d at attempt 2 from crashed", got.Deployment.ID, got.Attempt, got.PreviousHolder, r.Deployment.ID)
+	if got.Deployment.ID != r.Deployment.ID || got.Attempt != 2 || got.PreviousHolder != "crashed" || got.LeaseHolder != "survivor" {
+		t.Errorf("survivor handled %d at attempt %d from %q under %q, want %d at attempt 2 from crashed under survivor", got.Deployment.ID, got.Attempt, got.PreviousHolder, got.LeaseHolder, r.Deployment.ID)
 	}
 }
 

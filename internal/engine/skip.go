@@ -20,7 +20,7 @@ func (e *Engine) skipIfNothingDeployable(ctx context.Context, d core.Deployment)
 		return d, nil
 	}
 	reason := skip.Reason
-	skipped, err := e.store.Transition(ctx, Transition{
+	skipped, err := e.move(ctx, Transition{
 		ID:      d.ID,
 		From:    core.StateQueued,
 		To:      core.StateSkipped,

@@ -101,6 +101,9 @@ func (s *Store) ReleaseStaging(ctx context.Context, r StagingRelease) (StagingRe
 		if _, err := tx.lockAppOf(ctx, t.ID); err != nil {
 			return err
 		}
+		if err := tx.checkLease(ctx, t); err != nil {
+			return err
+		}
 		d, err := tx.GetDeployment(ctx, t.ID)
 		if err != nil {
 			return err

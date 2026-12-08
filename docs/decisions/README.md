@@ -8,7 +8,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | --- | --- | --- | --- |
 | [0001](0001-go-and-core-design.md) | Go, and doorstep's core design | Accepted | 2026-12-06 |
 | [0002](0002-rollback-is-a-new-deployment.md) | A rollback is a new deployment | Accepted | 2026-12-05 |
-| [0003](0003-queue-batching-and-urgent.md) | Queue batching and urgent deploys | Accepted | 2026-12-06 |
+| [0003](0003-queue-batching-and-urgent.md) | Queue batching and urgent deploys | Accepted | 2026-12-08 |
 | [0004](0004-freeze-locks.md) | Freeze locks stop new deploys, not recovery | Accepted | 2026-12-05 |
 | [0005](0005-pin-commits-and-trailers.md) | Pin commits, byte-preserving edits and trailers | Accepted | 2026-12-06 |
 | [0006](0006-notifications-are-best-effort.md) | Notifications are best effort | Accepted | 2026-11-23 |
@@ -17,12 +17,12 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0009](0009-blocks-in-postgres-mirrored-to-git.md) | Blocks live in Postgres and are mirrored to git | Accepted | 2026-12-06 |
 | [0010](0010-webhooks-and-polling-safety-net.md) | Webhooks plus a polling safety net | Accepted | 2026-12-05 |
 | [0011](0011-built-in-gates-and-deploy-schedules.md) | Built-in gates and deploy schedules | Accepted | 2026-12-05 |
-| [0012](0012-deployment-engine.md) | The deployment engine | Accepted | 2026-12-06 |
+| [0012](0012-deployment-engine.md) | The deployment engine | Accepted | 2026-12-08 |
 | [0013](0013-prometheus-query-gate.md) | Prometheus query gate | Accepted | 2026-11-24 |
 | [0014](0014-external-gates-and-commit-status-mirror.md) | External gates and the commit status mirror | Accepted | 2026-12-05 |
 | [0015](0015-migration-aware-releases.md) | Migration-aware releases | Accepted | 2026-12-06 |
 | [0016](0016-validation-job-gate.md) | The validation Job gate reads a PostSync hook | Accepted | 2026-12-05 |
-| [0017](0017-retry-before-rollback.md) | Retry before rollback | Accepted | 2026-12-06 |
+| [0017](0017-retry-before-rollback.md) | Retry before rollback | Accepted | 2026-12-08 |
 | [0018](0018-server-rendered-web-ui.md) | Server-rendered web UI | Accepted | 2026-12-06 |
 | [0019](0019-manual-deploys-and-cancellation.md) | Manual deploys and cancellation | Accepted | 2026-12-05 |
 | [0020](0020-automatic-rollback.md) | Automatic rollback | Accepted | 2026-12-06 |

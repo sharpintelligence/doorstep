@@ -462,3 +462,25 @@ func TestClaimStagingSweep(t *testing.T) {
 		t.Fatalf("ClaimStagingSweep() after the lease = %v, %v", claimed, err)
 	}
 }
+
+func TestReleaseStagingNeedsTheLeaseOfItsHolder(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustStage(t, st, "web", "a1b2c3")
+	mustExec(t, st, "UPDATE queue_entries SET lease_owner = 'b', lease_expires_at = now() + interval '1 minute' WHERE deployment_id = $1", d.ID)
+	var seen [][]core.Lock
+	late := stagingRelease(d, lockJudge(&seen))
+	late.Transition.LeaseHolder = "a"
+	if _, err := st.ReleaseStaging(t.Context(), late); !errors.Is(err, core.ErrLeaseLost) {
+		t.Fatalf("ReleaseStaging() by a former holder = %v, want ErrLeaseLost", err)
+	}
+	if results, err := st.ListGateResults(t.Context(), d.ID); err != nil || len(results) != 0 || len(seen) != 0 {
+		t.Fatalf("refused release judged %d times and recorded %+v, %v", len(seen), results, err)
+	}
+	held := stagingRelease(d, lockJudge(&seen))
+	held.Transition.LeaseHolder = "b"
+	if released, err := st.ReleaseStaging(t.Context(), held); err != nil || !released.Released {
+		t.Fatalf("ReleaseStaging() by the holder = %+v, %v", released, err)
+	}
+}

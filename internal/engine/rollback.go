@@ -34,7 +34,9 @@ func (e *Engine) failAndRollBack(ctx context.Context, d core.Deployment, f Failu
 		Trigger:    trigger,
 		Reason:     blockReason(d.ID, f.Reason),
 		Fail: func(plan RollbackPlan) (Transition, error) {
-			return failureTransition(f, decision, &plan)
+			t, err := failureTransition(f, decision, &plan)
+			t.LeaseHolder = e.leaseHolder
+			return t, err
 		},
 	})
 	if errors.Is(err, core.ErrInvalidRollback) {
