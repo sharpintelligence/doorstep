@@ -28,7 +28,7 @@ func richFakes() *fakes {
 	running.Migration, running.MigrationReason = true, "label db-migration on #4"
 	rolledBack := deployment(8, core.StateSucceeded)
 	rb := core.DeploymentID(6)
-	rolledBack.Kind, rolledBack.RollbackOfID, rolledBack.Digest = core.KindRollback, &rb, digestA
+	rolledBack.Kind, rolledBack.RollbackOfID, rolledBack.RollbackOfNumber, rolledBack.Digest = core.KindRollback, &rb, 6, digestA
 	f.history.pages[0] = store.DeploymentPage{Items: []core.Deployment{running, rolledBack, current}, Next: 7}
 	f.history.pages[7] = store.DeploymentPage{Items: []core.Deployment{deployment(3, core.StateFailed)}}
 	started := testNow.Add(-10 * time.Minute)
@@ -71,7 +71,7 @@ func richFakes() *fakes {
 	f.queue.entries = []core.QueueEntry{
 		{Position: 1, Deployment: running, Priority: core.PriorityNormal, EnqueuedAt: started, AvailableAt: started},
 		{Position: 2, Deployment: deployment(10, core.StateQueued), Priority: core.PriorityUrgent, EnqueuedAt: started, AvailableAt: started},
-		{Position: 1, Deployment: core.Deployment{ID: 99, Target: core.AppTarget("other"), State: core.StateQueued}},
+		{Position: 1, Deployment: core.Deployment{ID: 99, Number: 3, Target: core.AppTarget("other"), State: core.StateQueued}},
 	}
 	expires := testNow.Add(2 * time.Hour)
 	f.locks.locks = []core.Lock{
@@ -81,7 +81,7 @@ func richFakes() *fakes {
 	f.locks.events = []core.LockEvent{{Action: core.LockActionLocked, Lock: f.locks.locks[1], Actor: "user:oidc:carol", OccurredAt: started}}
 	f.rollbacks.blocks = []core.Block{{ID: 2, Target: blog, Digest: digestB, Reason: "bad build", CreatedBy: "user:oidc:bob", CreatedAt: started}}
 	dep := core.DeploymentID(9)
-	f.audit.entries = []core.AuditEntry{{ID: 77, OccurredAt: started, Actor: alice, Role: core.RoleDeployer, Action: core.AuditDeployRequest, Target: &blog, DeploymentID: &dep, Detail: json.RawMessage(`{"commit":"` + shaApp + `"}`)}}
+	f.audit.entries = []core.AuditEntry{{ID: 77, OccurredAt: started, Actor: alice, Role: core.RoleDeployer, Action: core.AuditDeployRequest, Target: &blog, DeploymentID: &dep, DeploymentNumber: 9, Detail: json.RawMessage(`{"commit":"` + shaApp + `"}`)}}
 	f.tokens.tokens = []store.APIToken{{ID: 1, Name: "ci", Role: core.RoleReporter, CreatedBy: "cli:alice", CreatedAt: started}}
 	return f
 }
@@ -114,7 +114,7 @@ func TestPagesRender(t *testing.T) {
 				`<a class="app-name" href="/apps/blog">blog</a><span class="sub">acme/blog · main</span>`,
 				`href="https://github.example/acme/blog/commit/` + shaApp + `"`,
 				"<td>1 waiting</td>",
-				chipHTML(roleRun, iconArc, "syncing") + ` <a href="/deployments/9">#9</a>`,
+				chipHTML(roleRun, iconArc, "syncing") + ` <a href="/apps/blog/deployments/9">#9</a>`,
 				`<span class="sub detail">After gate soak: pending</span>`,
 				`<strong>All deploys are frozen</strong> by user:oidc:bob: release &lt;script&gt;`,
 				`hx-get="/" hx-select="#live" hx-select-oob="#status:innerHTML,#freeze:innerHTML,#nav-active:innerHTML" hx-swap="outerHTML" hx-trigger="every 5s"`,
@@ -133,10 +133,10 @@ func TestPagesRender(t *testing.T) {
 			want: []string{
 				`href="https://github.example/acme/homelab/commit/` + shaPin + `"`,
 				`<a href="/apps/blog?before=7">Older deployments</a>`,
-				`rollback of <a href="/deployments/6">#6</a>`,
+				`rollback of <a href="/apps/blog/deployments/6">#6</a>`,
 				`<div class="app-note">` + chipHTML(roleWait, iconAlert, "not safely reversible") + ` label db-migration on #4</div>`,
 				`<div class="app-note">Running now</div>`,
-				chipHTML(roleRun, iconArc, "syncing") + ` <a href="/deployments/9">#9</a>`,
+				chipHTML(roleRun, iconArc, "syncing") + ` <a href="/apps/blog/deployments/9">#9</a>`,
 				chipHTML(roleLock, iconLock, "locked"),
 				chipHTML(roleWait, iconAlert, "urgent"),
 				`action="/apps/blog/deployments"`,
@@ -144,11 +144,11 @@ func TestPagesRender(t *testing.T) {
 				`action="/apps/blog/unblock"`,
 				`name="ref" value="` + string(digestB) + `"`,
 				`action="/apps/blog/unlock"`,
-				`<select id="rollback_to" name="to_deployment_id" aria-describedby="rollback_hint">`,
+				`<select id="rollback_to" name="to_deployment_number" aria-describedby="rollback_hint">`,
 				"blog is locked by user:oidc:carol: db work",
 				`hx-get="/apps/blog"`,
 			},
-			reject: []string{"/deployments/99", hostile},
+			reject: []string{"/apps/blog/deployments/99", hostile},
 		},
 		{
 			name: "app as viewer has no actions",
@@ -165,7 +165,7 @@ func TestPagesRender(t *testing.T) {
 		},
 		{
 			name:      "running deployment",
-			path:      "/deployments/9",
+			path:      "/apps/blog/deployments/9",
 			principal: deployer,
 			want: []string{
 				"&lt;script&gt;alert(1)&lt;/script&gt;",
@@ -177,8 +177,8 @@ func TestPagesRender(t *testing.T) {
 				"Only the newest events are shown",
 				`href="https://github.example/acme/homelab/commit/` + shaPin + `"`,
 				`<dt>Argo CD revision</dt><dd><code>HEAD</code></dd>`,
-				`<a href="/deployments/12">#12</a>`,
-				`action="/deployments/9/cancel"`,
+				`<a href="/apps/blog/deployments/12">#12</a>`,
+				`action="/apps/blog/deployments/9/cancel"`,
 				"the version stays pinned until a rollback",
 				`hx-trigger="every 5s"`,
 				"label db-migration on #4",
@@ -187,7 +187,7 @@ func TestPagesRender(t *testing.T) {
 		},
 		{
 			name: "failed deployment with retries shows each attempt and the final decision",
-			path: "/deployments/10",
+			path: "/apps/blog/deployments/10",
 			want: []string{
 				`<h2 id="attempts-heading">Sync attempts</h2>`, "Attempt 1 of 3", "Attempt 2 of 3", "Attempt 3 of 3 (final)",
 				chipHTML(roleRun, iconRetry, "transient"), chipHTML(roleNeutral, iconAlert, "unknown"), chipHTML(roleFail, iconX, "version"),
@@ -206,16 +206,16 @@ func TestPagesRender(t *testing.T) {
 		},
 		{
 			name:      "hostile diagnosis text is escaped and never linked",
-			path:      "/deployments/11",
+			path:      "/apps/blog/deployments/11",
 			principal: deployer,
 			want:      []string{"Sync attempts", "&lt;script&gt;alert(1)&lt;/script&gt;", "javascript:alert(1)"},
 			reject:    []string{hostile, `href="javascript:`, `href="https://evil.example`, "<details>"},
 		},
 		{
 			name:   "finished deployment does not poll",
-			path:   "/deployments/7",
+			path:   "/apps/blog/deployments/7",
 			want:   []string{chipHTML(roleOK, iconCheck, "succeeded"), `<div id="live">`},
-			reject: []string{"hx-get", "hx-trigger", `action="/deployments/7/cancel"`},
+			reject: []string{"hx-get", "hx-trigger", `action="/apps/blog/deployments/7/cancel"`},
 		},
 		{
 			name:      "locks",
@@ -227,7 +227,7 @@ func TestPagesRender(t *testing.T) {
 		{
 			name: "audit",
 			path: "/audit?action=deploy.request&app=blog",
-			want: []string{"deploy.request", `<option value="deploy.request" selected>`, `<option value="blog" selected>`, "&#34;commit&#34;", `<a href="/deployments/9">#9</a>`},
+			want: []string{"deploy.request", `<option value="deploy.request" selected>`, `<option value="blog" selected>`, "&#34;commit&#34;", `<a href="/apps/blog/deployments/9">#9</a>`},
 		},
 		{
 			name:      "tokens",
@@ -280,7 +280,9 @@ func TestPageErrors(t *testing.T) {
 	}{
 		{path: "/apps/shop", wantStatus: http.StatusNotFound, want: "No app with this name"},
 		{path: "/apps/blog?before=x", wantStatus: http.StatusBadRequest, want: "page cursor"},
-		{path: "/deployments/404", wantStatus: http.StatusNotFound, want: "Deployment 404 does not exist"},
+		{path: "/apps/blog/deployments/404", wantStatus: http.StatusNotFound, want: "blog has no deployment #404."},
+		{path: "/apps/blog/deployments/0", wantStatus: http.StatusNotFound, want: "Deployment numbers are positive whole numbers."},
+		{path: "/deployments/404", wantStatus: http.StatusNotFound, want: "No deployment has id 404."},
 		{path: "/deployments/abc", wantStatus: http.StatusNotFound, want: "positive whole numbers"},
 		{path: "/audit?action=DROP", wantStatus: http.StatusBadRequest, want: "action filter"},
 		{path: "/audit?app=shop", wantStatus: http.StatusBadRequest, want: "app filter"},
@@ -334,7 +336,7 @@ var (
 func TestEveryPostFormCarriesTheCSRFToken(t *testing.T) {
 	t.Parallel()
 
-	paths := []string{"/", "/apps/blog", "/apps/blog?before=7", "/deployments/9", "/deployments/7", "/locks", "/audit", "/tokens"}
+	paths := []string{"/", "/apps/blog", "/apps/blog?before=7", "/apps/blog/deployments/9", "/apps/blog/deployments/7", "/locks", "/audit", "/tokens"}
 	forms := 0
 	for _, path := range paths {
 		html := body(t, get(t, path, admin))
@@ -417,7 +419,7 @@ func TestLinksWithoutCommitURL(t *testing.T) {
 
 	opts := richFakes().options(io.Discard)
 	opts.CommitURL = nil
-	rec := serve(t, newMux(t, opts), call{path: "/deployments/9", principal: &viewer})
+	rec := serve(t, newMux(t, opts), call{path: "/apps/blog/deployments/9", principal: &viewer})
 	if html := rec.Body.String(); strings.Contains(html, "github.example") || !strings.Contains(html, "<code>"+shortSHA(shaApp)+"</code>") {
 		t.Fatalf("commit links rendered without a commit URL:\n%s", html)
 	}
@@ -473,7 +475,7 @@ func TestDestructiveActionsNeedASecondStep(t *testing.T) {
 	}{
 		{richFakes, "/apps/blog"},
 		{unlockedFakes, "/apps/blog"},
-		{richFakes, "/deployments/9"},
+		{richFakes, "/apps/blog/deployments/9"},
 		{richFakes, "/locks"},
 		{richFakes, "/tokens"},
 	}
@@ -535,8 +537,8 @@ func TestStateDependentActionsAreRefreshed(t *testing.T) {
 			outside: []string{`action="/apps/blog/lock"`},
 		},
 		{
-			name: "running deployment", fakes: richFakes, path: "/deployments/9",
-			inLive: []string{`action="/deployments/9/cancel"`},
+			name: "running deployment", fakes: richFakes, path: "/apps/blog/deployments/9",
+			inLive: []string{`action="/apps/blog/deployments/9/cancel"`},
 		},
 		{
 			name: "global lock held", fakes: richFakes, path: "/locks",

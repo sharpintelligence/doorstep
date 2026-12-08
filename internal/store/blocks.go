@@ -13,7 +13,8 @@ import (
 
 const blockColumns = `
     b.id, a.name, a.environment, COALESCE(b.digest, ''), b.source_repository, COALESCE(b.commit_sha, ''),
-    b.reason, b.created_by, b.deployment_id, b.rollback_id, b.created_at,
+    b.reason, b.created_by, b.deployment_id, b.rollback_id,
+    COALESCE((SELECT r.number FROM deployments r WHERE r.id = b.rollback_id), 0), b.created_at,
     COALESCE(b.block_commit_sha, ''), b.cleared_at, COALESCE(b.cleared_by, ''), COALESCE(b.unblock_commit_sha, ''), b.files`
 
 const blockTables = `
@@ -225,7 +226,7 @@ WHERE b.app_id = $1
 func blockFields(b *core.Block) []any {
 	return []any{
 		&b.ID, &b.Target.App, &b.Target.Environment, &b.Digest, &b.Commit.Repository, &b.Commit.SHA,
-		&b.Reason, &b.CreatedBy, &b.DeploymentID, &b.RollbackID, &b.CreatedAt,
+		&b.Reason, &b.CreatedBy, &b.DeploymentID, &b.RollbackID, &b.RollbackNumber, &b.CreatedAt,
 		&b.BlockCommitSHA, &b.ClearedAt, &b.ClearedBy, &b.UnblockCommitSHA, &b.Files,
 	}
 }

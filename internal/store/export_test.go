@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -83,4 +84,14 @@ func OpenWith(ctx context.Context, w Wait, open func(context.Context) (*Store, e
 
 func TransientOpenError(err error) bool {
 	return transientOpenError(err)
+}
+
+func MigrateTo(ctx context.Context, s *Store, version int64) (err error) {
+	provider, closeProvider, err := s.migrationProvider(ctx, slog.New(slog.DiscardHandler), true)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, closeProvider()) }()
+	_, err = provider.UpTo(ctx, version)
+	return err
 }

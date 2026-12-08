@@ -130,13 +130,16 @@ type fakeBaselines struct {
 	mu            sync.Mutex
 	commits       map[core.Target]core.Commit
 	err           error
-	unreleased    map[core.Target][]core.DeploymentID
+	unreleased    map[core.Target][]core.DeploymentNumber
 	unreleasedErr error
 	deployed      map[core.Target]core.Commit
 	deployedErr   error
 }
 
-const baselineDeploymentID core.DeploymentID = 7
+const (
+	baselineDeploymentID     core.DeploymentID     = 17
+	baselineDeploymentNumber core.DeploymentNumber = 7
+)
 
 func (f *fakeBaselines) DeployBaseline(_ context.Context, t core.Target) (core.Deployment, bool, error) {
 	f.mu.Lock()
@@ -145,10 +148,10 @@ func (f *fakeBaselines) DeployBaseline(_ context.Context, t core.Target) (core.D
 		return core.Deployment{}, false, f.deployedErr
 	}
 	c, ok := f.deployed[t]
-	return core.Deployment{ID: baselineDeploymentID, Target: t, Commit: c}, ok, nil
+	return core.Deployment{ID: baselineDeploymentID, Number: baselineDeploymentNumber, Target: t, Commit: c}, ok, nil
 }
 
-func (f *fakeBaselines) UnreleasedMigrations(_ context.Context, t core.Target) ([]core.DeploymentID, error) {
+func (f *fakeBaselines) UnreleasedMigrations(_ context.Context, t core.Target) ([]core.DeploymentNumber, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.unreleasedErr != nil {
@@ -181,7 +184,7 @@ func newMigrationHarness(t *testing.T, apps ...intake.App) *migrationHarness {
 		harness:   &harness{commits: newFakeCommits(), checks: newFakeChecks(), branches: newFakeBranches()},
 		source:    newFakeMigrations(),
 		changes:   newFakeChanges(),
-		baselines: &fakeBaselines{commits: map[core.Target]core.Commit{}, unreleased: map[core.Target][]core.DeploymentID{}},
+		baselines: &fakeBaselines{commits: map[core.Target]core.Commit{}, unreleased: map[core.Target][]core.DeploymentNumber{}},
 		observer:  &fakeObserver{},
 	}
 	svc, err := intake.New(intake.Options{
@@ -321,20 +324,20 @@ func TestMigrationFlagReachesEnqueuedDeployment(t *testing.T) {
 			policy: labelsAndTrailer(),
 			setup: func(h *migrationHarness) {
 				h.baselines.commits[prod] = core.Commit{Repository: "Example-User/blog", SHA: shaBase}
-				h.baselines.unreleased[prod] = []core.DeploymentID{12}
+				h.baselines.unreleased[prod] = []core.DeploymentNumber{12}
 				h.source.ranges[shaBase+"..."+shaA] = github.CommitRange{Status: github.ComparisonAhead, Total: 1, Commits: []github.CommitInfo{{SHA: shaA}}}
 			},
-			wantFlag: true, wantReason: "carries the flag of unreleased deployment 12", wantRanges: 1, wantPulls: 1,
+			wantFlag: true, wantReason: "carries the flag of unreleased deployment #12", wantRanges: 1, wantPulls: 1,
 		},
 		{
 			name:   "unreleased deployments are listed before detected reasons",
 			policy: labelsAndTrailer(),
 			setup: func(h *migrationHarness) {
 				h.baselines.commits[prod] = core.Commit{Repository: "Example-User/blog", SHA: shaBase}
-				h.baselines.unreleased[prod] = []core.DeploymentID{3, 5, 8, 13, 21}
+				h.baselines.unreleased[prod] = []core.DeploymentNumber{3, 5, 8, 13, 21}
 				h.source.ranges[shaBase+"..."+shaA] = github.CommitRange{Status: github.ComparisonAhead, Total: 1, Commits: []github.CommitInfo{{SHA: shaA, Message: "Doorstep-Migration: true"}}}
 			},
-			wantFlag: true, wantReason: "carries the flag of unreleased deployments 3, 5, 8 +2 more; trailer Doorstep-Migration in aaaaaaa", wantRanges: 1, wantPulls: 1,
+			wantFlag: true, wantReason: "carries the flag of unreleased deployments #3, #5, #8 +2 more; trailer Doorstep-Migration in aaaaaaa", wantRanges: 1, wantPulls: 1,
 		},
 		{
 			name:   "baseline unknown to GitHub",
@@ -712,9 +715,9 @@ func TestServiceMigrationFlag(t *testing.T) {
 			name:   "carries an unreleased migration",
 			target: prod,
 			setup: func(h *migrationHarness) {
-				h.baselines.unreleased[prod] = []core.DeploymentID{12}
+				h.baselines.unreleased[prod] = []core.DeploymentNumber{12}
 			},
-			wantFlag:  intake.MigrationFlag{Flagged: true, Reason: "carries the flag of unreleased deployment 12"},
+			wantFlag:  intake.MigrationFlag{Flagged: true, Reason: "carries the flag of unreleased deployment #12"},
 			wantReads: 1,
 		},
 		{name: "app without a migration policy", target: staging},

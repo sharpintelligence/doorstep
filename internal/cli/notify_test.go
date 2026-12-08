@@ -111,7 +111,7 @@ func deployNotification(app string, kind core.NotificationKind, id core.Deployme
 		Kind:   kind,
 		Target: target,
 		Deployment: &core.Deployment{
-			ID: id, Target: target, Kind: core.KindDeploy, State: core.StateSucceeded, Source: core.SourceWebhook,
+			ID: id, Number: core.DeploymentNumber(id) + 10, Target: target, Kind: core.KindDeploy, State: core.StateSucceeded, Source: core.SourceWebhook,
 			Commit: core.Commit{Repository: "example-user/" + app, SHA: notifyTestSHA},
 		},
 		OccurredAt: time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC),
@@ -182,7 +182,7 @@ func TestBuildNotifierRoutesAndFilters(t *testing.T) {
 			t.Errorf("slack request = %s %v", r.path, r.header)
 		}
 	}
-	if !strings.Contains(string(slackReqs[0].body), "https://doorstep.example.com/deployments/1|View deployment") {
+	if !strings.Contains(string(slackReqs[0].body), "https://doorstep.example.com/apps/blog/deployments/11|View deployment") {
 		t.Errorf("slack message has no deployment link: %s", slackReqs[0].body)
 	}
 	if !strings.Contains(string(slackReqs[0].body), "https://github.com/example-user/blog/commit/"+notifyTestSHA) {
@@ -510,14 +510,14 @@ func TestNotificationLinks(t *testing.T) {
 			name:           "github.com with public url",
 			publicURL:      "https://doorstep.example.com/",
 			apiURL:         github.DefaultBaseURL,
-			wantDeployment: "https://doorstep.example.com/deployments/42",
+			wantDeployment: "https://doorstep.example.com/apps/blog/deployments/42",
 			wantCommit:     "https://github.com/acme/app/commit/" + notifyTestSHA,
 		},
 		{
 			name:           "enterprise server under a path",
 			publicURL:      "http://homelab.lan/doorstep",
 			apiURL:         "https://ghe.example.com/api/v3",
-			wantDeployment: "http://homelab.lan/doorstep/deployments/42",
+			wantDeployment: "http://homelab.lan/doorstep/apps/blog/deployments/42",
 			wantCommit:     "https://ghe.example.com/acme/app/commit/" + notifyTestSHA,
 		},
 		{
@@ -540,8 +540,8 @@ func TestNotificationLinks(t *testing.T) {
 				if links.DeploymentURL != nil {
 					t.Error("deployment links without a public URL")
 				}
-			} else if got := links.DeploymentURL(42); got != tt.wantDeployment {
-				t.Errorf("DeploymentURL(42) = %q, want %q", got, tt.wantDeployment)
+			} else if got := links.DeploymentURL("blog", 42); got != tt.wantDeployment {
+				t.Errorf("DeploymentURL(blog, 42) = %q, want %q", got, tt.wantDeployment)
 			}
 			if got := links.CommitURL("acme/app", notifyTestSHA); got != tt.wantCommit {
 				t.Errorf("CommitURL() = %q, want %q", got, tt.wantCommit)

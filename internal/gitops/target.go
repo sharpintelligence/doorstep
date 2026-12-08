@@ -58,15 +58,17 @@ type Target struct {
 }
 
 type Request struct {
-	Target     Target
-	Digest     core.Digest
-	Deployment core.DeploymentID
-	Kind       core.Kind
-	AppCommit  core.Commit
-	RollbackOf *core.DeploymentID
-	Blocks     []core.Digest
-	Unblocks   []core.Digest
-	Repin      bool
+	Target           Target
+	Digest           core.Digest
+	Deployment       core.DeploymentID
+	Number           core.DeploymentNumber
+	Kind             core.Kind
+	AppCommit        core.Commit
+	RollbackOf       *core.DeploymentID
+	RollbackOfNumber core.DeploymentNumber
+	Blocks           []core.Digest
+	Unblocks         []core.Digest
+	Repin            bool
 }
 
 type Result struct {

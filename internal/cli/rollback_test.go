@@ -14,9 +14,9 @@ const (
 
 	blockJSON = `{"id":3,"app":"blog","environment":"default","digest":"` + cliBadDigest + `","commit":{"repository":"acme/blog","sha":"` + cliBadSHA +
 		`"},"reason":"checkout errors","created_by":"user:alice","created_at":"2026-11-23T12:00:00Z","recorded_in_git":false}`
-	rollbackJSON = `{"deployment":{"id":9,"app":"blog","kind":"rollback","state":"queued","image":{"repository":"ghcr.io/acme/blog","tag":"b","digest":"` + cliGoodDigest +
-		`"}},"rolled_back":{"id":7,"app":"blog","kind":"deploy","state":"cancelled","image":{"repository":"ghcr.io/acme/blog","tag":"c"}},"block":` + blockJSON +
-		`,"cancelled":[7,8]}`
+	rollbackJSON = `{"deployment":{"id":9,"number":5,"app":"blog","kind":"rollback","state":"queued","image":{"repository":"ghcr.io/acme/blog","tag":"b","digest":"` + cliGoodDigest +
+		`"}},"rolled_back":{"id":7,"number":3,"app":"blog","kind":"deploy","state":"cancelled","image":{"repository":"ghcr.io/acme/blog","tag":"c"}},"block":` + blockJSON +
+		`,"cancelled":[7,8],"cancelled_numbers":[3,4]}`
 )
 
 func TestRollbackCommand(t *testing.T) {
@@ -34,40 +34,40 @@ func TestRollbackCommand(t *testing.T) {
 			args:     []string{"rollback", "blog"},
 			body:     rollbackJSON,
 			wantBody: `{}`,
-			wantStdout: "rollback 9 queued for blog: ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment 7); blocked " +
-				cliBadDigest + " (commit " + cliBadSHA + "); cancelled 7, 8\n",
+			wantStdout: "rollback #5 queued for blog: ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment #3); blocked " +
+				cliBadDigest + " (commit " + cliBadSHA + "); cancelled #3, #4\n",
 		},
 		{
 			name:       "explicit target and reason",
 			args:       []string{"rollback", "blog", "--to", "41", "--reason", " checkout errors "},
-			body:       `{"deployment":{"id":9,"image":{"repository":"ghcr.io/acme/blog","digest":"` + cliGoodDigest + `"}},"rolled_back":{"id":7},"block":null,"cancelled":[]}`,
-			wantBody:   `{"to_deployment_id":41,"reason":"checkout errors"}`,
-			wantStdout: "rollback 9 queued for blog: ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment 7)\n",
+			body:       `{"deployment":{"id":9,"number":5,"image":{"repository":"ghcr.io/acme/blog","digest":"` + cliGoodDigest + `"}},"rolled_back":{"id":7,"number":3},"block":null,"cancelled":[]}`,
+			wantBody:   `{"to_deployment_number":41,"reason":"checkout errors"}`,
+			wantStdout: "rollback #5 queued for blog: ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment #3)\n",
 		},
 		{
 			name: "confirmed migration rollback",
 			args: []string{"rollback", "blog", "--to", "41", "--confirm-migration-rollback"},
-			body: `{"deployment":{"id":9,"migration":true,"migration_reason":"rolls back across deployments 44, 46","image":{"repository":"ghcr.io/acme/blog","digest":"` + cliGoodDigest +
-				`"}},"rolled_back":{"id":46},"block":null,"cancelled":[],"migrations":[{"id":44,"migration":true},{"id":46,"migration":true}]}`,
-			wantBody: `{"to_deployment_id":41,"confirm_migration_rollback":true}`,
-			wantStdout: "rollback 9 queued for blog: ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment 46); " +
-				"confirmed rollback across deployments 44, 46, flagged as not safely reversible\n",
+			body: `{"deployment":{"id":9,"number":5,"migration":true,"migration_reason":"rolls back across deployments #2, #4","image":{"repository":"ghcr.io/acme/blog","digest":"` + cliGoodDigest +
+				`"}},"rolled_back":{"id":46,"number":4},"block":null,"cancelled":[],"migrations":[{"id":44,"number":2,"migration":true},{"id":46,"number":4,"migration":true}]}`,
+			wantBody: `{"to_deployment_number":41,"confirm_migration_rollback":true}`,
+			wantStdout: "rollback #5 queued for blog: ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment #4); " +
+				"confirmed rollback across deployments #2, #4, flagged as not safely reversible\n",
 		},
 		{
 			name: "promoted app",
 			args: []string{"rollback", "ntfy"},
-			body: `{"deployment":{"id":9,"commit":{"repository":"acme/homelab","sha":"` + strings.Repeat("a", 40) + `"},"image":{"repository":"","tag":""}},"rolled_back":{"id":7},` +
+			body: `{"deployment":{"id":9,"number":5,"commit":{"repository":"acme/homelab","sha":"` + strings.Repeat("a", 40) + `"},"image":{"repository":"","tag":""}},"rolled_back":{"id":7,"number":3},` +
 				`"block":{"id":4,"commit":{"repository":"acme/homelab","sha":"` + cliBadSHA + `"},"files":[{"path":"k/Chart.yaml","blob":"` + cliBadSHA + `"},{"path":"k/old.yaml","deleted":true}]},"cancelled":[]}`,
 			wantBody: `{}`,
-			wantStdout: "rollback 9 queued for ntfy: the content of acme/homelab@aaaaaaaaaaaa (reverting deployment 7); blocked the change of commit " +
+			wantStdout: "rollback #5 queued for ntfy: the content of acme/homelab@aaaaaaaaaaaa (reverting deployment #3); blocked the change of commit " +
 				cliBadSHA + " to k/Chart.yaml, k/old.yaml (deleted)\n",
 		},
 		{
 			name:       "one crossed migration",
 			args:       []string{"rollback", "blog", "--confirm-migration-rollback"},
-			body:       `{"deployment":{"id":9,"image":{"repository":"ghcr.io/acme/blog","digest":"` + cliGoodDigest + `"}},"rolled_back":{"id":44},"cancelled":[],"migrations":[{"id":44}]}`,
+			body:       `{"deployment":{"id":9,"number":5,"image":{"repository":"ghcr.io/acme/blog","digest":"` + cliGoodDigest + `"}},"rolled_back":{"id":44,"number":4},"cancelled":[],"migrations":[{"id":44,"number":4}]}`,
 			wantBody:   `{"confirm_migration_rollback":true}`,
-			wantStdout: "rollback 9 queued for blog: ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment 44); confirmed rollback across deployment 44, flagged as not safely reversible\n",
+			wantStdout: "rollback #5 queued for blog: ghcr.io/acme/blog@sha256:bbbbbbbbbbbb (reverting deployment #4); confirmed rollback across deployment #4, flagged as not safely reversible\n",
 		},
 		{
 			name:       "json output",
@@ -115,7 +115,7 @@ func TestRollbackCommandErrors(t *testing.T) {
 	}{
 		{name: "no app", args: []string{"rollback"}, wantStderr: "accepts 1 arg"},
 		{name: "invalid app", args: []string{"rollback", "Blog!"}, wantStderr: "app name"},
-		{name: "bad target", args: []string{"rollback", "blog", "--to", "0"}, wantStderr: "--to: must be a positive deployment id"},
+		{name: "bad target", args: []string{"rollback", "blog", "--to", "0"}, wantStderr: "--to: must be a positive deployment number"},
 		{name: "bad output", args: []string{"rollback", "blog", "-o", "yaml"}, wantStderr: `--output: must be table or json, got "yaml"`},
 		{
 			name:         "nothing to roll back to",

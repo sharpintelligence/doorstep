@@ -234,7 +234,7 @@ func TestFailedPromotionRollsBackAutomatically(t *testing.T) {
 	h, _ := promotedHarness()
 	rollbacks := withRollbacks(h, true)
 	to := promotedDeploy()
-	to.ID, to.State, to.Commit.SHA, to.PinCommitSHA = 41, core.StateSucceeded, releasedSHA, repinSHA
+	to.ID, to.Number, to.State, to.Commit.SHA, to.PinCommitSHA = 41, 4, core.StateSucceeded, releasedSHA, repinSHA
 	h.gates.set(core.GatePhaseAfter, failedGate("e2e", "ntfy is down"))
 	d := in(core.StateVerifying, promotedDeploy())
 	d.PinCommitSHA = pinSHA
@@ -247,7 +247,7 @@ func TestFailedPromotionRollsBackAutomatically(t *testing.T) {
 		t.Fatalf("FailAndRollBack calls = %+v, want one for deployment %d", requests, d.ID)
 	}
 	recorded := h.store.recorded()
-	want := "rolling back automatically to example-user/homelab@aaaaaaaaaaaa (deployment 41)"
+	want := "rolling back automatically to example-user/homelab@aaaaaaaaaaaa (deployment #4)"
 	if last := recorded[len(recorded)-1]; !strings.Contains(last.Message, want) {
 		t.Errorf("event message = %q, want it to contain %q", last.Message, want)
 	}

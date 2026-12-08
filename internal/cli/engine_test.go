@@ -444,7 +444,7 @@ func TestAnnouncingRollbacks(t *testing.T) {
 	}{
 		{
 			name:          "queued and cancelled",
-			rollbacks:     fakeRollbacks{result: rollback.Result{Rollback: core.Deployment{ID: 5}, Cancelled: []core.DeploymentID{3, 4}}},
+			rollbacks:     fakeRollbacks{result: rollback.Result{Rollback: core.Deployment{ID: 5}, Cancelled: []core.Deployment{{ID: 3}, {ID: 4}}}},
 			wantQueued:    []core.DeploymentID{5},
 			wantCancelled: []core.DeploymentID{3, 4},
 		},

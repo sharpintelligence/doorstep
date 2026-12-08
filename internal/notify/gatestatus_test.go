@@ -182,7 +182,7 @@ func TestGateStatusShape(t *testing.T) {
 			result:     gate("health", core.GatePhaseAfter, core.GatePending, "Application blog is Progressing on argocd.internal"),
 			want: githubtest.Status{
 				Context: "doorstep/blog/after/health", State: "pending", Description: "Gate pending",
-				TargetURL: "https://doorstep.example.com/deployments/42",
+				TargetURL: "https://doorstep.example.com/apps/blog/deployments/12",
 			},
 		},
 		{
@@ -191,7 +191,7 @@ func TestGateStatusShape(t *testing.T) {
 			result:     gate("checks", core.GatePhaseBefore, core.GatePassed, "all 3 checks passed"),
 			want: githubtest.Status{
 				Context: "doorstep/blog/before/checks", State: "success", Description: "Gate passed",
-				TargetURL: "https://doorstep.example.com/deployments/42",
+				TargetURL: "https://doorstep.example.com/apps/blog/deployments/12",
 			},
 		},
 		{
@@ -200,7 +200,7 @@ func TestGateStatusShape(t *testing.T) {
 			result:     gate("lock", core.GatePhaseBefore, core.GateSkipped, "skipped for rollback"),
 			want: githubtest.Status{
 				Context: "doorstep/blog/before/lock", State: "success", Description: "Gate skipped",
-				TargetURL: "https://doorstep.example.com/deployments/42",
+				TargetURL: "https://doorstep.example.com/apps/blog/deployments/12",
 			},
 		},
 		{
@@ -209,7 +209,7 @@ func TestGateStatusShape(t *testing.T) {
 			result:     gate("e2e", core.GatePhaseAfter, core.GateFailed, "e2e failed against staging.internal"),
 			want: githubtest.Status{
 				Context: "doorstep/blog/after/e2e", State: "failure", Description: "Gate failed",
-				TargetURL: "https://doorstep.example.com/deployments/42",
+				TargetURL: "https://doorstep.example.com/apps/blog/deployments/12",
 			},
 		},
 		{
@@ -221,8 +221,8 @@ func TestGateStatusShape(t *testing.T) {
 			}(),
 			result: gate("health", core.GatePhaseAfter, core.GatePassed, "Healthy"),
 			want: githubtest.Status{
-				Context: "doorstep/blog/after/health", State: "success", Description: "Rollback #43: Gate passed",
-				TargetURL: "https://doorstep.example.com/deployments/43",
+				Context: "doorstep/blog/after/health", State: "success", Description: "Rollback #13: Gate passed",
+				TargetURL: "https://doorstep.example.com/apps/blog/deployments/13",
 			},
 		},
 		{
@@ -232,7 +232,7 @@ func TestGateStatusShape(t *testing.T) {
 			messages:   true,
 			want: githubtest.Status{
 				Context: "doorstep/blog/after/health", State: "pending", Description: "Application blog is Progressing",
-				TargetURL: "https://doorstep.example.com/deployments/42",
+				TargetURL: "https://doorstep.example.com/apps/blog/deployments/12",
 			},
 		},
 		{
@@ -245,8 +245,8 @@ func TestGateStatusShape(t *testing.T) {
 			result:   gate("health", core.GatePhaseAfter, core.GatePassed, "Healthy"),
 			messages: true,
 			want: githubtest.Status{
-				Context: "doorstep/blog/after/health", State: "success", Description: "Rollback #43: Healthy",
-				TargetURL: "https://doorstep.example.com/deployments/43",
+				Context: "doorstep/blog/after/health", State: "success", Description: "Rollback #13: Healthy",
+				TargetURL: "https://doorstep.example.com/apps/blog/deployments/13",
 			},
 		},
 		{
@@ -256,7 +256,7 @@ func TestGateStatusShape(t *testing.T) {
 			messages:   true,
 			want: githubtest.Status{
 				Context: "doorstep/blog/after/health", State: "failure", Description: "Gate failed",
-				TargetURL: "https://doorstep.example.com/deployments/42",
+				TargetURL: "https://doorstep.example.com/apps/blog/deployments/12",
 			},
 		},
 		{
@@ -266,7 +266,7 @@ func TestGateStatusShape(t *testing.T) {
 			messages:   true,
 			want: githubtest.Status{
 				Context: "doorstep/blog/after/health", State: "failure", Description: strings.Repeat("ü", 139) + "…",
-				TargetURL: "https://doorstep.example.com/deployments/42",
+				TargetURL: "https://doorstep.example.com/apps/blog/deployments/12",
 			},
 		},
 		{
@@ -667,7 +667,7 @@ func TestGateStatusesSettlePendingGatesWhenDeploymentEnds(t *testing.T) {
 				d.Commit.SHA = testSHA
 				return d
 			}(),
-			want: "error: Rollback #43: Not evaluated: deployment failed",
+			want: "error: Rollback #13: Not evaluated: deployment failed",
 		},
 	}
 	for _, tt := range tests {
@@ -695,7 +695,7 @@ func TestGateStatusesSettlePendingGatesWhenDeploymentEnds(t *testing.T) {
 			got := finalStatuses(f.posted())
 			prefix := ""
 			if d.Kind == core.KindRollback {
-				prefix = "Rollback #43: "
+				prefix = "Rollback #13: "
 			}
 			want := map[string]string{
 				"doorstep/blog/before/checks":          "success: " + prefix + "green",
@@ -839,7 +839,7 @@ func TestGateStatusesSettleAfterRestart(t *testing.T) {
 	posted := f.posted()
 	want := githubtest.Status{
 		Context: "doorstep/blog/after/health", State: "error", Description: "Not evaluated: deployment failed",
-		TargetURL: "https://doorstep.example.com/deployments/42",
+		TargetURL: "https://doorstep.example.com/apps/blog/deployments/12",
 	}
 	if len(posted) != 1 || posted[0] != want {
 		t.Errorf("posted = %+v, want %+v", posted, want)

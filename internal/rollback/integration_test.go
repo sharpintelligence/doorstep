@@ -77,7 +77,7 @@ func TestPostgresRollback(t *testing.T) {
 	if got.RolledBack.ID != bad.ID || got.RolledBack.State != core.StateCancelled || got.To.ID != v2.ID {
 		t.Fatalf("Rollback = rolled back %d (%s) to %d, want %d cancelled to %d", got.RolledBack.ID, got.RolledBack.State, got.To.ID, bad.ID, v2.ID)
 	}
-	if !slices.Equal(got.Cancelled, []core.DeploymentID{bad.ID, sameCommit.ID}) {
+	if !slices.Equal(deploymentIDs(got.Cancelled), []core.DeploymentID{bad.ID, sameCommit.ID}) {
 		t.Errorf("Cancelled = %v, want [%d %d]", got.Cancelled, bad.ID, sameCommit.ID)
 	}
 

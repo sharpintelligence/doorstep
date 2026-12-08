@@ -25,8 +25,17 @@ const (
 
 const (
 	appDeploymentsPath = Prefix + "apps/{app}/deployments"
+	appDeploymentPath  = Prefix + "apps/{app}/deployments/{number}"
 	deploymentPath     = Prefix + "deployments/{id}"
 )
+
+func deploymentLocation(d core.Deployment) string {
+	location := Prefix + strings.TrimPrefix(core.DeploymentPath(d.Target.App, d.Number), "/")
+	if d.Target.Environment != core.DefaultEnvironment {
+		location += "?" + url.Values{paramEnvironment: {d.Target.Environment}}.Encode()
+	}
+	return location
+}
 
 func (a *api) registerHistory(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+appDeploymentsPath, a.listAppDeployments)
@@ -35,6 +44,8 @@ func (a *api) registerHistory(mux *http.ServeMux) {
 		allowed = append(allowed, http.MethodPost)
 	}
 	mux.HandleFunc(appDeploymentsPath, methodNotAllowed(allowed...))
+	mux.HandleFunc("GET "+appDeploymentPath, a.getAppDeployment)
+	mux.HandleFunc(appDeploymentPath, methodNotAllowed(http.MethodGet, http.MethodHead))
 	mux.HandleFunc("GET "+deploymentPath, a.getDeployment)
 	mux.HandleFunc(deploymentPath, methodNotAllowed(http.MethodGet, http.MethodHead))
 }
@@ -65,9 +76,69 @@ func (a *api) getDeployment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeInvalidRequest, "this endpoint takes no query parameters")
 		return
 	}
+	a.writeDeploymentDetail(w, r, id, fmt.Sprintf("deployment %d not found", id))
+}
+
+func (a *api) getAppDeployment(w http.ResponseWriter, r *http.Request) {
+	d, ok := a.appDeployment(w, r, paramEnvironment)
+	if !ok {
+		return
+	}
+	a.writeDeploymentDetail(w, r, d.ID, "deployment "+d.Number.Ref()+" of "+d.Target.App+" not found")
+}
+
+func (a *api) appDeployment(w http.ResponseWriter, r *http.Request, allowed ...string) (core.Deployment, bool) {
+	number, err := parseNumber(r.PathValue("number"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "deployment number must be a positive integer")
+		return core.Deployment{}, false
+	}
+	target, err := appTarget(r.PathValue("app"), r.URL.Query(), allowed...)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
+		return core.Deployment{}, false
+	}
+	d, err := a.history.GetDeploymentByNumber(r.Context(), target, number)
+	if errors.Is(err, core.ErrNotFound) {
+		writeError(w, http.StatusNotFound, codeNotFound, "deployment "+number.Ref()+" of "+target.App+" not found")
+		return core.Deployment{}, false
+	}
+	if err != nil {
+		a.internalError(w, r, err)
+		return core.Deployment{}, false
+	}
+	return d, true
+}
+
+func appTarget(app string, q url.Values, allowed ...string) (core.Target, error) {
+	if strings.TrimSpace(app) == "" {
+		return core.Target{}, errors.New("app must not be blank")
+	}
+	for name := range q {
+		if !slices.Contains(allowed, name) {
+			if len(allowed) == 0 {
+				return core.Target{}, errors.New("this endpoint takes no query parameters")
+			}
+			return core.Target{}, fmt.Errorf("unknown query parameter %q", name)
+		}
+	}
+	target := core.AppTarget(app)
+	if q.Has(paramEnvironment) {
+		if len(q[paramEnvironment]) > 1 {
+			return core.Target{}, fmt.Errorf("query parameter %q may only be given once", paramEnvironment)
+		}
+		target.Environment = q.Get(paramEnvironment)
+		if strings.TrimSpace(target.Environment) == "" {
+			return core.Target{}, errors.New("environment must not be blank")
+		}
+	}
+	return target, nil
+}
+
+func (a *api) writeDeploymentDetail(w http.ResponseWriter, r *http.Request, id core.DeploymentID, notFound string) {
 	h, err := a.history.GetDeploymentHistory(r.Context(), id)
 	if errors.Is(err, core.ErrNotFound) {
-		writeError(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("deployment %d not found", id))
+		writeError(w, http.StatusNotFound, codeNotFound, notFound)
 		return
 	}
 	if err != nil {
@@ -171,6 +242,11 @@ func parseList[T comparable](q url.Values, name string, parse func(string) (T, e
 		}
 	}
 	return out, nil
+}
+
+func parseNumber(s string) (core.DeploymentNumber, error) {
+	id, err := parseID(s)
+	return core.DeploymentNumber(id), err
 }
 
 func parseID(s string) (core.DeploymentID, error) {

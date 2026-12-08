@@ -73,6 +73,8 @@ RETURNING id`
 
 const deleteQueueEntriesSQL = `DELETE FROM queue_entries WHERE deployment_id = ANY($1::bigint[])`
 
+const deploymentNumberSQL = `SELECT number FROM deployments WHERE id = $1`
+
 const insertSupersededEventsSQL = `
 INSERT INTO deployment_events (deployment_id, app_id, type, from_state, to_state, actor, message)
 SELECT id, $2, 'transition', 'queued', 'superseded', $3, $4
@@ -197,7 +199,11 @@ func (s *Store) supersede(ctx context.Context, appID AppID, ids []core.Deploymen
 	if err := s.settleGates(ctx, superseded); err != nil {
 		return nil, err
 	}
-	message := fmt.Sprintf("superseded by deployment %d", winner)
+	var number core.DeploymentNumber
+	if err := s.db.QueryRow(ctx, deploymentNumberSQL, winner).Scan(&number); err != nil {
+		return nil, fmt.Errorf("read the number of deployment %d: %w", winner, err)
+	}
+	message := "superseded by deployment " + number.Ref()
 	if _, err := s.db.Exec(ctx, insertSupersededEventsSQL, superseded, appID, supersedeActor, message); err != nil {
 		return nil, fmt.Errorf("record deployments superseded by %d: %w", winner, err)
 	}

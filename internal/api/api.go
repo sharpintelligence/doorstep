@@ -60,6 +60,7 @@ type KnownApp func(app string) bool
 type History interface {
 	ListDeployments(ctx context.Context, f store.DeploymentFilter) (store.DeploymentPage, error)
 	GetDeploymentHistory(ctx context.Context, id core.DeploymentID) (store.DeploymentHistory, error)
+	GetDeploymentByNumber(ctx context.Context, t core.Target, number core.DeploymentNumber) (core.Deployment, error)
 }
 
 type Options struct {

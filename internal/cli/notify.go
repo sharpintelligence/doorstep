@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -104,8 +103,8 @@ func buildNotifier(in notifierInput) (*notify.Dispatcher, error) {
 func notificationLinks(cfg config.Config) (notify.Links, error) {
 	var links notify.Links
 	if base := cfg.Server.PublicBaseURL(); base != "" {
-		links.DeploymentURL = func(id core.DeploymentID) string {
-			return base + "/deployments/" + strconv.FormatInt(int64(id), 10)
+		links.DeploymentURL = func(app string, number core.DeploymentNumber) string {
+			return base + core.DeploymentPath(app, number)
 		}
 	}
 	commitURL, err := githubCommitURL(cfg)

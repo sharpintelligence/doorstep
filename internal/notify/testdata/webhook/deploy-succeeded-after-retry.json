@@ -8,6 +8,7 @@
   "message": "succeeded on attempt 2 of 3",
   "deployment": {
     "id": 42,
+    "number": 12,
     "kind": "deploy",
     "state": "succeeded",
     "source": "webhook",
@@ -22,6 +23,6 @@
     "pin_commit_sha": "89abcdef0123456789abcdef0123456789abcdef",
     "started_at": "2026-11-23T10:28:25Z",
     "finished_at": "2026-11-23T10:30:00Z",
-    "url": "https://doorstep.example.com/deployments/42"
+    "url": "https://doorstep.example.com/apps/blog/deployments/12"
   }
 }

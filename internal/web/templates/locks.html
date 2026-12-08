@@ -9,7 +9,7 @@
 <dt>Owner</dt><dd>{{.Owner}}</dd>
 <dt>Since</dt><dd>{{template "time" .CreatedAt}}</dd>
 <dt>Expires</dt><dd>{{with .ExpiresAt}}{{template "time" .}}{{else}}never; release it by hand{{end}}</dd>
-<dt>Holding</dt><dd>{{with $.Content.Held}}{{$.Content.HeldCount}}: {{range $i, $e := .}}{{if $i}}, {{end}}<a href="/deployments/{{$e.Deployment.ID}}">{{$e.Deployment.Target.App}} #{{$e.Deployment.ID}}</a>{{end}}{{with $.Content.MoreHeld}} and {{.}} more{{end}}{{else}}no queued deploys{{end}}</dd>
+<dt>Holding</dt><dd>{{with $.Content.Held}}{{$.Content.HeldCount}}: {{range $i, $e := .}}{{if $i}}, {{end}}<a href="{{$e.Deployment.Path}}">{{$e.Deployment.Target.App}} #{{$e.Deployment.Number}}</a>{{end}}{{with $.Content.MoreHeld}} and {{.}} more{{end}}{{else}}no queued deploys{{end}}</dd>
 </dl>
 {{with $.Content.Progress}}<progress class="freeze-progress" max="{{.Span}}" value="{{.Elapsed}}" aria-label="Share of the freeze that has passed"></progress>{{end}}
 </div>
@@ -83,7 +83,7 @@
 <tr>
 <th scope="row">{{if .Configured}}<a href="/apps/{{pathEscape .Target.App}}">{{.Target.App}}</a>{{else}}{{.Target}}<br><span class="muted">app not in the current config, so it cannot be unblocked here</span>{{end}}</th>
 <td>{{with change .Commit.Repository .Change}}{{template "change" .}}{{end}}<div class="change-version">{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} <span class="muted">commit</span> <code title="{{.}}">{{shortSHA .}}</code>{{end}}</div></td>
-<td>{{.Reason}}{{with .RollbackID}} <span class="muted">(rollback <a href="/deployments/{{.}}">#{{.}}</a>)</span>{{end}}</td>
+<td>{{.Reason}}{{$b := .}}{{with .RollbackNumber}} <span class="muted">(rollback <a href="{{deployment $b.Target.App .}}">#{{.}}</a>)</span>{{end}}</td>
 <td>{{.CreatedBy}}, {{template "time" .CreatedAt}}</td>
 {{if $.CanOperate}}<td class="actions">{{if .Configured}}<details class="row-action"><summary>Unblock</summary><form method="post" action="/apps/{{pathEscape .Target.App}}/unblock">{{template "csrf" $}}<input type="hidden" name="return" value="/locks"><input type="hidden" name="ref" value="{{.Ref.String}}"><p class="hint">Lets this version of {{.Target.App}} be deployed again, automatically or by hand.</p><button type="submit" class="danger">Unblock this version</button></form></details>{{end}}</td>{{end}}
 </tr>

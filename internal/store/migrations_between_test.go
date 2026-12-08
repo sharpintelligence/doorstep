@@ -495,9 +495,9 @@ func TestUnreleasedMigrations(t *testing.T) {
 			if err != nil {
 				t.Fatalf("UnreleasedMigrations: %v", err)
 			}
-			var want []core.DeploymentID
+			var want []core.DeploymentNumber
 			for _, name := range tt.want {
-				want = append(want, rows[name].ID)
+				want = append(want, rows[name].Number)
 			}
 			if !slices.Equal(got, want) {
 				t.Errorf("UnreleasedMigrations = %v, want %v", got, want)

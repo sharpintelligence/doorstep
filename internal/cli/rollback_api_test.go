@@ -2,7 +2,6 @@ package cli
 
 import (
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -74,7 +73,7 @@ func TestRollbackCommandsAgainstAPI(t *testing.T) {
 	}{
 		{args: []string{"blocks", "blog"}, wantStdout: "no blocks for blog\n"},
 		{args: []string{"rollback", "blog", "--reason", "checkout errors"}, wantStdout: "queued for blog: ghcr.io/example-user/blog@sha256:bbbbbbbbbbbb (reverting deployment " +
-			strconv.FormatInt(int64(bad.ID), 10) + "); blocked " + cliBadDigest + " (commit " + cliBadSHA + ")\n"},
+			bad.Number.Ref() + "); blocked " + cliBadDigest + " (commit " + cliBadSHA + ")\n"},
 		{args: []string{"rollback", "blog"}, wantCode: 1, wantStderr: "is already queued"},
 		{args: []string{"rollback", "other"}, wantCode: 1, wantStderr: "unknown app other"},
 		{args: []string{"blocks", "blog"}, wantStdout: "user:alice"},
@@ -131,9 +130,20 @@ func TestMigrationRollbackAgainstAPI(t *testing.T) {
 	defer srv.Close()
 	env := map[string]string{EnvServerURL: srv.URL, EnvToken: "tok-123"}
 
-	succeededDeployment(t, st, strings.Repeat("a", 40), cliGoodDigest)
+	other := core.Deployment{
+		Target: core.AppTarget("other"), Kind: core.KindDeploy, Source: core.SourceWebhook, RequestedBy: "octocat",
+		Commit: core.Commit{Repository: "example-user/other", SHA: strings.Repeat("e", 40)},
+		Image:  core.ImageRef{Repository: "ghcr.io/example-user/other", Tag: "e"},
+	}
+	if _, _, err := st.EnqueueDeployment(t.Context(), other, core.PriorityNormal); err != nil {
+		t.Fatalf("EnqueueDeployment: %v", err)
+	}
+	good := succeededDeployment(t, st, strings.Repeat("a", 40), cliGoodDigest)
 	migrated := succeededDeployment(t, st, cliBadSHA, cliBadDigest, "label db-migration on #12 (ccccccc)")
-	id := strconv.FormatInt(int64(migrated.ID), 10)
+	id := migrated.Number.Ref()
+	if good.Number != 1 || good.ID == 1 {
+		t.Fatalf("good deployment = id %d number %d, want number 1 with another id", good.ID, good.Number)
+	}
 
 	code, _, stderr := runCLI(t, []string{"rollback", "blog"}, env)
 	if code != 1 || !strings.Contains(stderr, "crosses releases flagged as not safely reversible: deployment "+id+" (label db-migration on #12 (ccccccc))") ||
@@ -144,12 +154,12 @@ func TestMigrationRollbackAgainstAPI(t *testing.T) {
 		t.Fatalf("queue after a refused rollback = %+v, %v", entries, err)
 	}
 
-	code, stdout, stderr := runCLI(t, []string{"rollback", "blog", "--confirm-migration-rollback"}, env)
+	code, stdout, stderr := runCLI(t, []string{"rollback", "blog", "--to", "1", "--confirm-migration-rollback"}, env)
 	if code != 0 || !strings.Contains(stdout, "confirmed rollback across deployment "+id+", flagged as not safely reversible\n") {
 		t.Fatalf("confirmed rollback: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 	entries, err := st.QueueEntries(t.Context(), "blog")
-	if err != nil || len(entries) != 1 || !entries[0].Deployment.Migration || entries[0].Deployment.MigrationReason != "rolls back across deployment "+id {
+	if err != nil || len(entries) != 1 || !entries[0].Deployment.Migration || entries[0].Deployment.MigrationReason != "rolls back across deployment "+id || entries[0].Deployment.Digest != good.Digest {
 		t.Fatalf("queue = %+v, %v", entries, err)
 	}
 }

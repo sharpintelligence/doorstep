@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/deploys"
@@ -13,6 +12,7 @@ import (
 
 const (
 	cancelPath            = Prefix + "deployments/{id}/cancel"
+	appCancelPath         = Prefix + "apps/{app}/deployments/{number}/cancel"
 	unavailableRetryAfter = "5"
 )
 
@@ -43,6 +43,10 @@ func (a *api) registerDeploys(mux *http.ServeMux) {
 	mux.Handle("POST "+appDeploymentsPath, a.authenticated(core.RoleDeployer, a.deployApp))
 	mux.Handle("POST "+cancelPath, a.authenticated(core.RoleDeployer, a.cancelDeployment))
 	mux.HandleFunc(cancelPath, methodNotAllowed(http.MethodPost))
+	if a.history != nil {
+		mux.Handle("POST "+appCancelPath, a.authenticated(core.RoleDeployer, a.cancelAppDeployment))
+		mux.HandleFunc(appCancelPath, methodNotAllowed(http.MethodPost))
+	}
 }
 
 func (a *api) deployApp(w http.ResponseWriter, r *http.Request, caller Caller) {
@@ -76,7 +80,7 @@ func (a *api) deployApp(w http.ResponseWriter, r *http.Request, caller Caller) {
 	if result.Created {
 		status = http.StatusCreated
 	}
-	w.Header().Set("Location", Prefix+"deployments/"+strconv.FormatInt(int64(result.Deployment.ID), 10))
+	w.Header().Set("Location", deploymentLocation(result.Deployment))
 	writeJSON(w, status, deployResponse{Deployment: newDeployment(result.Deployment), Created: result.Created})
 }
 
@@ -86,6 +90,18 @@ func (a *api) cancelDeployment(w http.ResponseWriter, r *http.Request, caller Ca
 		writeError(w, http.StatusBadRequest, codeInvalidRequest, "deployment id must be a positive integer")
 		return
 	}
+	a.cancel(w, r, caller, id, fmt.Sprintf("deployment %d not found", id))
+}
+
+func (a *api) cancelAppDeployment(w http.ResponseWriter, r *http.Request, caller Caller) {
+	d, ok := a.appDeployment(w, r, paramEnvironment)
+	if !ok {
+		return
+	}
+	a.cancel(w, r, caller, d.ID, "deployment "+d.Number.Ref()+" of "+d.Target.App+" not found")
+}
+
+func (a *api) cancel(w http.ResponseWriter, r *http.Request, caller Caller, id core.DeploymentID, notFound string) {
 	var body cancelRequest
 	if reqErr := decodeOptionalJSON(w, r, &body); reqErr != nil {
 		writeError(w, reqErr.status, reqErr.code, reqErr.message)
@@ -96,7 +112,7 @@ func (a *api) cancelDeployment(w http.ResponseWriter, r *http.Request, caller Ca
 	case err == nil:
 		writeJSON(w, http.StatusOK, cancelResponse{Deployment: newDeployment(d)})
 	case errors.Is(err, core.ErrNotFound):
-		writeError(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("deployment %d not found", id))
+		writeError(w, http.StatusNotFound, codeNotFound, notFound)
 	default:
 		a.deployError(w, r, err)
 	}

@@ -53,6 +53,7 @@ func (h *Handler) funcs() template.FuncMap {
 		"evidenceLinks": evidenceLinks,
 		"csrfHeaders":   csrfHeaders,
 		"pathEscape":    url.PathEscape,
+		"deployment":    core.DeploymentPath,
 		"describedBy":   describedBy,
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -99,14 +98,10 @@ func deploymentNoun(d *core.Deployment) string {
 	if d.Kind == core.KindRollback {
 		noun = "rollback"
 	}
-	if d.ID != 0 {
-		noun += " " + deploymentRef(d.ID)
+	if d.Number != 0 {
+		noun += " " + d.Number.Ref()
 	}
 	return noun
-}
-
-func deploymentRef(id core.DeploymentID) string {
-	return "#" + strconv.FormatInt(int64(id), 10)
 }
 
 func isRollbackFailure(n core.Notification) bool {
@@ -138,8 +133,8 @@ func outcome(n core.Notification) string {
 		return deploymentNoun(n.Deployment) + " cancelled"
 	case core.NotificationDeploySuperseded:
 		text := deploymentNoun(n.Deployment) + " superseded"
-		if n.Deployment.SupersededByID != nil {
-			text += " by " + deploymentRef(*n.Deployment.SupersededByID)
+		if n.Deployment.SupersededByNumber != 0 {
+			text += " by " + n.Deployment.SupersededByNumber.Ref()
 		}
 		return text
 	case core.NotificationDeploySkipped:
@@ -156,20 +151,20 @@ func rolledBackNoun(n core.Notification) string {
 	if n.RollbackOf != nil {
 		return deploymentNoun(n.RollbackOf)
 	}
-	if n.Deployment.RollbackOfID != nil {
-		return "deploy " + deploymentRef(*n.Deployment.RollbackOfID)
+	if n.Deployment.RollbackOfNumber != 0 {
+		return "deploy " + n.Deployment.RollbackOfNumber.Ref()
 	}
 	return "the previous deploy"
 }
 
-func rollbackOfID(n core.Notification) (core.DeploymentID, bool) {
+func rollbackOf(n core.Notification) (core.Deployment, bool) {
 	switch {
 	case n.RollbackOf != nil && n.RollbackOf.ID != 0:
-		return n.RollbackOf.ID, true
+		return *n.RollbackOf, true
 	case n.Deployment != nil && n.Deployment.RollbackOfID != nil:
-		return *n.Deployment.RollbackOfID, true
+		return core.Deployment{ID: *n.Deployment.RollbackOfID, Number: n.Deployment.RollbackOfNumber, Target: n.Target}, true
 	default:
-		return 0, false
+		return core.Deployment{}, false
 	}
 }
 

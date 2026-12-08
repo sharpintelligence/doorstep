@@ -67,6 +67,10 @@ func idPtr(id core.DeploymentID) *core.DeploymentID {
 	return &id
 }
 
+func numberPtr(n core.DeploymentNumber) *core.DeploymentNumber {
+	return &n
+}
+
 func TestNewRequiresRepository(t *testing.T) {
 	t.Parallel()
 
@@ -121,6 +125,13 @@ func TestRollback(t *testing.T) {
 			name: "explicit deployment",
 			request: func(h history, _ []core.Deployment) rollback.Request {
 				return rollback.Request{ToDeployment: &h.v1.ID}
+			},
+			want: want{rolledBack: v3, to: v1, blockDigest: digestC, blockCommit: sha3, rolledBackEnd: core.StateSucceeded},
+		},
+		{
+			name: "explicit deployment number",
+			request: func(h history, _ []core.Deployment) rollback.Request {
+				return rollback.Request{ToNumber: &h.v1.Number}
 			},
 			want: want{rolledBack: v3, to: v1, blockDigest: digestC, blockCommit: sha3, rolledBackEnd: core.StateSucceeded},
 		},
@@ -257,6 +268,11 @@ func TestRollback(t *testing.T) {
 			wantErr: core.ErrInvalidRollback,
 		},
 		{
+			name:    "explicit deployment number that does not exist",
+			request: func(history, []core.Deployment) rollback.Request { return rollback.Request{ToNumber: numberPtr(999)} },
+			wantErr: core.ErrInvalidRollback,
+		},
+		{
 			name:    "explicit digest never deployed",
 			request: func(history, []core.Deployment) rollback.Request { return rollback.Request{ToDigest: digestD} },
 			wantErr: core.ErrInvalidRollback,
@@ -380,7 +396,7 @@ func TestRollback(t *testing.T) {
 			if tt.want.cancelled != nil {
 				wantCancelled = tt.want.cancelled(h, extras)
 			}
-			if !slices.Equal(got.Cancelled, wantCancelled) {
+			if !slices.Equal(deploymentIDs(got.Cancelled), wantCancelled) {
 				t.Errorf("Cancelled = %v, want %v", got.Cancelled, wantCancelled)
 			}
 			for _, id := range wantCancelled {
@@ -530,6 +546,9 @@ func TestRollbackValidation(t *testing.T) {
 		{name: "both targets", req: rollback.Request{Target: blog, Actor: alice, ToDeployment: idPtr(1), ToDigest: digestA}},
 		{name: "bad digest", req: rollback.Request{Target: blog, Actor: alice, ToDigest: "sha256:x"}},
 		{name: "zero deployment", req: rollback.Request{Target: blog, Actor: alice, ToDeployment: idPtr(0)}},
+		{name: "zero deployment number", req: rollback.Request{Target: blog, Actor: alice, ToNumber: numberPtr(0)}},
+		{name: "id and number", req: rollback.Request{Target: blog, Actor: alice, ToDeployment: idPtr(1), ToNumber: numberPtr(1)}},
+		{name: "number and digest", req: rollback.Request{Target: blog, Actor: alice, ToNumber: numberPtr(1), ToDigest: digestA}},
 		{name: "reason with newline", req: rollback.Request{Target: blog, Actor: alice, Reason: "a\nb"}},
 		{name: "reason too long", req: rollback.Request{Target: blog, Actor: alice, Reason: strings.Repeat("x", core.MaxBlockReasonLength+1)}},
 		{name: "no actor", req: rollback.Request{Target: blog}},

@@ -104,7 +104,7 @@ var (
 func TestPagesHaveNoInlineScriptOrStyle(t *testing.T) {
 	t.Parallel()
 
-	for _, path := range []string{"/", "/apps/blog", "/deployments/9", "/locks", "/audit", "/tokens"} {
+	for _, path := range []string{"/", "/apps/blog", "/apps/blog/deployments/9", "/locks", "/audit", "/tokens"} {
 		html := body(t, get(t, path, admin))
 		for _, tag := range inlineScript.FindAllString(html, -1) {
 			if !strings.Contains(tag, ` src="/static/`) {

@@ -5,7 +5,6 @@ import (
 	"maps"
 	"net/http"
 	"reflect"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -24,8 +23,8 @@ type promoteFixture struct {
 
 func newPromoteFixture(t *testing.T) *promoteFixture {
 	t.Helper()
-	f := newFixture(t, Options{DeploymentURL: func(id core.DeploymentID) string {
-		return "https://doorstep.example.com/deployments/" + strconv.FormatInt(int64(id), 10)
+	f := newFixture(t, Options{DeploymentURL: func(app string, number core.DeploymentNumber) string {
+		return "https://doorstep.example.com" + core.DeploymentPath(app, number)
 	}})
 	f.repo.Commit("main", "seed", map[string]string{
 		".github/workflows/ci.yaml": "on: push\n",
@@ -44,6 +43,7 @@ func (f *promoteFixture) request(id core.DeploymentID, since time.Time) PromoteR
 	return PromoteRequest{
 		Branch:     ntfyBranch,
 		Deployment: id,
+		Number:     core.DeploymentNumber(id) - 3,
 		Kind:       core.KindDeploy,
 		AppCommit:  core.Commit{Repository: "acme/gitops", SHA: f.main},
 		Since:      since,
@@ -76,9 +76,9 @@ func TestPromoteWritesAForwardCommit(t *testing.T) {
 		t.Errorf("parents = %v, want [%s]", commits[0].Parents, f.onboarded)
 	}
 	message := commits[0].Message
-	wantMessage := "promote(ntfy): acme/gitops@" + f.main[:12] + "\n\nPromote acme/gitops@" + f.main + " to ntfy.\n\n" +
+	wantMessage := "promote(ntfy): acme/gitops@" + f.main[:12] + "\n\nPromote acme/gitops@" + f.main + " to ntfy as deployment 1.\n\n" +
 		"Doorstep-App: ntfy\nDoorstep-Deployment: 4\nDoorstep-Kind: deploy\nDoorstep-App-Commit: acme/gitops@" + f.main +
-		"\nDoorstep-URL: https://doorstep.example.com/deployments/4"
+		"\nDoorstep-URL: https://doorstep.example.com/apps/ntfy/deployments/1"
 	if message != wantMessage {
 		t.Errorf("message =\n%s\nwant\n%s", message, wantMessage)
 	}
@@ -316,13 +316,15 @@ func TestPromoteRollsBackWithAForwardCommit(t *testing.T) {
 	promoted, _ := f.repo.BranchSHA("deploy/ntfy")
 	rollbackOf := core.DeploymentID(4)
 	rollback := PromoteRequest{
-		Branch:     ntfyBranch,
-		Deployment: 5,
-		Kind:       core.KindRollback,
-		AppCommit:  core.Commit{Repository: "acme/gitops", SHA: f.onboarded},
-		RollbackOf: &rollbackOf,
-		Blocks:     []core.Commit{bad},
-		Since:      since,
+		Branch:           ntfyBranch,
+		Deployment:       5,
+		Number:           2,
+		Kind:             core.KindRollback,
+		AppCommit:        core.Commit{Repository: "acme/gitops", SHA: f.onboarded},
+		RollbackOf:       &rollbackOf,
+		RollbackOfNumber: 1,
+		Blocks:           []core.Commit{bad},
+		Since:            since,
 	}
 	res, err := f.writer.Promote(t.Context(), rollback)
 	if err != nil {
@@ -340,9 +342,9 @@ func TestPromoteRollsBackWithAForwardCommit(t *testing.T) {
 	if want := map[string]string{".github/workflows/ci.yaml": "on: push\n", "apps/ntfy/values.yaml": "tag: v1\n"}; !maps.Equal(tree, want) {
 		t.Errorf("deploy/ntfy tree = %v, want %v", tree, want)
 	}
-	wantMessage := "rollback(ntfy): acme/gitops@" + f.onboarded[:12] + "\n\nRoll ntfy back to acme/gitops@" + f.onboarded + ", reverting deployment 4.\n\n" +
+	wantMessage := "rollback(ntfy): acme/gitops@" + f.onboarded[:12] + "\n\nRoll ntfy back to acme/gitops@" + f.onboarded + " as deployment 2, reverting deployment 1.\n\n" +
 		"Doorstep-App: ntfy\nDoorstep-Deployment: 5\nDoorstep-Kind: rollback\nDoorstep-App-Commit: acme/gitops@" + f.onboarded +
-		"\nDoorstep-Rollback-Of: 4\nDoorstep-Block: acme/gitops@" + f.main + "\nDoorstep-URL: https://doorstep.example.com/deployments/5"
+		"\nDoorstep-Rollback-Of: 4\nDoorstep-Block: acme/gitops@" + f.main + "\nDoorstep-URL: https://doorstep.example.com/apps/ntfy/deployments/2"
 	if commits[0].Message != wantMessage {
 		t.Errorf("message =\n%s\nwant\n%s", commits[0].Message, wantMessage)
 	}

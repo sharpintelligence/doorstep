@@ -32,20 +32,21 @@ type blockFile struct {
 }
 
 type blockResponse struct {
-	ID            core.BlockID       `json:"id"`
-	App           string             `json:"app"`
-	Environment   string             `json:"environment"`
-	Digest        core.Digest        `json:"digest,omitempty"`
-	Commit        *blockCommit       `json:"commit,omitempty"`
-	Files         []blockFile        `json:"files,omitempty"`
-	Reason        string             `json:"reason"`
-	CreatedBy     string             `json:"created_by"`
-	DeploymentID  *core.DeploymentID `json:"deployment_id,omitempty"`
-	RollbackID    *core.DeploymentID `json:"rollback_id,omitempty"`
-	CreatedAt     time.Time          `json:"created_at"`
-	RecordedInGit bool               `json:"recorded_in_git"`
-	ClearedAt     *time.Time         `json:"cleared_at,omitempty"`
-	ClearedBy     string             `json:"cleared_by,omitempty"`
+	ID             core.BlockID          `json:"id"`
+	App            string                `json:"app"`
+	Environment    string                `json:"environment"`
+	Digest         core.Digest           `json:"digest,omitempty"`
+	Commit         *blockCommit          `json:"commit,omitempty"`
+	Files          []blockFile           `json:"files,omitempty"`
+	Reason         string                `json:"reason"`
+	CreatedBy      string                `json:"created_by"`
+	DeploymentID   *core.DeploymentID    `json:"deployment_id,omitempty"`
+	RollbackID     *core.DeploymentID    `json:"rollback_id,omitempty"`
+	RollbackNumber core.DeploymentNumber `json:"rollback_number,omitempty"`
+	CreatedAt      time.Time             `json:"created_at"`
+	RecordedInGit  bool                  `json:"recorded_in_git"`
+	ClearedAt      *time.Time            `json:"cleared_at,omitempty"`
+	ClearedBy      string                `json:"cleared_by,omitempty"`
 }
 
 type blockListResponse struct {
@@ -62,18 +63,19 @@ func (a *api) registerBlocks(mux *http.ServeMux) {
 
 func newBlockResponse(b core.Block) blockResponse {
 	resp := blockResponse{
-		ID:            b.ID,
-		App:           b.Target.App,
-		Environment:   b.Target.Environment,
-		Digest:        b.Digest,
-		Reason:        b.Reason,
-		CreatedBy:     b.CreatedBy,
-		DeploymentID:  b.DeploymentID,
-		RollbackID:    b.RollbackID,
-		CreatedAt:     b.CreatedAt.UTC(),
-		RecordedInGit: b.BlockCommitSHA != "",
-		ClearedAt:     utc(b.ClearedAt),
-		ClearedBy:     b.ClearedBy,
+		ID:             b.ID,
+		App:            b.Target.App,
+		Environment:    b.Target.Environment,
+		Digest:         b.Digest,
+		Reason:         b.Reason,
+		CreatedBy:      b.CreatedBy,
+		DeploymentID:   b.DeploymentID,
+		RollbackID:     b.RollbackID,
+		RollbackNumber: b.RollbackNumber,
+		CreatedAt:      b.CreatedAt.UTC(),
+		RecordedInGit:  b.BlockCommitSHA != "",
+		ClearedAt:      utc(b.ClearedAt),
+		ClearedBy:      b.ClearedBy,
 	}
 	if b.Commit.SHA != "" {
 		resp.Commit = &blockCommit{Repository: b.Commit.Repository, SHA: b.Commit.SHA}

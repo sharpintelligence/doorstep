@@ -428,7 +428,7 @@ LIMIT 1`
 const MaxUnreleasedMigrations = 20
 
 const unreleasedMigrationsSQL = `
-SELECT d.id` + deploymentTables + `
+SELECT d.number` + deploymentTables + `
 WHERE a.name = $1
   AND a.environment = $2
   AND d.kind = 'deploy'
@@ -487,15 +487,19 @@ func (s *Store) DeployBaseline(ctx context.Context, t core.Target) (core.Deploym
 	return d, true, nil
 }
 
-func (s *Store) UnreleasedMigrations(ctx context.Context, t core.Target) ([]core.DeploymentID, error) {
+func (s *Store) UnreleasedMigrations(ctx context.Context, t core.Target) ([]core.DeploymentNumber, error) {
 	if err := t.Validate(); err != nil {
 		return nil, fmt.Errorf("unreleased migrations: %w", err)
 	}
-	ids, err := s.deploymentIDs(ctx, unreleasedMigrationsSQL, t.App, t.Environment, MaxUnreleasedMigrations)
+	rows, err := s.db.Query(ctx, unreleasedMigrationsSQL, t.App, t.Environment, MaxUnreleasedMigrations)
 	if err != nil {
 		return nil, fmt.Errorf("unreleased migrations of %s: %w", t, err)
 	}
-	return ids, nil
+	numbers, err := pgx.CollectRows(rows, pgx.RowTo[core.DeploymentNumber])
+	if err != nil {
+		return nil, fmt.Errorf("unreleased migrations of %s: %w", t, err)
+	}
+	return numbers, nil
 }
 
 type RetryState struct {

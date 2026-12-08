@@ -188,7 +188,7 @@ func TestPostgresRollbackCancelsDeployQueuedByConcurrentSettle(t *testing.T) {
 		t.Fatalf("Rollback: %v", rollbackErr)
 	}
 	queued := *results[0].Commit.DeploymentID
-	if !slices.Contains(got.Cancelled, queued) {
+	if !slices.ContainsFunc(got.Cancelled, func(d core.Deployment) bool { return d.ID == queued }) {
 		t.Errorf("Cancelled = %v, want the deploy %d intake queued", got.Cancelled, queued)
 	}
 	d, err := f.st.GetDeployment(t.Context(), queued)

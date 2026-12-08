@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/auth"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/promote"
 	"github.com/sharpintelligence/doorstep/internal/store"
@@ -110,18 +111,18 @@ func (v deploymentView) status() string {
 	d := v.Deployment
 	switch {
 	case d.State == core.StateSucceeded || d.State == core.StateFailed:
-		return fmt.Sprintf("Deployment #%d %s.", d.ID, d.State)
+		return fmt.Sprintf("Deployment %s %s.", d.Number.Ref(), d.State)
 	case d.State.Terminal():
-		return fmt.Sprintf("Deployment #%d was %s.", d.ID, d.State)
+		return fmt.Sprintf("Deployment %s was %s.", d.Number.Ref(), d.State)
 	}
 	group := v.Before
 	if d.State == core.StateVerifying {
 		group = v.After
 	}
 	if waiting := pendingNames(group); len(waiting) > 0 && (d.State == core.StateQueued || d.State == core.StateVerifying) {
-		return fmt.Sprintf("Deployment #%d is %s, waiting on %s.", d.ID, d.State, joinNames(waiting))
+		return fmt.Sprintf("Deployment %s is %s, waiting on %s.", d.Number.Ref(), d.State, joinNames(waiting))
 	}
-	return fmt.Sprintf("Deployment #%d is %s.", d.ID, d.State)
+	return fmt.Sprintf("Deployment %s is %s.", d.Number.Ref(), d.State)
 }
 
 func pendingNames(g *gateGroup) []string {
@@ -145,18 +146,59 @@ func joinNames(names []string) string {
 }
 
 func (h *Handler) deploymentPage(w http.ResponseWriter, r *http.Request) {
+	d, ok := h.lookupDeployment(w, r)
+	if !ok {
+		return
+	}
+	h.renderDeployment(w, r, d.ID, http.StatusOK, "", "")
+}
+
+func (h *Handler) lookupDeployment(w http.ResponseWriter, r *http.Request) (core.Deployment, bool) {
+	name := r.PathValue("app")
+	number, err := parseNumber(r.PathValue("number"))
+	if err != nil {
+		h.renderError(w, r, http.StatusNotFound, "Unknown deployment", "Deployment numbers are positive whole numbers.")
+		return core.Deployment{}, false
+	}
+	target := core.AppTarget(name)
+	if app, ok := h.byName[name]; ok {
+		target = app.Target
+	}
+	d, err := h.history.GetDeploymentByNumber(r.Context(), target, number)
+	if errors.Is(err, core.ErrNotFound) {
+		h.renderError(w, r, http.StatusNotFound, "Unknown deployment", name+" has no deployment "+number.Ref()+".")
+		return core.Deployment{}, false
+	}
+	if err != nil {
+		h.internalError(w, r, err)
+		return core.Deployment{}, false
+	}
+	return d, true
+}
+
+func (h *Handler) deploymentRedirect(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r.PathValue("id"))
 	if err != nil {
 		h.renderError(w, r, http.StatusNotFound, "Unknown deployment", "Deployment ids are positive whole numbers.")
 		return
 	}
-	h.renderDeployment(w, r, id, http.StatusOK, "", "")
+	d, err := h.history.GetDeployment(r.Context(), id)
+	if errors.Is(err, core.ErrNotFound) {
+		h.renderError(w, r, http.StatusNotFound, "Unknown deployment", fmt.Sprintf("No deployment has id %d.", id))
+		return
+	}
+	if err != nil {
+		h.internalError(w, r, err)
+		return
+	}
+	w.Header().Set("Location", auth.SafeReturnPath(d.Path()))
+	w.WriteHeader(http.StatusMovedPermanently)
 }
 
 func (h *Handler) renderDeployment(w http.ResponseWriter, r *http.Request, id core.DeploymentID, status int, message, reason string) {
 	history, err := h.history.GetDeploymentHistory(r.Context(), id)
 	if errors.Is(err, core.ErrNotFound) {
-		h.renderError(w, r, http.StatusNotFound, "Unknown deployment", fmt.Sprintf("Deployment %d does not exist.", id))
+		h.renderError(w, r, http.StatusNotFound, "Unknown deployment", "The deployment does not exist.")
 		return
 	}
 	if err != nil {
@@ -179,7 +221,7 @@ func (h *Handler) renderDeployment(w http.ResponseWriter, r *http.Request, id co
 		view.PullRequest = h.mergedPullRequest(r.Context(), d)
 		view.Pending = h.pendingFor(r.Context(), d)
 	}
-	p := h.newPage(r, "Deployment #"+strconv.FormatInt(int64(d.ID), 10), "apps", nil)
+	p := h.newPage(r, "Deployment "+d.Number.Ref()+" of "+d.Target.App, "apps", nil)
 	view.CanCancel = h.deploys != nil && p.CanOperate() && !d.State.Terminal()
 	p.Content = view
 	p.Error = message
@@ -189,7 +231,7 @@ func (h *Handler) renderDeployment(w http.ResponseWriter, r *http.Request, id co
 	}
 	p.Status = view.status()
 	if !d.State.Terminal() {
-		p.Live = "/deployments/" + strconv.FormatInt(int64(d.ID), 10)
+		p.Live = d.Path()
 	}
 	h.render(w, r, status, "deployment", p)
 }

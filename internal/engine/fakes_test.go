@@ -73,6 +73,9 @@ func (s *fakeStore) add(d core.Deployment) core.Deployment {
 	if d.ID == 0 {
 		d.ID = s.nextID + 100
 	}
+	if d.Number == 0 {
+		d.Number = core.DeploymentNumber(s.nextID)
+	}
 	if d.State == "" {
 		d.State = core.StateQueued
 	}

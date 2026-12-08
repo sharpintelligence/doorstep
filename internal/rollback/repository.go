@@ -14,6 +14,7 @@ type Repository interface {
 	LastSuccessfulPromotion(ctx context.Context, t core.Target, exclude core.Deployment) (core.Deployment, error)
 	MigrationsBetween(ctx context.Context, t core.Target, to, current core.Deployment) ([]core.Deployment, error)
 	GetDeployment(ctx context.Context, id core.DeploymentID) (core.Deployment, error)
+	GetDeploymentByNumber(ctx context.Context, t core.Target, number core.DeploymentNumber) (core.Deployment, error)
 	ListDeployments(ctx context.Context, f store.DeploymentFilter) (store.DeploymentPage, error)
 	TransitionDeployment(ctx context.Context, t store.Transition) (core.Deployment, error)
 	EnqueueDeployment(ctx context.Context, d core.Deployment, priority core.Priority) (core.Deployment, bool, error)

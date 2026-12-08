@@ -174,12 +174,12 @@ func (s *Store) holdForSharedApplication(ctx context.Context, d core.Deployment,
 	if err != nil || !held {
 		return err
 	}
-	evidence, err := json.Marshal(map[string]any{"argocd_application": w.ArgoCDApplication, "app": w.App, "deployment_id": w.DeploymentID})
+	evidence, err := json.Marshal(map[string]any{"argocd_application": w.ArgoCDApplication, "app": w.App, "deployment_id": w.DeploymentID, "deployment_number": w.DeploymentNumber})
 	if err != nil {
 		return err
 	}
 	gate.Status = core.GatePending
-	gate.Message = fmt.Sprintf("waiting for %s deployment %d, which shares Argo CD Application %s", w.App, w.DeploymentID, w.ArgoCDApplication)
+	gate.Message = w.String()
 	gate.Evidence = evidence
 	return nil
 }

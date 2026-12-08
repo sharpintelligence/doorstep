@@ -16,7 +16,7 @@ const (
 	shortSHA       = 12
 )
 
-func Reason(baseline core.DeploymentID, paths []string, builtin bool) string {
+func Reason(baseline core.DeploymentNumber, paths []string, builtin bool) string {
 	first := runningSentence(baseline)
 	n := len(paths)
 	if n > 0 && n <= maxListedPaths {
@@ -38,11 +38,11 @@ func ReasonSince(running core.Commit) string {
 	return core.CleanSkipReason("No changes to the app's paths since " + running.Repository + "@" + running.SHA[:min(len(running.SHA), shortSHA)] + ", which is already running.")
 }
 
-func runningSentence(baseline core.DeploymentID) string {
+func runningSentence(baseline core.DeploymentNumber) string {
 	if baseline <= 0 {
 		return unknownRunning
 	}
-	return "No code changes since #" + strconv.FormatInt(int64(baseline), 10) + ", which is already running."
+	return "No code changes since " + baseline.Ref() + ", which is already running."
 }
 
 func filesChanged(n int) string {

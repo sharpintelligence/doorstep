@@ -80,13 +80,13 @@ type MigrationFlag struct {
 	Reason  string
 }
 
-func (f MigrationFlag) carrying(unreleased []core.DeploymentID) MigrationFlag {
+func (f MigrationFlag) carrying(unreleased []core.DeploymentNumber) MigrationFlag {
 	if len(unreleased) == 0 {
 		return f
 	}
 	ids := make([]string, 0, min(len(unreleased), maxReasonsListed))
-	for _, id := range unreleased[:min(len(unreleased), maxReasonsListed)] {
-		ids = append(ids, strconv.FormatInt(int64(id), 10))
+	for _, number := range unreleased[:min(len(unreleased), maxReasonsListed)] {
+		ids = append(ids, number.Ref())
 	}
 	noun := "deployment "
 	if len(unreleased) > 1 {

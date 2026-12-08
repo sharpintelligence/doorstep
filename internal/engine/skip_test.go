@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
-	"strconv"
 	"sync"
 	"testing"
 
@@ -124,7 +123,7 @@ func TestQueuedDocsDeploySkippedOnceItsPredecessorSucceeds(t *testing.T) {
 		t.Errorf("docs deploy resolved or pinned: resolves %d -> %d, pins %d", resolved, h.resolver.calls(), len(h.pins.pinRequests()))
 	}
 	last := h.store.recorded()[len(h.store.recorded())-1]
-	wantReason := "No code changes since #" + strconv.FormatInt(int64(code.ID), 10) + ", which is already running. 2 files changed: README.md, docs/setup.md."
+	wantReason := "No code changes since " + code.Number.Ref() + ", which is already running. 2 files changed: README.md, docs/setup.md."
 	if last.ID != docs.ID || last.From != core.StateQueued || last.To != core.StateSkipped || last.Message != wantReason || last.Actor != engine.Actor || last.SupersededByID != nil {
 		t.Errorf("last transition = %+v, want queued -> skipped %q", last, wantReason)
 	}

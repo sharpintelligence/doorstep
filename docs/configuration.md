@@ -49,15 +49,15 @@ API commands talk to a running server:
 | Command | Does |
 | --- | --- |
 | `doorstep deploy <app> <sha> [--urgent] [--reason]` | queue a deploy of a commit on the app's branch |
-| `doorstep cancel <id> [--reason]` | cancel an unfinished deployment |
-| `doorstep rollback <app> [--to <id>] [--reason] [--confirm-migration-rollback]` | roll back ([operating.md](operating.md#rolling-back)) |
+| `doorstep cancel <app> <number> [--reason]` | cancel an unfinished deployment; `doorstep cancel <id>` also works |
+| `doorstep rollback <app> [--to <number>] [--reason] [--confirm-migration-rollback]` | roll back ([operating.md](operating.md#rolling-back)) |
 | `doorstep block <app> <digest\|sha> --reason` / `unblock` / `blocks` | manage blocks |
 | `doorstep lock [<app>\|--global] --reason [--for <duration>\|--until <time>]` / `unlock` / `locks` | freeze deploys |
 | `doorstep deployments <app> [--environment] [--state] [--kind] [--commit] [--digest] [--limit] [--cursor]` | history, newest first |
-| `doorstep deployment <id>` | one deployment with gates, events and lineage |
+| `doorstep deployment <app> <number>` | one deployment with gates, events and lineage; `doorstep deployment <id>` also works |
 | `doorstep queue <app>` | unfinished deployments in run order, and what the next one waits for |
 
-`deploy`, `cancel`, `rollback`, `blocks`, `locks`, `deployments`, `deployment` and `queue` take `-o`/`--output` `table` or `json`.
+A deployment's number counts per app from 1, as the web UI shows it (`blog #7`); its id is unique across apps and is what the API's `id` field, older notifications and older links carry ([api.md](api.md#deployment-numbers)). `deploy`, `cancel`, `rollback`, `blocks`, `locks`, `deployments`, `deployment` and `queue` take `-o`/`--output` `table` or `json`.
 
 Local commands read the database or cluster directly, with the same settings as `serve`:
 
@@ -324,7 +324,7 @@ Names match check runs and commit status contexts exactly. Check runs pass on `s
 
 #### Commits that change nothing deployable
 
-A green commit is not deployed when every file it changes since the app's last succeeded deployment matches an ignore pattern. It still gets a numbered deployment, in state `skipped`, with the reason, for example `No code changes since #41, which is already running. 1 file changed: README.md.` Nothing is pinned or synced and no gate runs. A commit that changes a file matching `migrations.paths` is never skipped, even if that file also matches an ignore pattern. Anything uncertain deploys: no earlier deployment, diverged history, an empty diff, 300 or more files, or a GitHub error. Skipped changes ship with the next deploy.
+A green commit is not deployed when every file it changes since the app's last succeeded deployment matches an ignore pattern. It still gets a numbered deployment, in state `skipped`, with the reason, for example `No code changes since #41, which is already running. 1 file changed: README.md.`, where `#41` is the running deployment's number in that app Nothing is pinned or synced and no gate runs. A commit that changes a file matching `migrations.paths` is never skipped, even if that file also matches an ignore pattern. Anything uncertain deploys: no earlier deployment, diverged history, an empty diff, 300 or more files, or a GitHub error. Skipped changes ship with the next deploy.
 
 A docs-only merge that lands while a code deploy is queued or running is queued behind it, then checked again when its turn comes. If the code deploy succeeded, it ends as `skipped` without pinning; if the code deploy failed, it runs and ships that code. Manual, urgent and rollback deploys always run.
 

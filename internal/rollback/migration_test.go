@@ -3,7 +3,6 @@ package rollback_test
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 
@@ -163,7 +162,7 @@ func TestConfirmedRollbackRecordsTheCrossing(t *testing.T) {
 		t.Fatalf("Rollback: %v", err)
 	}
 	rb := f.deployment(got.Rollback.ID)
-	if !rb.Migration || rb.MigrationReason != "rolls back across deployments 2, 4" {
+	if !rb.Migration || rb.MigrationReason != "rolls back across deployments #2, #4" {
 		t.Errorf("rollback deployment = %v %q", rb.Migration, rb.MigrationReason)
 	}
 	var detail map[string]any
@@ -265,7 +264,7 @@ func TestPostgresRollbackAcrossMigration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("confirmed Rollback: %v", err)
 	}
-	if got.RolledBack.ID != v3.ID || !got.Rollback.Migration || got.Rollback.MigrationReason != fmt.Sprintf("rolls back across deployment %d", v2.ID) {
+	if got.RolledBack.ID != v3.ID || !got.Rollback.Migration || got.Rollback.MigrationReason != "rolls back across deployment "+v2.Number.Ref() {
 		t.Errorf("Rollback = %+v", got.Rollback)
 	}
 	audit, err := st.ListAudit(t.Context(), store.AuditFilter{Action: core.AuditRollbackRequest})

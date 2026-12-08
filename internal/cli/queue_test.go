@@ -8,12 +8,12 @@ import (
 )
 
 const queueJSON = `{"app":"blog","depth":2,"entries":[` +
-	`{"position":1,"deployment_id":7,"environment":"prod","kind":"deploy","state":"syncing","priority":"normal","commit_sha":"` + cliBadSHA + `",` +
+	`{"position":1,"deployment_id":7,"deployment_number":4,"environment":"prod","kind":"deploy","state":"syncing","priority":"normal","commit_sha":"` + cliBadSHA + `",` +
 	`"source":"webhook","requested_by":"octocat","enqueued_at":"2026-11-23T12:00:00Z","in_flight":true},` +
-	`{"position":1,"deployment_id":8,"environment":"staging","kind":"deploy","state":"queued","priority":"urgent","commit_sha":"` + cliBadSHA + `",` +
+	`{"position":1,"deployment_id":8,"deployment_number":2,"environment":"staging","kind":"deploy","state":"queued","priority":"urgent","commit_sha":"` + cliBadSHA + `",` +
 	`"source":"manual","requested_by":"user:alice","enqueued_at":"2026-11-23T12:01:00Z","in_flight":false,` +
 	`"waiting_for":{"reason":"app_locked","app":"blog","owner":"bob","lock_reason":"release\u001b[31m","message":"waiting for the lock on blog held by bob: release\u001b[31m"}},` +
-	`{"position":2,"deployment_id":9,"environment":"staging","kind":"rollback","state":"queued","priority":"rollback","commit_sha":"` + cliBadSHA + `",` +
+	`{"position":2,"deployment_id":9,"deployment_number":3,"environment":"staging","kind":"rollback","state":"queued","priority":"rollback","commit_sha":"` + cliBadSHA + `",` +
 	`"source":"rollback","enqueued_at":"2026-11-23T12:02:00Z","in_flight":false}]}`
 
 func TestQueueCommand(t *testing.T) {
@@ -29,10 +29,10 @@ func TestQueueCommand(t *testing.T) {
 			name: "table",
 			args: []string{"queue", "blog"},
 			body: queueJSON,
-			wantStdout: "POS  ID  ENVIRONMENT  KIND      STATE                PRIORITY  COMMIT        BY          ENQUEUED              WAITING FOR\n" +
-				"1    7   prod         deploy    syncing (in flight)  normal    cccccccccccc  octocat     2026-11-23T12:00:00Z  -\n" +
-				"1    8   staging      deploy    queued               urgent    cccccccccccc  user:alice  2026-11-23T12:01:00Z  waiting for the lock on blog held by bob: release [31m\n" +
-				"2    9   staging      rollback  queued               rollback  cccccccccccc  -           2026-11-23T12:02:00Z  -\n",
+			wantStdout: "POS  NUMBER  ENVIRONMENT  KIND      STATE                PRIORITY  COMMIT        BY          ENQUEUED              WAITING FOR\n" +
+				"1    #4      prod         deploy    syncing (in flight)  normal    cccccccccccc  octocat     2026-11-23T12:00:00Z  -\n" +
+				"1    #2      staging      deploy    queued               urgent    cccccccccccc  user:alice  2026-11-23T12:01:00Z  waiting for the lock on blog held by bob: release [31m\n" +
+				"2    #3      staging      rollback  queued               rollback  cccccccccccc  -           2026-11-23T12:02:00Z  -\n",
 		},
 		{
 			name:       "empty",
@@ -107,7 +107,7 @@ func TestDeploymentCommandShowsWhatAQueuedDeployWaitsFor(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
-	want := "deployment 7: deploy of blog queued\n" +
+	want := "deployment #2: deploy of blog queued\n" +
 		"  waiting for:  waiting for before gate window, retried at 2026-11-23T13:00:00Z\n" +
 		"  trigger:      merge\n" +
 		"  created:      2026-11-23T12:00:00Z\n"

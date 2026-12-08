@@ -132,8 +132,8 @@
 <h2 id="summary-heading">Summary</h2>
 <dl class="facts">
 {{with .Content.WaitingFor}}<dt>Waiting</dt><dd>{{template "wait" .}}</dd>{{end}}
-<dt>Kind</dt><dd>{{$d.Kind}}{{with $d.RollbackOfID}}, rolling back <a href="/deployments/{{.}}">#{{.}}</a>{{end}}{{with $d.ParentID}}, retry of <a href="/deployments/{{.}}">#{{.}}</a>{{end}}</dd>
-{{with $d.SupersededByID}}<dt>Superseded by</dt><dd><a href="/deployments/{{.}}">#{{.}}</a></dd>{{end}}
+<dt>Kind</dt><dd>{{$d.Kind}}{{with $d.RollbackOfNumber}}, rolling back <a href="{{deployment $d.Target.App .}}">#{{.}}</a>{{end}}{{with $d.ParentNumber}}, retry of <a href="{{deployment $d.Target.App .}}">#{{.}}</a>{{end}}</dd>
+{{with $d.SupersededByNumber}}<dt>Superseded by</dt><dd><a href="{{deployment $d.Target.App .}}">#{{.}}</a></dd>{{end}}
 <dt>Requested</dt><dd>{{template "time" $d.CreatedAt}}</dd>
 <dt>By</dt><dd>{{$d.RequestedBy}} via {{$d.Source}}</dd>
 {{with $d.StartedAt}}<dt>Started</dt><dd>{{template "time" .}}</dd>{{end}}
@@ -168,16 +168,16 @@
 <section class="side-card" aria-labelledby="related-heading">
 <h2 id="related-heading">Related</h2>
 {{with .Content.Rollbacks}}<h3>Rollbacks</h3>
-<ul class="related">{{range .}}<li><a href="/deployments/{{.ID}}">#{{.ID}}</a> {{template "state" .State}} {{template "time" .CreatedAt}}</li>{{end}}</ul>{{end}}
+<ul class="related">{{range .}}<li><a href="{{.Path}}">#{{.Number}}</a> {{template "state" .State}} {{template "time" .CreatedAt}}</li>{{end}}</ul>{{end}}
 {{with .Content.Retries}}<h3>Retries</h3>
-<ul class="related">{{range .}}<li><a href="/deployments/{{.ID}}">#{{.ID}}</a> {{template "state" .State}} {{template "time" .CreatedAt}}</li>{{end}}</ul>{{end}}
+<ul class="related">{{range .}}<li><a href="{{.Path}}">#{{.Number}}</a> {{template "state" .State}} {{template "time" .CreatedAt}}</li>{{end}}</ul>{{end}}
 </section>
 {{end}}
 
 {{if .Content.CanCancel}}
 <details class="side-card cancel"{{if or .Content.CancelReason $.Error}} open{{end}}>
-<summary>Cancel deployment #{{$d.ID}}</summary>
-<form method="post" action="/deployments/{{$d.ID}}/cancel">
+<summary>Cancel deployment #{{$d.Number}}</summary>
+<form method="post" action="{{$d.Path}}/cancel">
 {{template "csrf" .}}
 {{if $d.PinCommitSHA}}<p id="cancel_warning" class="warning" role="note">This deployment already pinned its version in git. Cancelling stops it, but the version stays pinned until a rollback or a newer deploy replaces it.</p>{{end}}
 <label for="cancel_reason">Reason (optional)</label>

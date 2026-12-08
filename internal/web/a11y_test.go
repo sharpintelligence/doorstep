@@ -54,7 +54,7 @@ func a11yPages(t *testing.T) []a11yPage {
 	fleet, apps := fleetFakes()
 	add("overview", fleet, apps, call{path: "/", principal: &viewer})
 	for _, principal := range []auth.Principal{viewer, deployer, admin} {
-		for _, path := range []string{"/apps/blog", "/apps/blog?before=7", "/deployments/9", "/deployments/7", "/deployments/10", "/deployments/11", "/locks", "/audit", "/tokens", "/nowhere"} {
+		for _, path := range []string{"/apps/blog", "/apps/blog?before=7", "/apps/blog/deployments/9", "/apps/blog/deployments/7", "/apps/blog/deployments/10", "/apps/blog/deployments/11", "/locks", "/audit", "/tokens", "/nowhere"} {
 			add(string(principal.Role)+" "+path, richFakes(), nil, call{path: path, principal: &principal})
 		}
 	}
@@ -202,7 +202,7 @@ func failedForms() []failedForm {
 		{name: "block from locks", path: "/blocks", form: url.Values{"app": {"blog"}, "ref": {"latest"}}, control: "block_app"},
 		{name: "block from locks without an app", path: "/blocks", form: url.Values{"ref": {shaApp}}, control: "block_app"},
 		{name: "token", path: "/tokens", form: url.Values{"name": {"ci"}, "role": {"viewer"}, "expires_in": {"-1h"}}, control: "token_name"},
-		{name: "cancel", path: "/deployments/9/cancel", form: url.Values{}, setup: func(f *fakes) { f.deploys.cancelErr = deploys.ErrNotCancellable }, control: "cancel_reason"},
+		{name: "cancel", path: "/apps/blog/deployments/9/cancel", form: url.Values{}, setup: func(f *fakes) { f.deploys.cancelErr = deploys.ErrNotCancellable }, control: "cancel_reason"},
 	}
 }
 

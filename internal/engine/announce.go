@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"log/slog"
-	"strconv"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
@@ -52,8 +51,8 @@ func (e *Engine) announceSuperseded(ctx context.Context, id core.DeploymentID) {
 		return
 	}
 	message := ""
-	if d.SupersededByID != nil {
-		message = "superseded by deployment " + strconv.FormatInt(int64(*d.SupersededByID), 10)
+	if d.SupersededByNumber != 0 {
+		message = "superseded by deployment " + d.SupersededByNumber.Ref()
 	}
 	e.metrics.DeploymentFinished(d.Target.App, OutcomeSuperseded, runDuration(d))
 	e.notify(ctx, core.NotificationDeploySuperseded, d, message)

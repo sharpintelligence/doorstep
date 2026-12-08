@@ -134,7 +134,7 @@ type RollbackPlan struct {
 	Outcome    RollbackOutcome
 	Rollback   *core.Deployment
 	To         *core.Deployment
-	Migrations []core.DeploymentID
+	Migrations []core.Deployment
 }
 
 type AutoRollbackRequest struct {

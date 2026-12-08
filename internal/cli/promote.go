@@ -112,15 +112,17 @@ func (p promoter) Promote(ctx context.Context, req engine.PromoteRequest) (engin
 		return engine.PinResult{}, classifyPromoteError(err)
 	}
 	res, err := p.writer.Promote(ctx, gitops.PromoteRequest{
-		Branch:         app.Branch,
-		Deployment:     d.ID,
-		Kind:           d.Kind,
-		AppCommit:      d.Commit,
-		RollbackOf:     d.RollbackOfID,
-		Blocks:         req.Trailers.BlockedCommits,
-		Unblocks:       req.Trailers.UnblockedCommits,
-		Since:          req.Since,
-		BuildOnForeign: d.Source == core.SourceAPI || d.Source == core.SourceCLI,
+		Branch:           app.Branch,
+		Deployment:       d.ID,
+		Number:           d.Number,
+		Kind:             d.Kind,
+		AppCommit:        d.Commit,
+		RollbackOf:       d.RollbackOfID,
+		RollbackOfNumber: d.RollbackOfNumber,
+		Blocks:           req.Trailers.BlockedCommits,
+		Unblocks:         req.Trailers.UnblockedCommits,
+		Since:            req.Since,
+		BuildOnForeign:   d.Source == core.SourceAPI || d.Source == core.SourceCLI,
 	})
 	if err != nil {
 		return engine.PinResult{}, classifyPromoteError(err)

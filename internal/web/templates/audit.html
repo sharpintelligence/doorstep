@@ -29,7 +29,7 @@
 <th scope="row"><code>{{.Action}}</code></th>
 <td class="actor">{{with .Actor.Name}}{{.}} <span class="muted">{{$e.Actor.String}}</span>{{else}}{{.Actor.String}}{{end}}{{with .Role}} {{template "chip" roleChip .}}{{end}}</td>
 <td>{{with .Target}}{{.App}}{{end}}</td>
-<td>{{with .DeploymentID}}<a href="/deployments/{{.}}">#{{.}}</a>{{end}}</td>
+<td>{{if and .Target .DeploymentNumber}}<a href="{{deployment .Target.App .DeploymentNumber}}">#{{.DeploymentNumber}}</a>{{else}}{{with .DeploymentID}}<a href="/deployments/{{.}}">id {{.}}</a>{{end}}{{end}}</td>
 <td>{{with prettyJSON .Detail}}<details class="detail"><summary>Detail</summary><pre>{{.}}</pre></details>{{end}}</td>
 </tr>
 {{end}}

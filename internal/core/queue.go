@@ -54,6 +54,7 @@ type QueueWait struct {
 	Reason            WaitReason
 	App               string
 	DeploymentID      DeploymentID
+	DeploymentNumber  DeploymentNumber
 	ArgoCDApplication string
 	Lock              Lock
 	Gate              string
@@ -64,7 +65,7 @@ type QueueWait struct {
 func (w QueueWait) String() string {
 	switch w.Reason {
 	case WaitSharedApplication:
-		return fmt.Sprintf("waiting for %s deployment #%d, which shares Argo CD Application %s", w.App, w.DeploymentID, w.ArgoCDApplication)
+		return fmt.Sprintf("waiting for %s deployment %s, which shares Argo CD Application %s", w.App, w.DeploymentNumber.Ref(), w.ArgoCDApplication)
 	case WaitAppLocked, WaitGlobalFreeze:
 		s := "waiting for the lock on " + w.App
 		if w.Reason == WaitGlobalFreeze {

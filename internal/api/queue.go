@@ -26,35 +26,37 @@ type queueResponse struct {
 }
 
 type queueEntry struct {
-	Position       int               `json:"position"`
-	DeploymentID   core.DeploymentID `json:"deployment_id"`
-	Environment    string            `json:"environment"`
-	Kind           string            `json:"kind"`
-	State          string            `json:"state"`
-	Priority       string            `json:"priority"`
-	CommitSHA      string            `json:"commit_sha"`
-	Source         string            `json:"source"`
-	RequestedBy    string            `json:"requested_by"`
-	EnqueuedAt     time.Time         `json:"enqueued_at"`
-	AvailableAt    time.Time         `json:"available_at"`
-	Attempts       int               `json:"attempts"`
-	InFlight       bool              `json:"in_flight"`
-	LeaseExpiresAt *time.Time        `json:"lease_expires_at"`
-	WaitingFor     *queueWait        `json:"waiting_for,omitempty"`
+	Position         int                   `json:"position"`
+	DeploymentID     core.DeploymentID     `json:"deployment_id"`
+	DeploymentNumber core.DeploymentNumber `json:"deployment_number"`
+	Environment      string                `json:"environment"`
+	Kind             string                `json:"kind"`
+	State            string                `json:"state"`
+	Priority         string                `json:"priority"`
+	CommitSHA        string                `json:"commit_sha"`
+	Source           string                `json:"source"`
+	RequestedBy      string                `json:"requested_by"`
+	EnqueuedAt       time.Time             `json:"enqueued_at"`
+	AvailableAt      time.Time             `json:"available_at"`
+	Attempts         int                   `json:"attempts"`
+	InFlight         bool                  `json:"in_flight"`
+	LeaseExpiresAt   *time.Time            `json:"lease_expires_at"`
+	WaitingFor       *queueWait            `json:"waiting_for,omitempty"`
 }
 
 type queueWait struct {
-	Reason            core.WaitReason   `json:"reason"`
-	App               string            `json:"app,omitempty"`
-	DeploymentID      core.DeploymentID `json:"deployment_id,omitempty"`
-	ArgoCDApplication string            `json:"argocd_application,omitempty"`
-	Owner             string            `json:"owner,omitempty"`
-	LockReason        string            `json:"lock_reason,omitempty"`
-	ExpiresAt         *time.Time        `json:"expires_at,omitempty"`
-	Gate              string            `json:"gate,omitempty"`
-	GateMessage       string            `json:"gate_message,omitempty"`
-	RetryAt           *time.Time        `json:"retry_at,omitempty"`
-	Message           string            `json:"message"`
+	Reason            core.WaitReason       `json:"reason"`
+	App               string                `json:"app,omitempty"`
+	DeploymentID      core.DeploymentID     `json:"deployment_id,omitempty"`
+	DeploymentNumber  core.DeploymentNumber `json:"deployment_number,omitempty"`
+	ArgoCDApplication string                `json:"argocd_application,omitempty"`
+	Owner             string                `json:"owner,omitempty"`
+	LockReason        string                `json:"lock_reason,omitempty"`
+	ExpiresAt         *time.Time            `json:"expires_at,omitempty"`
+	Gate              string                `json:"gate,omitempty"`
+	GateMessage       string                `json:"gate_message,omitempty"`
+	RetryAt           *time.Time            `json:"retry_at,omitempty"`
+	Message           string                `json:"message"`
 }
 
 func newQueueWait(w *core.QueueWait) *queueWait {
@@ -65,6 +67,7 @@ func newQueueWait(w *core.QueueWait) *queueWait {
 		Reason:            w.Reason,
 		App:               w.App,
 		DeploymentID:      w.DeploymentID,
+		DeploymentNumber:  w.DeploymentNumber,
 		ArgoCDApplication: w.ArgoCDApplication,
 		Gate:              w.Gate,
 		GateMessage:       w.GateMessage,
@@ -103,21 +106,22 @@ func (a *api) getQueue(w http.ResponseWriter, r *http.Request) {
 		}
 		d := e.Deployment
 		resp.Entries = append(resp.Entries, queueEntry{
-			Position:       e.Position,
-			DeploymentID:   d.ID,
-			Environment:    d.Target.Environment,
-			Kind:           string(d.Kind),
-			State:          string(d.State),
-			Priority:       e.Priority.String(),
-			CommitSHA:      d.Commit.SHA,
-			Source:         string(d.Source),
-			RequestedBy:    d.RequestedBy,
-			EnqueuedAt:     e.EnqueuedAt.UTC(),
-			AvailableAt:    e.AvailableAt.UTC(),
-			Attempts:       e.Attempts,
-			InFlight:       e.InFlight(),
-			LeaseExpiresAt: utc(e.LeaseExpiresAt),
-			WaitingFor:     newQueueWait(e.WaitingFor),
+			Position:         e.Position,
+			DeploymentID:     d.ID,
+			DeploymentNumber: d.Number,
+			Environment:      d.Target.Environment,
+			Kind:             string(d.Kind),
+			State:            string(d.State),
+			Priority:         e.Priority.String(),
+			CommitSHA:        d.Commit.SHA,
+			Source:           string(d.Source),
+			RequestedBy:      d.RequestedBy,
+			EnqueuedAt:       e.EnqueuedAt.UTC(),
+			AvailableAt:      e.AvailableAt.UTC(),
+			Attempts:         e.Attempts,
+			InFlight:         e.InFlight(),
+			LeaseExpiresAt:   utc(e.LeaseExpiresAt),
+			WaitingFor:       newQueueWait(e.WaitingFor),
 		})
 	}
 	writeJSON(w, http.StatusOK, resp)

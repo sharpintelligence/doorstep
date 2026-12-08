@@ -143,8 +143,8 @@ func slackMessageFor(n core.Notification, links Links) slackMessage {
 
 func slackHeadline(n core.Notification, links Links) string {
 	lines := []string{"*" + slackEscape(describeTarget(n.Target)) + "*: " + slackEscape(outcome(n))}
-	if id, ok := rollbackOfID(n); ok {
-		original := slackDeploymentLink(n.RollbackOf, id, links)
+	if of, ok := rollbackOf(n); ok {
+		original := slackDeploymentLink(n.RollbackOf, of, links)
 		if n.Kind == core.NotificationDeployRolledBack {
 			lines = append(lines, slackEscape(upperFirst(deploymentNoun(n.Deployment)))+" re-pinned the image that ran before "+original)
 		} else {
@@ -157,10 +157,10 @@ func slackHeadline(n core.Notification, links Links) string {
 	return strings.Join(lines, "\n")
 }
 
-func slackDeploymentLink(d *core.Deployment, id core.DeploymentID, links Links) string {
-	text := "deploy " + deploymentRef(id)
+func slackDeploymentLink(d *core.Deployment, of core.Deployment, links Links) string {
+	text := "deploy " + of.Number.Ref()
 	if d == nil {
-		d = &core.Deployment{ID: id}
+		d = &of
 	} else {
 		text = deploymentNoun(d)
 	}

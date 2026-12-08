@@ -3,7 +3,6 @@ package core
 import (
 	"errors"
 	"fmt"
-	"strconv"
 )
 
 var (
@@ -17,7 +16,7 @@ type RollbackInProgressError struct {
 }
 
 func (e *RollbackInProgressError) Error() string {
-	return "rollback " + strconv.FormatInt(int64(e.Deployment.ID), 10) + " of " + e.Deployment.Target.String() +
+	return "rollback " + e.Deployment.Number.Ref() + " of " + e.Deployment.Target.String() +
 		" is already " + string(e.Deployment.State)
 }
 

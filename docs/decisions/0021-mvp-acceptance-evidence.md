@@ -1,7 +1,7 @@
 # 0021: MVP acceptance evidence
 
 - Status: Accepted
-- Date: 2026-11-30
+- Date: 2026-12-08
 
 ## Context
 
@@ -16,7 +16,7 @@ Proving it against real systems needs a GitHub App on an organization, a registr
    - one hermetic acceptance test, `TestMVPDeploysAMergedPullRequestAndRollsBack` in `internal/cli/mvp_acceptance_test.go`, which runs the real `serve` composition root through `cli.Run` against real Postgres and the GitHub, registry and Argo CD fakes, and drives the real `doorstep rollback`, `doorstep blocks` and `doorstep deploy` commands;
    - a manual run of [the install guide](../install.md), through its first deploy and rollback, against real systems, for what fakes cannot prove: a real GitHub App, registry and Argo CD.
 2. The test follows real CI ordering: the push webhook arrives while the required check is still running and the image does not exist, and nothing is queued; then the image is pushed, the check completes and the `check_run` webhook queues exactly one deploy. Polling is off, so the webhook is the only trigger.
-3. Lineage is asserted through the public API (`GET /api/v1/deployments/{id}` and `GET /api/v1/apps/{app}/deployments`), not store rows.
+3. Lineage is asserted through the public API (`GET /api/v1/deployments/{id}` and `GET /api/v1/apps/{app}/deployments`), not store rows, and the CLI reads the rollback back by its per-app number (`doorstep deployment <app> <number>`, [ADR 0005](0005-pin-commits-and-trailers.md)).
 4. Slack is asserted on wiring, not formatting: a `type: slack` target with default events receives a `succeeded` message with commit and deployment links and a `rolled back` message. Rendering stays golden-tested in `internal/notify/testdata/slack`.
 5. CI does not run a kind cluster with Argo CD.
 
@@ -34,7 +34,7 @@ Proving it against real systems needs a GitHub App on an organization, a registr
 | A rollback through the API restores the previous version | `POST /api/v1/apps/{app}/rollback` calls `(*rollback.Service).Rollback`, which queues a rollback deployment and blocks the replaced digest; the engine re-pins the previous digest and mirrors the block as a `Doorstep-Block` trailer ([ADR 0002](0002-rollback-is-a-new-deployment.md), [ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)) | `TestEngineDeploysAndRollsBack`, `internal/api/rollback_test.go`, `internal/rollback/service_test.go` |
 | A rollback through the CLI restores the previous version | `doorstep rollback` (`internal/cli/rollback.go`) posts to the same endpoint; `doorstep blocks` lists the block, and `(*deploys.Service).Deploy` refuses a blocked commit | `TestMVPDeploysAMergedPullRequestAndRollsBack` (rollback succeeds, `doorstep deploy` of the blocked commit is refused, `kind`, `rollback_of_id`, digests, `requested_by` of the token, `Doorstep-Rollback-Of` and `Doorstep-Block` trailers, block recorded in git, a `rolled back` Slack message), `internal/cli/rollback_api_test.go` |
 
-The audit found no broken wiring. It found one user-visible defect: notification headlines named apps without environments with the implicit `default` environment (`blog (default): deploy #42 succeeded`); headlines now name only the app unless the environment is real (`TestDescribeTarget` in `internal/notify`). Production API used only by tests was removed or moved into test files.
+The audit found no broken wiring. It found one user-visible defect: notification headlines named apps without environments with the implicit `default` environment (`blog (default): deploy #4 succeeded`, where `#4` is the deployment's per-app number); headlines now name only the app unless the environment is real (`TestDescribeTarget` in `internal/notify`). Production API used only by tests was removed or moved into test files.
 
 ## Options considered
 

@@ -24,6 +24,7 @@ func (f *fakeShared) FailedPins(_ context.Context, t core.Target) ([]core.Deploy
 func failedPin(id core.DeploymentID, app string) core.Deployment {
 	d := in(core.StateFailed, deploy())
 	d.ID = id
+	d.Number = core.DeploymentNumber(id % 10)
 	d.Target = core.AppTarget(app)
 	return d
 }
@@ -43,7 +44,7 @@ func TestHandleRefusesToDeployIntoAnApplicationAnotherAppLeftUnhealthy(t *testin
 		t.Fatalf("Handle: %v", err)
 	}
 	got := h.store.deployment(d.ID)
-	want := "Argo CD Application already degraded (last failure: app prometheus, deployment 41); roll back or fix prometheus, then deploy again"
+	want := "Argo CD Application already degraded (last failure: app prometheus, deployment #1); roll back or fix prometheus, then deploy again"
 	if got.State != core.StateFailed || got.FailureReason != want {
 		t.Errorf("deployment = %s %q, want failed %q", got.State, got.FailureReason, want)
 	}

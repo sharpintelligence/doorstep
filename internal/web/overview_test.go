@@ -143,18 +143,18 @@ func TestOverviewRows(t *testing.T) {
 	html, _ := fleetPage(t)
 	for _, want := range []string{
 		`<th scope="row"><a class="app-name" href="/apps/paperless">paperless</a><span class="sub">acme/paperless · main</span></th>`,
-		chipHTML(roleFail, iconX, "failed") + ` <a href="/deployments/415">#415</a> <span class="muted"><time datetime="2026-11-24T11:45:00Z">15 minutes ago`,
+		chipHTML(roleFail, iconX, "failed") + ` <a href="/apps/paperless/deployments/415">#415</a> <span class="muted"><time datetime="2026-11-24T11:45:00Z">15 minutes ago`,
 		`<span class="sub detail">after gate health: Degraded for 1m (CrashLoopBackOff) &lt;script&gt;`,
 		`<span class="sub">since <time datetime="2026-11-22T12:05:00Z">47 hours ago`,
-		`(<a href="/deployments/409">#409</a>)`,
-		chipHTML(roleRun, iconArc, "verifying") + ` <a href="/deployments/418">#418</a> <span class="muted">started <time datetime="2026-11-24T11:55:00Z">5 minutes ago`,
+		`(<a href="/apps/paperless/deployments/409">#409</a>)`,
+		chipHTML(roleRun, iconArc, "verifying") + ` <a href="/apps/blog/deployments/418">#418</a> <span class="muted">started <time datetime="2026-11-24T11:55:00Z">5 minutes ago`,
 		`<span class="sub detail">After gate soak: pending. healthy for 6m40s of 10m &lt;script&gt;`,
-		chipHTML(roleWait, iconClock, "queued") + ` <a href="/deployments/417">#417</a> <span class="muted">queued <time datetime="2026-11-24T11:20:00Z">40 minutes ago`,
+		chipHTML(roleWait, iconClock, "queued") + ` <a href="/apps/home-assistant/deployments/417">#417</a> <span class="muted">queued <time datetime="2026-11-24T11:20:00Z">40 minutes ago`,
 		`<span class="sub detail">Next attempt <time datetime="2026-11-24T12:03:00Z">in 3 minutes`,
-		`<a href="/deployments/414">#414</a>`,
+		`<a href="/apps/immich/deployments/414">#414</a>`,
 		`<span class="sub detail">Held by app lock</span>`,
 		`<span class="sub">user:oidc:carol: read the migration notes first, since`,
-		chipHTML(roleSkip, iconSkip, "skipped") + ` <a href="/deployments/412">#412</a>`,
+		chipHTML(roleSkip, iconSkip, "skipped") + ` <a href="/apps/docs/deployments/412">#412</a>`,
 		`<span class="sub detail">only docs/ changed</span>`,
 		`<td><span class="muted">open</span></td>`,
 		`<td><span class="muted">none</span></td>`,
@@ -167,7 +167,7 @@ func TestOverviewRows(t *testing.T) {
 	if strings.Contains(html, hostile) {
 		t.Error("page renders unescaped markup")
 	}
-	if strings.Contains(html, `href="/deployments/419"`) {
+	if strings.Contains(html, `href="/apps/blog/deployments/419"`) {
 		t.Error("a deploy waiting behind the in-flight one is shown instead of the in-flight one")
 	}
 }
@@ -266,7 +266,7 @@ func TestOverviewSortsOldFailuresByTheirCurrentState(t *testing.T) {
 	if strings.Contains(html, "paperless failed") {
 		t.Error("status announces a failure older than the tile's window")
 	}
-	if !strings.Contains(html, chipHTML(roleFail, iconX, "failed")+` <a href="/deployments/415">#415</a>`) {
+	if !strings.Contains(html, chipHTML(roleFail, iconX, "failed")+` <a href="/apps/paperless/deployments/415">#415</a>`) {
 		t.Error("the old failure is no longer shown in its row")
 	}
 	if f.history.gateReads != 1 {

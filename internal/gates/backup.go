@@ -157,14 +157,15 @@ type backupRequest struct {
 }
 
 type backupDeployment struct {
-	ID              core.DeploymentID `json:"id"`
-	App             string            `json:"app"`
-	Environment     string            `json:"environment"`
-	Kind            core.Kind         `json:"kind"`
-	Commit          backupCommit      `json:"commit"`
-	Image           backupImage       `json:"image"`
-	Migration       bool              `json:"migration"`
-	MigrationReason string            `json:"migration_reason,omitempty"`
+	ID              core.DeploymentID     `json:"id"`
+	Number          core.DeploymentNumber `json:"number"`
+	App             string                `json:"app"`
+	Environment     string                `json:"environment"`
+	Kind            core.Kind             `json:"kind"`
+	Commit          backupCommit          `json:"commit"`
+	Image           backupImage           `json:"image"`
+	Migration       bool                  `json:"migration"`
+	MigrationReason string                `json:"migration_reason,omitempty"`
 }
 
 type backupCommit struct {
@@ -210,6 +211,7 @@ func (g backupGate) Evaluate(ctx context.Context, req Request) (Evaluation, erro
 		RequestedAt: ev.RequestedAt,
 		Deployment: backupDeployment{
 			ID:              d.ID,
+			Number:          d.Number,
 			App:             d.Target.App,
 			Environment:     d.Target.Environment,
 			Kind:            d.Kind,

@@ -7,6 +7,7 @@
   "environment": "prod",
   "deployment": {
     "id": 42,
+    "number": 12,
     "kind": "deploy",
     "state": "queued",
     "source": "webhook",
@@ -18,6 +19,6 @@
     "image": "ghcr.io/example-user/blog:0123456789abcdef0123456789abcdef01234567",
     "digest": "sha256:9b2c4e6a8d0f1b3c5e7a9d1f3b5c7e9a1d3f5b7c9e1a3d5f7b9c1e3a5d7f9b1c",
     "previous_digest": "sha256:1a3c5e7a9d1f3b5c7e9a1d3f5b7c9e1a3d5f7b9c1e3a5d7f9b1c9b2c4e6a8d0f",
-    "url": "https://doorstep.example.com/deployments/42"
+    "url": "https://doorstep.example.com/apps/blog/deployments/12"
   }
 }

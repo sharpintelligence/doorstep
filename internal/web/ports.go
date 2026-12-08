@@ -16,6 +16,8 @@ import (
 type History interface {
 	ListDeployments(ctx context.Context, f store.DeploymentFilter) (store.DeploymentPage, error)
 	GetDeploymentHistory(ctx context.Context, id core.DeploymentID) (store.DeploymentHistory, error)
+	GetDeployment(ctx context.Context, id core.DeploymentID) (core.Deployment, error)
+	GetDeploymentByNumber(ctx context.Context, t core.Target, number core.DeploymentNumber) (core.Deployment, error)
 	CurrentDeployment(ctx context.Context, t core.Target) (core.Deployment, error)
 	CurrentDeployments(ctx context.Context) ([]core.Deployment, error)
 	LatestDeployments(ctx context.Context) ([]core.Deployment, error)

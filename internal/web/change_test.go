@@ -86,13 +86,13 @@ func TestDeploymentPageHeadNamesTheChange(t *testing.T) {
 	t.Parallel()
 
 	f := changeFakes()
-	if html := pageAs(t, f, "/deployments/20", viewer); !strings.Contains(html, `<p class="change-line">`+searchHTML+`</p>`) {
+	if html := pageAs(t, f, "/apps/blog/deployments/20", viewer); !strings.Contains(html, `<p class="change-line">`+searchHTML+`</p>`) {
 		t.Errorf("deployment page head lacks the change:\n%s", between(t, html, `<div class="page-head">`, `</div>`))
 	}
-	if html := pageAs(t, f, "/deployments/30", viewer); !strings.Contains(html, `<p class="change-line">Back to `+bumpHTML+`</p>`) {
+	if html := pageAs(t, f, "/apps/blog/deployments/30", viewer); !strings.Contains(html, `<p class="change-line">Back to `+bumpHTML+`</p>`) {
 		t.Errorf("rollback page head lacks the target's change:\n%s", between(t, html, `<div class="page-head">`, `</div>`))
 	}
-	if html := pageAs(t, f, "/deployments/25", viewer); strings.Contains(html, `class="change-line"`) {
+	if html := pageAs(t, f, "/apps/blog/deployments/25", viewer); strings.Contains(html, `class="change-line"`) {
 		t.Error("a deployment without a recorded change shows one")
 	}
 }

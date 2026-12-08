@@ -68,6 +68,21 @@ func (nopHistory) GetDeploymentHistory(context.Context, core.DeploymentID) (stor
 	return store.DeploymentHistory{}, core.ErrNotFound
 }
 
+func (nopHistory) GetDeploymentByNumber(context.Context, core.Target, core.DeploymentNumber) (core.Deployment, error) {
+	return core.Deployment{}, core.ErrNotFound
+}
+
+type numberedHistory struct {
+	nopHistory
+}
+
+func (numberedHistory) GetDeploymentByNumber(_ context.Context, t core.Target, number core.DeploymentNumber) (core.Deployment, error) {
+	if d := sampleDeployment(12, core.KindDeploy, core.StateQueued, goodSHA, ""); d.Target == t && d.Number == number {
+		return d, nil
+	}
+	return core.Deployment{}, core.ErrNotFound
+}
+
 func TestDeployRoutesNeedEveryDependency(t *testing.T) {
 	t.Parallel()
 
@@ -222,7 +237,7 @@ func TestDeployEndpoint(t *testing.T) {
 			}
 			f := &fakeDeploys{created: tt.created, deployErr: tt.deployErr}
 			var logs bytes.Buffer
-			h := New(Options{Deploys: f, KnownApp: knownApp, Authenticator: tokenRoleAuth{role: role}, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+			h := New(Options{Deploys: f, History: numberedHistory{}, KnownApp: knownApp, Authenticator: tokenRoleAuth{role: role}, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 			rec := do(t, h, tt.req)
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantStatus, rec.Body.String())
@@ -242,7 +257,7 @@ func TestDeployEndpoint(t *testing.T) {
 				t.Fatalf("Deploy called = %v, want %v", called, tt.wantCalled)
 			}
 			if tt.wantStatus < 300 {
-				if loc := rec.Header().Get("Location"); loc != "/api/v1/deployments/12" {
+				if loc := rec.Header().Get("Location"); loc != "/api/v1/apps/web/deployments/22" {
 					t.Errorf("Location = %q", loc)
 				}
 			}
@@ -301,6 +316,16 @@ func TestCancelEndpoint(t *testing.T) {
 			wantReq: &deploys.CancelRequest{ID: 12, Actor: alice, Role: core.RoleDeployer},
 		},
 		{
+			name:       "by app and number",
+			req:        request{method: http.MethodPost, path: "/api/v1/apps/web/deployments/22/cancel", body: `{"reason":"wrong commit"}`},
+			wantStatus: http.StatusOK,
+			wantReq:    &deploys.CancelRequest{ID: 12, Reason: "wrong commit", Actor: alice, Role: core.RoleDeployer},
+		},
+		{name: "unknown number", req: request{method: http.MethodPost, path: "/api/v1/apps/web/deployments/23/cancel"}, wantStatus: http.StatusNotFound, wantCode: "not_found"},
+		{name: "number of another environment", req: request{method: http.MethodPost, path: "/api/v1/apps/web/deployments/22/cancel?environment=prod"}, wantStatus: http.StatusNotFound, wantCode: "not_found"},
+		{name: "bad number", req: request{method: http.MethodPost, path: "/api/v1/apps/web/deployments/0/cancel"}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "viewer by number", req: request{method: http.MethodPost, path: "/api/v1/apps/web/deployments/22/cancel"}, role: core.RoleViewer, wantStatus: http.StatusForbidden, wantCode: "forbidden"},
+		{
 			name: "invalid reason", req: request{method: http.MethodPost, path: "/api/v1/deployments/12/cancel", body: `{"reason":"x"}`},
 			cancelErr: fmt.Errorf("%w: too long", deploys.ErrInvalidRequest), wantStatus: http.StatusBadRequest, wantCode: "invalid_request",
 			wantReq: &deploys.CancelRequest{ID: 12, Reason: "x", Actor: alice, Role: core.RoleDeployer},
@@ -315,7 +340,7 @@ func TestCancelEndpoint(t *testing.T) {
 			}
 			f := &fakeDeploys{cancelErr: tt.cancelErr}
 			var logs bytes.Buffer
-			h := New(Options{Deploys: f, KnownApp: knownApp, Authenticator: tokenRoleAuth{role: role}, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+			h := New(Options{Deploys: f, History: numberedHistory{}, KnownApp: knownApp, Authenticator: tokenRoleAuth{role: role}, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 			rec := do(t, h, tt.req)
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantStatus, rec.Body.String())
@@ -333,7 +358,7 @@ func TestCancelEndpoint(t *testing.T) {
 			}
 			if tt.wantStatus == http.StatusOK {
 				body := decodeBody(t, rec.Body.String())
-				if d := body["deployment"].(map[string]any); d["id"] != float64(12) || d["state"] != "cancelled" {
+				if d := body["deployment"].(map[string]any); d["id"] != float64(12) || d["number"] != float64(22) || d["state"] != "cancelled" {
 					t.Errorf("deployment = %v", d)
 				}
 			}

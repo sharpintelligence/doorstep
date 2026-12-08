@@ -70,13 +70,27 @@ func FormatMessage(req Request, previous core.Digest, url string) (string, strin
 	pinned := req.Target.ImageRepository + "@" + string(req.Digest)
 	short := req.Target.ImageRepository + "@" + string(req.Digest)[:min(len(req.Digest), shortDigestLength)]
 	subject := "deploy(" + req.Target.App + "): pin " + short
-	explanation := "Deploy " + pinned + " to " + req.Target.App + ", built from " + formatAppCommit(req.AppCommit) + "."
+	explanation := "Deploy " + pinned + " to " + req.Target.App + asDeployment(req.Number) + ", built from " + formatAppCommit(req.AppCommit) + "."
 	if req.Kind == core.KindRollback {
 		subject = "rollback(" + req.Target.App + "): pin " + short
-		explanation = "Roll " + req.Target.App + " back to " + pinned + ", reverting deployment " +
-			strconv.FormatInt(int64(t.RollbackOf), 10) + "."
+		explanation = "Roll " + req.Target.App + " back to " + pinned + asDeployment(req.Number) + ", reverting " +
+			deploymentName(req.RollbackOfNumber, t.RollbackOf) + "."
 	}
 	return subject, explanation + "\n\n" + trailers, nil
+}
+
+func asDeployment(number core.DeploymentNumber) string {
+	if number <= 0 {
+		return ""
+	}
+	return " as deployment " + strconv.FormatInt(int64(number), 10)
+}
+
+func deploymentName(number core.DeploymentNumber, id core.DeploymentID) string {
+	if number > 0 {
+		return "deployment " + strconv.FormatInt(int64(number), 10)
+	}
+	return "deployment id " + strconv.FormatInt(int64(id), 10)
 }
 
 func (t Trailers) Format() (string, error) {

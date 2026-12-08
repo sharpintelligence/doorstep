@@ -49,7 +49,7 @@ func promotedPage(t *testing.T, p *fakePromotions, path string) string {
 	f.history.histories[30] = store.DeploymentHistory{Deployment: d}
 	f.history.current = &d
 	older, running := d, d
-	older.ID, running.ID, running.State = 29, 32, core.StateSyncing
+	older.ID, older.Number, running.ID, running.Number, running.State = 29, 29, 32, 32, core.StateSyncing
 	f.history.histories[29] = store.DeploymentHistory{Deployment: older}
 	f.history.histories[32] = store.DeploymentHistory{Deployment: running}
 	f.history.histories[31] = store.DeploymentHistory{Deployment: deployment(31, core.StateSucceeded)}
@@ -82,7 +82,7 @@ func TestPromotedDeploymentPage(t *testing.T) {
 		pending: carriedPending("kubernetes/apps/ntfy/app.yaml"),
 		pull:    &promote.PullRequest{Number: 12, URL: "https://github.example/acme/homelab/pull/12"},
 	}
-	html := promotedPage(t, p, "/deployments/30")
+	html := promotedPage(t, p, "/apps/ntfy/deployments/30")
 	for _, want := range []string{
 		`<div><dt>Pull request</dt><dd><a href="https://github.example/acme/homelab/pull/12" rel="noopener noreferrer">#12</a></dd></div>`,
 		`<h2 id="pending-heading">Pending changes</h2>`,
@@ -97,14 +97,14 @@ func TestPromotedDeploymentPage(t *testing.T) {
 		t.Error("page says the list is cut short")
 	}
 
-	if html := promotedPage(t, p, "/deployments/32"); !strings.Contains(html, "Pending changes") {
+	if html := promotedPage(t, p, "/apps/ntfy/deployments/32"); !strings.Contains(html, "Pending changes") {
 		t.Error("the page of an in-flight deployment lacks the pending change")
 	}
-	older := promotedPage(t, p, "/deployments/29")
+	older := promotedPage(t, p, "/apps/ntfy/deployments/29")
 	if !strings.Contains(older, "#12</a>") || strings.Contains(older, "Pending changes") {
 		t.Error("an older deployment's page should link its pull request but not show the app's pending change")
 	}
-	image := promotedPage(t, p, "/deployments/31")
+	image := promotedPage(t, p, "/apps/blog/deployments/31")
 	if strings.Contains(image, "Pull request") || strings.Contains(image, "Pending changes") {
 		t.Error("an image app's deployment page shows promotion details")
 	}
@@ -136,7 +136,7 @@ func TestPromotedPendingStates(t *testing.T) {
 		})
 	}
 
-	html := promotedPage(t, &fakePromotions{pullErr: errors.New("github down"), pendingErr: errors.New("github down")}, "/deployments/30")
+	html := promotedPage(t, &fakePromotions{pullErr: errors.New("github down"), pendingErr: errors.New("github down")}, "/apps/ntfy/deployments/30")
 	if strings.Contains(html, "Pull request") || !strings.Contains(html, "GitHub could not be read") {
 		t.Error("the deployment page does not degrade when GitHub is down")
 	}

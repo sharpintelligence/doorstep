@@ -103,7 +103,7 @@ type appView struct {
 	Blocks      []core.Block
 	Lock        *core.Lock
 	Rollback    []rollbackOption
-	RollbackTo  core.DeploymentID
+	RollbackTo  core.DeploymentNumber
 	CanDeploy   bool
 	CanOperate  bool
 	BlockedChip chip
@@ -116,12 +116,12 @@ type appView struct {
 func (v appView) status() string {
 	var parts []string
 	if v.Current != nil {
-		parts = append(parts, fmt.Sprintf("Running #%d.", v.Current.ID))
+		parts = append(parts, "Running "+v.Current.Number.Ref()+".")
 	} else {
 		parts = append(parts, "Nothing deployed yet.")
 	}
 	if v.InFlight != nil {
-		parts = append(parts, fmt.Sprintf("#%d is %s.", v.InFlight.Deployment.ID, v.InFlight.Deployment.State))
+		parts = append(parts, fmt.Sprintf("%s is %s.", v.InFlight.Deployment.Number.Ref(), v.InFlight.Deployment.State))
 	}
 	if n := len(v.Waiting); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d waiting.", n))
@@ -144,19 +144,19 @@ func (v appView) NextURL() string {
 	return v.pageURL(v.Next)
 }
 
-func (v appView) RollbackURL(id core.DeploymentID) string {
+func (v appView) RollbackURL(number core.DeploymentNumber) string {
 	sep := "?"
 	if v.Before > 0 {
 		sep = "&"
 	}
-	return v.pageURL(v.Before) + sep + "rollback=" + strconv.FormatInt(int64(id), 10) + "#rollback"
+	return v.pageURL(v.Before) + sep + "rollback=" + strconv.FormatInt(int64(number), 10) + "#rollback"
 }
 
 func (v appView) Shown() string {
 	if len(v.History) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Showing #%d to #%d", v.History[0].Deployment.ID, v.History[len(v.History)-1].Oldest().ID)
+	return "Showing " + v.History[0].Deployment.Number.Ref() + " to " + v.History[len(v.History)-1].Oldest().Number.Ref()
 }
 
 func (v appView) RollbackOpen() bool {
@@ -332,21 +332,26 @@ func historyRows(items []core.Deployment, current, replaced *core.Deployment, bl
 }
 
 func (v *appView) selectRollback(raw string, keep bool) {
-	id, err := parseID(raw)
+	number, err := parseNumber(raw)
 	if err != nil {
 		return
 	}
 	for i := range v.Rollback {
-		if v.Rollback[i].Deployment.ID == id {
+		if v.Rollback[i].Deployment.Number == number {
 			v.Rollback[i].Selected = true
-			v.RollbackTo = id
+			v.RollbackTo = number
 			return
 		}
 	}
 	if keep {
-		v.Rollback = append(v.Rollback, rollbackOption{Deployment: core.Deployment{ID: id}, Selected: true, Chosen: true})
-		v.RollbackTo = id
+		v.Rollback = append(v.Rollback, rollbackOption{Deployment: core.Deployment{Target: v.App.Target, Number: number}, Selected: true, Chosen: true})
+		v.RollbackTo = number
 	}
+}
+
+func parseNumber(raw string) (core.DeploymentNumber, error) {
+	id, err := parseID(raw)
+	return core.DeploymentNumber(id), err
 }
 
 func parseID(raw string) (core.DeploymentID, error) {

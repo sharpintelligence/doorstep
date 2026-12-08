@@ -18,7 +18,7 @@ func blocksAcrossApps() *fakes {
 	rollback := core.DeploymentID(12)
 	f.rollbacks.otherBlocks = []core.Block{
 		{ID: 5, Target: core.AppTarget("retired"), Commit: core.Commit{SHA: shaApp}, Reason: "gone " + hostile, CreatedBy: "user:oidc:bob", CreatedAt: testNow.Add(-time.Hour)},
-		{ID: 4, Target: blog, Digest: digestA, Commit: core.Commit{SHA: shaPin}, Reason: "health failed", CreatedBy: "doorstep", RollbackID: &rollback, CreatedAt: testNow.Add(-2 * time.Hour)},
+		{ID: 4, Target: blog, Digest: digestA, Commit: core.Commit{SHA: shaPin}, Reason: "health failed", CreatedBy: "doorstep", RollbackID: &rollback, RollbackNumber: 12, CreatedAt: testNow.Add(-2 * time.Hour)},
 	}
 	rollbackEntry := deployment(13, core.StateQueued)
 	rollbackEntry.Kind = core.KindRollback
@@ -41,14 +41,14 @@ func TestLocksPageShowsWhatStopsDeploys(t *testing.T) {
 		`<div class="section-head"><h2 id="global-heading">Global freeze</h2>` + chipHTML(roleLock, iconLock, "frozen") + `</div>`,
 		`<dt>Owner</dt><dd>user:oidc:bob</dd>`,
 		`<dt>Expires</dt><dd>never; release it by hand</dd>`,
-		`<dt>Holding</dt><dd>2 queued deploys: <a href="/deployments/10">blog #10</a>, <a href="/deployments/99">other #99</a></dd>`,
+		`<dt>Holding</dt><dd>2 queued deploys: <a href="/apps/blog/deployments/10">blog #10</a>, <a href="/apps/other/deployments/3">other #3</a></dd>`,
 		`<button type="submit" class="danger">Release the global freeze</button>`,
 		`<h2 id="app-locks-heading">App locks <span class="count">1</span></h2>`,
 		`<h2 id="blocks-heading">Blocked versions <span class="count">3, across all apps</span></h2>`,
 		`<th scope="row">retired/default<br><span class="muted">app not in the current config, so it cannot be unblocked here</span></th>`,
 		`gone &lt;script&gt;`,
 		`<code title="` + string(digestA) + `">` + shortDigest(digestA) + `</code> <span class="muted">commit</span> <code title="` + shaPin + `">` + shortSHA(shaPin) + `</code>`,
-		`health failed <span class="muted">(rollback <a href="/deployments/12">#12</a>)</span>`,
+		`health failed <span class="muted">(rollback <a href="/apps/blog/deployments/12">#12</a>)</span>`,
 		`<input type="hidden" name="ref" value="` + string(digestA) + `">`,
 		`<li><time datetime="2026-11-24T11:50:00Z">10 minutes ago <span class="abs">2026-11-24 11:50 UTC</span></time><strong>locked</strong><span>blog · user:oidc:carol · db work</span></li>`,
 	} {
@@ -170,7 +170,7 @@ func TestLocksPageCapsLongLists(t *testing.T) {
 	html := pageAs(t, f, "/locks", viewer)
 	for _, want := range []string{
 		`<dt>Holding</dt><dd>7 queued deploys: `,
-		`<a href="/deployments/104">blog #104</a> and 2 more</dd>`,
+		`<a href="/apps/blog/deployments/104">blog #104</a> and 2 more</dd>`,
 		`<span class="count">203, across all apps</span>`,
 		`<p class="muted">Showing the newest 200 of 203 blocked versions.</p>`,
 		"203 versions are blocked.",

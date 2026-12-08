@@ -73,8 +73,8 @@ func TestQueueWaitString(t *testing.T) {
 		want string
 	}{
 		{
-			QueueWait{Reason: WaitSharedApplication, App: "grafana", DeploymentID: 41, ArgoCDApplication: "argocd/monitoring"},
-			"waiting for grafana deployment #41, which shares Argo CD Application argocd/monitoring",
+			QueueWait{Reason: WaitSharedApplication, App: "grafana", DeploymentID: 41, DeploymentNumber: 7, ArgoCDApplication: "argocd/monitoring"},
+			"waiting for grafana deployment #7, which shares Argo CD Application argocd/monitoring",
 		},
 		{
 			QueueWait{Reason: WaitAppLocked, App: "blog", Lock: Lock{Owner: "alice", Reason: "maintenance", ExpiresAt: &expires}},

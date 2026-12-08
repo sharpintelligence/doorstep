@@ -164,7 +164,8 @@ func (h *Handler) routes() []route {
 	routes := []route{
 		{pattern: "GET /{$}", role: core.RoleViewer, handler: h.overview},
 		{pattern: "GET /apps/{app}", role: core.RoleViewer, handler: h.appPage},
-		{pattern: "GET /deployments/{id}", role: core.RoleViewer, handler: h.deploymentPage},
+		{pattern: "GET /apps/{app}/deployments/{number}", role: core.RoleViewer, handler: h.deploymentPage},
+		{pattern: "GET /deployments/{id}", role: core.RoleViewer, handler: h.deploymentRedirect},
 		{pattern: "GET /locks", role: core.RoleViewer, handler: h.locksPage},
 		{pattern: "GET /audit", role: core.RoleViewer, handler: h.auditPage},
 		{pattern: "GET /tokens", role: core.RoleAdmin, handler: h.tokensPage},
@@ -185,7 +186,8 @@ func (h *Handler) routes() []route {
 	if h.deploys != nil {
 		routes = append(routes,
 			route{pattern: "POST /apps/{app}/deployments", role: core.RoleDeployer, handler: h.deploy},
-			route{pattern: "POST /deployments/{id}/cancel", role: core.RoleDeployer, handler: h.cancel},
+			route{pattern: "POST /apps/{app}/deployments/{number}/cancel", role: core.RoleDeployer, handler: h.cancel},
+			route{pattern: "POST /deployments/{id}/cancel", role: core.RoleDeployer, handler: h.cancelByID},
 		)
 	}
 	return routes
