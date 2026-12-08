@@ -18,7 +18,7 @@ func (e *Engine) admit(ctx context.Context, d core.Deployment) (core.Deployment,
 	if _, ok := e.syncTimeout(d.Target); !ok {
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "app " + d.Target.App + " is not configured"})
 	}
-	outcome, err := e.gates.Evaluate(ctx, d, core.GatePhaseBefore)
+	outcome, err := e.gates.Evaluate(ctx, d, core.GatePhaseBefore, e.leaseHolder)
 	if err != nil {
 		return d, Result{}, fmt.Errorf("evaluate before gates: %w", err)
 	}
@@ -368,7 +368,7 @@ func configurationFailure(f core.SyncFailure, reason core.SyncFailureReason, err
 }
 
 func (e *Engine) verify(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
-	outcome, err := e.gates.Evaluate(ctx, d, core.GatePhaseAfter)
+	outcome, err := e.gates.Evaluate(ctx, d, core.GatePhaseAfter, e.leaseHolder)
 	if err != nil {
 		return d, Result{}, fmt.Errorf("evaluate after gates: %w", err)
 	}
@@ -474,14 +474,14 @@ func (e *Engine) confirmRollbackPin(ctx context.Context, d core.Deployment) (cor
 	repinned := d
 	repinned.PinCommitSHA = res.Commit.SHA
 	repinned.GitOpsRepository = res.Commit.Repository
-	if _, err := e.gates.Reevaluate(ctx, repinned, core.GatePhaseAfter); err != nil {
+	if _, err := e.gates.Reevaluate(ctx, repinned, core.GatePhaseAfter, e.leaseHolder); err != nil {
 		return e.retryUntilDeadline(ctx, d, e.verifyTimeout, err, "evaluate the after gates again")
 	}
 	updated, err := e.store.SetLineage(ctx, d.ID, core.Lineage{
 		PinCommitSHA:     res.Commit.SHA,
 		GitOpsRepository: res.Commit.Repository,
 		ArgoCDRevision:   status.Revision,
-	}, Actor)
+	}, Actor, e.leaseHolder)
 	if err != nil {
 		return d, Result{}, err
 	}
@@ -519,7 +519,7 @@ func (e *Engine) attemptsNote(ctx context.Context, d core.Deployment) string {
 }
 
 func (e *Engine) retryUntilDeadline(ctx context.Context, d core.Deployment, limit time.Duration, cause error, action string) (core.Deployment, Result, error) {
-	if ctx.Err() != nil || errors.Is(cause, core.ErrStateConflict) {
+	if ctx.Err() != nil || errors.Is(cause, core.ErrStateConflict) || errors.Is(cause, core.ErrLeaseLost) {
 		return d, Result{}, cause
 	}
 	elapsed, err := e.elapsed(ctx, d)

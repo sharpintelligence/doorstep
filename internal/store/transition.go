@@ -74,7 +74,7 @@ func (s *Store) TransitionDeployment(ctx context.Context, t Transition) (core.De
 		if err != nil {
 			return err
 		}
-		if err := tx.checkLease(ctx, t); err != nil {
+		if err := tx.checkLease(ctx, t.ID, t.LeaseHolder); err != nil {
 			return err
 		}
 		if err := tx.checkRetries(ctx, t); err != nil {
@@ -125,18 +125,28 @@ func (s *Store) TransitionDeployment(ctx context.Context, t Transition) (core.De
 	return updated, nil
 }
 
-func (s *Store) checkLease(ctx context.Context, t Transition) error {
-	if t.LeaseHolder == "" {
+func (s *Store) checkLease(ctx context.Context, id core.DeploymentID, holder string) error {
+	if holder == "" {
 		return nil
 	}
 	var held bool
-	if err := s.db.QueryRow(ctx, leaseHeldSQL, t.ID, t.LeaseHolder).Scan(&held); err != nil {
-		return fmt.Errorf("read the lease of deployment %d: %w", t.ID, err)
+	if err := s.db.QueryRow(ctx, leaseHeldSQL, id, holder).Scan(&held); err != nil {
+		return fmt.Errorf("read the lease of deployment %d: %w", id, err)
 	}
 	if !held {
-		return fmt.Errorf("%w: %s no longer holds deployment %d", core.ErrLeaseLost, t.LeaseHolder, t.ID)
+		return fmt.Errorf("%w: %s no longer holds deployment %d", core.ErrLeaseLost, holder, id)
 	}
 	return nil
+}
+
+func (s *Store) holdLease(ctx context.Context, id core.DeploymentID, holder string) error {
+	if holder == "" {
+		return nil
+	}
+	if _, err := s.lockAppOf(ctx, id); err != nil {
+		return err
+	}
+	return s.checkLease(ctx, id, holder)
 }
 
 func (s *Store) checkRetries(ctx context.Context, t Transition) error {

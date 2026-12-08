@@ -153,7 +153,7 @@ func (e *Engine) runStaging(ctx context.Context, d core.Deployment, run core.Sta
 			slog.String("environment", run.Environment()), slog.String("detail", status.Detail), slog.Duration("retry_in", e.verifyPoll))
 		return d, Result{RequeueAfter: e.verifyPoll}, false, nil
 	}
-	outcome, err := e.gates.EvaluateStaging(ctx, d, run)
+	outcome, err := e.gates.EvaluateStaging(ctx, d, run, e.leaseHolder)
 	if err != nil {
 		return d, Result{}, false, fmt.Errorf("evaluate staging gates: %w", err)
 	}

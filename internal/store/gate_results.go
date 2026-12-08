@@ -119,7 +119,7 @@ type gateEventData struct {
 	Status core.GateStatus `json:"status"`
 }
 
-func (s *Store) RecordGateResult(ctx context.Context, r core.GateResult) (core.GateResult, bool, error) {
+func (s *Store) RecordGateResult(ctx context.Context, r core.GateResult, leaseHolder string) (core.GateResult, bool, error) {
 	evidence, err := validateGateResult(r)
 	if err != nil {
 		return core.GateResult{}, false, fmt.Errorf("record gate result: %w", err)
@@ -131,6 +131,9 @@ func (s *Store) RecordGateResult(ctx context.Context, r core.GateResult) (core.G
 		changed bool
 	)
 	err = s.InTx(ctx, func(tx *Store) error {
+		if err := tx.holdLease(ctx, r.DeploymentID, leaseHolder); err != nil {
+			return err
+		}
 		ended, err := tx.deploymentEnded(ctx, r.DeploymentID)
 		if err != nil {
 			return err

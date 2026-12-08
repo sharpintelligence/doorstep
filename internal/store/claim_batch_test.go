@@ -415,7 +415,7 @@ func (e *batchEnv) holdStaging(name string) {
 	if _, _, err := e.st.RecordGateResult(e.t.Context(), core.GateResult{
 		DeploymentID: e.ids[name], Name: core.StagingLockGate, Type: "lock", Phase: core.GatePhaseStaging,
 		Status: core.GatePending, Message: "frozen",
-	}); err != nil {
+	}, ""); err != nil {
 		e.t.Fatalf("RecordGateResult(%s): %v", name, err)
 	}
 }

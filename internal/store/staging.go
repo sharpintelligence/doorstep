@@ -101,7 +101,7 @@ func (s *Store) ReleaseStaging(ctx context.Context, r StagingRelease) (StagingRe
 		if _, err := tx.lockAppOf(ctx, t.ID); err != nil {
 			return err
 		}
-		if err := tx.checkLease(ctx, t); err != nil {
+		if err := tx.checkLease(ctx, t.ID, t.LeaseHolder); err != nil {
 			return err
 		}
 		d, err := tx.GetDeployment(ctx, t.ID)
@@ -125,7 +125,7 @@ func (s *Store) ReleaseStaging(ctx context.Context, r StagingRelease) (StagingRe
 				return err
 			}
 		}
-		out.Gate, out.Changed, err = tx.RecordGateResult(ctx, gate)
+		out.Gate, out.Changed, err = tx.RecordGateResult(ctx, gate, "")
 		if err != nil {
 			return err
 		}

@@ -258,7 +258,7 @@ func TestScheduleGatePassIsSticky(t *testing.T) {
 	if out := mustEvaluate(t, h, d, core.GatePhaseBefore); out.Status != core.GatePassed {
 		t.Errorf("after the freeze started = %s, want the pass to stick", out.Status)
 	}
-	out, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseBefore)
+	out, err := h.eval.Reevaluate(t.Context(), d, core.GatePhaseBefore, "")
 	if err != nil {
 		t.Fatalf("Reevaluate: %v", err)
 	}

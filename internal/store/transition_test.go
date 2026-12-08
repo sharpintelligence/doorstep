@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -380,13 +381,6 @@ func TestTransitionDeploymentNeedsTheLeaseOfItsHolder(t *testing.T) {
 
 	st := storetest.Open(t)
 	d := mustEnqueue(t, st, newDeployment("web"), core.PriorityNormal)
-	claim := func(worker string) {
-		t.Helper()
-		got, _, ok, err := st.Claim(t.Context(), worker, testLease)
-		if err != nil || !ok || got.ID != d.ID {
-			t.Fatalf("Claim(%s) = %d, %v, %v; want deployment %d", worker, got.ID, ok, err, d.ID)
-		}
-	}
 	move := func(from, to core.State, holder string) error {
 		t.Helper()
 		tr := store.Transition{ID: d.ID, From: from, To: to, Actor: "doorstep", LeaseHolder: holder}
@@ -397,7 +391,7 @@ func TestTransitionDeploymentNeedsTheLeaseOfItsHolder(t *testing.T) {
 		return err
 	}
 
-	claim("a")
+	mustClaimAs(t, st, "a", d.ID)
 	if err := move(core.StateQueued, core.StateResolving, "a"); err != nil {
 		t.Fatalf("move by the holder: %v", err)
 	}
@@ -405,7 +399,7 @@ func TestTransitionDeploymentNeedsTheLeaseOfItsHolder(t *testing.T) {
 	if err := move(core.StateResolving, core.StateFailed, "a"); !errors.Is(err, core.ErrLeaseLost) {
 		t.Errorf("move after the lease expired = %v, want ErrLeaseLost", err)
 	}
-	claim("b")
+	mustClaimAs(t, st, "b", d.ID)
 	events := countEvents(t, st, d.ID)
 	if err := move(core.StateResolving, core.StateFailed, "a"); !errors.Is(err, core.ErrLeaseLost) {
 		t.Errorf("late move by the previous holder = %v, want ErrLeaseLost", err)
@@ -425,5 +419,85 @@ func TestTransitionDeploymentNeedsTheLeaseOfItsHolder(t *testing.T) {
 	got, err := st.GetDeployment(t.Context(), d.ID)
 	if err != nil || got.State != core.StateCancelled {
 		t.Fatalf("deployment = %s, %v; want cancelled", got.State, err)
+	}
+}
+
+func mustClaimAs(t *testing.T, st *store.Store, worker string, id core.DeploymentID) {
+	t.Helper()
+	got, _, ok, err := st.Claim(t.Context(), worker, testLease)
+	if err != nil || !ok || got.ID != id {
+		t.Fatalf("Claim(%s) = %d, %v, %v; want deployment %d", worker, got.ID, ok, err, id)
+	}
+}
+
+func TestEngineWritesNeedTheLeaseOfTheirHolder(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		write func(st *store.Store, id core.DeploymentID, holder string, step int) error
+		check func(t *testing.T, st *store.Store, id core.DeploymentID)
+	}{
+		{
+			name: "lineage",
+			write: func(st *store.Store, id core.DeploymentID, holder string, step int) error {
+				_, err := st.SetLineage(t.Context(), id, core.Lineage{ContentVersion: strings.Repeat(strconv.Itoa(step), 64)}, "doorstep", holder)
+				return err
+			},
+			check: func(t *testing.T, st *store.Store, id core.DeploymentID) {
+				t.Helper()
+				got, err := st.GetDeployment(t.Context(), id)
+				if err != nil || got.ContentVersion != strings.Repeat("4", 64) {
+					t.Errorf("content version = %q, %v; want the last write's", got.ContentVersion, err)
+				}
+			},
+		},
+		{
+			name: "gate result",
+			write: func(st *store.Store, id core.DeploymentID, holder string, step int) error {
+				r := gateResult(id, "health", core.GatePending)
+				r.Message = fmt.Sprintf("check %d", step)
+				_, _, err := st.RecordGateResult(t.Context(), r, holder)
+				return err
+			},
+			check: func(t *testing.T, st *store.Store, id core.DeploymentID) {
+				t.Helper()
+				got, err := st.ListGateResults(t.Context(), id)
+				if err != nil || len(got) != 1 || got[0].Message != "check 4" {
+					t.Errorf("gate results = %+v, %v; want one from the last write", got, err)
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			st := storetest.Open(t)
+			d := mustEnqueue(t, st, newDeployment("web"), core.PriorityNormal)
+
+			mustClaimAs(t, st, "a", d.ID)
+			if err := tt.write(st, d.ID, "a", 0); err != nil {
+				t.Fatalf("write by the holder: %v", err)
+			}
+			mustExec(t, st, expireLease, d.ID)
+			if err := tt.write(st, d.ID, "a", 1); !errors.Is(err, core.ErrLeaseLost) {
+				t.Errorf("write after the lease expired = %v, want ErrLeaseLost", err)
+			}
+			mustClaimAs(t, st, "b", d.ID)
+			events := countEvents(t, st, d.ID)
+			if err := tt.write(st, d.ID, "a", 2); !errors.Is(err, core.ErrLeaseLost) {
+				t.Errorf("late write by the previous holder = %v, want ErrLeaseLost", err)
+			}
+			if got := countEvents(t, st, d.ID); got != events {
+				t.Errorf("refused write recorded %d events", got-events)
+			}
+			if err := tt.write(st, d.ID, "b", 3); err != nil {
+				t.Fatalf("write by the new holder: %v", err)
+			}
+			if err := tt.write(st, d.ID, "", 4); err != nil {
+				t.Fatalf("write without a lease while another worker holds it: %v", err)
+			}
+			tt.check(t, st, d.ID)
+		})
 	}
 }

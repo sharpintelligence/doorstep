@@ -154,7 +154,7 @@ func TestReleaseStagingWaitsForAppsSharingTheApplication(t *testing.T) {
 	held := mustStage(t, st, "shop", "d4e5f6")
 	if _, _, err := st.RecordGateResult(t.Context(), core.GateResult{
 		DeploymentID: held.ID, Name: core.StagingLockGate, Type: "lock", Phase: core.GatePhaseStaging, Status: core.GatePending, Message: "frozen",
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatalf("RecordGateResult: %v", err)
 	}
 	mustExec(t, st, "UPDATE queue_entries SET lease_owner = 'w9', lease_expires_at = now() + interval '1 hour' WHERE deployment_id = $1", held.ID)
@@ -322,7 +322,7 @@ func TestReleaseStagingAndAPeerClaimTakeTheApplicationInTurn(t *testing.T) {
 		st, d, peer := setup(t)
 		if _, _, err := st.RecordGateResult(t.Context(), core.GateResult{
 			DeploymentID: d.ID, Name: core.StagingLockGate, Type: "lock", Phase: core.GatePhaseStaging, Status: core.GatePending, Message: "frozen by alice",
-		}); err != nil {
+		}, ""); err != nil {
 			t.Fatalf("RecordGateResult: %v", err)
 		}
 		var seen [][]core.Lock

@@ -45,7 +45,7 @@ func TestSetLineagePatches(t *testing.T) {
 		},
 	}
 	for i, step := range steps {
-		got, err := st.SetLineage(t.Context(), d.ID, step.patch, "worker-1")
+		got, err := st.SetLineage(t.Context(), d.ID, step.patch, "worker-1", "")
 		if err != nil {
 			t.Fatalf("step %d SetLineage: %v", i, err)
 		}
@@ -96,7 +96,7 @@ func TestSetLineageRejects(t *testing.T) {
 			if tt.id != nil {
 				id = tt.id(id)
 			}
-			_, err := st.SetLineage(t.Context(), id, tt.patch, "worker")
+			_, err := st.SetLineage(t.Context(), id, tt.patch, "worker", "")
 			if err == nil {
 				t.Fatal("SetLineage succeeded")
 			}
@@ -124,7 +124,7 @@ func TestSetLineageInsideTransaction(t *testing.T) {
 	d := mustCreate(t, st, newDeployment("web"), 0)
 	errBoom := errors.New("boom")
 	err := st.InTx(t.Context(), func(tx *store.Store) error {
-		if _, err := tx.SetLineage(t.Context(), d.ID, core.Lineage{Digest: testDigest}, "worker"); err != nil {
+		if _, err := tx.SetLineage(t.Context(), d.ID, core.Lineage{Digest: testDigest}, "worker", ""); err != nil {
 			return err
 		}
 		return errBoom
