@@ -67,6 +67,7 @@ type Application struct {
 	HealthMessage         string
 	OperationPhase        string
 	OperationStartedAt    time.Time
+	LastOperation         []string
 	RepositoryUnreachable string
 }
 

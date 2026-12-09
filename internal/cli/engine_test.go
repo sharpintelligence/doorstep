@@ -504,11 +504,12 @@ func TestArgoApplications(t *testing.T) {
 				State:              core.SyncSynced,
 				Revision:           adapterSHA,
 				Revisions:          []string{adapterSHA},
+				LastOperation:      []string{adapterSHA},
 				OperationPhase:     "Succeeded",
 				OperationStartedAt: started,
 				Health:             core.Health{Status: core.HealthHealthy, Message: "all good"},
 			},
-			want:      gates.Application{SyncStatus: gates.SyncSynced, Revision: adapterSHA, Revisions: []string{adapterSHA}, Health: gates.HealthHealthy, HealthMessage: "all good", OperationPhase: gates.OperationSucceeded, OperationStartedAt: started},
+			want:      gates.Application{SyncStatus: gates.SyncSynced, Revision: adapterSHA, Revisions: []string{adapterSHA}, LastOperation: []string{adapterSHA}, Health: gates.HealthHealthy, HealthMessage: "all good", OperationPhase: gates.OperationSucceeded, OperationStartedAt: started},
 			wantAsked: true,
 		},
 		{

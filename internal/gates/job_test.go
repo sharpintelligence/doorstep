@@ -774,7 +774,7 @@ func TestJobGateSyncedWithoutOperation(t *testing.T) {
 
 	pin := "fedcba9876543210fedcba9876543210fedcba98"
 	atPin := func(mutate func(*gates.Application)) gates.Application {
-		app := gates.Application{SyncStatus: gates.SyncSynced, Health: gates.HealthHealthy, Revision: pin, Revisions: []string{pin}}
+		app := gates.Application{SyncStatus: gates.SyncSynced, Health: gates.HealthHealthy, Revision: pin, Revisions: []string{pin}, LastOperation: []string{"abc123"}}
 		if mutate != nil {
 			mutate(&app)
 		}
@@ -826,6 +826,38 @@ func TestJobGateSyncedWithoutOperation(t *testing.T) {
 			wantStatus: core.GateFailed,
 			wantState:  "no_sync",
 			wantClass:  core.FailureConfiguration,
+		},
+		{
+			name:       "no operation ever recorded fails as configuration",
+			app:        atPin(func(a *gates.Application) { a.LastOperation = nil }),
+			deployment: pinned,
+			jobErr:     gates.ErrJobNotFound,
+			wantStatus: core.GateFailed,
+			wantState:  "no_sync",
+			wantClass:  core.FailureConfiguration,
+		},
+		{
+			name: "another source moving after a sync of the pin stays pending",
+			app: atPin(func(a *gates.Application) {
+				a.Revisions, a.LastOperation = []string{pin, "0.4.3"}, []string{pin, "0.4.2"}
+				a.Revision = strings.Join(a.Revisions, ", ")
+			}),
+			deployment:  pinned,
+			job:         hookJob(func(j *gates.Job) { j.Active = 1 }),
+			wantStatus:  core.GatePending,
+			wantState:   "no_operation",
+			wantMessage: "Argo CD reports no sync operation",
+		},
+		{
+			name: "an operation still running when Argo CD reached the pin stays pending",
+			app: atPin(func(a *gates.Application) {
+				a.OperationPhase, a.OperationStartedAt = gates.OperationRunning, syncStarted
+			}),
+			deployment:  pinned,
+			jobErr:      gates.ErrJobNotFound,
+			wantStatus:  core.GatePending,
+			wantState:   "not_found",
+			wantMessage: "waiting for Argo CD to create it",
 		},
 		{
 			name:        "a later revision without an operation stays pending",

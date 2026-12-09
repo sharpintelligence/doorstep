@@ -2,6 +2,7 @@ package argocd
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -731,6 +732,51 @@ func TestAssessWithoutAncestryUsesEquality(t *testing.T) {
 	got := assess(decode(t, synced(laterSHA)), repository, pinSHA, nil, time.Now())
 	if got.Reached || got.Failure == nil || got.Failure.Reason != core.SyncReasonNotObserved {
 		t.Fatalf("assess = %+v", got)
+	}
+}
+
+func TestAssessReportsTheLastOperationWhetherCurrentOrNot(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		app           argocdtest.Application
+		wantLast      []string
+		wantOperation string
+	}{
+		{
+			name:          "current",
+			app:           synced(pinSHA),
+			wantLast:      []string{pinSHA},
+			wantOperation: core.OperationSucceeded,
+		},
+		{
+			name:     "an earlier revision",
+			app:      with(synced(laterSHA), func(a *argocdtest.Application) { a.Operation.Revision = pinSHA }),
+			wantLast: []string{pinSHA},
+		},
+		{
+			name: "multi-source after another source moved",
+			app: with(synced(""), func(a *argocdtest.Application) {
+				a.Sources = []string{repoURL, "https://github.com/acme/values"}
+				a.Revisions = []string{pinSHA, otherSHA}
+				a.Operation.Revisions = []string{pinSHA, laterSHA}
+			}),
+			wantLast: []string{pinSHA, laterSHA},
+		},
+		{
+			name: "none",
+			app:  with(synced(pinSHA), func(a *argocdtest.Application) { a.Operation = nil }),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := assess(decode(t, tt.app), repository, pinSHA, nil, time.Now())
+			if !slices.Equal(got.LastOperation, tt.wantLast) || got.OperationPhase != tt.wantOperation {
+				t.Errorf("LastOperation = %v, OperationPhase = %q, want %v, %q", got.LastOperation, got.OperationPhase, tt.wantLast, tt.wantOperation)
+			}
+		})
 	}
 }
 

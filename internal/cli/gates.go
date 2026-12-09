@@ -146,6 +146,7 @@ func (a argoApplications) Application(ctx context.Context, namespace, name strin
 		HealthMessage:         status.Health.Message,
 		OperationPhase:        status.OperationPhase,
 		OperationStartedAt:    status.OperationStartedAt,
+		LastOperation:         status.LastOperation,
 		RepositoryUnreachable: repositoryUnreachable(status.Failure),
 	}, nil
 }

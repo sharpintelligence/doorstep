@@ -219,7 +219,11 @@ func (g jobGate) judgeMissingRun(o jobObservation) (core.GateStatus, string, str
 
 func (o jobObservation) syncedWithoutOperation() bool {
 	return o.pin != "" && o.app.OperationPhase == "" && o.app.OperationStartedAt.IsZero() && o.app.SyncStatus == SyncSynced &&
-		slices.ContainsFunc(o.app.Revisions, func(r string) bool { return strings.EqualFold(r, o.pin) })
+		containsRevision(o.app.Revisions, o.pin) && !containsRevision(o.app.LastOperation, o.pin)
+}
+
+func containsRevision(revisions []string, want string) bool {
+	return slices.ContainsFunc(revisions, func(r string) bool { return strings.EqualFold(r, want) })
 }
 
 func jobRuntime(job Job) (time.Duration, bool) {
