@@ -930,6 +930,32 @@ func TestGateStatusesPostAVerdictLiveAndFromTheSettle(t *testing.T) {
 	}
 }
 
+func TestGateStatusesSettleKeepsAQueuedStatusOfALaterDeployment(t *testing.T) {
+	t.Parallel()
+
+	f := newStatusFixture(t)
+	h := newGatedHook("doorstep/blog/before/checks")
+	f.srv.OnCreateStatus(h.hook)
+	g := f.mirror(t)
+	earlier := *baseDeployment(42, core.StateSucceeded)
+	later := *baseDeployment(43, core.StateVerifying)
+
+	record(t, g, later, gate("checks", core.GatePhaseBefore, core.GatePassed, ""))
+	h.waitEntered(t)
+	record(t, g, later, gate("health", core.GatePhaseAfter, core.GatePending, ""))
+	health := gate("health", core.GatePhaseAfter, core.GateFailed, "")
+	g.SettleEnded(t.Context(), []core.PendingGates{{Deployment: earlier, Results: []core.GateResult{health}}})
+	close(h.release)
+	closeMirror(t, g)
+
+	if got := finalStatuses(f.posted())["doorstep/blog/after/health"]; got != "pending: Gate pending" {
+		t.Errorf("health = %q, want the later deployment's pending status", got)
+	}
+	if marked := f.results.posted(); slices.Contains(marked, "42/health=failed accepted") {
+		t.Errorf("marked posted %v, want the earlier verdict left unposted", marked)
+	}
+}
+
 func TestGateStatusesPostNotEvaluatedAsError(t *testing.T) {
 	t.Parallel()
 

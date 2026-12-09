@@ -267,7 +267,12 @@ func (g *GateStatuses) enqueue(ctx context.Context, st gateStatus) {
 		st.request.State = github.CommitStatusError
 		st.request.Description = description
 	}
-	if _, queued := g.latest[key]; !queued {
+	queued, isQueued := g.latest[key]
+	if isQueued && queued.deployment > st.deployment {
+		g.mu.Unlock()
+		return
+	}
+	if !isQueued {
 		if len(g.order) >= g.maxPending {
 			g.mu.Unlock()
 			g.drop(ctx, st, "queue is full")

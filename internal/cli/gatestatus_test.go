@@ -517,3 +517,78 @@ func TestSettleEndedPostsVerdictsThatNeverReachedGitHub(t *testing.T) {
 		t.Errorf("a sweep after every verdict was accepted or refused made %d status calls", srv.StatusCalls()-calls)
 	}
 }
+
+func TestGateRefusedForNoAccessIsPostedAtItsNextChange(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	srv := githubtest.NewServer(t)
+	srv.Install("example-user", "blog", 1)
+	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
+	if err != nil {
+		t.Fatalf("github.New: %v", err)
+	}
+	var denied atomic.Bool
+	denied.Store(true)
+	srv.OnCreateStatus(func(*http.Request, githubtest.Status) *githubtest.StatusReply {
+		if denied.Load() {
+			return &githubtest.StatusReply{Code: http.StatusForbidden, Message: "Resource not accessible by integration"}
+		}
+		return nil
+	})
+	sha := strings.Repeat("6", 40)
+	d, _, err := st.EnqueueDeployment(t.Context(), core.Deployment{
+		Target: core.AppTarget("blog"), Kind: core.KindDeploy, Source: core.SourceWebhook, RequestedBy: "octocat",
+		Commit: core.Commit{Repository: "example-user/blog", SHA: sha},
+		Image:  core.ImageRef{Repository: "ghcr.io/example-user/blog", Tag: sha},
+	}, core.PriorityNormal)
+	if err != nil {
+		t.Fatalf("EnqueueDeployment: %v", err)
+	}
+	post := func(status core.GateStatus) {
+		t.Helper()
+		r, _, err := st.RecordGateResult(t.Context(), core.GateResult{DeploymentID: d.ID, Name: "window", Type: "window", Phase: core.GatePhaseBefore, Status: status}, "")
+		if err != nil {
+			t.Fatalf("RecordGateResult: %v", err)
+		}
+		m, err := notify.NewGateStatuses(notify.GateStatusOptions{Repos: app, Results: st, Apps: map[string]notify.GateStatusApp{"blog": {}}})
+		if err != nil {
+			t.Fatalf("NewGateStatuses: %v", err)
+		}
+		if err := m.GateRecorded(t.Context(), d, r); err != nil {
+			t.Fatalf("GateRecorded: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		if err := m.Close(ctx); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	}
+	post(core.GatePending)
+	if calls := srv.StatusCalls(); calls != 1 {
+		t.Fatalf("status calls = %d after the denied pending status, want 1", calls)
+	}
+	denied.Store(false)
+	post(core.GatePassed)
+	posted := srv.PostedStatuses("example-user", "blog", sha)
+	if len(posted) != 1 || posted[0].Context != "doorstep/blog/before/window" || posted[0].State != "success" {
+		t.Errorf("statuses = %+v, want the passed window", posted)
+	}
+	if _, err := st.TransitionDeployment(t.Context(), store.Transition{ID: d.ID, From: core.StateQueued, To: core.StateCancelled, Actor: "octocat"}); err != nil {
+		t.Fatalf("TransitionDeployment: %v", err)
+	}
+	m, err := notify.NewGateStatuses(notify.GateStatusOptions{Repos: app, Results: st, Apps: map[string]notify.GateStatusApp{"blog": {}}})
+	if err != nil {
+		t.Fatalf("NewGateStatuses: %v", err)
+	}
+	calls := srv.StatusCalls()
+	settleEnded(t.Context(), m, st, slog.New(slog.DiscardHandler))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := m.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if srv.StatusCalls() != calls {
+		t.Errorf("the settle posted the verdict again: it was not recorded as accepted")
+	}
+}
