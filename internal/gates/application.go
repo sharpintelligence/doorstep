@@ -18,6 +18,7 @@ const (
 	appWaiting appCondition = iota
 	appReady
 	appDegraded
+	appUnreachable
 )
 
 type applicationRef struct {
@@ -48,7 +49,12 @@ type observation struct {
 	failure   string
 }
 
+type outageEvidence struct {
+	RepositoryUnreachableAt string `json:"repository_unreachable_at,omitempty"`
+}
+
 type appEvidence struct {
+	outageEvidence
 	Application    string `json:"application"`
 	Found          bool   `json:"found"`
 	Sync           string `json:"sync,omitempty"`
@@ -57,6 +63,7 @@ type appEvidence struct {
 	Revision       string `json:"revision,omitempty"`
 	OperationPhase string `json:"operation_phase,omitempty"`
 	DegradedSince  string `json:"degraded_since,omitempty"`
+	Unreachable    string `json:"repository_unreachable,omitempty"`
 }
 
 func observe(ctx context.Context, reader ApplicationReader, ref applicationRef) (observation, error) {
@@ -69,6 +76,10 @@ func observe(ctx context.Context, reader ApplicationReader, ref applicationRef) 
 	}
 	o := observation{found: true, app: app}
 	switch {
+	case app.RepositoryUnreachable != "":
+		o.condition = appUnreachable
+		o.message = withDetail(fmt.Sprintf("waiting for Argo CD Application %s, which cannot be judged yet", ref), app.RepositoryUnreachable)
+		return o, nil
 	case app.Health == HealthDegraded:
 		o.condition = appDegraded
 		o.message = fmt.Sprintf("Argo CD Application %s is degraded", ref)
@@ -117,7 +128,22 @@ func (o observation) evidence(ref applicationRef) appEvidence {
 		HealthMessage:  clean(o.app.HealthMessage),
 		Revision:       clean(o.app.Revision),
 		OperationPhase: clean(o.app.OperationPhase),
+		Unreachable:    clean(o.app.RepositoryUnreachable),
 	}
+}
+
+func (o observation) carry(ev *appEvidence, previous appEvidence, now time.Time) {
+	ev.RepositoryUnreachableAt = previous.lastUnreachable(o.condition == appUnreachable, now)
+	if o.condition == appWaiting || o.condition == appUnreachable {
+		ev.DegradedSince = carried(previous.DegradedSince, now)
+	}
+}
+
+func (e outageEvidence) lastUnreachable(unreachable bool, now time.Time) string {
+	if unreachable {
+		return timestamp(now)
+	}
+	return carried(e.RepositoryUnreachableAt, now)
 }
 
 type degradedVerdict struct {
@@ -133,8 +159,8 @@ func judgeDegraded(previousSince string, now time.Time, grace time.Duration) deg
 	return degradedVerdict{since: since, failed: now.Sub(since) >= grace}
 }
 
-func carriedDegradedSince(previousSince string, now time.Time) string {
-	since, ok := parseTimestamp(previousSince)
+func carried(previous string, now time.Time) string {
+	since, ok := parseTimestamp(previous)
 	if !ok || since.After(now) {
 		return ""
 	}

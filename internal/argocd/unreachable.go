@@ -36,3 +36,20 @@ func unreachableRepository(errorCondition *condition, status core.SyncStatus) st
 	}
 	return ""
 }
+
+func unreachableMessage(detail string) string {
+	return "Argo CD cannot reach the repository: " + detail
+}
+
+func unreachableFailure(app application, status core.SyncStatus) *core.SyncFailure {
+	unreachable := unreachableRepository(firstErrorCondition(app), status)
+	if unreachable == "" {
+		return nil
+	}
+	return &core.SyncFailure{
+		Reason:    core.SyncReasonRepoUnreachable,
+		Class:     core.SyncReasonRepoUnreachable.Class(app.automatedSync()),
+		Message:   cut(unreachableMessage(unreachable)),
+		Resources: slices.Clone(status.Health.Resources),
+	}
+}

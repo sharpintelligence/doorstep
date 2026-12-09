@@ -56,6 +56,7 @@ func assessCandidates(app application, pin string, candidates []string, contains
 		status.HealthStale = !status.OperationInProgress() && healthStale(app, op)
 	}
 	if pin == "" {
+		status.Failure = unreachableFailure(app, status)
 		return status
 	}
 	status.Reached = slices.ContainsFunc(candidates, func(revision string) bool {
@@ -241,7 +242,7 @@ func failure(app application, status core.SyncStatus, pin string, trackable bool
 		reason, message = core.SyncReasonUntracked, "Argo CD reports revision "+status.Revision+", which is not a Git commit, so it can never contain "+pin+
 			"; point the Application's source at the GitOps repository"
 	case unreachable != "":
-		reason, message = core.SyncReasonRepoUnreachable, "Argo CD cannot reach the repository: "+unreachable
+		reason, message = core.SyncReasonRepoUnreachable, unreachableMessage(unreachable)
 	case !status.Reached:
 		reason, message = core.SyncReasonNotObserved, notObserved(status.Revision, pin)
 		if errorCondition != nil {

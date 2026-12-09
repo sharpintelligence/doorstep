@@ -139,13 +139,21 @@ func (a argoApplications) Application(ctx context.Context, namespace, name strin
 		return gates.Application{}, err
 	}
 	return gates.Application{
-		SyncStatus:         gateSyncStatus(status.State),
-		Revision:           status.Revision,
-		Health:             gateHealth(status.Health.Status),
-		HealthMessage:      status.Health.Message,
-		OperationPhase:     status.OperationPhase,
-		OperationStartedAt: status.OperationStartedAt,
+		SyncStatus:            gateSyncStatus(status.State),
+		Revision:              status.Revision,
+		Health:                gateHealth(status.Health.Status),
+		HealthMessage:         status.Health.Message,
+		OperationPhase:        status.OperationPhase,
+		OperationStartedAt:    status.OperationStartedAt,
+		RepositoryUnreachable: repositoryUnreachable(status.Failure),
 	}, nil
+}
+
+func repositoryUnreachable(f *core.SyncFailure) string {
+	if f == nil || f.Reason != core.SyncReasonRepoUnreachable {
+		return ""
+	}
+	return f.Message
 }
 
 func gateSyncStatus(s core.SyncState) string {

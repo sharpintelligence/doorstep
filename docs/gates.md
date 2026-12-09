@@ -20,6 +20,7 @@ Gates decide whether a deployment may continue. **Before** gates must pass befor
 - A verdict is final: a passed gate is not run again.
 - `lock` and `schedule` have no timeout: the deployment waits at the head of its queue. Every other gate fails when still pending at its `timeout`, counted from its first evaluation.
 - A gate that errors (Prometheus or GitHub unreachable) stays pending and retries, so a blip never fails a deploy; an outage longer than the timeout does.
+- `health`, `soak` and `job` wait while Argo CD cannot reach the Git or Helm repository (the same outage that makes a sync wait `repository_unreachable`, [operating.md](operating.md#deploys)): they stay pending without judging the Application, and their timeout counts from the last evaluation that saw the outage, so an outage never fails them; in the staging phase `staging.timeout` still ends the wait.
 - A rollback re-pins a digest that already passed its gates, so most gates are skipped for it, and the skips are recorded. `health` always runs.
 - When a deployment fails, is cancelled, superseded or skipped, each of its gates still pending ends as `not_evaluated`, keeping its last message, on the deployment page and in the API; gates that finished keep their result.
 
@@ -59,7 +60,7 @@ Passes when the Application is `Synced` and `Healthy` with no operation running.
 
 ## soak
 
-Passes once the Application has stayed synced and healthy for `duration` from the first healthy observation. Brief `Progressing` or `OutOfSync` does not restart the clock; `Degraded` does, and a minute of it fails the gate.
+Passes once the Application has stayed synced and healthy for `duration` from the first healthy observation. Brief `Progressing` or `OutOfSync` does not restart the clock; `Degraded` does, and a minute of it fails the gate. So does Argo CD losing its route to the repository, without failing: the soak starts again once Argo CD can compare the Application again.
 
 ## prometheus
 

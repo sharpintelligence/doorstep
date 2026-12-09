@@ -889,6 +889,65 @@ func TestInspectReadsAnyApplicationByName(t *testing.T) {
 	if _, err := f.watcher.Inspect(t.Context(), "", "x"); !errors.Is(err, core.ErrSyncTargetNotFound) {
 		t.Fatalf("Inspect(no namespace) error = %v", err)
 	}
+	if status.Failure != nil {
+		t.Fatalf("Inspect(synced).Failure = %+v, want none", status.Failure)
+	}
+}
+
+func TestInspectReportsAnUnreachableRepository(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		mutate      func(*argocdtest.Application)
+		wantMessage string
+	}{
+		{
+			name: "comparison error",
+			mutate: func(a *argocdtest.Application) {
+				a.Sync = "Unknown"
+				a.Conditions = []argocdtest.Condition{{Type: "ComparisonError", Message: targetState + refsTimeout}}
+			},
+			wantMessage: "Argo CD cannot reach the repository: ComparisonError: " + targetState + refsTimeout,
+		},
+		{
+			name: "errored sync operation",
+			mutate: func(a *argocdtest.Application) {
+				a.Operation = &argocdtest.Operation{Phase: "Error", Message: refsTimeout, Revision: pinSHA}
+			},
+			wantMessage: "Argo CD cannot reach the repository: sync operation errored: " + refsTimeout,
+		},
+		{
+			name: "rejected deploy key",
+			mutate: func(a *argocdtest.Application) {
+				a.Sync = "Unknown"
+				a.Conditions = []argocdtest.Condition{{Type: "ComparisonError", Message: targetState + "failed to list refs: authentication required"}}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t, nil)
+			f.srv.Set(with(argocdtest.Synced("argocd", "blog", "https://github.com/acme/gitops.git", pinSHA), tt.mutate))
+
+			status, err := f.watcher.Inspect(t.Context(), "argocd", "blog")
+			if err != nil {
+				t.Fatalf("Inspect() error = %v", err)
+			}
+			if tt.wantMessage == "" {
+				if status.Failure != nil {
+					t.Fatalf("Inspect().Failure = %+v, want none", status.Failure)
+				}
+				return
+			}
+			want := core.SyncFailure{Reason: core.SyncReasonRepoUnreachable, Class: core.FailureTransient, Message: tt.wantMessage}
+			if status.Failure == nil || status.Failure.Reason != want.Reason || status.Failure.Class != want.Class || status.Failure.Message != want.Message {
+				t.Fatalf("Inspect().Failure = %+v, want %+v", status.Failure, want)
+			}
+		})
+	}
 }
 
 func TestNewValidatesOptions(t *testing.T) {

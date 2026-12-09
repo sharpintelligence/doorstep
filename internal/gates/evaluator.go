@@ -2,6 +2,7 @@ package gates
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -236,10 +237,10 @@ func (e *Evaluator) evaluateGate(ctx context.Context, p pass, b Binding, previou
 		log.WarnContext(ctx, "gate evaluation error", slog.Any("error", evalErr))
 		e.metrics.GateEvaluated(d.Target.App, b.Kind, metricsPhase(d), metrics.GateResultError, callDuration)
 	}
-	if stored.Status == core.GatePending && b.Timeout > 0 && stored.UpdatedAt.Sub(stored.StartedAt) >= b.Timeout {
+	if message, ok := e.timedOut(stored, b.Timeout); ok {
 		timedOut := candidate
 		timedOut.Status = core.GateFailed
-		timedOut.Message = fmt.Sprintf("timed out after %s", b.Timeout)
+		timedOut.Message = message
 		timedOut.Evidence = stored.Evidence
 		failed, err := e.record(ctx, p, b, timedOut, callDuration)
 		if errors.Is(err, core.ErrGateReported) {
@@ -375,6 +376,25 @@ func (e *Evaluator) callReturned(key callKey, state *callState) {
 	}
 	if e.abandoned[key]--; e.abandoned[key] <= 0 {
 		delete(e.abandoned, key)
+	}
+}
+
+func (e *Evaluator) timedOut(r core.GateResult, timeout time.Duration) (string, bool) {
+	if r.Status != core.GatePending || timeout <= 0 || r.UpdatedAt.Sub(r.StartedAt) < timeout {
+		return "", false
+	}
+	var outage outageEvidence
+	if json.Unmarshal(r.Evidence, &outage) != nil {
+		return fmt.Sprintf("timed out after %s", timeout), true
+	}
+	since, ok := parseTimestamp(outage.RepositoryUnreachableAt)
+	switch {
+	case !ok:
+		return fmt.Sprintf("timed out after %s", timeout), true
+	case e.now().Sub(since) < timeout:
+		return "", false
+	default:
+		return fmt.Sprintf("timed out %s after Argo CD last could not reach the repository", timeout), true
 	}
 }
 

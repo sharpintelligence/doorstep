@@ -36,6 +36,7 @@ func (g healthGate) Evaluate(ctx context.Context, req Request) (Evaluation, erro
 	ev := healthEvidence{appEvidence: o.evidence(ref), PinCommit: clean(req.Deployment.PinCommitSHA)}
 	status := core.GatePending
 	message := o.message
+	o.carry(&ev.appEvidence, previous.appEvidence, now)
 	switch o.condition {
 	case appReady:
 		status = core.GatePassed
@@ -46,8 +47,7 @@ func (g healthGate) Evaluate(ctx context.Context, req Request) (Evaluation, erro
 			status = core.GateFailed
 			message = withDetail(fmt.Sprintf("%s for %s", o.failure, g.grace), o.app.HealthMessage)
 		}
-	case appWaiting:
-		ev.DegradedSince = carriedDegradedSince(previous.DegradedSince, now)
+	case appWaiting, appUnreachable:
 	}
 	evidence, err := marshalEvidence(ev)
 	if err != nil {

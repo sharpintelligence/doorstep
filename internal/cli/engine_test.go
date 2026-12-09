@@ -527,6 +527,24 @@ func TestArgoApplications(t *testing.T) {
 			wantAsked: true,
 		},
 		{
+			name:      "repository unreachable",
+			namespace: "gitops",
+			app:       "blog-prod",
+			status: core.SyncStatus{State: core.SyncUnknown, Health: core.Health{Status: core.HealthHealthy}, Failure: &core.SyncFailure{
+				Reason: core.SyncReasonRepoUnreachable, Class: core.FailureTransient, Message: "Argo CD cannot reach the repository: ComparisonError: i/o timeout",
+			}},
+			want:      gates.Application{SyncStatus: gates.SyncUnknown, Health: gates.HealthHealthy, RepositoryUnreachable: "Argo CD cannot reach the repository: ComparisonError: i/o timeout"},
+			wantAsked: true,
+		},
+		{
+			name:      "other failures are not an unreachable repository",
+			namespace: "gitops",
+			app:       "blog-prod",
+			status:    core.SyncStatus{State: core.SyncUnknown, Failure: &core.SyncFailure{Reason: core.SyncReasonError, Message: "ComparisonError: bad manifest"}},
+			want:      gates.Application{SyncStatus: gates.SyncUnknown, Health: gates.HealthUnknown},
+			wantAsked: true,
+		},
+		{
 			name:      "staging application",
 			namespace: "gitops",
 			app:       "blog-prod",
