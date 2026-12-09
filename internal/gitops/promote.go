@@ -52,6 +52,10 @@ func (b DeployBranch) Validate() error {
 	return errors.Join(errs...)
 }
 
+func (b DeployBranch) Owns(t Trailers) bool {
+	return t.App == b.App && strings.EqualFold(t.AppCommit.Repository, b.Repository)
+}
+
 func (b DeployBranch) owner() (string, string) {
 	owner, name, _ := strings.Cut(b.Repository, "/")
 	return owner, name
@@ -131,10 +135,9 @@ func (w *Writer) head(ctx context.Context, repo *github.Repo, b DeployBranch) (D
 	if err != nil {
 		return DeployHead{}, err
 	}
-	h := DeployHead{SHA: sha, Tree: commit.Tree, Trailers: ParseMessage(commit.Message), Committed: commit.Committed}
-	h.Doorstep = h.Trailers.App == b.App && strings.EqualFold(h.Trailers.AppCommit.Repository, b.Repository)
-	if h.Doorstep {
-		h.Carries = h.Trailers.AppCommit
+	h := DeployHead{SHA: sha, Tree: commit.Tree, Committed: commit.Committed}
+	if t := ParseMessage(commit.Message); b.Owns(t) {
+		h.Trailers, h.Doorstep, h.Carries = t, true, t.AppCommit
 		return h, nil
 	}
 	h.Carries = core.Commit{Repository: b.Repository, SHA: sha}

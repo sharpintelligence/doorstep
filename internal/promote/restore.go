@@ -147,10 +147,10 @@ func (s *Service) readLog(ctx context.Context, app App, sha string) ([]logEntry,
 			return nil, false, err
 		}
 		t := gitops.ParseMessage(commit.Message)
-		e := logEntry{commit: commit, trailers: t, carries: commit.SHA}
-		doorstep := t.App == app.Branch.App && strings.EqualFold(t.AppCommit.Repository, app.Branch.Repository)
+		e := logEntry{commit: commit, carries: commit.SHA}
+		doorstep := app.Branch.Owns(t)
 		if doorstep {
-			e.carries = t.AppCommit.SHA
+			e.trailers, e.carries = t, t.AppCommit.SHA
 			e.promotion = t.Deployment != 0
 		}
 		entries = append(entries, e)

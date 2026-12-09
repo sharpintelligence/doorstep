@@ -116,6 +116,59 @@ func TestRestoreRebuildsActiveBlocksFromTheLog(t *testing.T) {
 	}
 }
 
+func TestRestoreReadsAnotherAppsPinCommitAsAnOrdinaryMainCommit(t *testing.T) {
+	t.Parallel()
+
+	y := core.Commit{Repository: homelab, SHA: shaB}
+	h := func(c byte) string { return strings.Repeat(string(c), 40) }
+	selfPin, _ := gitops.Trailers{
+		App:          "doorstep",
+		Deployment:   64,
+		Kind:         core.KindRollback,
+		AppCommit:    core.Commit{Repository: homelab, SHA: shaD},
+		BlockCommits: []core.Commit{{Repository: homelab, SHA: shaA}},
+	}.Format()
+	commits := map[string]github.GitCommit{
+		shaA:   {SHA: shaA, Tree: "tx"},
+		shaB:   {SHA: shaB, Tree: "ty"},
+		h('0'): promotion(h('0'), "t0", h('9'), gitops.Trailers{Deployment: 2, Kind: core.KindDeploy, BlockCommits: []core.Commit{{Repository: homelab, SHA: shaA}}}),
+		h('1'): {SHA: h('1'), Tree: "t1", Parents: []string{h('0')}, Message: "rollback(doorstep): pin\n\n" + selfPin},
+		h('2'): promotion(h('2'), "t2", h('1'), gitops.Trailers{Deployment: 3, Kind: core.KindDeploy, BlockCommits: []core.Commit{y}}),
+	}
+	trees := map[string][]github.TreeEntry{}
+	for root, files := range map[string][2]byte{"tx": {'x', 'v'}, "ty": {'c', 'y'}, "t0": {'c', 'v'}, "t1": {'c', 'v'}, "t2": {'c', 'v'}} {
+		for k, v := range appTree(root, files[0], files[1]) {
+			trees[k] = v
+		}
+	}
+	restorer := &fakeRestorer{restorable: true}
+	svc, err := New(Options{
+		Apps:         []App{{Target: ntfy, Branch: gitops.DeployBranch{App: "ntfy", Repository: homelab, Main: "main"}, Paths: []string{"apps/ntfy"}}},
+		Branches:     &fakeBranches{heads: map[string]gitops.DeployHead{"deploy/ntfy": {SHA: h('2')}}},
+		Trees:        logTrees{commits: commits, trees: trees},
+		Applications: fakeApplications{},
+		Git:          fakeGit{main: shaC, ancestors: map[[2]string]bool{{h('1'), shaC}: true}},
+		Compare:      (&fakeCompare{}).compare,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	svc.RestoreBlocksWith(restorer)
+	if _, err := svc.Candidate(t.Context(), ntfy, shaC); err != nil {
+		t.Fatalf("Candidate: %v", err)
+	}
+	want := []core.Block{{
+		Target:         ntfy,
+		Commit:         y,
+		Files:          []core.BlockFile{{Path: "apps/ntfy/values.yaml", Blob: h('y')}},
+		Reason:         "restored from deploy/ntfy commit " + h('2'),
+		BlockCommitSHA: h('2'),
+	}}
+	if !reflect.DeepEqual(restorer.restored, want) {
+		t.Errorf("restored = %+v, want %+v", restorer.restored, want)
+	}
+}
+
 func TestRestoreSkipsTheCutOffCommitOfALongLog(t *testing.T) {
 	t.Parallel()
 
