@@ -57,6 +57,23 @@ func (f *fakeDeploymentsAPI) register(srv *githubtest.Server) {
 	srv.Handle("GET /repos/{owner}/{repo}/deployments", http.HandlerFunc(f.list))
 	srv.Handle("POST /repos/{owner}/{repo}/deployments", http.HandlerFunc(f.create))
 	srv.Handle("POST /repos/{owner}/{repo}/deployments/{id}/statuses", http.HandlerFunc(f.status))
+	srv.Handle("GET /repos/{owner}/{repo}/deployments/{id}/statuses", http.HandlerFunc(f.listStatuses))
+}
+
+func (f *fakeDeploymentsAPI) listStatuses(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail(w) {
+		return
+	}
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	out := []fakeGitHubStatus{}
+	for i := len(f.statuses) - 1; i >= 0; i-- {
+		if f.statuses[i].deploymentID == id {
+			out = append(out, f.statuses[i])
+		}
+	}
+	githubtest.WriteJSON(w, http.StatusOK, out)
 }
 
 func (f *fakeDeploymentsAPI) setFailure(status int) {

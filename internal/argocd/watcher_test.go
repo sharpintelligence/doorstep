@@ -2,8 +2,13 @@ package argocd
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -343,6 +348,96 @@ func TestWaitSyncedAncestry(t *testing.T) {
 	})
 }
 
+func TestNetworkFailure(t *testing.T) {
+	t.Parallel()
+
+	request := func(err error) error {
+		return fmt.Errorf("ancestry: %w", &url.Error{Op: "Get", URL: "https://api.github.com/repos/acme/gitops/compare/a...b", Err: err})
+	}
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"dial timeout", request(&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")}), true},
+		{"dns temporary failure", request(&net.DNSError{Err: "server misbehaving", Name: "api.github.com", IsTemporary: true}), true},
+		{"no such host", request(&net.DNSError{Err: "no such host", Name: "api.gihtub.com", IsNotFound: true}), false},
+		{"client timeout", request(context.DeadlineExceeded), true},
+		{"unknown certificate authority", request(x509.UnknownAuthorityError{}), false},
+		{"invalid certificate", request(x509.CertificateInvalidError{Reason: x509.Expired}), false},
+		{"wrong host name", request(x509.HostnameError{Host: "api.github.com"}), false},
+		{"tls verification", request(&tls.CertificateVerificationError{Err: errors.New("bad chain")}), false},
+		{"cancelled", request(context.Canceled), false},
+		{"api error", errors.New("github api: 502 Bad Gateway"), false},
+		{"none", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := networkFailure(tt.err); got != tt.want {
+				t.Errorf("networkFailure(%v) = %t, want %t", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestContainmentForgetsAnEarlierNetworkFailure(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, nil)
+	f.ancestry.errs = []error{&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")}}
+	f.ancestry.answer = map[string]bool{otherSHA: false}
+	c := newContainment(f.watcher, f.watcher.apps[blogTarget], pinSHA)
+	notObserved := core.SyncStatus{Revision: otherSHA, Failure: &core.SyncFailure{Reason: core.SyncReasonNotObserved, Class: core.FailureTransient}}
+
+	contains := c.check(t.Context())
+	contains(laterSHA)
+	contains(otherSHA)
+	if got := c.explain(notObserved).Failure.Reason; got != core.SyncReasonRepoUnreachable {
+		t.Fatalf("reason after a network failure in this observation = %s, want repository_unreachable", got)
+	}
+	c.check(t.Context())(otherSHA)
+	if got := c.explain(notObserved).Failure.Reason; got != core.SyncReasonNotObserved {
+		t.Errorf("reason after a cached answer in the next observation = %s, want not_observed", got)
+	}
+}
+
+func TestCheckWhenGitHubCannotBeReached(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		err         error
+		wantReason  core.SyncFailureReason
+		wantMessage string
+	}{
+		{
+			name:        "network failure",
+			err:         fmt.Errorf("ancestry: %w", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")}),
+			wantReason:  core.SyncReasonRepoUnreachable,
+			wantMessage: "doorstep cannot reach GitHub to check whether revision " + laterSHA + " contains " + pinSHA + ": ancestry: dial tcp: i/o timeout",
+		},
+		{
+			name:        "github answered with an error",
+			err:         errors.New("github api: 404 Not Found"),
+			wantReason:  core.SyncReasonNotObserved,
+			wantMessage: "synced revision " + laterSHA + " does not contain " + pinSHA + " yet",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, nil)
+			f.ancestry.errs = []error{tt.err}
+			f.srv.Set(synced(laterSHA))
+			status, err := f.watcher.Check(t.Context(), blogTarget, pinSHA)
+			if err != nil || status.Failure == nil || status.Failure.Reason != tt.wantReason || status.Failure.Class != core.FailureTransient || status.Failure.Message != tt.wantMessage {
+				t.Fatalf("Check = %+v, %v; want %s: %q", status.Failure, err, tt.wantReason, tt.wantMessage)
+			}
+		})
+	}
+}
+
 func TestWaitSyncedFailsFast(t *testing.T) {
 	t.Parallel()
 
@@ -511,6 +606,18 @@ func TestWaitSyncedTimeout(t *testing.T) {
 			wantReason:  core.SyncReasonError,
 			wantClass:   core.FailureTransient,
 			wantMessage: "sync operation errored: retrying",
+		},
+		{
+			name: "repository unreachable keeps waiting",
+			setup: func(s *argocdtest.Server) {
+				s.Set(with(synced(pinSHA), func(a *argocdtest.Application) {
+					a.Sync = "Unknown"
+					a.Conditions = []argocdtest.Condition{{Type: "ComparisonError", Message: targetState + refsTimeout}}
+				}))
+			},
+			wantReason:  core.SyncReasonRepoUnreachable,
+			wantClass:   core.FailureTransient,
+			wantMessage: "argocd: sync timed out after 200ms: Argo CD cannot reach the repository: ComparisonError: " + targetState,
 		},
 		{
 			name: "manual sync app left out of sync",

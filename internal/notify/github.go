@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ const (
 	githubTask             = "deploy"
 	defaultCacheSize       = 1024
 	permissionWarnInterval = time.Hour
+	reportTimeout          = 10 * time.Second
 	permissionHint         = "grant the GitHub App 'Deployments: Read and write' on the repository, or set apps[].source.deployments: false; see docs/install.md"
 )
 
@@ -30,8 +32,14 @@ type RepoClients interface {
 	RepoClient(ctx context.Context, owner, repo string) (*github.Client, error)
 }
 
+type GitHubReports interface {
+	MarkGitHubReported(ctx context.Context, id core.DeploymentID) error
+	SucceededSince(ctx context.Context, id core.DeploymentID) (bool, error)
+}
+
 type GitHubOptions struct {
 	Repos     RepoClients
+	Reports   GitHubReports
 	Apps      map[string]bool
 	Links     Links
 	Logger    *slog.Logger
@@ -41,6 +49,7 @@ type GitHubOptions struct {
 
 type GitHub struct {
 	repos     RepoClients
+	reports   GitHubReports
 	apps      map[string]bool
 	links     Links
 	logger    *slog.Logger
@@ -67,6 +76,7 @@ func NewGitHub(opts GitHubOptions) (*GitHub, error) {
 	}
 	g := &GitHub{
 		repos:     opts.Repos,
+		reports:   opts.Reports,
 		apps:      make(map[string]bool, len(opts.Apps)),
 		links:     opts.Links,
 		logger:    opts.Logger,
@@ -106,7 +116,140 @@ func (g *GitHub) Accepts(n core.Notification) bool {
 }
 
 func (g *GitHub) Prepare(n core.Notification) Delivery {
-	return func(ctx context.Context) error { return g.report(ctx, n) }
+	return func(ctx context.Context) error {
+		err := g.report(ctx, n)
+		if isTerminal(n.Kind) && settled(err) {
+			g.markReported(ctx, n.Deployment.ID)
+		}
+		return err
+	}
+}
+
+func (g *GitHub) Apps() []string {
+	var apps []string
+	for app, enabled := range g.apps {
+		if enabled {
+			apps = append(apps, app)
+		}
+	}
+	slices.Sort(apps)
+	return apps
+}
+
+func (g *GitHub) ReportEnded(ctx context.Context, ended []core.Deployment) (posted, failed int) {
+	for _, d := range ended {
+		if ctx.Err() != nil {
+			break
+		}
+		n, ok := endedNotification(d)
+		if !ok {
+			continue
+		}
+		if !g.Accepts(n) {
+			g.markReported(ctx, d.ID)
+			continue
+		}
+		sent, err := g.settle(ctx, n)
+		if settled(err) {
+			g.markReported(ctx, d.ID)
+		}
+		switch {
+		case sent:
+			posted++
+		case err != nil:
+			failed++
+			g.logger.DebugContext(ctx, "cannot report an ended deployment to github",
+				slog.Int64("deployment_id", int64(d.ID)),
+				slog.String("app", d.Target.App),
+				slog.Any("error", err),
+			)
+		}
+	}
+	return posted, failed
+}
+
+func (g *GitHub) settle(ctx context.Context, n core.Notification) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
+	defer cancel()
+	state, _ := githubState(n.Kind)
+	d := n.Deployment
+	repository := d.Commit.Repository
+	owner, repo, _ := github.SplitRepository(repository)
+	client, err := g.repos.RepoClient(ctx, owner, repo)
+	if err != nil {
+		return false, g.classify(ctx, repository, err)
+	}
+	key := cacheKey(repository, d.ID)
+	defer g.forget(key)
+	id, found, err := g.existingDeployment(ctx, client, owner, repo, key, n)
+	if err != nil {
+		return false, g.classify(ctx, repository, err)
+	}
+	if !found {
+		return false, nil
+	}
+	latest, err := client.LatestDeploymentStatus(ctx, owner, repo, id)
+	if err != nil {
+		return false, g.classify(ctx, repository, err)
+	}
+	if latest.Terminal() {
+		return false, nil
+	}
+	req := g.statusRequest(n, state)
+	if state == github.DeploymentSuccess && g.reports != nil {
+		replaced, err := g.reports.SucceededSince(ctx, d.ID)
+		if err != nil {
+			return false, err
+		}
+		if replaced {
+			req.State, req.AutoInactive = github.DeploymentInactive, false
+		}
+	}
+	if err := client.CreateDeploymentStatus(ctx, owner, repo, id, req); err != nil {
+		return false, g.classify(ctx, repository, err)
+	}
+	return true, nil
+}
+
+func (g *GitHub) markReported(ctx context.Context, id core.DeploymentID) {
+	if g.reports == nil {
+		return
+	}
+	if err := g.reports.MarkGitHubReported(ctx, id); err != nil {
+		g.logger.WarnContext(ctx, "cannot record that a deployment was reported to github",
+			slog.Int64("deployment_id", int64(id)),
+			slog.Any("error", err),
+		)
+	}
+}
+
+func settled(err error) bool {
+	_, refused := errors.AsType[permanentError](err)
+	return err == nil || refused
+}
+
+func endedNotification(d core.Deployment) (core.Notification, bool) {
+	var kind core.NotificationKind
+	switch d.State {
+	case core.StateSucceeded:
+		kind = core.NotificationDeploySucceeded
+		if d.Kind == core.KindRollback {
+			kind = core.NotificationDeployRolledBack
+		}
+	case core.StateFailed:
+		kind = core.NotificationDeployFailed
+	case core.StateCancelled:
+		kind = core.NotificationDeployCancelled
+	case core.StateSuperseded:
+		kind = core.NotificationDeploySuperseded
+	case core.StateSkipped:
+		kind = core.NotificationDeploySkipped
+	case core.StateQueued, core.StateResolving, core.StateStaging, core.StatePinning, core.StateSyncing, core.StateVerifying:
+		return core.Notification{}, false
+	default:
+		return core.Notification{}, false
+	}
+	return core.Notification{Kind: kind, Target: d.Target, Deployment: &d}, true
 }
 
 func (g *GitHub) report(ctx context.Context, n core.Notification) error {
@@ -132,12 +275,7 @@ func (g *GitHub) report(ctx context.Context, n core.Notification) error {
 	if err != nil {
 		return g.classify(ctx, repository, err)
 	}
-	err = client.CreateDeploymentStatus(ctx, owner, repo, id, github.DeploymentStatusRequest{
-		State:        state,
-		Description:  statusDescription(n),
-		LogURL:       g.links.deployment(d),
-		AutoInactive: true,
-	})
+	err = client.CreateDeploymentStatus(ctx, owner, repo, id, g.statusRequest(n, state))
 	if err != nil || isTerminal(n.Kind) {
 		g.forget(key)
 	}
@@ -147,9 +285,18 @@ func (g *GitHub) report(ctx context.Context, n core.Notification) error {
 	return nil
 }
 
-func (g *GitHub) deploymentID(ctx context.Context, client *github.Client, owner, repo, key string, n core.Notification) (int64, error) {
+func (g *GitHub) statusRequest(n core.Notification, state github.DeploymentState) github.DeploymentStatusRequest {
+	return github.DeploymentStatusRequest{
+		State:        state,
+		Description:  statusDescription(n),
+		LogURL:       g.links.deployment(n.Deployment),
+		AutoInactive: true,
+	}
+}
+
+func (g *GitHub) existingDeployment(ctx context.Context, client *github.Client, owner, repo, key string, n core.Notification) (int64, bool, error) {
 	if id, ok := g.cached(key); ok {
-		return id, nil
+		return id, true, nil
 	}
 	d := n.Deployment
 	existing, err := client.ListDeployments(ctx, owner, repo, github.DeploymentFilter{
@@ -158,15 +305,24 @@ func (g *GitHub) deploymentID(ctx context.Context, client *github.Client, owner,
 		Task:        githubTask,
 	})
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	for _, e := range existing {
 		var payload githubPayload
 		if json.Unmarshal(e.Payload, &payload) == nil && payload.DoorstepDeploymentID == int64(d.ID) {
 			g.remember(key, e.ID)
-			return e.ID, nil
+			return e.ID, true, nil
 		}
 	}
+	return 0, false, nil
+}
+
+func (g *GitHub) deploymentID(ctx context.Context, client *github.Client, owner, repo, key string, n core.Notification) (int64, error) {
+	id, found, err := g.existingDeployment(ctx, client, owner, repo, key, n)
+	if err != nil || found {
+		return id, err
+	}
+	d := n.Deployment
 	if n.Kind == core.NotificationDeploySkipped {
 		return 0, errNoGitHubDeployment
 	}

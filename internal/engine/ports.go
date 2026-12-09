@@ -77,6 +77,7 @@ type RetryState struct {
 	Retries     int
 	Delay       time.Duration
 	MaxAttempts int
+	Unreachable int
 }
 
 type DigestResolver interface {

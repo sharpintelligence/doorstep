@@ -119,18 +119,19 @@ type serveInput struct {
 }
 
 type serveDeps struct {
-	config    config.Config
-	catalog   config.Catalog
-	lookupEnv LookupEnv
-	logger    *slog.Logger
-	githubApp *github.App
-	watcher   *argocd.Watcher
-	store     *store.Store
-	apps      catalogApps
-	queue     *queue.Queue
-	recorder  *metrics.Recorder
-	notifier  *notify.Dispatcher
-	writer    *gitops.Writer
+	config      config.Config
+	catalog     config.Catalog
+	lookupEnv   LookupEnv
+	logger      *slog.Logger
+	githubApp   *github.App
+	watcher     *argocd.Watcher
+	store       *store.Store
+	apps        catalogApps
+	queue       *queue.Queue
+	recorder    *metrics.Recorder
+	notifier    *notify.Dispatcher
+	deployments *notify.GitHub
+	writer      *gitops.Writer
 }
 
 func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
@@ -168,7 +169,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	build := buildinfo.Read()
 	m := metrics.New(metrics.Options{Logger: logger, Build: build, QueueDepth: d.queue.Depth})
 	d.recorder = m.Recorder()
-	d.notifier, err = newNotifier(catalog, cfg, in.lookupEnv, d.githubApp, logger, d.recorder)
+	d.notifier, d.deployments, err = newNotifier(catalog, cfg, in.lookupEnv, d.githubApp, st, logger, d.recorder)
 	if err != nil {
 		return fmt.Errorf("notifications: %w", err)
 	}
@@ -549,6 +550,9 @@ func (d *serveDeps) collectRuns(reminder *locks.Reminder, intakeRuns []func(cont
 	runs = append(runs, intakeRuns...)
 	if promotions != nil {
 		runs = append(runs, promotions.Run)
+	}
+	if d.deployments != nil {
+		runs = append(runs, reportEndedDeployments(d.deployments, d.store, d.logger))
 	}
 	return append(runs, engineRuns...)
 }

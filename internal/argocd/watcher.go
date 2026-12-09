@@ -3,12 +3,15 @@ package argocd
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
+	"net"
 	"net/url"
 	"strconv"
 	"sync"
@@ -187,7 +190,7 @@ func (w *Watcher) read(ctx context.Context, t core.Target, pin string) (core.Syn
 		return apiFailure(app, err)
 	}
 	contains := newContainment(w, app, pin)
-	return assessFor(obj, app, pin, contains.check(ctx), w.now()), nil
+	return contains.explain(assessFor(obj, app, pin, contains.check(ctx), w.now())), nil
 }
 
 func (w *Watcher) WaitSynced(ctx context.Context, t core.Target, revision string, digest core.Digest) (core.SyncStatus, error) {
@@ -277,7 +280,7 @@ func (r *waitRun) loop(ctx context.Context) (core.SyncStatus, error) {
 
 func (r *waitRun) observe(ctx context.Context, obj application) (core.SyncStatus, bool, error) {
 	now := r.watcher.now()
-	status := assessFor(obj, r.app, r.pin, r.contains.check(ctx), now)
+	status := r.contains.explain(assessFor(obj, r.app, r.pin, r.contains.check(ctx), now))
 	r.last, r.observed = status, true
 	r.mu.Lock()
 	r.workloads, r.atPin = workloads(obj), status.Reached
@@ -568,10 +571,11 @@ func (r *waitRun) attrs(extra ...any) []any {
 }
 
 type containment struct {
-	watcher *Watcher
-	app     Application
-	pin     string
-	known   map[string]bool
+	watcher     *Watcher
+	app         Application
+	pin         string
+	known       map[string]bool
+	unreachable error
 }
 
 func newContainment(w *Watcher, app Application, pin string) *containment {
@@ -582,11 +586,15 @@ func (c *containment) check(ctx context.Context) func(string) bool {
 	if c.watcher.ancestry == nil || c.app.Repository == "" || c.app.DeployBranch != "" {
 		return nil
 	}
+	c.unreachable = nil
 	return func(revision string) bool {
 		if contained, ok := c.known[revision]; ok {
 			return contained
 		}
 		contained, err := c.watcher.ancestry.Contains(ctx, c.app.Repository, c.pin, revision)
+		if networkFailure(err) {
+			c.unreachable = err
+		}
 		if err != nil {
 			if ctx.Err() == nil {
 				c.watcher.logger.WarnContext(ctx, "argocd revision ancestry check failed",
@@ -602,6 +610,30 @@ func (c *containment) check(ctx context.Context) func(string) bool {
 		c.known[revision] = contained
 		return contained
 	}
+}
+
+func networkFailure(err error) bool {
+	if _, network := errors.AsType[net.Error](err); !network || errors.Is(err, context.Canceled) {
+		return false
+	}
+	_, unknownAuthority := errors.AsType[x509.UnknownAuthorityError](err)
+	_, invalid := errors.AsType[x509.CertificateInvalidError](err)
+	_, hostname := errors.AsType[x509.HostnameError](err)
+	_, verification := errors.AsType[*tls.CertificateVerificationError](err)
+	dns, lookup := errors.AsType[*net.DNSError](err)
+	notFound := lookup && dns.IsNotFound
+	return !unknownAuthority && !invalid && !hostname && !verification && !notFound
+}
+
+func (c *containment) explain(status core.SyncStatus) core.SyncStatus {
+	if c.unreachable == nil || status.Failure == nil || status.Failure.Reason != core.SyncReasonNotObserved {
+		return status
+	}
+	failure := *status.Failure
+	failure.Reason, failure.Class = core.SyncReasonRepoUnreachable, core.SyncReasonRepoUnreachable.Class(true)
+	failure.Message = cut("doorstep cannot reach GitHub to check whether revision " + status.Revision + " contains " + c.pin + ": " + c.unreachable.Error())
+	status.Failure = &failure
+	return status
 }
 
 func apiFailure(app Application, err error) (core.SyncStatus, error) {

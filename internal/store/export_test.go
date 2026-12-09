@@ -78,6 +78,8 @@ const CountFailedSinceSQL = countFailedSinceSQL
 
 const EndedWithUnpostedGatesSQL = endedWithUnpostedGatesSQL
 
+const EndedUnreportedSQL = endedUnreportedSQL
+
 func OpenWith(ctx context.Context, w Wait, open func(context.Context) (*Store, error)) (*Store, error) {
 	return w.open(ctx, open)
 }

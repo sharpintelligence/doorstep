@@ -16,7 +16,7 @@ A deploy that is not healthy within `argocd.sync_timeout` is retried on the same
 
 | Class | Meaning | Retried |
 | --- | --- | --- |
-| `transient` | unschedulable pods, image pull errors, a lost node, eviction | yes |
+| `transient` | unschedulable pods, image pull errors, a lost node, eviction, Argo CD unable to reach the Git or Helm repository | yes |
 | `unknown` | no clear signal | yes |
 | `version` | the new version fails: crash loops on several nodes, failing sync hooks, bad image names, new pods that keep crashing during the sync, or a deploy that stays degraded with its new pods crash-looping or on two attempts | no |
 | `configuration` | Application missing or forbidden, manual sync, non-Git source | no |
@@ -30,6 +30,8 @@ How soon depends on what doorstep can see. With pod diagnostics, doorstep lists 
 From the Application alone it depends on when Argo CD calls the Application `Degraded`. A Deployment whose new pods crash-loop stays `Progressing` until its `progressDeadlineSeconds` (default 600, ten minutes) runs out, and only then turns `Degraded`. With the defaults the first attempt therefore times out as `unknown`, and the next ends as `stayed_degraded` a minute after it starts; it takes two `stayed_degraded` attempts, about 14 to 15 minutes from the pin to the rollback. To fail sooner, set `progressDeadlineSeconds` on the app's Deployments well below `argocd.sync_timeout`, for example `180`, long enough for a normal rollout; a rollout that is slower once costs a retry. Argo CD marks crash-looping pods themselves as `Degraded` earlier, but only in its resource tree, which is served by the Argo CD API; doorstep holds no Argo CD token and reads only the Application.
 
 A retry only waits: doorstep never syncs or deletes pods. Set `syncPolicy.retry` on Applications whose failed syncs should be retried. With the defaults, a deploy that never becomes healthy, and never stays degraded for a minute, fails after about 33 minutes.
+
+An attempt that ends while Argo CD cannot reach the Git or Helm repository fails as `repository_unreachable`: the Application's `ComparisonError` (or an errored sync operation) says a repository could not be listed, fetched or downloaded because the connection timed out, there was no route, or DNS failed. The same applies when Argo CD reports a revision other than the pin and doorstep itself cannot reach GitHub to check whether it contains the pin. That is an outage between Argo CD and the repository, not a fault of the version, and a rollback would need the same repository. Such attempts do not count toward `retry.max_attempts`: doorstep keeps retrying, with the usual backoff up to `retry.max_backoff`, for as long as the outage lasts, so it neither rolls back nor blocks the version. Once Argo CD can compare again the deploy goes on, and any later failure has the full budget. A newer deployment waiting in the queue still ends the attempt (`newer_release_queued`, no rollback), `doorstep cancel` stops it, and with `retry.enabled: false` the deploy fails at once, also without a rollback. Errors that are not network failures, such as a rejected deploy key, a missing repository or a misspelt host name, are not counted as an outage.
 
 ### Following a deploy in the logs
 
@@ -189,6 +191,7 @@ Staging cannot cover this: Argo CD's install is cluster-scoped, so a staging cop
 | `ErrUnsupportedYAML` | The pinned value is a block scalar, anchor, null or multi-line. Make it a single-line string. |
 | `ErrBranchProtected` | Add the GitHub App to the GitOps branch's bypass list, or use `deploy.mode: pull_request`. |
 | `ErrMergeTimeout` | The pin pull request was not mergeable in 30 minutes: check required checks and reviews on the GitOps repository. A merge already sent when the 30 minutes run out is waited for, so a pin that landed is never reported as this error. |
+| Sync waits with `repository_unreachable` | Argo CD cannot reach the Git or Helm repository (the message has its error, such as `failed to list refs: dial tcp ...: connect: connection timed out`). The deploy keeps retrying without using up its attempts and goes on once the repository is reachable; check the network, DNS and the repository host. To give up instead, `doorstep cancel <app> <number>`. |
 | Sync times out with `not_observed` | Argo CD has not seen the pin: configure its GitHub webhook, or check it tracks the same repository, branch and path. |
 | Sync fails with `stayed_degraded` | Argo CD synced the pin and reported the Application `Degraded` for a minute. The reason names the first unhealthy resource; look at its pods with `kubectl describe` and `kubectl logs --previous`. |
 | Sync fails with `crash_looping` | A pod running the new digest stayed in `CrashLoopBackOff`, or kept restarting after `OOMKilled`, for a minute. The reason names the pod, its node and the container's exit code; read its logs with `kubectl logs --previous`. |

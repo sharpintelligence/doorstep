@@ -174,6 +174,33 @@ func (c *Client) CreateDeployment(ctx context.Context, owner, repo string, req D
 	return resp.deployment(), nil
 }
 
+func (s DeploymentState) Terminal() bool {
+	switch s {
+	case DeploymentSuccess, DeploymentFailure, DeploymentError, DeploymentInactive:
+		return true
+	case DeploymentQueued, DeploymentInProgress:
+		return false
+	}
+	return false
+}
+
+func (c *Client) LatestDeploymentStatus(ctx context.Context, owner, repo string, deploymentID int64) (DeploymentState, error) {
+	p, err := repoPath(owner, repo, "deployments", strconv.FormatInt(deploymentID, 10), "statuses")
+	if err != nil {
+		return "", err
+	}
+	var resp []struct {
+		State DeploymentState `json:"state"`
+	}
+	if err := c.Do(ctx, http.MethodGet, p+"?per_page=1", nil, &resp); err != nil {
+		return "", fmt.Errorf("list statuses of %s/%s deployment %d: %w", owner, repo, deploymentID, err)
+	}
+	if len(resp) == 0 {
+		return "", nil
+	}
+	return resp[0].State, nil
+}
+
 func (c *Client) CreateDeploymentStatus(ctx context.Context, owner, repo string, deploymentID int64, req DeploymentStatusRequest) error {
 	p, err := repoPath(owner, repo, "deployments", strconv.FormatInt(deploymentID, 10), "statuses")
 	if err != nil {

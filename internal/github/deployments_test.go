@@ -316,6 +316,53 @@ func TestCreateDeploymentStatus(t *testing.T) {
 	}
 }
 
+func TestLatestDeploymentStatus(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		status   int
+		response string
+		want     DeploymentState
+		wantErr  int
+	}{
+		{name: "newest first", status: http.StatusOK, response: `[{"id":2,"state":"in_progress"},{"id":1,"state":"queued"}]`, want: DeploymentInProgress},
+		{name: "no statuses yet", status: http.StatusOK, response: `[]`},
+		{name: "not found", status: http.StatusNotFound, response: "Not Found", wantErr: http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			client, rec := deploymentsFixture(t, "GET /repos/{owner}/{repo}/deployments/{id}/statuses", tt.status, tt.response)
+			got, err := client.LatestDeploymentStatus(t.Context(), "acme", "app", 99)
+			req := rec.only(t)
+			if req.path != "/repos/acme/app/deployments/99/statuses" || req.query != "per_page=1" {
+				t.Errorf("request = %s?%s", req.path, req.query)
+			}
+			if tt.wantErr != 0 {
+				assertAPIStatus(t, err, tt.wantErr)
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Fatalf("LatestDeploymentStatus() = %q, %v, want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeploymentStateTerminal(t *testing.T) {
+	t.Parallel()
+
+	for state, want := range map[DeploymentState]bool{
+		DeploymentQueued: false, DeploymentInProgress: false, "": false,
+		DeploymentSuccess: true, DeploymentFailure: true, DeploymentError: true, DeploymentInactive: true,
+	} {
+		if got := state.Terminal(); got != want {
+			t.Errorf("%q.Terminal() = %t, want %t", state, got, want)
+		}
+	}
+}
+
 func TestDeploymentMethodsRejectInvalidRepositories(t *testing.T) {
 	t.Parallel()
 
@@ -336,6 +383,10 @@ func TestDeploymentMethodsRejectInvalidRepositories(t *testing.T) {
 		}},
 		{name: "status", call: func() error {
 			return client.CreateDeploymentStatus(t.Context(), "acme", "a/b", 1, DeploymentStatusRequest{State: DeploymentSuccess})
+		}},
+		{name: "latest status", call: func() error {
+			_, err := client.LatestDeploymentStatus(t.Context(), "acme", "a/b", 1)
+			return err
 		}},
 	}
 	for _, tt := range tests {

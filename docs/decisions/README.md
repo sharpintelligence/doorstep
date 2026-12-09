@@ -11,7 +11,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0003](0003-queue-batching-and-urgent.md) | Queue batching and urgent deploys | Accepted | 2026-12-08 |
 | [0004](0004-freeze-locks.md) | Freeze locks stop new deploys, not recovery | Accepted | 2026-12-05 |
 | [0005](0005-pin-commits-and-trailers.md) | Pin commits, byte-preserving edits and trailers | Accepted | 2026-12-08 |
-| [0006](0006-notifications-are-best-effort.md) | Notifications are best effort | Accepted | 2026-11-23 |
+| [0006](0006-notifications-are-best-effort.md) | Notifications are best effort | Accepted | 2026-12-08 |
 | [0007](0007-authentication-and-roles.md) | Authentication and roles | Accepted | 2026-11-30 |
 | [0008](0008-kubernetes-rest-client.md) | A small Kubernetes REST client, one get and watch per wait | Accepted | 2026-12-06 |
 | [0009](0009-blocks-in-postgres-mirrored-to-git.md) | Blocks live in Postgres and are mirrored to git | Accepted | 2026-12-06 |

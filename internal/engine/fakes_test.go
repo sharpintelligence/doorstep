@@ -324,7 +324,8 @@ func (s *fakeStore) retryState(id core.DeploymentID) engine.RetryState {
 			continue
 		}
 		var data struct {
-			Retry *struct {
+			SyncReason core.SyncFailureReason `json:"sync_reason"`
+			Retry      *struct {
 				DelayMS     int64 `json:"delay_ms"`
 				MaxAttempts int   `json:"max_attempts"`
 			} `json:"retry"`
@@ -333,6 +334,9 @@ func (s *fakeStore) retryState(id core.DeploymentID) engine.RetryState {
 			continue
 		}
 		state.Retries++
+		if data.SyncReason == core.SyncReasonRepoUnreachable {
+			state.Unreachable++
+		}
 		state.Delay = time.Duration(data.Retry.DelayMS) * time.Millisecond
 		state.MaxAttempts = data.Retry.MaxAttempts
 	}

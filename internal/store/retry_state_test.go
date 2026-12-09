@@ -3,6 +3,7 @@ package store_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -27,7 +28,7 @@ func TestRetryState(t *testing.T) {
 
 	retriedFrom := dbNow(t, st)
 	retries := []string{
-		`{"retry":{"attempt":1,"delay_ms":60000,"max_attempts":3}}`,
+		`{"sync_reason":"repository_unreachable","retry":{"attempt":1,"delay_ms":60000,"max_attempts":3}}`,
 		`{"note":"not a retry"}`,
 		`{"retry":{"attempt":2,"delay_ms":120000,"max_attempts":4}}`,
 	}
@@ -40,7 +41,7 @@ func TestRetryState(t *testing.T) {
 	}
 
 	got, err = st.RetryState(t.Context(), d.ID)
-	want := store.RetryState{Retries: 2, Delay: 2 * time.Minute, MaxAttempts: 4}
+	want := store.RetryState{Retries: 2, Delay: 2 * time.Minute, MaxAttempts: 4, Unreachable: 1}
 	if err != nil || got != want {
 		t.Fatalf("RetryState = %+v, %v, want %+v", got, err, want)
 	}
@@ -186,5 +187,28 @@ func TestTransitionExpectRetries(t *testing.T) {
 		ID: d.ID + 1000, From: core.StateSyncing, To: core.StateSyncing, Actor: "doorstep", ExpectRetries: &missing,
 	}); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("unknown deployment error = %v, want not found", err)
+	}
+}
+
+func TestRetryStateCountsEveryUnreachableAttempt(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustCreateIn(t, st, newDeployment("web"), core.StateSyncing)
+	for i := range 60 {
+		reason := "repository_unreachable"
+		if i%10 == 9 {
+			reason = "progressing"
+		}
+		data := fmt.Sprintf(`{"sync_reason":%q,"retry":{"attempt":%d,"delay_ms":600000,"max_attempts":%d}}`, reason, i+1, i+5)
+		if _, err := st.TransitionDeployment(t.Context(), store.Transition{
+			ID: d.ID, From: core.StateSyncing, To: core.StateSyncing, Actor: "doorstep", Message: "retry", Data: json.RawMessage(data),
+		}); err != nil {
+			t.Fatalf("self-transition %d: %v", i, err)
+		}
+	}
+	got, err := st.RetryState(t.Context(), d.ID)
+	if err != nil || got.Retries != 60 || got.Unreachable != 54 {
+		t.Fatalf("RetryState = %+v, %v; want 60 retries, 54 of them unreachable", got, err)
 	}
 }

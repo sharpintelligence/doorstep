@@ -156,7 +156,7 @@ func TestBuildNotifierRoutesAndFilters(t *testing.T) {
 	cfg := config.Default()
 	cfg.Server.PublicURL = "https://doorstep.example.com/"
 
-	d, err := buildNotifier(notifierInput{
+	d, _, err := buildNotifier(notifierInput{
 		catalog:    catalog,
 		config:     cfg,
 		secrets:    secretSource{lookupEnv: env.lookup, readFile: readFile},
@@ -216,7 +216,7 @@ func TestBuildNotifierRereadsSecrets(t *testing.T) {
 		Apps:          []config.App{{Name: "blog", Notify: []string{"hooks"}}},
 	}.Catalog()
 	build := func() *notify.Dispatcher {
-		d, err := buildNotifier(notifierInput{catalog: catalog, config: config.Default(), secrets: secretSource{lookupEnv: env.lookup, readFile: config.ReadSecretFile}})
+		d, _, err := buildNotifier(notifierInput{catalog: catalog, config: config.Default(), secrets: secretSource{lookupEnv: env.lookup, readFile: config.ReadSecretFile}})
 		if err != nil {
 			t.Fatalf("buildNotifier: %v", err)
 		}
@@ -409,9 +409,12 @@ func TestBuildNotifierGitHubDeployments(t *testing.T) {
 	cfg.GitHub.APIURL = srv.URL
 	m := metrics.New(metrics.Options{})
 
-	d, err := newNotifier(catalog, cfg, envFrom(nil), app, nil, m.Recorder())
+	d, mirror, err := newNotifier(catalog, cfg, envFrom(nil), app, nil, nil, m.Recorder())
 	if err != nil {
 		t.Fatalf("newNotifier: %v", err)
+	}
+	if got := mirror.Apps(); !slices.Equal(got, []string{"blog"}) {
+		t.Errorf("GitHub deployments mirror apps = %v, want blog", got)
 	}
 	d.Notify(t.Context(), deployNotification("blog", core.NotificationDeployStarted, 1))
 	d.Notify(t.Context(), deployNotification("api", core.NotificationDeployStarted, 2))
@@ -443,9 +446,12 @@ doorstep_notifications_total{result="sent",type="webhook"} 0
 func TestNewNotifierWithoutGitHubOrMetrics(t *testing.T) {
 	t.Parallel()
 
-	d, err := newNotifier(config.Catalog{}, config.Default(), envFrom(nil), nil, nil, nil)
+	d, mirror, err := newNotifier(config.Catalog{}, config.Default(), envFrom(nil), nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("newNotifier: %v", err)
+	}
+	if mirror != nil {
+		t.Errorf("GitHub deployments mirror = %v without a GitHub App, want none", mirror)
 	}
 	d.Notify(t.Context(), deployNotification("blog", core.NotificationDeployStarted, 1))
 	closeNotifier(t, d)
@@ -488,7 +494,7 @@ func TestBuildNotifierErrors(t *testing.T) {
 			if tt.cfg != nil {
 				tt.cfg(&cfg)
 			}
-			_, err := buildNotifier(notifierInput{catalog: tt.catalog, config: cfg})
+			_, _, err := buildNotifier(notifierInput{catalog: tt.catalog, config: cfg})
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Errorf("buildNotifier() = %v, want %q", err, tt.wantErr)
 			}

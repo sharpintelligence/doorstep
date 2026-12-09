@@ -105,11 +105,16 @@ func (p *Policy) Decide(ctx context.Context, f engine.Failure) (engine.Decision,
 	if err != nil {
 		return engine.Decision{}, err
 	}
+	unreachable := diagnosis.SyncReason == core.SyncReasonRepoUnreachable
+	budget := settings.MaxAttempts + max(f.Uncounted, 0)
+	if unreachable {
+		budget = max(budget+1, f.Attempt+1)
+	}
 	decision := engine.Decision{
 		Action:      engine.FailureActionFail,
 		Class:       diagnosis.Verdict,
 		Summary:     diagnosis.Summary,
-		MaxAttempts: settings.MaxAttempts,
+		MaxAttempts: budget,
 		Diagnosis:   encoded,
 	}
 	switch {
@@ -119,7 +124,7 @@ func (p *Policy) Decide(ctx context.Context, f engine.Failure) (engine.Decision,
 		decision.Reason = engine.DecisionNotRetryable
 	case !settings.Enabled:
 		decision.Reason = engine.DecisionRetriesDisabled
-	case f.Attempt >= settings.MaxAttempts:
+	case f.Attempt >= budget:
 		decision.Reason = engine.DecisionRetriesExhausted
 	case p.newerWaiting(ctx, logger, f.Deployment):
 		decision.Reason = engine.DecisionNewerReleaseQueued
