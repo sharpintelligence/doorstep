@@ -278,6 +278,13 @@ func TestOnboard(t *testing.T) {
 			wantTracked: []string{shaB},
 		},
 		{
+			name:        "tracks from someone else's commit on main",
+			heads:       map[string]gitops.DeployHead{"deploy/ntfy": {SHA: shaA, Carries: core.Commit{Repository: homelab, SHA: shaA}}},
+			sources:     []argocd.Source{source("main", shaB)},
+			ancestors:   map[[2]string]bool{{shaA, shaB}: true},
+			wantTracked: []string{shaB},
+		},
+		{
 			name:    "ignores an older synced commit",
 			heads:   map[string]gitops.DeployHead{"deploy/ntfy": carrying(shaB)},
 			sources: []argocd.Source{source("main", shaA)},

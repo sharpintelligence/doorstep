@@ -362,3 +362,70 @@ func TestPromoteRollsBackWithAForwardCommit(t *testing.T) {
 		t.Errorf("Promote(rollback to the carried tree) = %+v, want no commit and the head %s", same, head)
 	}
 }
+
+func TestAnotherAppsPinCommitIsAnOrdinaryMainCommit(t *testing.T) {
+	t.Parallel()
+
+	f := newPromoteFixture(t)
+	rollbackOf := core.DeploymentID(63)
+	selfPin, err := Trailers{
+		App:            "doorstep",
+		Deployment:     64,
+		Kind:           core.KindRollback,
+		AppCommit:      core.Commit{Repository: "acme/gitops", SHA: f.main},
+		RollbackOf:     rollbackOf,
+		BlockCommits:   []core.Commit{{Repository: "acme/gitops", SHA: f.onboarded}},
+		UnblockCommits: []core.Commit{{Repository: "acme/gitops", SHA: f.main}},
+	}.Format()
+	if err != nil {
+		t.Fatalf("Format: %v", err)
+	}
+	pin := f.repo.Commit("main", "rollback(doorstep): pin\n\n"+selfPin, map[string]string{"apps/doorstep/kustomization.yaml": "digest: a\n"})
+	atPin := core.Commit{Repository: "acme/gitops", SHA: pin}
+	branch := func(t *testing.T, app string) DeployBranch {
+		t.Helper()
+		b := DeployBranch{App: app, Repository: "acme/gitops", Main: "main"}
+		if err := f.writer.CreateDeployBranch(t.Context(), b, pin); err != nil {
+			t.Fatalf("CreateDeployBranch: %v", err)
+		}
+		return b
+	}
+
+	grafana := branch(t, "grafana")
+	head, err := f.writer.Head(t.Context(), grafana)
+	if err != nil {
+		t.Fatalf("Head: %v", err)
+	}
+	if want := (DeployHead{SHA: pin, Tree: head.Tree, Carries: atPin, Committed: head.Committed}); !reflect.DeepEqual(head, want) {
+		t.Errorf("Head() at another app's pin commit = %+v, want %+v", head, want)
+	}
+	newer := core.Commit{Repository: "acme/gitops", SHA: f.repo.Commit("main", "bump grafana", map[string]string{"apps/grafana/values.yaml": "tag: v2\n"})}
+	written, err := f.writer.Track(t.Context(), grafana, newer)
+	if err != nil || !written {
+		t.Fatalf("Track() = %v, %v; want a commit keeping the branch level", written, err)
+	}
+	if commits := f.repo.Commits("deploy/grafana"); commits[0].Parents[0] != pin {
+		t.Errorf("track commit parents = %v, want %s", commits[0].Parents, pin)
+	}
+
+	promote := f.request(64, time.Now())
+	promote.Branch = branch(t, "loki")
+	res, err := f.writer.Promote(t.Context(), promote)
+	if err != nil {
+		t.Fatalf("Promote: %v", err)
+	}
+	if !res.Changed || res.Commit.SHA == pin || res.Previous != atPin || !reflect.DeepEqual(res.Carried, core.BlockTrailers{}) {
+		t.Errorf("Promote() from another app's pin commit = %+v, want a new commit on top of %s", res, pin)
+	}
+
+	rollback := f.request(64, time.Now())
+	rollback.Branch = branch(t, "tempo")
+	rollback.Kind, rollback.RollbackOf, rollback.AppCommit = core.KindRollback, &rollbackOf, core.Commit{Repository: "acme/gitops", SHA: f.onboarded}
+	res, err = f.writer.Promote(t.Context(), rollback)
+	if err != nil {
+		t.Fatalf("Promote rollback: %v", err)
+	}
+	if !res.Changed || res.Previous != atPin {
+		t.Errorf("Promote(rollback) from another app's pin commit = %+v, want a new commit with previous %s", res, pin)
+	}
+}
