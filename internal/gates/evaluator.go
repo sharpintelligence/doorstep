@@ -251,6 +251,9 @@ func (e *Evaluator) callGate(ctx context.Context, p pass, b Binding, previous *c
 	c.candidate.Status = c.ev.Status
 	c.candidate.Message = c.ev.Message
 	c.candidate.Evidence = c.ev.Evidence
+	if c.ev.Status == core.GateFailed {
+		c.candidate.FailureClass = c.ev.FailureClass
+	}
 	return c, nil
 }
 
@@ -434,6 +437,9 @@ func cleared(status core.GateStatus) bool {
 func validateEvaluation(ev Evaluation) error {
 	if !ev.Status.Valid() || ev.Status == core.GateNotEvaluated {
 		return fmt.Errorf("gate returned unknown status %q", ev.Status)
+	}
+	if ev.FailureClass != "" && ev.FailureClass != core.FailureConfiguration {
+		return fmt.Errorf("gate returned failure class %q", ev.FailureClass)
 	}
 	return core.ValidateGateEvidence(ev.Evidence)
 }

@@ -411,6 +411,7 @@ func TestEvaluateRejectsInvalidEvaluations(t *testing.T) {
 		{name: "invalid JSON", evaluation: gates.Evaluation{Status: core.GatePassed, Evidence: json.RawMessage(`{"a":`)}, message: "evaluation error: gate evidence is not valid JSON"},
 		{name: "oversized evidence", evaluation: gates.Evaluation{Status: core.GatePassed, Evidence: json.RawMessage(`"` + strings.Repeat("x", core.MaxGateEvidenceBytes) + `"`)}, message: "evaluation error: gate evidence is 65538 bytes, over the 65536 byte limit"},
 		{name: "NUL in evidence", evaluation: gates.Evaluation{Status: core.GatePassed, Evidence: json.RawMessage(`{"a":"\u0000"}`)}, message: `evaluation error: gate evidence contains \u0000, which Postgres cannot store`},
+		{name: "unknown failure class", evaluation: gates.Evaluation{Status: core.GateFailed, FailureClass: core.FailureTransient}, message: `evaluation error: gate returned failure class "transient"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -430,6 +431,31 @@ func TestEvaluateRejectsInvalidEvaluations(t *testing.T) {
 			obs := h.metrics.all()
 			if len(obs) != 1 || obs[0].result != metrics.GateResultError {
 				t.Errorf("metrics = %+v, want one error", obs)
+			}
+		})
+	}
+}
+
+func TestEvaluateRecordsFailureClassOfFailedGates(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		status core.GateStatus
+		want   core.FailureClass
+	}{
+		{name: "failed", status: core.GateFailed, want: core.FailureConfiguration},
+		{name: "pending", status: core.GatePending},
+		{name: "passed", status: core.GatePassed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			gate := &scriptedGate{verdicts: []gates.Evaluation{{Status: tt.status, FailureClass: core.FailureConfiguration}}}
+			h := newHarness(t, gates.Plan{After: []gates.Binding{bind("job", core.GatePhaseAfter, gate)}})
+			out := mustEvaluate(t, h, deployment(core.KindDeploy), core.GatePhaseAfter)
+			if got := out.Results[0].FailureClass; out.Status != tt.status || got != tt.want {
+				t.Errorf("outcome = %s with failure class %q, want %s with %q", out.Status, got, tt.status, tt.want)
 			}
 		})
 	}

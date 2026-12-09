@@ -503,11 +503,12 @@ func TestArgoApplications(t *testing.T) {
 			status: core.SyncStatus{
 				State:              core.SyncSynced,
 				Revision:           adapterSHA,
+				Revisions:          []string{adapterSHA},
 				OperationPhase:     "Succeeded",
 				OperationStartedAt: started,
 				Health:             core.Health{Status: core.HealthHealthy, Message: "all good"},
 			},
-			want:      gates.Application{SyncStatus: gates.SyncSynced, Revision: adapterSHA, Health: gates.HealthHealthy, HealthMessage: "all good", OperationPhase: gates.OperationSucceeded, OperationStartedAt: started},
+			want:      gates.Application{SyncStatus: gates.SyncSynced, Revision: adapterSHA, Revisions: []string{adapterSHA}, Health: gates.HealthHealthy, HealthMessage: "all good", OperationPhase: gates.OperationSucceeded, OperationStartedAt: started},
 			wantAsked: true,
 		},
 		{
@@ -577,7 +578,7 @@ func TestArgoApplications(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
 				t.Errorf("Application() error = %v, want %v", err, tt.wantErr)
 			}
-			if got != tt.want {
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Application() = %+v, want %+v", got, tt.want)
 			}
 			if asked := len(reader.asked) > 0; asked != tt.wantAsked {

@@ -401,7 +401,7 @@ func (e *Engine) verify(ctx context.Context, d core.Deployment) (core.Deployment
 	switch outcome.Status {
 	case core.GatePassed, core.GateSkipped:
 	case core.GateFailed:
-		return e.fail(ctx, d, Failure{Class: core.FailureVersion, Reason: "after gates failed: " + gateSummary(outcome), Gates: &outcome})
+		return e.fail(ctx, d, Failure{Class: outcome.FailureClass(), Reason: "after gates failed: " + gateSummary(outcome), Gates: &outcome})
 	case core.GatePending, core.GateNotEvaluated:
 		e.logFor(d).DebugContext(ctx, "after gates pending", slog.Duration("retry_in", e.verifyPoll))
 		return d, Result{RequeueAfter: e.verifyPoll}, nil

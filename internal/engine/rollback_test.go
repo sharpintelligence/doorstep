@@ -128,6 +128,31 @@ func TestHandleRollsBackAutomaticallyWhenAnAfterGateFails(t *testing.T) {
 	}
 }
 
+func TestHandleDoesNotRollBackAnAfterGateFailedAsConfiguration(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness()
+	rollbacks := withRollbacks(h, true)
+	good(h)
+	outcome := failedGate("smoke", "Argo CD synced Application argocd/web without a sync operation")
+	outcome.Results[1].FailureClass = core.FailureConfiguration
+	h.gates.set(core.GatePhaseAfter, outcome)
+	d := h.store.add(in(core.StateVerifying, deploy()))
+
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if n := len(rollbacks.received()); n != 0 {
+		t.Errorf("FailAndRollBack calls = %d, want 0", n)
+	}
+	if got := h.store.deployment(d.ID); got.State != core.StateFailed || !strings.HasPrefix(got.FailureReason, "after gates failed: smoke:") {
+		t.Errorf("deployment = %s %q, want failed with the gate failure as reason", got.State, got.FailureReason)
+	}
+	if data := lastEventData(t, h); data.FailureClass != core.FailureConfiguration || data.RollbackEligible {
+		t.Errorf("failed event = class %s, rollback_eligible %t, want configuration and not eligible", data.FailureClass, data.RollbackEligible)
+	}
+}
+
 func TestHandleAutomaticRollbackAnnouncesCancelledDuplicates(t *testing.T) {
 	t.Parallel()
 

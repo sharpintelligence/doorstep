@@ -62,6 +62,7 @@ type ApplicationReader interface {
 type Application struct {
 	SyncStatus            string
 	Revision              string
+	Revisions             []string
 	Health                string
 	HealthMessage         string
 	OperationPhase        string

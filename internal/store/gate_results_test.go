@@ -269,6 +269,8 @@ func TestRecordGateResultRejectsInvalidInput(t *testing.T) {
 			r.Evidence = json.RawMessage(`"` + strings.Repeat("x", core.MaxGateEvidenceBytes) + `"`)
 		}, wantErr: "over the " + strconv.Itoa(core.MaxGateEvidenceBytes) + " byte limit"},
 		{name: "NUL in evidence", mutate: func(r *core.GateResult) { r.Evidence = json.RawMessage(`{"a":"\u0000"}`) }, wantErr: core.ErrGateEvidenceNUL.Error()},
+		{name: "failure class on a pending gate", mutate: func(r *core.GateResult) { r.FailureClass = core.FailureConfiguration }, wantErr: `gate failure class "configuration" on a pending gate`},
+		{name: "unknown failure class", mutate: func(r *core.GateResult) { r.Status, r.FailureClass = core.GateFailed, core.FailureVersion }, wantErr: `gate failure class "version" on a failed gate`},
 		{name: "several problems at once", mutate: func(r *core.GateResult) { r.Name, r.Status = "", "running" }, wantErr: "gate name is empty\nunknown gate status \"running\""},
 	}
 	for _, tt := range tests {
@@ -287,6 +289,29 @@ func TestRecordGateResultRejectsInvalidInput(t *testing.T) {
 	}
 	if n := countGateEvents(t, st, d.ID); n != 0 {
 		t.Errorf("gate events = %d, want 0", n)
+	}
+}
+
+func TestRecordGateResultFailureClass(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	d := mustCreate(t, st, newDeployment("web"), 0)
+	failed := gateResult(d.ID, "smoke", core.GateFailed)
+	failed.FailureClass = core.FailureConfiguration
+	if stored, _ := mustRecord(t, st, failed); stored.FailureClass != core.FailureConfiguration {
+		t.Errorf("stored failure class = %q, want configuration", stored.FailureClass)
+	}
+	mustRecord(t, st, gateResult(d.ID, "health", core.GateFailed))
+	results, err := st.ListGateResults(t.Context(), d.ID)
+	if err != nil {
+		t.Fatalf("ListGateResults: %v", err)
+	}
+	if len(results) != 2 || results[0].FailureClass != core.FailureConfiguration || results[1].FailureClass != "" {
+		t.Errorf("listed results = %+v, want smoke failed as configuration and health without a class", results)
+	}
+	if stored, _ := mustRecord(t, st, gateResult(d.ID, "smoke", core.GatePending)); stored.FailureClass != "" {
+		t.Errorf("failure class after a rerun = %q, want none", stored.FailureClass)
 	}
 }
 

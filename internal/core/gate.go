@@ -48,6 +48,7 @@ type GateResult struct {
 	Status       GateStatus
 	Message      string
 	Evidence     json.RawMessage
+	FailureClass FailureClass
 	StartedAt    time.Time
 	FinishedAt   *time.Time
 	UpdatedAt    time.Time
