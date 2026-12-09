@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,26 +14,18 @@ import (
 )
 
 type fakeUnreported struct {
-	mu       sync.Mutex
-	found    []core.Deployment
-	err      error
-	apps     []string
-	within   time.Duration
-	settled  time.Duration
-	limit    int
-	queries  int
-	asked    chan struct{}
-	askedOne sync.Once
+	found   []core.Deployment
+	err     error
+	apps    []string
+	within  time.Duration
+	settled time.Duration
+	limit   int
+	queries int
 }
 
 func (f *fakeUnreported) EndedUnreported(_ context.Context, apps []string, within, settled time.Duration, limit int) ([]core.Deployment, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.apps, f.within, f.settled, f.limit = apps, within, settled, limit
 	f.queries++
-	if f.asked != nil {
-		f.askedOne.Do(func() { close(f.asked) })
-	}
 	return f.found, f.err
 }
 
@@ -109,7 +100,7 @@ func TestReportEnded(t *testing.T) {
 			if got := tt.store.queries == 1; got != tt.wantQuery {
 				t.Fatalf("queried = %t, want %t", got, tt.wantQuery)
 			}
-			if tt.wantQuery && (!slices.Equal(tt.store.apps, tt.reporter.apps) || tt.store.within != reportEndedWithin || tt.store.settled != reportEndedSettled || tt.store.limit != reportEndedBatch) {
+			if tt.wantQuery && (!slices.Equal(tt.store.apps, tt.reporter.apps) || tt.store.within != endedSweepWithin || tt.store.settled != reportEndedSettled || tt.store.limit != endedSweepBatch) {
 				t.Errorf("query = %v within %s settled %s limit %d", tt.store.apps, tt.store.within, tt.store.settled, tt.store.limit)
 			}
 			if !slices.Equal(tt.reporter.reported, tt.wantReported) {
@@ -119,34 +110,5 @@ func TestReportEnded(t *testing.T) {
 				t.Errorf("logs = %q, want %q", logs.String(), tt.wantLog)
 			}
 		})
-	}
-}
-
-func TestReportEndedDeploymentsRepeatsUntilShutdown(t *testing.T) {
-	t.Parallel()
-
-	store := &fakeUnreported{}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() {
-		done <- reportEndedDeployments(10*time.Millisecond, &fakeEndedReporter{apps: []string{"blog"}}, store, slog.New(slog.DiscardHandler))(ctx)
-	}()
-	deadline := time.After(5 * time.Second)
-	for {
-		store.mu.Lock()
-		queries := store.queries
-		store.mu.Unlock()
-		if queries >= 3 {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatalf("queries = %d, want the sweep to repeat", queries)
-		case <-time.After(5 * time.Millisecond):
-		}
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Errorf("reportEndedDeployments = %v, want nil", err)
 	}
 }

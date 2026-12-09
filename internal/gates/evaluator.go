@@ -192,40 +192,21 @@ func (e *Evaluator) settle(ctx context.Context, p pass, b Binding, previous map[
 	return result, err == nil, err
 }
 
+type gateCall struct {
+	candidate core.GateResult
+	ev        Evaluation
+	duration  time.Duration
+	err       error
+}
+
 func (e *Evaluator) evaluateGate(ctx context.Context, p pass, b Binding, previous *core.GateResult) (core.GateResult, error) {
 	d := p.deployment
-	candidate := core.GateResult{DeploymentID: d.ID, Name: b.Name, Type: string(b.Type), Phase: b.Phase}
-	var (
-		ev           Evaluation
-		evalErr      error
-		callDuration time.Duration
-	)
-	if d.Kind == core.KindRollback && b.SkipOnRollback {
-		candidate.Status = core.GateSkipped
-		candidate.Message = skippedForRollback
-	} else {
-		ev, callDuration, evalErr = e.call(ctx, b, Request{Deployment: d, Phase: b.Phase, Previous: previous, Staging: p.staging})
-		if err := ctx.Err(); err != nil {
-			return core.GateResult{}, err
-		}
-		if evalErr == nil {
-			evalErr = validateEvaluation(ev)
-		}
-		if evalErr != nil {
-			candidate.Status = core.GatePending
-			candidate.Message = evaluationErrorTag + evalErr.Error()
-			if previous != nil {
-				candidate.Evidence = previous.Evidence
-			}
-		} else {
-			candidate.Status = ev.Status
-			candidate.Message = ev.Message
-			candidate.Evidence = ev.Evidence
-		}
+	c, err := e.callGate(ctx, p, b, previous)
+	if err != nil {
+		return core.GateResult{}, err
 	}
-	candidate.Message = core.CleanGateMessage(candidate.Message)
-
-	stored, err := e.record(ctx, p, b, candidate, callDuration)
+	c.candidate.Message = core.CleanGateMessage(c.candidate.Message)
+	stored, err := e.record(ctx, p, b, c.candidate, c.duration)
 	if err != nil {
 		return core.GateResult{}, err
 	}
@@ -233,26 +214,59 @@ func (e *Evaluator) evaluateGate(ctx context.Context, p pass, b Binding, previou
 		slog.Int64("deployment_id", int64(d.ID)), slog.String("app", d.Target.App),
 		slog.String("gate", b.Name), slog.String("phase", string(b.Phase)),
 	)
-	if evalErr != nil {
-		log.WarnContext(ctx, "gate evaluation error", slog.Any("error", evalErr))
-		e.metrics.GateEvaluated(d.Target.App, b.Kind, metricsPhase(d), metrics.GateResultError, callDuration)
+	if c.err != nil {
+		log.WarnContext(ctx, "gate evaluation error", slog.Any("error", c.err))
+		e.metrics.GateEvaluated(d.Target.App, b.Kind, metricsPhase(d), metrics.GateResultError, c.duration)
 	}
 	if message, ok := e.timedOut(stored, b.Timeout); ok {
-		timedOut := candidate
-		timedOut.Status = core.GateFailed
-		timedOut.Message = message
-		timedOut.Evidence = stored.Evidence
-		failed, err := e.record(ctx, p, b, timedOut, callDuration)
-		if errors.Is(err, core.ErrGateReported) {
-			return stored, nil
-		}
-		if err == nil {
-			logProgress(ctx, log, b, previous, failed, Evaluation{})
-		}
-		return failed, err
+		return e.failTimedOut(ctx, p, b, previous, c, stored, message, log)
 	}
-	logProgress(ctx, log, b, previous, stored, ev)
+	logProgress(ctx, log, b, previous, stored, c.ev)
 	return stored, nil
+}
+
+func (e *Evaluator) callGate(ctx context.Context, p pass, b Binding, previous *core.GateResult) (gateCall, error) {
+	d := p.deployment
+	c := gateCall{candidate: core.GateResult{DeploymentID: d.ID, Name: b.Name, Type: string(b.Type), Phase: b.Phase}}
+	if d.Kind == core.KindRollback && b.SkipOnRollback {
+		c.candidate.Status = core.GateSkipped
+		c.candidate.Message = skippedForRollback
+		return c, nil
+	}
+	c.ev, c.duration, c.err = e.call(ctx, b, Request{Deployment: d, Phase: b.Phase, Previous: previous, Staging: p.staging})
+	if err := ctx.Err(); err != nil {
+		return gateCall{}, err
+	}
+	if c.err == nil {
+		c.err = validateEvaluation(c.ev)
+	}
+	if c.err != nil {
+		c.candidate.Status = core.GatePending
+		c.candidate.Message = evaluationErrorTag + c.err.Error()
+		if previous != nil {
+			c.candidate.Evidence = previous.Evidence
+		}
+		return c, nil
+	}
+	c.candidate.Status = c.ev.Status
+	c.candidate.Message = c.ev.Message
+	c.candidate.Evidence = c.ev.Evidence
+	return c, nil
+}
+
+func (e *Evaluator) failTimedOut(ctx context.Context, p pass, b Binding, previous *core.GateResult, c gateCall, stored core.GateResult, message string, log *slog.Logger) (core.GateResult, error) {
+	timedOut := c.candidate
+	timedOut.Status = core.GateFailed
+	timedOut.Message = message
+	timedOut.Evidence = stored.Evidence
+	failed, err := e.record(ctx, p, b, timedOut, c.duration)
+	if errors.Is(err, core.ErrGateReported) {
+		return stored, nil
+	}
+	if err == nil {
+		logProgress(ctx, log, b, previous, failed, Evaluation{})
+	}
+	return failed, err
 }
 
 func logProgress(ctx context.Context, log *slog.Logger, b Binding, previous *core.GateResult, stored core.GateResult, ev Evaluation) {
