@@ -15,6 +15,7 @@ import (
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
 )
 
 const headBranch = "doorstep/blog-42"
@@ -416,15 +417,7 @@ func TestPinPullRequestReportsMergeSentBeforeCancellation(t *testing.T) {
 	f.repo.Seed("main", kustomizationPath, kustomization(digestA))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	app, err := github.New(github.Options{
-		AppID:      f.srv.AppID,
-		PrivateKey: f.srv.PrivateKey,
-		BaseURL:    f.srv.URL,
-		HTTPClient: &http.Client{Transport: cancelDuringMerge{cancel: cancel}},
-	})
-	if err != nil {
-		t.Fatalf("github.New: %v", err)
-	}
+	app := apptest.NewWithTransport(t, f.srv, cancelDuringMerge{cancel: cancel})
 
 	got, err := New(app, Options{PollInterval: time.Millisecond}).Pin(ctx, pullRequestRequest())
 	if err != nil {

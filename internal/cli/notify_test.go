@@ -24,6 +24,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
 	"github.com/sharpintelligence/doorstep/internal/metrics"
 	"github.com/sharpintelligence/doorstep/internal/notify"
 )
@@ -397,10 +398,7 @@ func TestBuildNotifierGitHubDeployments(t *testing.T) {
 	srv.Handle("POST /repos/{owner}/{repo}/deployments/{id}/statuses", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		githubtest.WriteJSON(w, http.StatusCreated, map[string]any{"id": 1})
 	}))
-	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
-	if err != nil {
-		t.Fatalf("github.New: %v", err)
-	}
+	app := apptest.New(t, srv)
 	catalog := config.File{Apps: []config.App{
 		{Name: "blog"},
 		{Name: "api", Source: config.Source{Deployments: new(false)}},

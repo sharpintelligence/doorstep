@@ -25,7 +25,7 @@ just test
 docker stop "$container"
 ```
 
-Each test gets its own schema (`storetest.Open(t)`), so they run in parallel; `max_locks_per_transaction=512` keeps Postgres from failing with `out of shared memory` when many schemas migrate and drop at once. Tests never call real GitHub, registries, clusters or identity providers: use the fakes in `internal/github/githubtest`, `internal/registry/registrytest` and `internal/argocd/argocdtest`. `internal/cli/engine_integration_test.go` runs the real server end to end against them.
+Each test gets its own schema (`storetest.Open(t)`), so they run in parallel; `max_locks_per_transaction=512` keeps Postgres from failing with `out of shared memory` when many schemas migrate and drop at once. Tests never call real GitHub, registries, clusters or identity providers: use the fakes in `internal/github/githubtest`, `internal/registry/registrytest` and `internal/argocd/argocdtest`; `internal/github/githubtest/apptest` builds a GitHub App client signed in to a `githubtest` server. `internal/cli/engine_integration_test.go` runs the real server end to end against them.
 
 Tests also check non-Go files: `docs/docs_test.go` (links resolve; `docs/configuration.md` lists every setting, flag and environment variable) and `deploy/kustomize/manifests_test.go` (the manifests match the code and stay locked down).
 

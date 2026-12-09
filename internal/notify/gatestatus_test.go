@@ -16,6 +16,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
 )
 
 type statusFixture struct {
@@ -30,11 +31,7 @@ func newStatusFixture(t *testing.T) *statusFixture {
 	t.Helper()
 	srv := githubtest.NewServer(t)
 	srv.Install("example-user", "blog", 1)
-	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
-	if err != nil {
-		t.Fatalf("github.New: %v", err)
-	}
-	return &statusFixture{srv: srv, app: app, results: &fakeGateResults{}, observer: &recordingObserver{}}
+	return &statusFixture{srv: srv, app: apptest.New(t, srv), results: &fakeGateResults{}, observer: &recordingObserver{}}
 }
 
 type fakeGateResults struct {

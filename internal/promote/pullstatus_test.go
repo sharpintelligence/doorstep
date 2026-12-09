@@ -15,6 +15,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
 )
 
@@ -131,10 +132,7 @@ func newPullFixture(t *testing.T, apps ...App) *pullFixture {
 	t.Helper()
 	srv := githubtest.NewServer(t)
 	repo := srv.AddRepo("example-user", "homelab", 1)
-	client, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
-	if err != nil {
-		t.Fatalf("github.New: %v", err)
-	}
+	client := apptest.New(t, srv)
 	writer := gitops.New(client, gitops.Options{})
 	repoClient, err := client.RepoClient(context.Background(), "example-user", "homelab")
 	if err != nil {

@@ -16,6 +16,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/deploys"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
 	"github.com/sharpintelligence/doorstep/internal/intake"
 	"github.com/sharpintelligence/doorstep/internal/queue"
 	"github.com/sharpintelligence/doorstep/internal/rollback"
@@ -59,10 +60,7 @@ func TestBranchCommits(t *testing.T) {
 	fake.CreateBranch("feature", "main")
 	second := fake.Commit("main", "second", map[string]string{"a.txt": "2\n"})
 	unmerged := fake.Commit("feature", "unmerged", map[string]string{"b.txt": "1\n"})
-	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
-	if err != nil {
-		t.Fatalf("github.New: %v", err)
-	}
+	app := apptest.New(t, srv)
 	commits := branchCommits{repos: app}
 
 	tests := []struct {
