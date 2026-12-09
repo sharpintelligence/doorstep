@@ -381,6 +381,27 @@ func TestNetworkFailure(t *testing.T) {
 	}
 }
 
+func TestContainmentForgetsAnEarlierNetworkFailure(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, nil)
+	f.ancestry.errs = []error{&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")}}
+	f.ancestry.answer = map[string]bool{otherSHA: false}
+	c := newContainment(f.watcher, f.watcher.apps[blogTarget], pinSHA)
+	notObserved := core.SyncStatus{Revision: otherSHA, Failure: &core.SyncFailure{Reason: core.SyncReasonNotObserved, Class: core.FailureTransient}}
+
+	contains := c.check(t.Context())
+	contains(laterSHA)
+	contains(otherSHA)
+	if got := c.explain(notObserved).Failure.Reason; got != core.SyncReasonRepoUnreachable {
+		t.Fatalf("reason after a network failure in this observation = %s, want repository_unreachable", got)
+	}
+	c.check(t.Context())(otherSHA)
+	if got := c.explain(notObserved).Failure.Reason; got != core.SyncReasonNotObserved {
+		t.Errorf("reason after a cached answer in the next observation = %s, want not_observed", got)
+	}
+}
+
 func TestCheckWhenGitHubCannotBeReached(t *testing.T) {
 	t.Parallel()
 

@@ -586,8 +586,8 @@ func (c *containment) check(ctx context.Context) func(string) bool {
 	if c.watcher.ancestry == nil || c.app.Repository == "" || c.app.DeployBranch != "" {
 		return nil
 	}
+	c.unreachable = nil
 	return func(revision string) bool {
-		c.unreachable = nil
 		if contained, ok := c.known[revision]; ok {
 			return contained
 		}
