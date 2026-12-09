@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -177,10 +178,12 @@ type endedStore struct {
 	within      time.Duration
 	limit       int
 	apps        []string
+	settleCalls atomic.Int32
 }
 
 func (s *endedStore) SettleEndedGates(_ context.Context, within time.Duration) (int64, error) {
 	s.within = within
+	s.settleCalls.Add(1)
 	return s.settled, s.err
 }
 
@@ -223,7 +226,6 @@ func TestSettleEnded(t *testing.T) {
 			name:      "everything posted",
 			store:     &endedStore{},
 			wantLimit: settleEndedDeployments,
-			wantLog:   `msg="settled gates of ended deployments" gates=0 deployments=0 statuses=0`,
 		},
 		{
 			name:     "settles the database without the mirror",
@@ -286,7 +288,7 @@ func TestSettleEnded(t *testing.T) {
 	}
 }
 
-func TestSettleEndedAtStartRunsUntilShutdown(t *testing.T) {
+func TestSettleEndedPeriodicallyRepeatsUntilShutdown(t *testing.T) {
 	t.Parallel()
 
 	mirror, err := newGateStatusMirror(config.Catalog{}, config.Default(), &github.App{}, gateResults{}, nil, nil)
@@ -296,19 +298,24 @@ func TestSettleEndedAtStartRunsUntilShutdown(t *testing.T) {
 	t.Cleanup(func() { _ = mirror.Close(context.Background()) })
 	store := &endedStore{}
 	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error)
-	go func() { done <- settleEndedAtStart(mirror, store, slog.New(slog.DiscardHandler))(ctx) }()
-	select {
-	case err := <-done:
-		t.Fatalf("settleEndedAtStart returned %v before shutdown", err)
-	case <-time.After(50 * time.Millisecond):
+	done := make(chan error, 1)
+	go func() {
+		done <- settleEndedPeriodically(10*time.Millisecond, mirror, store, slog.New(slog.DiscardHandler))(ctx)
+	}()
+	deadline := time.After(5 * time.Second)
+	for store.settleCalls.Load() < 3 {
+		select {
+		case <-deadline:
+			t.Fatalf("settle ran %d times, want it to repeat", store.settleCalls.Load())
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 	cancel()
 	if err := <-done; err != nil {
-		t.Errorf("settleEndedAtStart = %v, want nil", err)
+		t.Errorf("settleEndedPeriodically = %v, want nil", err)
 	}
 	if store.within != settleEndedWithin {
-		t.Errorf("within = %s, want the sweep to have run", store.within)
+		t.Errorf("within = %s, want %s", store.within, settleEndedWithin)
 	}
 }
 
@@ -422,7 +429,7 @@ func TestSettleEndedPostsWhatWasNeverPosted(t *testing.T) {
 	if srv.StatusCalls() != calls {
 		t.Errorf("a restart with everything posted made %d status calls", srv.StatusCalls()-calls)
 	}
-	if want := "deployments=0 statuses=0"; !strings.Contains(logs.String(), want) {
-		t.Errorf("logs = %s, want %s", logs.String(), want)
+	if logs.Len() > 0 {
+		t.Errorf("logs = %s, want nothing above debug", logs.String())
 	}
 }

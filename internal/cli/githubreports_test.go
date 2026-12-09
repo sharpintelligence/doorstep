@@ -122,19 +122,28 @@ func TestReportEnded(t *testing.T) {
 	}
 }
 
-func TestReportEndedDeploymentsRunsAtStartUntilShutdown(t *testing.T) {
+func TestReportEndedDeploymentsRepeatsUntilShutdown(t *testing.T) {
 	t.Parallel()
 
-	store := &fakeUnreported{asked: make(chan struct{})}
+	store := &fakeUnreported{}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- reportEndedDeployments(&fakeEndedReporter{apps: []string{"blog"}}, store, slog.New(slog.DiscardHandler))(ctx)
+		done <- reportEndedDeployments(10*time.Millisecond, &fakeEndedReporter{apps: []string{"blog"}}, store, slog.New(slog.DiscardHandler))(ctx)
 	}()
-	select {
-	case <-store.asked:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no sweep at start")
+	deadline := time.After(5 * time.Second)
+	for {
+		store.mu.Lock()
+		queries := store.queries
+		store.mu.Unlock()
+		if queries >= 3 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("queries = %d, want the sweep to repeat", queries)
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 	cancel()
 	if err := <-done; err != nil {
