@@ -3,6 +3,8 @@ package argocd
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -585,12 +587,12 @@ func (c *containment) check(ctx context.Context) func(string) bool {
 		return nil
 	}
 	return func(revision string) bool {
+		c.unreachable = nil
 		if contained, ok := c.known[revision]; ok {
 			return contained
 		}
 		contained, err := c.watcher.ancestry.Contains(ctx, c.app.Repository, c.pin, revision)
-		c.unreachable = nil
-		if _, network := errors.AsType[net.Error](err); network {
+		if networkFailure(err) {
 			c.unreachable = err
 		}
 		if err != nil {
@@ -608,6 +610,19 @@ func (c *containment) check(ctx context.Context) func(string) bool {
 		c.known[revision] = contained
 		return contained
 	}
+}
+
+func networkFailure(err error) bool {
+	if _, network := errors.AsType[net.Error](err); !network || errors.Is(err, context.Canceled) {
+		return false
+	}
+	_, unknownAuthority := errors.AsType[x509.UnknownAuthorityError](err)
+	_, invalid := errors.AsType[x509.CertificateInvalidError](err)
+	_, hostname := errors.AsType[x509.HostnameError](err)
+	_, verification := errors.AsType[*tls.CertificateVerificationError](err)
+	dns, lookup := errors.AsType[*net.DNSError](err)
+	notFound := lookup && dns.IsNotFound
+	return !unknownAuthority && !invalid && !hostname && !verification && !notFound
 }
 
 func (c *containment) explain(status core.SyncStatus) core.SyncStatus {

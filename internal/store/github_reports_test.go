@@ -127,3 +127,38 @@ func TestEndedUnreportedUsesTheUnreportedIndex(t *testing.T) {
 		t.Errorf("plan does not use deployments_github_unreported_idx:\n%s", plan)
 	}
 }
+
+func TestGitHubReportedBackfill(t *testing.T) {
+	t.Parallel()
+
+	st := openUnmigrated(t, storetest.DatabaseURL(t))
+	ctx := t.Context()
+	if err := store.MigrateTo(ctx, st, 27); err != nil {
+		t.Fatalf("MigrateTo(27): %v", err)
+	}
+	ended := func(age string) int64 {
+		t.Helper()
+		id, err := insertRaw(t, st, "web", validRaw())
+		if err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+		mustExec(t, st, "UPDATE deployments SET state = 'cancelled', started_at = now() - $2::interval, finished_at = now() - $2::interval WHERE id = $1", id, age)
+		return id
+	}
+	old, recent := ended("8 days"), ended("1 day")
+	mustExec(t, st, "ALTER TABLE deployments DISABLE TRIGGER deployments_set_updated_at")
+	mustExec(t, st, "UPDATE deployments SET updated_at = '2026-01-02T03:04:05Z'")
+	mustExec(t, st, "ALTER TABLE deployments ENABLE TRIGGER deployments_set_updated_at")
+	if err := store.MigrateTo(ctx, st, 28); err != nil {
+		t.Fatalf("MigrateTo(28): %v", err)
+	}
+	for id, want := range map[int64]bool{old: true, recent: false} {
+		var reported, kept bool
+		if err := store.QueryRowSQL(ctx, st, "SELECT github_reported_at IS NOT NULL AND github_reported_at = finished_at, updated_at = '2026-01-02T03:04:05Z' FROM deployments WHERE id = $1", id).Scan(&reported, &kept); err != nil {
+			t.Fatalf("read deployment %d: %v", id, err)
+		}
+		if reported != want || !kept {
+			t.Errorf("deployment %d: reported = %t (want %t), updated_at kept = %t", id, reported, want, kept)
+		}
+	}
+}

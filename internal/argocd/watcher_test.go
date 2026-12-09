@@ -2,10 +2,13 @@ package argocd
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -343,6 +346,39 @@ func TestWaitSyncedAncestry(t *testing.T) {
 			t.Fatalf("ancestry calls = %d, want 1", got)
 		}
 	})
+}
+
+func TestNetworkFailure(t *testing.T) {
+	t.Parallel()
+
+	request := func(err error) error {
+		return fmt.Errorf("ancestry: %w", &url.Error{Op: "Get", URL: "https://api.github.com/repos/acme/gitops/compare/a...b", Err: err})
+	}
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"dial timeout", request(&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")}), true},
+		{"dns temporary failure", request(&net.DNSError{Err: "server misbehaving", Name: "api.github.com", IsTemporary: true}), true},
+		{"no such host", request(&net.DNSError{Err: "no such host", Name: "api.gihtub.com", IsNotFound: true}), false},
+		{"client timeout", request(context.DeadlineExceeded), true},
+		{"unknown certificate authority", request(x509.UnknownAuthorityError{}), false},
+		{"invalid certificate", request(x509.CertificateInvalidError{Reason: x509.Expired}), false},
+		{"wrong host name", request(x509.HostnameError{Host: "api.github.com"}), false},
+		{"tls verification", request(&tls.CertificateVerificationError{Err: errors.New("bad chain")}), false},
+		{"cancelled", request(context.Canceled), false},
+		{"api error", errors.New("github api: 502 Bad Gateway"), false},
+		{"none", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := networkFailure(tt.err); got != tt.want {
+				t.Errorf("networkFailure(%v) = %t, want %t", tt.err, got, tt.want)
+			}
+		})
+	}
 }
 
 func TestCheckWhenGitHubCannotBeReached(t *testing.T) {
