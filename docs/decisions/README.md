@@ -19,7 +19,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0011](0011-built-in-gates-and-deploy-schedules.md) | Built-in gates and deploy schedules | Accepted | 2026-12-09 |
 | [0012](0012-deployment-engine.md) | The deployment engine | Accepted | 2026-12-08 |
 | [0013](0013-prometheus-query-gate.md) | Prometheus query gate | Accepted | 2026-11-24 |
-| [0014](0014-external-gates-and-commit-status-mirror.md) | External gates and the commit status mirror | Accepted | 2026-12-08 |
+| [0014](0014-external-gates-and-commit-status-mirror.md) | External gates and the commit status mirror | Accepted | 2026-12-09 |
 | [0015](0015-migration-aware-releases.md) | Migration-aware releases | Accepted | 2026-12-06 |
 | [0016](0016-validation-job-gate.md) | The validation Job gate reads a PostSync hook | Accepted | 2026-12-09 |
 | [0017](0017-retry-before-rollback.md) | Retry before rollback | Accepted | 2026-12-09 |

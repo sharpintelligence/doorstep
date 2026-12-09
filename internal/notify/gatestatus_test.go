@@ -482,6 +482,11 @@ func TestGateStatusesPermissionDenied(t *testing.T) {
 				return &githubtest.StatusReply{Code: http.StatusForbidden, Message: "Resource not accessible by integration"}
 			})
 		}},
+		{name: "not found", setup: func(f *statusFixture) {
+			f.srv.OnCreateStatus(func(*http.Request, githubtest.Status) *githubtest.StatusReply {
+				return &githubtest.StatusReply{Code: http.StatusNotFound, Message: "Not Found"}
+			})
+		}},
 		{name: "unprocessable", setup: func(f *statusFixture) {
 			f.srv.OnCreateStatus(func(*http.Request, githubtest.Status) *githubtest.StatusReply {
 				return &githubtest.StatusReply{Code: http.StatusUnprocessableEntity, Message: "No commit found for SHA"}
@@ -502,12 +507,8 @@ func TestGateStatusesPermissionDenied(t *testing.T) {
 			if f.srv.StatusCalls() > 2 {
 				t.Errorf("calls = %d, want no retries", f.srv.StatusCalls())
 			}
-			var want []string
-			if tt.name == "unprocessable" {
-				want = []string{"42/health=pending refused", "42/checks=passed refused"}
-			}
-			if marked := f.results.posted(); !slices.Equal(marked, want) {
-				t.Errorf("marked posted %v, want %v: only a refusal no access fix can change is recorded", marked, want)
+			if marked, want := f.results.posted(), []string{"42/health=pending refused", "42/checks=passed refused"}; !slices.Equal(marked, want) {
+				t.Errorf("marked posted %v, want %v: a refusal settles the status", marked, want)
 			}
 			if f.observer.count(TypeGitHub, ResultFailed) != 2 {
 				t.Errorf("observer = %+v, want two failures", f.observer.seen)
@@ -864,15 +865,17 @@ func TestGateStatusesSettleEnded(t *testing.T) {
 		pending(failed, gate("health", core.GatePhaseAfter, core.GateNotEvaluated, ""), gate("checks", core.GatePhaseBefore, core.GatePassed, "")),
 		pending(baseDeployment(43, core.StateCancelled), gate("window", core.GatePhaseBefore, core.GateNotEvaluated, "")),
 		pending(baseDeployment(44, core.StateVerifying), gate("soak", core.GatePhaseAfter, core.GateNotEvaluated, "")),
-		pending(baseDeployment(45, core.StateSucceeded), gate("e2e", core.GatePhaseAfter, core.GateNotEvaluated, "")),
-		pending(other, gate("lock", core.GatePhaseBefore, core.GateNotEvaluated, "")),
+		pending(baseDeployment(44, core.StateVerifying), gate("smoke", core.GatePhaseAfter, core.GatePassed, "")),
+		pending(baseDeployment(45, core.StateSucceeded), gate("e2e", core.GatePhaseAfter, core.GateNotEvaluated, ""), gate("load", core.GatePhaseAfter, core.GateFailed, "")),
+		pending(baseDeployment(47, core.StateSuperseded), gate("lint", core.GatePhaseBefore, core.GateSkipped, "")),
+		pending(other, gate("lock", core.GatePhaseBefore, core.GateNotEvaluated, ""), gate("scan", core.GatePhaseBefore, core.GatePassed, "")),
 	}
 
-	if got := g.SettleEnded(t.Context(), ended); got != 2 {
-		t.Errorf("SettleEnded = %d, want 2", got)
+	if got := g.SettleEnded(t.Context(), ended); got != 5 {
+		t.Errorf("SettleEnded = %d, want 5", got)
 	}
-	if got := g.SettleEnded(t.Context(), ended); got != 2 {
-		t.Errorf("SettleEnded again = %d, want 2", got)
+	if got := g.SettleEnded(t.Context(), ended); got != 5 {
+		t.Errorf("SettleEnded again = %d, want 5", got)
 	}
 	record(t, g, *failed, gate("health", core.GatePhaseAfter, core.GatePending, ""))
 	closeMirror(t, g)
@@ -880,16 +883,13 @@ func TestGateStatusesSettleEnded(t *testing.T) {
 	if f.results.calls != 0 {
 		t.Errorf("result reads = %d, want none", f.results.calls)
 	}
-	posted := f.posted()
-	for _, st := range posted {
-		if st.State != "error" {
-			t.Errorf("posted %+v, want only errors", st)
-		}
-	}
-	got := finalStatuses(posted)
+	got := finalStatuses(f.posted())
 	want := map[string]string{
 		"doorstep/blog/after/health":  "error: Not evaluated: deployment failed",
+		"doorstep/blog/before/checks": "success: Gate passed",
 		"doorstep/blog/before/window": "error: Not evaluated: deployment cancelled",
+		"doorstep/blog/after/load":    "failure: Gate failed",
+		"doorstep/blog/before/lint":   "success: Gate skipped",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("final statuses = %v, want %v", got, want)
@@ -897,6 +897,35 @@ func TestGateStatusesSettleEnded(t *testing.T) {
 	for name, state := range want {
 		if got[name] != state {
 			t.Errorf("%s = %q, want %q", name, got[name], state)
+		}
+	}
+}
+
+func TestGateStatusesPostAVerdictLiveAndFromTheSettle(t *testing.T) {
+	t.Parallel()
+
+	f := newStatusFixture(t)
+	g := f.mirror(t)
+	d := *baseDeployment(42, core.StateFailed)
+	soak := gate("soak", core.GatePhaseAfter, core.GateFailed, "")
+	record(t, g, d, soak)
+	if got := g.SettleEnded(t.Context(), []core.PendingGates{{Deployment: d, Results: []core.GateResult{soak}}}); got != 1 {
+		t.Errorf("SettleEnded = %d, want 1", got)
+	}
+	closeMirror(t, g)
+
+	for _, st := range f.posted() {
+		if st.Context != "doorstep/blog/after/soak" || st.State != "failure" || st.Description != "Gate failed" {
+			t.Errorf("posted %+v, want only the failed soak", st)
+		}
+	}
+	marked := f.results.posted()
+	if len(marked) == 0 || len(marked) != len(f.posted()) {
+		t.Fatalf("marked posted %v for %d posts, want one mark per post", marked, len(f.posted()))
+	}
+	for _, m := range marked {
+		if m != "42/soak=failed accepted" {
+			t.Errorf("marked %q, want 42/soak=failed accepted", m)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -348,25 +349,11 @@ func TestSettleEndedPostsWhatWasNeverPosted(t *testing.T) {
 	}
 	cancelled := func(sha string, names ...string) core.Deployment {
 		t.Helper()
-		d, _, err := st.EnqueueDeployment(t.Context(), core.Deployment{
-			Target: core.AppTarget("blog"), Kind: core.KindDeploy, Source: core.SourceWebhook, RequestedBy: "octocat",
-			Commit: core.Commit{Repository: "example-user/blog", SHA: sha},
-			Image:  core.ImageRef{Repository: "ghcr.io/example-user/blog", Tag: sha},
-		}, core.PriorityNormal)
-		if err != nil {
-			t.Fatalf("EnqueueDeployment: %v", err)
-		}
+		gates := make(map[string]core.GateStatus, len(names))
 		for _, name := range names {
-			r := core.GateResult{DeploymentID: d.ID, Name: name, Type: "window", Phase: core.GatePhaseBefore, Status: core.GatePending}
-			if _, _, err := st.RecordGateResult(t.Context(), r, ""); err != nil {
-				t.Fatalf("RecordGateResult: %v", err)
-			}
+			gates[name] = core.GatePending
 		}
-		d, err = st.TransitionDeployment(t.Context(), store.Transition{ID: d.ID, From: core.StateQueued, To: core.StateCancelled, Actor: "octocat"})
-		if err != nil {
-			t.Fatalf("TransitionDeployment: %v", err)
-		}
-		return d
+		return cancelledWithGates(t, st, sha, gates)
 	}
 	contexts := func(sha string) []string {
 		var out []string
@@ -431,5 +418,102 @@ func TestSettleEndedPostsWhatWasNeverPosted(t *testing.T) {
 	}
 	if logs.Len() > 0 {
 		t.Errorf("logs = %s, want nothing above debug", logs.String())
+	}
+}
+
+func cancelledWithGates(t *testing.T, st *store.Store, sha string, gates map[string]core.GateStatus) core.Deployment {
+	t.Helper()
+	d, _, err := st.EnqueueDeployment(t.Context(), core.Deployment{
+		Target: core.AppTarget("blog"), Kind: core.KindDeploy, Source: core.SourceWebhook, RequestedBy: "octocat",
+		Commit: core.Commit{Repository: "example-user/blog", SHA: sha},
+		Image:  core.ImageRef{Repository: "ghcr.io/example-user/blog", Tag: sha},
+	}, core.PriorityNormal)
+	if err != nil {
+		t.Fatalf("EnqueueDeployment: %v", err)
+	}
+	for _, name := range slices.Sorted(maps.Keys(gates)) {
+		r := core.GateResult{DeploymentID: d.ID, Name: name, Type: "window", Phase: core.GatePhaseBefore, Status: gates[name]}
+		if _, _, err := st.RecordGateResult(t.Context(), r, ""); err != nil {
+			t.Fatalf("RecordGateResult: %v", err)
+		}
+	}
+	d, err = st.TransitionDeployment(t.Context(), store.Transition{ID: d.ID, From: core.StateQueued, To: core.StateCancelled, Actor: "octocat"})
+	if err != nil {
+		t.Fatalf("TransitionDeployment: %v", err)
+	}
+	return d
+}
+
+func TestSettleEndedPostsVerdictsThatNeverReachedGitHub(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	srv := githubtest.NewServer(t)
+	srv.Install("example-user", "blog", 1)
+	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
+	if err != nil {
+		t.Fatalf("github.New: %v", err)
+	}
+	shaOutage, shaLive := strings.Repeat("1", 40), strings.Repeat("2", 40)
+	refusing := map[string]int{
+		strings.Repeat("3", 40): http.StatusForbidden,
+		strings.Repeat("4", 40): http.StatusNotFound,
+		strings.Repeat("5", 40): http.StatusUnprocessableEntity,
+	}
+	var refusals atomic.Int64
+	srv.OnCreateStatus(func(r *http.Request, _ githubtest.Status) *githubtest.StatusReply {
+		for sha, code := range refusing {
+			if strings.Contains(r.URL.Path, sha) {
+				refusals.Add(1)
+				return &githubtest.StatusReply{Code: code, Message: http.StatusText(code)}
+			}
+		}
+		return nil
+	})
+	sweep := func() {
+		t.Helper()
+		m, err := notify.NewGateStatuses(notify.GateStatusOptions{Repos: app, Results: st, Apps: map[string]notify.GateStatusApp{"blog": {}}})
+		if err != nil {
+			t.Fatalf("NewGateStatuses: %v", err)
+		}
+		settleEnded(t.Context(), m, st, slog.New(slog.DiscardHandler))
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		if err := m.Close(ctx); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	}
+	contexts := func(sha string) []string {
+		var out []string
+		for _, s := range srv.PostedStatuses("example-user", "blog", sha) {
+			out = append(out, s.Context+"="+s.State)
+		}
+		return out
+	}
+
+	cancelledWithGates(t, st, shaOutage, map[string]core.GateStatus{"checks": core.GatePassed, "lint": core.GateFailed, "window": core.GateSkipped})
+	live := cancelledWithGates(t, st, shaLive, map[string]core.GateStatus{"checks": core.GatePassed})
+	if err := st.MarkGatePosted(t.Context(), live.ID, "checks", core.GatePassed, core.GatePostAccepted); err != nil {
+		t.Fatalf("MarkGatePosted: %v", err)
+	}
+	for sha := range refusing {
+		cancelledWithGates(t, st, sha, map[string]core.GateStatus{"checks": core.GatePassed})
+	}
+
+	sweep()
+	if got, want := contexts(shaOutage), []string{"doorstep/blog/before/checks=success", "doorstep/blog/before/lint=failure", "doorstep/blog/before/window=success"}; !slices.Equal(slices.Sorted(slices.Values(got)), want) {
+		t.Errorf("after the outage %s = %v, want %v", shaOutage, got, want)
+	}
+	if got := contexts(shaLive); len(got) != 0 {
+		t.Errorf("posted %v again for a verdict GitHub accepted live", got)
+	}
+	if refusals.Load() != int64(len(refusing)) {
+		t.Errorf("refusals = %d, want one per refusing commit", refusals.Load())
+	}
+
+	calls := srv.StatusCalls()
+	sweep()
+	if srv.StatusCalls() != calls {
+		t.Errorf("a sweep after every verdict was accepted or refused made %d status calls", srv.StatusCalls()-calls)
 	}
 }

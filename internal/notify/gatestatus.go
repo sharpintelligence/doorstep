@@ -131,18 +131,22 @@ func NewGateStatuses(opts GateStatusOptions) (*GateStatuses, error) {
 }
 
 func (g *GateStatuses) GateRecorded(ctx context.Context, d core.Deployment, r core.GateResult) error {
+	if st, ok := g.resultStatus(d, r); ok {
+		g.enqueue(ctx, st)
+	}
+	return nil
+}
+
+func (g *GateStatuses) resultStatus(d core.Deployment, r core.GateResult) (gateStatus, bool) {
 	state, ok := commitStatusState(r.Status)
 	if !ok {
-		return nil
+		return gateStatus{}, false
 	}
 	description := fixedGateDescription(r.Status)
 	if message := strings.TrimSpace(r.Message); g.apps[d.Target.App].Messages && message != "" && r.Status != core.GateNotEvaluated {
 		description = message
 	}
-	if st, ok := g.status(d, r, state, description); ok {
-		g.enqueue(ctx, st)
-	}
-	return nil
+	return g.status(d, r, state, description)
 }
 
 func (g *GateStatuses) Notify(ctx context.Context, n core.Notification) {
@@ -172,19 +176,28 @@ func (g *GateStatuses) Notify(ctx context.Context, n core.Notification) {
 }
 
 func (g *GateStatuses) SettleEnded(ctx context.Context, ended []core.PendingGates) int {
-	settled := 0
+	posted := 0
 	for _, e := range ended {
 		if ctx.Err() != nil {
 			break
 		}
-		_, enabled := g.apps[e.Deployment.Target.App]
-		if !enabled || !e.Deployment.State.SettlesGates() {
+		d := e.Deployment
+		if _, enabled := g.apps[d.Target.App]; !enabled || !d.State.Terminal() {
 			continue
 		}
-		description := g.settle(e.Deployment, string(e.Deployment.State))
-		settled += g.settlePending(ctx, e.Deployment, e.Results, description)
+		for _, r := range e.Results {
+			if r.Status.Terminal() && r.Status != core.GateNotEvaluated {
+				if st, ok := g.resultStatus(d, r); ok {
+					g.enqueue(ctx, st)
+					posted++
+				}
+			}
+		}
+		if d.State.SettlesGates() {
+			posted += g.settlePending(ctx, d, e.Results, g.settle(d, string(d.State)))
+		}
 	}
-	return settled
+	return posted
 }
 
 func (g *GateStatuses) settlePending(ctx context.Context, d core.Deployment, results []core.GateResult, description string) int {
@@ -324,7 +337,7 @@ func (g *GateStatuses) deliver(ctx context.Context, st gateStatus) {
 		g.markPosted(ctx, st, core.GatePostAccepted, attrs)
 		return
 	}
-	if _, refused := errors.AsType[permanentError](err); refused && !isReported(err) {
+	if _, refused := errors.AsType[permanentError](err); refused {
 		g.markPosted(ctx, st, core.GatePostRefused, attrs)
 	}
 	g.observer.Delivered(TypeGitHub, ResultFailed)
