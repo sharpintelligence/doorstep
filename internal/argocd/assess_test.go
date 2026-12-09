@@ -130,7 +130,7 @@ func TestAssess(t *testing.T) {
 			wantHealth:   core.HealthHealthy,
 			wantReason:   core.SyncReasonNotObserved,
 			wantClass:    core.FailureTransient,
-			wantMessage:  "Argo CD has not reported a synced revision yet",
+			wantMessage:  "Argo CD has not reported a synced revision yet; waiting for " + pinSHA,
 			wantRevision: "",
 		},
 		{
@@ -145,7 +145,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationSucceeded,
 			wantReason:    core.SyncReasonNotObserved,
 			wantClass:     core.FailureTransient,
-			wantMessage:   "; ComparisonError: repository not accessible",
+			wantMessage:   "synced revision " + otherSHA + " does not contain " + pinSHA + " yet; ComparisonError: repository not accessible",
 		},
 		{
 			name: "repository unreachable after reaching the pin",
@@ -173,7 +173,7 @@ func TestAssess(t *testing.T) {
 			wantHealth:  core.HealthHealthy,
 			wantReason:  core.SyncReasonRepoUnreachable,
 			wantClass:   core.FailureTransient,
-			wantMessage: "connect: connection timed out",
+			wantMessage: "Argo CD cannot reach the repository: ComparisonError: " + targetState + refsTimeout,
 		},
 		{
 			name: "sync operation errored on an unreachable repository",
@@ -203,7 +203,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationSucceeded,
 			wantReason:    core.SyncReasonError,
 			wantClass:     core.FailureTransient,
-			wantMessage:   "ComparisonError: " + targetState,
+			wantMessage:   "ComparisonError: " + targetState + "rpc error: code = Unknown desc = failed to list refs: ssh: handshake failed: ssh: unable to authenticate",
 		},
 		{
 			name: "multi-source with a Helm chart",
@@ -254,6 +254,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationSucceeded,
 			wantReason:    core.SyncReasonNotObserved,
 			wantClass:     core.FailureTransient,
+			wantMessage:   "synced revision " + otherSHA + ", " + pinSHA + " does not contain " + pinSHA + " yet",
 		},
 		{
 			name:          "out of sync with automated sync",
@@ -277,7 +278,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationSucceeded,
 			wantReason:    core.SyncReasonOutOfSync,
 			wantClass:     core.FailureConfiguration,
-			wantMessage:   "automated sync is disabled",
+			wantMessage:   "application is OutOfSync; automated sync is disabled, so the application must be synced by hand",
 		},
 		{
 			name: "automated sync switched off with enabled false",
@@ -293,6 +294,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationSucceeded,
 			wantReason:    core.SyncReasonOutOfSync,
 			wantClass:     core.FailureConfiguration,
+			wantMessage:   "application is OutOfSync; automated sync is disabled, so the application must be synced by hand",
 		},
 		{
 			name: "sync operation running",
@@ -306,7 +308,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationRunning,
 			wantReason:    core.SyncReasonRunning,
 			wantClass:     core.FailureUnknown,
-			wantMessage:   "still running: waiting for completion of hook",
+			wantMessage:   "sync operation is still running: waiting for completion of hook batch/Job/migrate",
 		},
 		{
 			name: "stale failed operation from an older revision is ignored",
@@ -373,7 +375,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationFailed,
 			wantReason:    core.SyncReasonFailed,
 			wantClass:     core.FailureUnknown,
-			wantMessage:   "manifest generation failed",
+			wantMessage:   "sync operation failed: manifest generation failed",
 		},
 		{
 			name: "single-source Helm chart can never reach a commit",
@@ -386,7 +388,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationSucceeded,
 			wantReason:    core.SyncReasonUntracked,
 			wantClass:     core.FailureConfiguration,
-			wantMessage:   "revision 4.5.6, which is not a Git commit",
+			wantMessage:   "Argo CD reports revision 4.5.6, which is not a Git commit, so it can never contain " + pinSHA + "; point the Application's source at the GitOps repository",
 		},
 		{
 			name: "health read before the operation finished",
@@ -401,7 +403,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationSucceeded,
 			wantReason:    core.SyncReasonProgressing,
 			wantClass:     core.FailureUnknown,
-			wantMessage:   "reassess health after the sync operation finished",
+			wantMessage:   "waiting for Argo CD to reassess health after the sync operation finished",
 			check: func(t *testing.T, s core.SyncStatus) {
 				t.Helper()
 				if !s.HealthStale {
@@ -546,7 +548,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationError,
 			wantReason:    core.SyncReasonError,
 			wantClass:     core.FailureTransient,
-			wantMessage:   "sync operation errored: rpc error",
+			wantMessage:   "sync operation errored: rpc error: repository unavailable",
 		},
 		{
 			name: "sync error condition",
@@ -593,6 +595,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationSucceeded,
 			wantReason:    core.SyncReasonMissing,
 			wantClass:     core.FailureUnknown,
+			wantMessage:   "application health is missing",
 		},
 		{
 			name:          "suspended",
@@ -616,6 +619,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationSucceeded,
 			wantReason:    core.SyncReasonProgressing,
 			wantClass:     core.FailureUnknown,
+			wantMessage:   "application health is progressing",
 		},
 		{
 			name:          "unknown health",
@@ -627,6 +631,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationSucceeded,
 			wantReason:    core.SyncReasonProgressing,
 			wantClass:     core.FailureUnknown,
+			wantMessage:   "application health is unknown",
 		},
 		{
 			name: "resources are capped and messages cut",
@@ -641,6 +646,7 @@ func TestAssess(t *testing.T) {
 			wantOperation: core.OperationSucceeded,
 			wantReason:    core.SyncReasonDegraded,
 			wantClass:     core.FailureVersion,
+			wantMessage:   cut("application health is degraded; Deployment web-0: " + long),
 			wantResources: MaxResources,
 			check: func(t *testing.T, s core.SyncStatus) {
 				t.Helper()
@@ -705,8 +711,8 @@ func TestAssess(t *testing.T) {
 				if got.Failure.Reason != tt.wantReason || got.Failure.Class != tt.wantClass {
 					t.Errorf("Failure = %s/%s, want %s/%s", got.Failure.Reason, got.Failure.Class, tt.wantReason, tt.wantClass)
 				}
-				if !strings.Contains(got.Failure.Message, tt.wantMessage) {
-					t.Errorf("Failure.Message = %q, want it to contain %q", got.Failure.Message, tt.wantMessage)
+				if got.Failure.Message != tt.wantMessage {
+					t.Errorf("Failure.Message = %q, want %q", got.Failure.Message, tt.wantMessage)
 				}
 				if len(got.Failure.Resources) != tt.wantResources {
 					t.Errorf("Failure.Resources = %d, want %d: %+v", len(got.Failure.Resources), tt.wantResources, got.Failure.Resources)

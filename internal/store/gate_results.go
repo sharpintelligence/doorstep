@@ -75,14 +75,15 @@ EXISTS (
     WHERE od.id = r.deployment_id
 )`
 
-const settleGatesSQL = `
-UPDATE gate_results SET status = 'not_evaluated', finished_at = now(), posted_at = NULL, post_outcome = NULL
+const settleGateResultsSQL = `
+UPDATE gate_results SET status = 'not_evaluated', finished_at = now(), posted_at = NULL, post_outcome = NULL`
+
+const settleGatesSQL = settleGateResultsSQL + `
 WHERE deployment_id = ANY($1::bigint[]) AND status = 'pending'`
 
 const lockDeploymentStateSQL = `SELECT state FROM deployments WHERE id = $1 FOR SHARE`
 
-const settleEndedGatesSQL = `
-UPDATE gate_results SET status = 'not_evaluated', finished_at = now(), posted_at = NULL, post_outcome = NULL
+const settleEndedGatesSQL = settleGateResultsSQL + `
 WHERE status = 'pending'
   AND deployment_id IN (
     SELECT id FROM deployments
@@ -91,15 +92,15 @@ WHERE status = 'pending'
 
 const settlingStatesSQL = `('failed', 'cancelled', 'superseded', 'skipped')`
 
-const unsettledGateSQL = `
-r.status IN ('pending', 'not_evaluated')
+const unpostedSQL = `
 AND r.posted_at IS NULL
 AND NOT ` + ownedByLaterDeploymentSQL
 
+const unsettledGateSQL = `
+r.status IN ('pending', 'not_evaluated')` + unpostedSQL
+
 const unpostedVerdictSQL = `
-r.status IN ('passed', 'failed', 'skipped')
-AND r.posted_at IS NULL
-AND NOT ` + ownedByLaterDeploymentSQL
+r.status IN ('passed', 'failed', 'skipped')` + unpostedSQL
 
 const endedWithUnpostedGatesSQL = `SELECT` + deploymentColumns + deploymentTables + `
 WHERE d.state IN ('succeeded', 'failed', 'cancelled', 'superseded', 'skipped')
@@ -160,14 +161,7 @@ func (s *Store) RecordGateResult(ctx context.Context, r core.GateResult, leaseHo
 		if upsertErr != nil || !changed {
 			return upsertErr
 		}
-		data, err := json.Marshal(gateEventData{Gate: stored.Name, Type: stored.Type, Phase: stored.Phase, Status: stored.Status})
-		if err != nil {
-			return fmt.Errorf("encode gate event: %w", err)
-		}
-		if _, err := tx.db.Exec(ctx, insertGateEventSQL, r.DeploymentID, stored.Name+" "+string(stored.Status), string(data)); err != nil {
-			return fmt.Errorf("record gate event: %w", err)
-		}
-		return nil
+		return tx.recordGateEvent(ctx, stored)
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == foreignKeyViolation {
@@ -177,6 +171,17 @@ func (s *Store) RecordGateResult(ctx context.Context, r core.GateResult, leaseHo
 		return core.GateResult{}, false, fmt.Errorf("record gate %s for deployment %d: %w", r.Name, r.DeploymentID, err)
 	}
 	return stored, changed, nil
+}
+
+func (s *Store) recordGateEvent(ctx context.Context, r core.GateResult) error {
+	data, err := json.Marshal(gateEventData{Gate: r.Name, Type: r.Type, Phase: r.Phase, Status: r.Status})
+	if err != nil {
+		return fmt.Errorf("encode gate event: %w", err)
+	}
+	if _, err := s.db.Exec(ctx, insertGateEventSQL, r.DeploymentID, r.Name+" "+string(r.Status), string(data)); err != nil {
+		return fmt.Errorf("record gate event: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) deploymentEnded(ctx context.Context, id core.DeploymentID) (bool, error) {
@@ -215,13 +220,7 @@ func (s *Store) upsertGateResult(ctx context.Context, r core.GateResult, evidenc
 }
 
 func (s *Store) ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error) {
-	rows, err := s.db.Query(ctx, selectGateResultsSQL, id)
-	if err != nil {
-		return nil, fmt.Errorf("list gate results for deployment %d: %w", id, err)
-	}
-	results, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.GateResult, error) {
-		return scanGateResult(row)
-	})
+	results, err := s.queryGateResults(ctx, selectGateResultsSQL, id)
 	if err != nil {
 		return nil, fmt.Errorf("list gate results for deployment %d: %w", id, err)
 	}
@@ -229,24 +228,14 @@ func (s *Store) ListGateResults(ctx context.Context, id core.DeploymentID) ([]co
 }
 
 func (s *Store) ListGateResultsFor(ctx context.Context, ids []core.DeploymentID) (map[core.DeploymentID][]core.GateResult, error) {
-	out := map[core.DeploymentID][]core.GateResult{}
 	if len(ids) == 0 {
-		return out, nil
+		return map[core.DeploymentID][]core.GateResult{}, nil
 	}
-	rows, err := s.db.Query(ctx, selectGateResultsForSQL, ids)
+	results, err := s.queryGateResults(ctx, selectGateResultsForSQL, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list gate results: %w", err)
 	}
-	results, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.GateResult, error) {
-		return scanGateResult(row)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list gate results: %w", err)
-	}
-	for _, r := range results {
-		out[r.DeploymentID] = append(out[r.DeploymentID], r)
-	}
-	return out, nil
+	return byDeployment(results), nil
 }
 
 func (s *Store) SettleEndedGates(ctx context.Context, within time.Duration) (int64, error) {
@@ -266,20 +255,11 @@ func (s *Store) EndedWithUnpostedGates(ctx context.Context, apps []string, withi
 	for i, d := range deployments {
 		ids[i] = d.ID
 	}
-	rows, err := s.db.Query(ctx, selectUnpostedGatesSQL, ids)
+	results, err := s.queryGateResults(ctx, selectUnpostedGatesSQL, ids)
 	if err != nil {
 		return nil, fmt.Errorf("unposted gates of ended deployments: %w", err)
 	}
-	results, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.GateResult, error) {
-		return scanGateResult(row)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("unposted gates of ended deployments: %w", err)
-	}
-	unposted := map[core.DeploymentID][]core.GateResult{}
-	for _, r := range results {
-		unposted[r.DeploymentID] = append(unposted[r.DeploymentID], r)
-	}
+	unposted := byDeployment(results)
 	out := make([]core.PendingGates, 0, len(deployments))
 	for _, d := range deployments {
 		if len(unposted[d.ID]) > 0 {
@@ -328,6 +308,24 @@ func validateGateResult(r core.GateResult) (json.RawMessage, error) {
 		evidence = json.RawMessage(`{}`)
 	}
 	return evidence, errors.Join(errs...)
+}
+
+func (s *Store) queryGateResults(ctx context.Context, sql string, args ...any) ([]core.GateResult, error) {
+	rows, err := s.db.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.GateResult, error) {
+		return scanGateResult(row)
+	})
+}
+
+func byDeployment(results []core.GateResult) map[core.DeploymentID][]core.GateResult {
+	out := map[core.DeploymentID][]core.GateResult{}
+	for _, r := range results {
+		out[r.DeploymentID] = append(out[r.DeploymentID], r)
+	}
+	return out
 }
 
 func scanGateResult(row pgx.Row) (core.GateResult, error) {
