@@ -90,6 +90,7 @@ type SyncStatus struct {
 	OperationPhase     string
 	OperationMessage   string
 	OperationStartedAt time.Time
+	LastOperation      []string
 	Health             Health
 	HealthStale        bool
 	Failure            *SyncFailure

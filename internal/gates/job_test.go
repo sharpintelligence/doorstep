@@ -768,3 +768,176 @@ func TestJobGateApplicationReadError(t *testing.T) {
 		t.Errorf("read the Job %d times after the Application read failed", n)
 	}
 }
+
+func TestJobGateSyncedWithoutOperation(t *testing.T) {
+	t.Parallel()
+
+	pin := "fedcba9876543210fedcba9876543210fedcba98"
+	atPin := func(mutate func(*gates.Application)) gates.Application {
+		app := gates.Application{SyncStatus: gates.SyncSynced, Health: gates.HealthHealthy, Revision: pin, Revisions: []string{pin}, LastOperation: []string{"abc123"}}
+		if mutate != nil {
+			mutate(&app)
+		}
+		return app
+	}
+	pinned := deployment(core.KindDeploy)
+	pinned.PinCommitSHA = pin
+	succeeded := hookJob(func(j *gates.Job) { j.Complete, j.Succeeded = true, 1 })
+	tests := []struct {
+		name        string
+		app         gates.Application
+		deployment  core.Deployment
+		staging     bool
+		job         gates.Job
+		jobErr      error
+		wantStatus  core.GateStatus
+		wantState   string
+		wantClass   core.FailureClass
+		wantMessage string
+	}{
+		{
+			name:        "a new hook Argo CD never ran fails as configuration",
+			app:         atPin(nil),
+			deployment:  pinned,
+			jobErr:      gates.ErrJobNotFound,
+			wantStatus:  core.GateFailed,
+			wantState:   "no_sync",
+			wantClass:   core.FailureConfiguration,
+			wantMessage: "Argo CD synced Application argocd/web-prod to pin commit " + pin + " without a sync operation, because nothing it compares changed (it does not compare hooks), so Job web-prod/smoke-test did not run for this deploy; sync the Application in Argo CD to run it",
+		},
+		{
+			name:        "an earlier deploy's success fails as configuration",
+			app:         atPin(nil),
+			deployment:  pinned,
+			job:         succeeded,
+			wantStatus:  core.GateFailed,
+			wantState:   "no_sync",
+			wantClass:   core.FailureConfiguration,
+			wantMessage: "without a sync operation",
+		},
+		{
+			name: "the pin in any source of a multi-source Application counts",
+			app: atPin(func(a *gates.Application) {
+				a.Revisions = []string{"0.4.2", strings.ToUpper(pin)}
+				a.Revision = strings.Join(a.Revisions, ", ")
+			}),
+			deployment: pinned,
+			jobErr:     gates.ErrJobNotFound,
+			wantStatus: core.GateFailed,
+			wantState:  "no_sync",
+			wantClass:  core.FailureConfiguration,
+		},
+		{
+			name:       "no operation ever recorded fails as configuration",
+			app:        atPin(func(a *gates.Application) { a.LastOperation = nil }),
+			deployment: pinned,
+			jobErr:     gates.ErrJobNotFound,
+			wantStatus: core.GateFailed,
+			wantState:  "no_sync",
+			wantClass:  core.FailureConfiguration,
+		},
+		{
+			name: "another source moving after a sync of the pin stays pending",
+			app: atPin(func(a *gates.Application) {
+				a.Revisions, a.LastOperation = []string{pin, "0.4.3"}, []string{pin, "0.4.2"}
+				a.Revision = strings.Join(a.Revisions, ", ")
+			}),
+			deployment:  pinned,
+			job:         hookJob(func(j *gates.Job) { j.Active = 1 }),
+			wantStatus:  core.GatePending,
+			wantState:   "no_operation",
+			wantMessage: "Argo CD reports no sync operation",
+		},
+		{
+			name: "an operation still running when Argo CD reached the pin stays pending",
+			app: atPin(func(a *gates.Application) {
+				a.OperationPhase, a.OperationStartedAt = gates.OperationRunning, syncStarted
+			}),
+			deployment:  pinned,
+			jobErr:      gates.ErrJobNotFound,
+			wantStatus:  core.GatePending,
+			wantState:   "not_found",
+			wantMessage: "waiting for Argo CD to create it",
+		},
+		{
+			name:        "a later revision without an operation stays pending",
+			app:         atPin(func(a *gates.Application) { a.Revision, a.Revisions = "abc123", []string{"abc123"} }),
+			deployment:  pinned,
+			job:         succeeded,
+			wantStatus:  core.GatePending,
+			wantState:   "no_operation",
+			wantMessage: "Argo CD reports no sync operation",
+		},
+		{
+			name:        "out of sync at the pin stays pending",
+			app:         atPin(func(a *gates.Application) { a.SyncStatus = gates.SyncOutOfSync }),
+			deployment:  pinned,
+			jobErr:      gates.ErrJobNotFound,
+			wantStatus:  core.GatePending,
+			wantState:   "no_operation",
+			wantMessage: "Argo CD reports no sync operation",
+		},
+		{
+			name:        "a deploy without a pin commit stays pending",
+			app:         atPin(nil),
+			deployment:  deployment(core.KindDeploy),
+			jobErr:      gates.ErrJobNotFound,
+			wantStatus:  core.GatePending,
+			wantState:   "no_operation",
+			wantMessage: "Argo CD reports no sync operation",
+		},
+		{
+			name:        "a staging run stays pending",
+			app:         atPin(nil),
+			deployment:  pinned,
+			staging:     true,
+			jobErr:      gates.ErrJobNotFound,
+			wantStatus:  core.GatePending,
+			wantState:   "no_operation",
+			wantMessage: "Argo CD reports no sync operation",
+		},
+		{
+			name:        "an unreachable repository stays pending",
+			app:         unreachable(atPin(nil)),
+			deployment:  pinned,
+			jobErr:      gates.ErrJobNotFound,
+			wantStatus:  core.GatePending,
+			wantState:   "repository_unreachable",
+			wantMessage: "cannot be judged yet",
+		},
+		{
+			name: "a sync of the pin judges the Job",
+			app: atPin(func(a *gates.Application) {
+				a.OperationPhase, a.OperationStartedAt = gates.OperationSucceeded, syncStarted
+			}),
+			deployment:  pinned,
+			job:         succeeded,
+			wantStatus:  core.GatePassed,
+			wantState:   "succeeded",
+			wantMessage: "Job web-prod/smoke-test succeeded",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			reader := &fakeJobs{}
+			reader.set(tt.job, tt.jobErr)
+			apps := &fakeApplications{}
+			apps.set(tt.app, nil)
+			req := gates.Request{Deployment: tt.deployment, Phase: core.GatePhaseAfter}
+			if tt.staging {
+				req.Phase, req.Staging = core.GatePhaseStaging, &core.StagingRun{App: "web", Deployment: tt.deployment.ID, Nonce: "0123abcd"}
+			}
+			ev, err := jobGateWith(t, reader, apps, jobConfig("")).Evaluate(t.Context(), req)
+			if err != nil {
+				t.Fatalf("Evaluate: %v", err)
+			}
+			if ev.Status != tt.wantStatus || ev.FailureClass != tt.wantClass || !strings.Contains(ev.Message, tt.wantMessage) {
+				t.Fatalf("Evaluate = %s %q %q, want %s %q %q", ev.Status, ev.FailureClass, ev.Message, tt.wantStatus, tt.wantClass, tt.wantMessage)
+			}
+			if state := evidenceMap(t, ev)["state"]; state != tt.wantState {
+				t.Errorf("evidence state = %v, want %s", state, tt.wantState)
+			}
+		})
+	}
+}

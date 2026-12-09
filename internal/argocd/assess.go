@@ -47,6 +47,9 @@ func assessCandidates(app application, pin string, candidates []string, contains
 		Revisions: slices.Clone(revisions),
 		Health:    appHealth(app, now),
 	}
+	if op := app.Status.OperationState; op != nil {
+		status.LastOperation = op.revisions(app.multiSource())
+	}
 	if op := currentOperation(app); op != nil {
 		status.OperationPhase = op.Phase
 		status.OperationMessage = cut(op.Message)

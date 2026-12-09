@@ -98,3 +98,30 @@ func TestAggregateGateStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestGateOutcomeFailureClass(t *testing.T) {
+	t.Parallel()
+
+	failed := GateResult{Status: GateFailed}
+	configuration := GateResult{Status: GateFailed, FailureClass: FailureConfiguration}
+	tests := []struct {
+		name    string
+		results []GateResult
+		want    FailureClass
+	}{
+		{name: "no results", want: FailureVersion},
+		{name: "a failed gate", results: []GateResult{failed}, want: FailureVersion},
+		{name: "a gate failed as configuration", results: []GateResult{{Status: GatePassed}, configuration}, want: FailureConfiguration},
+		{name: "every failed gate failed as configuration", results: []GateResult{configuration, {Status: GatePending}, configuration}, want: FailureConfiguration},
+		{name: "one gate failed on the version", results: []GateResult{configuration, failed}, want: FailureVersion},
+		{name: "a class on a gate that did not fail", results: []GateResult{{Status: GatePassed, FailureClass: FailureConfiguration}, failed}, want: FailureVersion},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := (GateOutcome{Status: GateFailed, Results: tt.results}).FailureClass(); got != tt.want {
+				t.Errorf("FailureClass() = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}

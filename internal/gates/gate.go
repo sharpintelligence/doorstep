@@ -22,11 +22,12 @@ type Request struct {
 }
 
 type Evaluation struct {
-	Status   core.GateStatus
-	Message  string
-	Evidence json.RawMessage
-	Progress string
-	Deadline time.Time
+	Status       core.GateStatus
+	Message      string
+	Evidence     json.RawMessage
+	FailureClass core.FailureClass
+	Progress     string
+	Deadline     time.Time
 }
 
 type Binding struct {

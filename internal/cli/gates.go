@@ -141,10 +141,12 @@ func (a argoApplications) Application(ctx context.Context, namespace, name strin
 	return gates.Application{
 		SyncStatus:            gateSyncStatus(status.State),
 		Revision:              status.Revision,
+		Revisions:             status.Revisions,
 		Health:                gateHealth(status.Health.Status),
 		HealthMessage:         status.Health.Message,
 		OperationPhase:        status.OperationPhase,
 		OperationStartedAt:    status.OperationStartedAt,
+		LastOperation:         status.LastOperation,
 		RepositoryUnreachable: repositoryUnreachable(status.Failure),
 	}, nil
 }

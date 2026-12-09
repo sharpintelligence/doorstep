@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ const (
 	jobStateTerminating   = "terminating"
 	jobStateNotAHook      = "not_a_hook"
 	jobStateNoOperation   = "no_operation"
+	jobStateNoSync        = "no_sync"
 	jobStateStale         = "stale"
 	jobStateSyncFailed    = "sync_failed"
 	jobStateSucceeded     = "succeeded"
@@ -99,6 +101,7 @@ type jobObservation struct {
 	job   Job
 	found bool
 	app   Application
+	pin   string
 }
 
 func (d JobGateDeps) newJob(app config.App, gate config.Gate) (Gate, error) {
@@ -148,11 +151,18 @@ func (g jobGate) Evaluate(ctx context.Context, req Request) (Evaluation, error) 
 		return Evaluation{}, fmt.Errorf("read Job %s: %w", g.ref, err)
 	}
 	o := jobObservation{job: job, found: found, app: app}
+	if req.Staging == nil {
+		o.pin = req.Deployment.PinCommitSHA
+	}
 	ev := g.evidence(o)
 	ev.outageEvidence = previous.observed(app.RepositoryUnreachable, now)
 	status, state, message := g.judge(o)
 	ev.State = state
-	return g.evaluation(req, ev, status, message)
+	result, err := g.evaluation(req, ev, status, message)
+	if state == jobStateNoSync {
+		result.FailureClass = core.FailureConfiguration
+	}
+	return result, err
 }
 
 func (g jobGate) evaluation(req Request, ev jobEvidence, status core.GateStatus, message string) (Evaluation, error) {
@@ -192,6 +202,9 @@ func (g jobGate) judge(o jobObservation) (core.GateStatus, string, string) {
 
 func (g jobGate) judgeMissingRun(o jobObservation) (core.GateStatus, string, string) {
 	switch phase := o.app.OperationPhase; {
+	case o.syncedWithoutOperation():
+		return core.GateFailed, jobStateNoSync, fmt.Sprintf("Argo CD synced Application %s to pin commit %s without a sync operation, because nothing it compares changed (it does not compare hooks), so Job %s did not run for this deploy; sync the Application in Argo CD to run it",
+			g.application, o.pin, g.ref)
 	case o.app.OperationStartedAt.IsZero():
 		return core.GatePending, jobStateNoOperation, fmt.Sprintf("Argo CD reports no sync operation for Application %s, so Job %s cannot be tied to this deploy", g.application, g.ref)
 	case phase == OperationFailed || phase == OperationError:
@@ -202,6 +215,15 @@ func (g jobGate) judgeMissingRun(o jobObservation) (core.GateStatus, string, str
 		return core.GatePending, jobStateStale, fmt.Sprintf("Job %s was created at %s, before the latest Argo CD sync started at %s; waiting for Argo CD to rerun it",
 			g.ref, timestamp(o.job.CreatedAt), timestamp(o.app.OperationStartedAt))
 	}
+}
+
+func (o jobObservation) syncedWithoutOperation() bool {
+	return o.pin != "" && o.app.OperationPhase == "" && o.app.OperationStartedAt.IsZero() && o.app.SyncStatus == SyncSynced &&
+		containsRevision(o.app.Revisions, o.pin) && !containsRevision(o.app.LastOperation, o.pin)
+}
+
+func containsRevision(revisions []string, want string) bool {
+	return slices.ContainsFunc(revisions, func(r string) bool { return strings.EqualFold(r, want) })
 }
 
 func jobRuntime(job Job) (time.Duration, bool) {

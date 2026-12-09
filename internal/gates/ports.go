@@ -62,10 +62,12 @@ type ApplicationReader interface {
 type Application struct {
 	SyncStatus            string
 	Revision              string
+	Revisions             []string
 	Health                string
 	HealthMessage         string
 	OperationPhase        string
 	OperationStartedAt    time.Time
+	LastOperation         []string
 	RepositoryUnreachable string
 }
 

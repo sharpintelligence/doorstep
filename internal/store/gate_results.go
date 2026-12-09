@@ -16,11 +16,11 @@ import (
 
 const foreignKeyViolation = "23503"
 
-const gateResultColumns = `deployment_id, name, type, phase, status, message, evidence, started_at, finished_at, updated_at`
+const gateResultColumns = `deployment_id, name, type, phase, status, message, evidence, coalesce(failure_class, ''), started_at, finished_at, updated_at`
 
 const insertGateResultSQL = `
-INSERT INTO gate_results (deployment_id, name, type, phase, status, message, evidence, finished_at)
-VALUES ($1, $2, $3, $4, $5::text, $6, $7::jsonb, CASE WHEN $5::text = 'pending' THEN NULL ELSE now() END)
+INSERT INTO gate_results (deployment_id, name, type, phase, status, message, evidence, failure_class, finished_at)
+VALUES ($1, $2, $3, $4, $5::text, $6, $7::jsonb, NULLIF($8::text, ''), CASE WHEN $5::text = 'pending' THEN NULL ELSE now() END)
 ON CONFLICT (deployment_id, name) DO NOTHING
 RETURNING ` + gateResultColumns
 
@@ -34,6 +34,7 @@ UPDATE gate_results AS g SET
     status = $5::text,
     message = $6,
     evidence = $7::jsonb,
+    failure_class = NULLIF($8::text, ''),
     started_at = CASE
         WHEN g.status <> 'pending' AND $5::text = 'pending' THEN now()
         ELSE g.started_at
@@ -197,7 +198,7 @@ func (s *Store) deploymentEnded(ctx context.Context, id core.DeploymentID) (bool
 }
 
 func (s *Store) upsertGateResult(ctx context.Context, r core.GateResult, evidence json.RawMessage) (core.GateResult, bool, error) {
-	args := []any{r.DeploymentID, r.Name, r.Type, r.Phase, r.Status, r.Message, string(evidence)}
+	args := []any{r.DeploymentID, r.Name, r.Type, r.Phase, r.Status, r.Message, string(evidence), r.FailureClass}
 	inserted, err := scanGateResult(s.db.QueryRow(ctx, insertGateResultSQL, args...))
 	if err == nil {
 		return inserted, true, nil
@@ -303,6 +304,9 @@ func validateGateResult(r core.GateResult) (json.RawMessage, error) {
 	if err := core.ValidateGateEvidence(r.Evidence); err != nil {
 		errs = append(errs, err)
 	}
+	if r.FailureClass != "" && (r.FailureClass != core.FailureConfiguration || r.Status != core.GateFailed) {
+		errs = append(errs, fmt.Errorf("gate failure class %q on a %s gate; only a failed gate may be failed as %s", r.FailureClass, r.Status, core.FailureConfiguration))
+	}
 	evidence := r.Evidence
 	if len(evidence) == 0 {
 		evidence = json.RawMessage(`{}`)
@@ -334,7 +338,7 @@ func scanGateResult(row pgx.Row) (core.GateResult, error) {
 		evidence []byte
 	)
 	if err := row.Scan(
-		&r.DeploymentID, &r.Name, &r.Type, &r.Phase, &r.Status, &r.Message, &evidence,
+		&r.DeploymentID, &r.Name, &r.Type, &r.Phase, &r.Status, &r.Message, &evidence, &r.FailureClass,
 		&r.StartedAt, &r.FinishedAt, &r.UpdatedAt,
 	); err != nil {
 		return core.GateResult{}, err

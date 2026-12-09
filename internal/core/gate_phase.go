@@ -37,4 +37,18 @@ func AggregateGateStatus(results []GateResult) GateStatus {
 	return status
 }
 
+func (o GateOutcome) FailureClass() FailureClass {
+	class := FailureVersion
+	for _, r := range o.Results {
+		if r.Status != GateFailed {
+			continue
+		}
+		if r.FailureClass != FailureConfiguration {
+			return FailureVersion
+		}
+		class = FailureConfiguration
+	}
+	return class
+}
+
 const StagingLockGate = "staging-lock"
