@@ -9,10 +9,9 @@ import (
 )
 
 const (
-	reportEndedInterval = 5 * time.Minute
-	reportEndedWithin   = 7 * 24 * time.Hour
-	reportEndedSettled  = 2 * time.Minute
-	reportEndedBatch    = 50
+	reportEndedWithin  = 7 * 24 * time.Hour
+	reportEndedSettled = 2 * time.Minute
+	reportEndedBatch   = 50
 )
 
 type unreportedDeployments interface {
@@ -25,18 +24,9 @@ type endedReporter interface {
 }
 
 func reportEndedDeployments(reporter endedReporter, ended unreportedDeployments, logger *slog.Logger) func(context.Context) error {
-	return func(ctx context.Context) error {
-		ticker := time.NewTicker(reportEndedInterval)
-		defer ticker.Stop()
-		for {
-			reportEnded(ctx, reporter, ended, logger)
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-ticker.C:
-			}
-		}
-	}
+	return sweepEvery(endedSweepInterval, func(ctx context.Context) {
+		reportEnded(ctx, reporter, ended, logger)
+	})
 }
 
 func reportEnded(ctx context.Context, reporter endedReporter, ended unreportedDeployments, logger *slog.Logger) {

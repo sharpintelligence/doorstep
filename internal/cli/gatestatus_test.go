@@ -286,7 +286,7 @@ func TestSettleEnded(t *testing.T) {
 	}
 }
 
-func TestSettleEndedAtStartRunsUntilShutdown(t *testing.T) {
+func TestSettleEndedPeriodicallyRunsAtStartUntilShutdown(t *testing.T) {
 	t.Parallel()
 
 	mirror, err := newGateStatusMirror(config.Catalog{}, config.Default(), &github.App{}, gateResults{}, nil, nil)
@@ -297,15 +297,15 @@ func TestSettleEndedAtStartRunsUntilShutdown(t *testing.T) {
 	store := &endedStore{}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error)
-	go func() { done <- settleEndedAtStart(mirror, store, slog.New(slog.DiscardHandler))(ctx) }()
+	go func() { done <- settleEndedPeriodically(mirror, store, slog.New(slog.DiscardHandler))(ctx) }()
 	select {
 	case err := <-done:
-		t.Fatalf("settleEndedAtStart returned %v before shutdown", err)
+		t.Fatalf("settleEndedPeriodically returned %v before shutdown", err)
 	case <-time.After(50 * time.Millisecond):
 	}
 	cancel()
 	if err := <-done; err != nil {
-		t.Errorf("settleEndedAtStart = %v, want nil", err)
+		t.Errorf("settleEndedPeriodically = %v, want nil", err)
 	}
 	if store.within != settleEndedWithin {
 		t.Errorf("within = %s, want the sweep to have run", store.within)

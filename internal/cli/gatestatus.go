@@ -44,12 +44,10 @@ type endedDeployments interface {
 	EndedWithUnpostedGates(ctx context.Context, apps []string, within time.Duration, limit int) ([]core.PendingGates, error)
 }
 
-func settleEndedAtStart(mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) func(context.Context) error {
-	return func(ctx context.Context) error {
+func settleEndedPeriodically(mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) func(context.Context) error {
+	return sweepEvery(endedSweepInterval, func(ctx context.Context) {
 		settleEnded(ctx, mirror, ended, logger)
-		<-ctx.Done()
-		return nil
-	}
+	})
 }
 
 func settleEnded(ctx context.Context, mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) {

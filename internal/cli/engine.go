@@ -147,7 +147,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 		func(ctx context.Context) error {
 			return e.RunStagingSweep(ctx, in.store, engine.DefaultStagingSweepInterval)
 		},
-		settleEndedAtStart(statusMirror, in.store, in.logger),
+		settleEndedPeriodically(statusMirror, in.store, in.logger),
 	}
 	var drains []func(context.Context) error
 	if statusMirror != nil {
