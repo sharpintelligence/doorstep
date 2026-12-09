@@ -101,6 +101,42 @@ func TestSoakGate(t *testing.T) {
 			},
 		},
 		{
+			name: "an unreachable repository restarts the soak",
+			steps: []appStep{
+				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},
+				{
+					advance: 9 * time.Minute, app: unreachableApp, wantStatus: core.GatePending,
+					wantMessage: "soak restarts once Argo CD can judge the Application; waiting for Argo CD Application argocd/web-prod, which cannot be judged yet: Argo CD cannot reach",
+					wantFields:  map[string]any{"healthy_since": nil, "until": nil, "repository_unreachable_at": "2026-11-23T12:09:00Z"},
+				},
+				{advance: 2 * time.Minute, app: unreachableApp, wantStatus: core.GatePending, wantFields: map[string]any{"healthy_since": nil}},
+				{
+					advance: time.Minute, app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started", wantMessage: "soaking until 2026-11-23T12:22:00Z",
+					wantFields: map[string]any{"healthy_since": "2026-11-23T12:12:00Z", "repository_unreachable_at": "2026-11-23T12:11:00Z"},
+				},
+				{advance: 10*time.Minute - time.Second, app: healthyApp, wantStatus: core.GatePending},
+				{advance: time.Second, app: healthyApp, wantStatus: core.GatePassed},
+			},
+		},
+		{
+			name: "an unreachable repository restarts the grace",
+			steps: []appStep{
+				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},
+				{advance: time.Minute, app: degradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": t1}},
+				{advance: 30 * time.Second, app: unreachableApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil}},
+				{advance: time.Hour, app: unreachableApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil}},
+				{advance: 10 * time.Second, app: degradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": "2026-11-23T13:01:40Z"}},
+			},
+		},
+		{
+			name: "degraded while the repository is unreachable never fails",
+			steps: []appStep{
+				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},
+				{advance: time.Minute, app: unreachableDegradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil}},
+				{advance: 5 * time.Minute, app: unreachableDegradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil}},
+			},
+		},
+		{
 			name: "missing application waits and keeps the clock",
 			steps: []appStep{
 				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},

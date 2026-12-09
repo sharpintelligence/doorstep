@@ -1,7 +1,7 @@
 # 0011: Built-in gates and deploy schedules
 
 - Status: Accepted
-- Date: 2026-12-05
+- Date: 2026-12-09
 
 ## Context
 
@@ -27,8 +27,8 @@ Several choices are costly to reverse: the schedule format enters every configur
 - **Rollbacks pass schedules by default.** The schedule gate is registered without `SkipOnRollback` and returns `skipped for rollback` itself unless `apply_to_rollbacks: true`.
 - **Cron parsing uses `github.com/robfig/cron/v3`**, parser only: five fields, no descriptors (`@daily`, `@every`), `TZ=`/`CRON_TZ=` prefixes rejected so the zone comes only from configuration. It sits behind the leaf package `internal/windows`, used by `config` to validate and `gates` to evaluate. Time zones are IANA names; `Local` is rejected; `time/tzdata` is embedded.
 - **Gates own their ports**: `TrackedChecks` (`*store.Store`), optional `LiveChecks` (intake's check source and evaluation rules), `FreezeReader` (`*locks.Service`) and `ApplicationReader`, which returns a gates-owned `Application` of plain strings (sync status, revision, health, health message, operation phase) and `ErrApplicationNotFound`. The composition root adapts `argocd` to it.
-- **Health policy.** Passed when `Synced`, `Healthy` and no operation `Running`. Failed only when `Degraded` is observed one minute or more after first seen (`degraded_since` in evidence). `degraded_since` is carried through every state that is not synced and healthy and cleared only by a synced and healthy observation, so a workload flapping between `Degraded` and `Progressing` fails after the grace rather than at the timeout. Everything else is pending until the timeout. The revision is not compared with the pin commit; that is the engine's syncing step.
-- **Soak policy.** The soak gate reads the Application itself. Its clock starts at the first synced-and-healthy observation (`healthy_since`), is not reset by `Progressing` or `OutOfSync`, is reset by any `Degraded` observation, and is carried only from a `pending` previous result. It passes once `duration` has elapsed and the Application is healthy at that moment, and fails on the same one-minute `Degraded` grace.
+- **Health policy.** Passed when `Synced`, `Healthy` and no operation `Running`. Failed only when `Degraded` is observed one minute or more after first seen (`degraded_since` in evidence). `degraded_since` is carried through every state that is not synced and healthy and cleared only by a synced and healthy observation, so a workload flapping between `Degraded` and `Progressing` fails after the grace rather than at the timeout. Everything else is pending until the timeout. The revision is not compared with the pin commit; that is the engine's syncing step. While Argo CD cannot reach a repository, the Application is not judged at all and `degraded_since` is cleared ([ADR 0017](0017-retry-before-rollback.md), decision 4).
+- **Soak policy.** The soak gate reads the Application itself. Its clock starts at the first synced-and-healthy observation (`healthy_since`), is not reset by `Progressing` or `OutOfSync`, is reset by any `Degraded` observation, and is carried only from a `pending` previous result. It passes once `duration` has elapsed and the Application is healthy at that moment, and fails on the same one-minute `Degraded` grace. While Argo CD cannot reach a repository the clock is reset as for `Degraded`, but nothing fails ([ADR 0017](0017-retry-before-rollback.md), decision 4).
 - **One injected clock.** Gates take `Now` from `Builtins` and store timestamps as RFC 3339 UTC.
 
 ## Options considered

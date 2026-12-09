@@ -40,8 +40,9 @@ func (g soakGate) Evaluate(ctx context.Context, req Request) (Evaluation, error)
 	}
 	now := g.now()
 	ev := soakEvidence{appEvidence: o.evidence(ref), Soak: g.duration.String()}
+	o.carry(&ev.appEvidence, previous.appEvidence, now)
 	healthySince, soaking := parseTimestamp(previous.HealthySince)
-	if soaking && (healthySince.After(now) || o.condition == appDegraded) {
+	if soaking && (healthySince.After(now) || o.condition == appDegraded || o.condition == appUnreachable) {
 		soaking = false
 	}
 	progress := ""
@@ -71,8 +72,9 @@ func (g soakGate) Evaluate(ctx context.Context, req Request) (Evaluation, error)
 			status = core.GateFailed
 			message = withDetail(fmt.Sprintf("%s for %s while soaking", o.failure, g.grace), o.app.HealthMessage)
 		}
+	case appUnreachable:
+		message = "soak restarts once Argo CD can judge the Application; " + o.message
 	case appWaiting:
-		ev.DegradedSince = carriedDegradedSince(previous.DegradedSince, now)
 	}
 	evidence, err := marshalEvidence(ev)
 	if err != nil {

@@ -60,12 +60,13 @@ type ApplicationReader interface {
 }
 
 type Application struct {
-	SyncStatus         string
-	Revision           string
-	Health             string
-	HealthMessage      string
-	OperationPhase     string
-	OperationStartedAt time.Time
+	SyncStatus            string
+	Revision              string
+	Health                string
+	HealthMessage         string
+	OperationPhase        string
+	OperationStartedAt    time.Time
+	RepositoryUnreachable string
 }
 
 type JobReader interface {

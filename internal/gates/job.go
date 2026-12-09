@@ -28,11 +28,13 @@ const (
 	jobStateFailed        = "failed"
 	jobStateSuspended     = "suspended"
 	jobStateActive        = "active"
+	jobStateUnreachable   = "repository_unreachable"
 )
 
 type JobGateDeps struct {
 	Jobs         JobReader
 	Applications ApplicationReader
+	Now          func() time.Time
 }
 
 func RegisterJobGate(r *Registry, deps JobGateDeps) error {
@@ -43,6 +45,9 @@ func RegisterJobGate(r *Registry, deps JobGateDeps) error {
 		return errors.New("register job gate: the job gate needs a job reader")
 	case deps.Applications == nil:
 		return errors.New("register job gate: the job gate needs an Argo CD application reader")
+	}
+	if deps.Now == nil {
+		deps.Now = time.Now
 	}
 	if err := r.Register(config.GateJob, Definition{Kind: metrics.GateKindJob, SkipOnRollback: true, New: deps.newJob}); err != nil {
 		return fmt.Errorf("register job gate: %w", err)
@@ -65,9 +70,11 @@ type jobGate struct {
 	logs         config.JobGate
 	reader       JobReader
 	applications ApplicationReader
+	now          func() time.Time
 }
 
 type jobEvidence struct {
+	outageEvidence
 	Job                string `json:"job"`
 	Found              bool   `json:"found"`
 	UID                string `json:"uid,omitempty"`
@@ -104,6 +111,7 @@ func (d JobGateDeps) newJob(app config.App, gate config.Gate) (Gate, error) {
 		logs:         *gate.Job,
 		reader:       d.Jobs,
 		applications: d.Applications,
+		now:          d.Now,
 	}, nil
 }
 
@@ -120,9 +128,12 @@ func (g jobGate) forRequest(req Request) jobGate {
 
 func (g jobGate) Evaluate(ctx context.Context, req Request) (Evaluation, error) {
 	g = g.forRequest(req)
+	previous := pendingState[jobEvidence](req.Previous)
+	now := g.now()
 	app, err := g.applications.Application(ctx, g.application.namespace, g.application.name)
 	if errors.Is(err, ErrApplicationNotFound) {
 		ev := jobEvidence{Job: g.ref.String(), Application: g.application.String(), State: jobStateNoApplication}
+		ev.outageEvidence = previous.observed("", now)
 		return g.evaluation(req, ev, core.GatePending, fmt.Sprintf("Argo CD Application %s not found", g.application))
 	}
 	if err != nil {
@@ -138,6 +149,7 @@ func (g jobGate) Evaluate(ctx context.Context, req Request) (Evaluation, error) 
 	}
 	o := jobObservation{job: job, found: found, app: app}
 	ev := g.evidence(o)
+	ev.outageEvidence = previous.observed(app.RepositoryUnreachable, now)
 	status, state, message := g.judge(o)
 	ev.State = state
 	return g.evaluation(req, ev, status, message)
@@ -155,6 +167,8 @@ func (g jobGate) evaluation(req Request, ev jobEvidence, status core.GateStatus,
 func (g jobGate) judge(o jobObservation) (core.GateStatus, string, string) {
 	ref, job := g.ref, o.job
 	switch {
+	case o.app.RepositoryUnreachable != "":
+		return core.GatePending, jobStateUnreachable, withDetail(fmt.Sprintf("waiting for Argo CD Application %s, which cannot be judged yet, before judging Job %s", g.application, ref), o.app.RepositoryUnreachable)
 	case o.found && job.Deleting:
 		return core.GatePending, jobStateTerminating, fmt.Sprintf("Job %s is being replaced; waiting for Argo CD to recreate it", ref)
 	case o.found && !isPostSyncHook(job.Annotations):

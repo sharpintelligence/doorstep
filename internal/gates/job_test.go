@@ -466,7 +466,7 @@ func jobPlan(t *testing.T, reader gates.JobReader, f *builtinFakes) gates.Plan {
 	if err := gates.RegisterBuiltins(r, f.deps()); err != nil {
 		t.Fatalf("RegisterBuiltins: %v", err)
 	}
-	if err := gates.RegisterJobGate(r, gates.JobGateDeps{Jobs: reader, Applications: f.apps}); err != nil {
+	if err := gates.RegisterJobGate(r, gates.JobGateDeps{Jobs: reader, Applications: f.apps, Now: f.clock.Now}); err != nil {
 		t.Fatalf("RegisterJobGate: %v", err)
 	}
 	plans, err := r.Plans(catalog)
@@ -692,6 +692,30 @@ func TestJobGateFreshness(t *testing.T) {
 			wantMessage: "is being replaced",
 		},
 		{
+			name:        "a success older than a sync errored on an unreachable repository is pending",
+			app:         unreachable(operation(gates.OperationError, afterJob)),
+			job:         succeeded,
+			wantStatus:  core.GatePending,
+			wantState:   "repository_unreachable",
+			wantMessage: "waiting for Argo CD Application argocd/web-prod, which cannot be judged yet, before judging Job web-prod/smoke-test: Argo CD cannot reach the repository: sync operation errored: git fetch: i/o timeout",
+		},
+		{
+			name:        "a missing Job while the repository is unreachable is pending",
+			app:         unreachable(operation(gates.OperationFailed, syncStarted)),
+			jobErr:      gates.ErrJobNotFound,
+			wantStatus:  core.GatePending,
+			wantState:   "repository_unreachable",
+			wantMessage: "cannot be judged yet",
+		},
+		{
+			name:        "a fresh result waits while the repository is unreachable",
+			app:         unreachable(syncedApp),
+			job:         hookJob(func(j *gates.Job) { j.FailedCondition = true }),
+			wantStatus:  core.GatePending,
+			wantState:   "repository_unreachable",
+			wantMessage: "cannot be judged yet",
+		},
+		{
 			name:        "a missing Application is pending",
 			appErr:      fmt.Errorf("get: %w", gates.ErrApplicationNotFound),
 			job:         succeeded,
@@ -720,6 +744,11 @@ func TestJobGateFreshness(t *testing.T) {
 			}
 		})
 	}
+}
+
+func unreachable(app gates.Application) gates.Application {
+	app.RepositoryUnreachable = "Argo CD cannot reach the repository: sync operation errored: git fetch: i/o timeout"
+	return app
 }
 
 func TestJobGateApplicationReadError(t *testing.T) {

@@ -16,13 +16,13 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0008](0008-kubernetes-rest-client.md) | A small Kubernetes REST client, one get and watch per wait | Accepted | 2026-12-06 |
 | [0009](0009-blocks-in-postgres-mirrored-to-git.md) | Blocks live in Postgres and are mirrored to git | Accepted | 2026-12-06 |
 | [0010](0010-webhooks-and-polling-safety-net.md) | Webhooks plus a polling safety net | Accepted | 2026-12-05 |
-| [0011](0011-built-in-gates-and-deploy-schedules.md) | Built-in gates and deploy schedules | Accepted | 2026-12-05 |
+| [0011](0011-built-in-gates-and-deploy-schedules.md) | Built-in gates and deploy schedules | Accepted | 2026-12-09 |
 | [0012](0012-deployment-engine.md) | The deployment engine | Accepted | 2026-12-08 |
 | [0013](0013-prometheus-query-gate.md) | Prometheus query gate | Accepted | 2026-11-24 |
 | [0014](0014-external-gates-and-commit-status-mirror.md) | External gates and the commit status mirror | Accepted | 2026-12-08 |
 | [0015](0015-migration-aware-releases.md) | Migration-aware releases | Accepted | 2026-12-06 |
-| [0016](0016-validation-job-gate.md) | The validation Job gate reads a PostSync hook | Accepted | 2026-12-05 |
-| [0017](0017-retry-before-rollback.md) | Retry before rollback | Accepted | 2026-12-08 |
+| [0016](0016-validation-job-gate.md) | The validation Job gate reads a PostSync hook | Accepted | 2026-12-09 |
+| [0017](0017-retry-before-rollback.md) | Retry before rollback | Accepted | 2026-12-09 |
 | [0018](0018-server-rendered-web-ui.md) | Server-rendered web UI | Accepted | 2026-12-06 |
 | [0019](0019-manual-deploys-and-cancellation.md) | Manual deploys and cancellation | Accepted | 2026-12-08 |
 | [0020](0020-automatic-rollback.md) | Automatic rollback | Accepted | 2026-12-06 |

@@ -19,6 +19,18 @@ var (
 	degradedApp    = gates.Application{SyncStatus: gates.SyncSynced, Health: gates.HealthDegraded, HealthMessage: "CrashLoopBackOff", Revision: "abc123"}
 	outOfSyncApp   = gates.Application{SyncStatus: gates.SyncOutOfSync, Health: gates.HealthHealthy, Revision: "abc000"}
 	syncingApp     = gates.Application{SyncStatus: gates.SyncSynced, Health: gates.HealthHealthy, Revision: "abc123", OperationPhase: gates.OperationRunning}
+	unreachableApp = gates.Application{
+		SyncStatus: gates.SyncUnknown, Health: gates.HealthHealthy, Revision: "abc123",
+		RepositoryUnreachable: "Argo CD cannot reach the repository: ComparisonError: failed to list refs: i/o timeout",
+	}
+	unreachableDegradedApp = gates.Application{
+		SyncStatus: gates.SyncSynced, Health: gates.HealthDegraded, HealthMessage: "CrashLoopBackOff", Revision: "abc123",
+		RepositoryUnreachable: unreachableApp.RepositoryUnreachable,
+	}
+	unreachableSyncedApp = gates.Application{
+		SyncStatus: gates.SyncSynced, Health: gates.HealthHealthy, Revision: "abc123", OperationPhase: gates.OperationError,
+		RepositoryUnreachable: "Argo CD cannot reach the repository: sync operation errored: git fetch: i/o timeout",
+	}
 )
 
 type appStep struct {
@@ -140,6 +152,46 @@ func TestHealthGate(t *testing.T) {
 			steps: []appStep{
 				{app: degradedApp, wantStatus: core.GatePending},
 				{advance: 30 * time.Second, app: healthyApp, wantStatus: core.GatePassed},
+			},
+		},
+		{
+			name: "an unreachable repository waits",
+			steps: []appStep{{
+				app: unreachableApp, wantStatus: core.GatePending,
+				wantMessage: "waiting for Argo CD Application argocd/web-prod, which cannot be judged yet: Argo CD cannot reach the repository: ComparisonError: failed to list refs: i/o timeout",
+				wantFields: map[string]any{
+					"repository_unreachable_at": start, "repository_unreachable": unreachableApp.RepositoryUnreachable, "sync": "Unknown", "degraded_since": nil,
+				},
+			}},
+		},
+		{
+			name:  "an unreachable repository does not pass a synced and healthy application",
+			steps: []appStep{{app: unreachableSyncedApp, wantStatus: core.GatePending, wantMessage: "cannot be judged yet"}},
+		},
+		{
+			name: "degraded while the repository is unreachable never fails",
+			steps: []appStep{
+				{app: unreachableDegradedApp, wantStatus: core.GatePending, wantMessage: "cannot be judged yet", wantFields: map[string]any{"degraded_since": nil}},
+				{advance: 10 * time.Minute, app: unreachableDegradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil, "repository_unreachable_at": "2026-11-23T12:10:00Z"}},
+				{advance: 30 * time.Second, app: healthyApp, wantStatus: core.GatePassed},
+			},
+		},
+		{
+			name: "an unreachable repository restarts the grace",
+			steps: []appStep{
+				{app: degradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": start}},
+				{advance: 30 * time.Second, app: unreachableApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil}},
+				{advance: time.Hour, app: unreachableApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil}},
+				{advance: 10 * time.Second, app: degradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": "2026-11-23T13:00:40Z"}},
+				{advance: time.Minute, app: degradedApp, wantStatus: core.GateFailed, wantMessage: "stayed degraded for 1m0s"},
+			},
+		},
+		{
+			name: "the last outage is carried while pending",
+			steps: []appStep{
+				{app: unreachableApp, wantStatus: core.GatePending, wantFields: map[string]any{"repository_unreachable_at": start}},
+				{advance: time.Minute, app: progressingApp, wantStatus: core.GatePending, wantFields: map[string]any{"repository_unreachable_at": start, "repository_unreachable": nil}},
+				{advance: time.Minute, err: gates.ErrApplicationNotFound, wantStatus: core.GatePending, wantFields: map[string]any{"repository_unreachable_at": start}},
 			},
 		},
 		{

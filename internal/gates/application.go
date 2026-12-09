@@ -18,6 +18,7 @@ const (
 	appWaiting appCondition = iota
 	appReady
 	appDegraded
+	appUnreachable
 )
 
 type applicationRef struct {
@@ -48,7 +49,13 @@ type observation struct {
 	failure   string
 }
 
+type outageEvidence struct {
+	RepositoryUnreachable   string `json:"repository_unreachable,omitempty"`
+	RepositoryUnreachableAt string `json:"repository_unreachable_at,omitempty"`
+}
+
 type appEvidence struct {
+	outageEvidence
 	Application    string `json:"application"`
 	Found          bool   `json:"found"`
 	Sync           string `json:"sync,omitempty"`
@@ -69,6 +76,10 @@ func observe(ctx context.Context, reader ApplicationReader, ref applicationRef) 
 	}
 	o := observation{found: true, app: app}
 	switch {
+	case app.RepositoryUnreachable != "":
+		o.condition = appUnreachable
+		o.message = withDetail(fmt.Sprintf("waiting for Argo CD Application %s, which cannot be judged yet", ref), app.RepositoryUnreachable)
+		return o, nil
 	case app.Health == HealthDegraded:
 		o.condition = appDegraded
 		o.message = fmt.Sprintf("Argo CD Application %s is degraded", ref)
@@ -120,6 +131,20 @@ func (o observation) evidence(ref applicationRef) appEvidence {
 	}
 }
 
+func (o observation) carry(ev *appEvidence, previous appEvidence, now time.Time) {
+	ev.outageEvidence = previous.observed(o.app.RepositoryUnreachable, now)
+	if o.condition == appWaiting {
+		ev.DegradedSince = carried(previous.DegradedSince, now)
+	}
+}
+
+func (e outageEvidence) observed(unreachable string, now time.Time) outageEvidence {
+	if unreachable != "" {
+		return outageEvidence{RepositoryUnreachable: clean(unreachable), RepositoryUnreachableAt: timestamp(now)}
+	}
+	return outageEvidence{RepositoryUnreachableAt: carried(e.RepositoryUnreachableAt, now)}
+}
+
 type degradedVerdict struct {
 	since  time.Time
 	failed bool
@@ -133,8 +158,8 @@ func judgeDegraded(previousSince string, now time.Time, grace time.Duration) deg
 	return degradedVerdict{since: since, failed: now.Sub(since) >= grace}
 }
 
-func carriedDegradedSince(previousSince string, now time.Time) string {
-	since, ok := parseTimestamp(previousSince)
+func carried(previous string, now time.Time) string {
+	since, ok := parseTimestamp(previous)
 	if !ok || since.After(now) {
 		return ""
 	}
