@@ -34,28 +34,15 @@ func newGateStatusMirror(catalog config.Catalog, cfg config.Config, githubApp *g
 	return notify.NewGateStatuses(opts)
 }
 
-const (
-	settleEndedWithin      = 7 * 24 * time.Hour
-	settleEndedDeployments = 50
-)
-
 type endedDeployments interface {
 	SettleEndedGates(ctx context.Context, within time.Duration) (int64, error)
 	EndedWithUnpostedGates(ctx context.Context, apps []string, within time.Duration, limit int) ([]core.PendingGates, error)
 }
 
-func settleEndedPeriodically(interval time.Duration, mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) func(context.Context) error {
-	return sweepEvery(interval, func(ctx context.Context) {
-		settleEnded(ctx, mirror, ended, logger)
-	})
-}
-
 func settleEnded(ctx context.Context, mirror *notify.GateStatuses, ended endedDeployments, logger *slog.Logger) {
-	gates, err := ended.SettleEndedGates(ctx, settleEndedWithin)
+	gates, err := ended.SettleEndedGates(ctx, endedSweepWithin)
 	if err != nil {
-		if ctx.Err() == nil {
-			logger.WarnContext(ctx, "cannot settle pending gates of ended deployments", slog.Any("error", err))
-		}
+		warnUnlessStopped(ctx, logger, "cannot settle pending gates of ended deployments", err)
 		return
 	}
 	var (
@@ -63,11 +50,9 @@ func settleEnded(ctx context.Context, mirror *notify.GateStatuses, ended endedDe
 		statuses int
 	)
 	if mirror != nil {
-		unposted, err = ended.EndedWithUnpostedGates(ctx, mirror.Apps(), settleEndedWithin, settleEndedDeployments)
+		unposted, err = ended.EndedWithUnpostedGates(ctx, mirror.Apps(), endedSweepWithin, endedSweepBatch)
 		if err != nil {
-			if ctx.Err() == nil {
-				logger.WarnContext(ctx, "cannot find unposted gate commit statuses of ended deployments", slog.Any("error", err))
-			}
+			warnUnlessStopped(ctx, logger, "cannot find unposted gate commit statuses of ended deployments", err)
 			return
 		}
 		statuses = mirror.SettleEnded(ctx, unposted)

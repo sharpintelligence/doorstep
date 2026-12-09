@@ -54,7 +54,7 @@ type GateStatuses struct {
 	observer   Observer
 	retry      Policy
 	maxPending int
-	warnings   *warnThrottle
+	warnings   *accessWarnings
 
 	runCtx context.Context
 	cancel context.CancelFunc
@@ -123,7 +123,7 @@ func NewGateStatuses(opts GateStatusOptions) (*GateStatuses, error) {
 	if now == nil {
 		now = time.Now
 	}
-	g.warnings = newWarnThrottle(permissionWarnInterval, now)
+	g.warnings = newAccessWarnings(g.logger, now, "cannot mirror gates to github", gateStatusPermissionHint)
 	g.wake = sync.NewCond(&g.mu)
 	g.runCtx, g.cancel = context.WithCancel(context.Background())
 	go g.run()
@@ -361,24 +361,12 @@ func (g *GateStatuses) markPosted(ctx context.Context, st gateStatus, outcome co
 func (g *GateStatuses) send(ctx context.Context, st gateStatus) error {
 	client, err := g.repos.RepoClient(ctx, st.owner, st.repo)
 	if err != nil {
-		return g.classify(ctx, st.repository, err)
+		return g.warnings.classify(ctx, st.repository, err)
 	}
 	if err := client.CreateCommitStatus(ctx, st.owner, st.repo, st.sha, st.request); err != nil {
-		return g.classify(ctx, st.repository, err)
+		return g.warnings.classify(ctx, st.repository, err)
 	}
 	return nil
-}
-
-func (g *GateStatuses) classify(ctx context.Context, repository string, err error) error {
-	return classifyGitHubError(err, func(err error) {
-		if g.warnings.allow(repository) {
-			g.logger.WarnContext(ctx, "cannot mirror gates to github",
-				slog.String("repository", repository),
-				slog.String("hint", gateStatusPermissionHint),
-				slog.Any("error", err),
-			)
-		}
-	})
 }
 
 func (g *GateStatuses) drop(ctx context.Context, st gateStatus, reason string) {

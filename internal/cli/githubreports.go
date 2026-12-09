@@ -8,11 +8,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
 
-const (
-	reportEndedWithin  = 7 * 24 * time.Hour
-	reportEndedSettled = 2 * time.Minute
-	reportEndedBatch   = 50
-)
+const reportEndedSettled = 2 * time.Minute
 
 type unreportedDeployments interface {
 	EndedUnreported(ctx context.Context, apps []string, within, settled time.Duration, limit int) ([]core.Deployment, error)
@@ -23,22 +19,14 @@ type endedReporter interface {
 	ReportEnded(ctx context.Context, ended []core.Deployment) (posted, failed int)
 }
 
-func reportEndedDeployments(interval time.Duration, reporter endedReporter, ended unreportedDeployments, logger *slog.Logger) func(context.Context) error {
-	return sweepEvery(interval, func(ctx context.Context) {
-		reportEnded(ctx, reporter, ended, logger)
-	})
-}
-
 func reportEnded(ctx context.Context, reporter endedReporter, ended unreportedDeployments, logger *slog.Logger) {
 	apps := reporter.Apps()
 	if len(apps) == 0 {
 		return
 	}
-	deployments, err := ended.EndedUnreported(ctx, apps, reportEndedWithin, reportEndedSettled, reportEndedBatch)
+	deployments, err := ended.EndedUnreported(ctx, apps, endedSweepWithin, reportEndedSettled, endedSweepBatch)
 	if err != nil {
-		if ctx.Err() == nil {
-			logger.WarnContext(ctx, "cannot find ended deployments whose GitHub deployment may not be finished", slog.Any("error", err))
-		}
+		warnUnlessStopped(ctx, logger, "cannot find ended deployments whose GitHub deployment may not be finished", err)
 		return
 	}
 	if len(deployments) == 0 {

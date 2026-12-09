@@ -7,34 +7,29 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/notify"
+	"github.com/sharpintelligence/doorstep/internal/store/storetest"
 )
 
 type fakeUnreported struct {
-	mu       sync.Mutex
-	found    []core.Deployment
-	err      error
-	apps     []string
-	within   time.Duration
-	settled  time.Duration
-	limit    int
-	queries  int
-	asked    chan struct{}
-	askedOne sync.Once
+	found   []core.Deployment
+	err     error
+	apps    []string
+	within  time.Duration
+	settled time.Duration
+	limit   int
+	queries int
 }
 
 func (f *fakeUnreported) EndedUnreported(_ context.Context, apps []string, within, settled time.Duration, limit int) ([]core.Deployment, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.apps, f.within, f.settled, f.limit = apps, within, settled, limit
 	f.queries++
-	if f.asked != nil {
-		f.askedOne.Do(func() { close(f.asked) })
-	}
 	return f.found, f.err
 }
 
@@ -109,7 +104,7 @@ func TestReportEnded(t *testing.T) {
 			if got := tt.store.queries == 1; got != tt.wantQuery {
 				t.Fatalf("queried = %t, want %t", got, tt.wantQuery)
 			}
-			if tt.wantQuery && (!slices.Equal(tt.store.apps, tt.reporter.apps) || tt.store.within != reportEndedWithin || tt.store.settled != reportEndedSettled || tt.store.limit != reportEndedBatch) {
+			if tt.wantQuery && (!slices.Equal(tt.store.apps, tt.reporter.apps) || tt.store.within != endedSweepWithin || tt.store.settled != reportEndedSettled || tt.store.limit != endedSweepBatch) {
 				t.Errorf("query = %v within %s settled %s limit %d", tt.store.apps, tt.store.within, tt.store.settled, tt.store.limit)
 			}
 			if !slices.Equal(tt.reporter.reported, tt.wantReported) {
@@ -122,31 +117,30 @@ func TestReportEnded(t *testing.T) {
 	}
 }
 
-func TestReportEndedDeploymentsRepeatsUntilShutdown(t *testing.T) {
+func TestCollectRunsReportsEndedDeployments(t *testing.T) {
 	t.Parallel()
 
-	store := &fakeUnreported{}
+	st := storetest.Open(t)
+	st.Close()
+	sink, err := notify.NewGitHub(notify.GitHubOptions{Repos: &github.App{}, Apps: map[string]bool{"blog": true}})
+	if err != nil {
+		t.Fatalf("NewGitHub: %v", err)
+	}
+	logs := &lockedBuffer{}
+	d := &serveDeps{config: config.Config{Staged: true}, store: st, deployments: sink, logger: slog.New(slog.NewJSONHandler(logs, nil))}
+	runs := d.collectRuns(nil, nil, nil, nil)
+	if len(runs) != 1 {
+		t.Fatalf("runs = %d, want only the ended-deployment report sweep", len(runs))
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() {
-		done <- reportEndedDeployments(10*time.Millisecond, &fakeEndedReporter{apps: []string{"blog"}}, store, slog.New(slog.DiscardHandler))(ctx)
-	}()
-	deadline := time.After(5 * time.Second)
-	for {
-		store.mu.Lock()
-		queries := store.queries
-		store.mu.Unlock()
-		if queries >= 3 {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatalf("queries = %d, want the sweep to repeat", queries)
-		case <-time.After(5 * time.Millisecond):
-		}
-	}
+	go func() { done <- runs[0](ctx) }()
+	waitForLog(t, logs, make(chan int), "cannot find ended deployments whose GitHub deployment may not be finished")
 	cancel()
 	if err := <-done; err != nil {
-		t.Errorf("reportEndedDeployments = %v, want nil", err)
+		t.Errorf("report sweep = %v, want nil", err)
+	}
+	if runs := (&serveDeps{config: config.Config{Staged: true}}).collectRuns(nil, nil, nil, nil); len(runs) != 0 {
+		t.Errorf("runs without a GitHub deployments sink = %d, want 0", len(runs))
 	}
 }

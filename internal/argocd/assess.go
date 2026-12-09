@@ -232,7 +232,7 @@ func trackable(candidates []string) bool {
 func failure(app application, status core.SyncStatus, pin string, trackable bool) *core.SyncFailure {
 	automated := app.automatedSync()
 	errorCondition := firstErrorCondition(app)
-	unreachable := unreachableRepository(errorCondition, status)
+	unreachable := unreachableDetail(errorCondition, status)
 	var reason core.SyncFailureReason
 	var message string
 	switch {

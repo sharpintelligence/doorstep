@@ -552,7 +552,7 @@ func (d *serveDeps) collectRuns(reminder *locks.Reminder, intakeRuns []func(cont
 		runs = append(runs, promotions.Run)
 	}
 	if d.deployments != nil {
-		runs = append(runs, reportEndedDeployments(endedSweepInterval, d.deployments, d.store, d.logger))
+		runs = append(runs, sweepEvery(endedSweepInterval, func(ctx context.Context) { reportEnded(ctx, d.deployments, d.store, d.logger) }))
 	}
 	return append(runs, engineRuns...)
 }
