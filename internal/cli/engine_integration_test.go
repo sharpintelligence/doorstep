@@ -603,6 +603,38 @@ func TestEngineResumesAfterALostLease(t *testing.T) {
 	}
 }
 
+func TestEngineFinishesAfterTwoHandoversWhenTheApplicationSettledInBetween(t *testing.T) {
+	t.Parallel()
+
+	f := newEngineFixture(t)
+	first := startEngineServe(t, f)
+	id, digest := first.push(strings.Repeat("d", 40))
+	syncing := first.awaitState(id, core.StateSyncing)
+	f.argo.AwaitWatch(t, 1)
+
+	second := first.startReplica(nil)
+	first.stop()
+	second.awaitClaimed(id)
+	f.argo.AwaitWatch(t, 2)
+
+	finished := time.Now().UTC().Truncate(time.Second)
+	settled := syncedTo(syncing.PinCommitSHA)
+	settled.ReconciledAt = finished
+	settled.Operation.StartedAt = finished.Add(-2 * time.Second)
+	settled.Operation.FinishedAt = finished
+	third := second.startReplica(nil)
+	f.argo.Set(settled)
+	second.stop()
+
+	assertHandedOver(t, f, third, id, digest, third)
+	if strings.Contains(second.stderr.String(), "deployment succeeded") {
+		t.Errorf("the stopped second replica finished the deployment: %s", second.stderr.String())
+	}
+	if !strings.Contains(third.stderr.String(), "deployment succeeded") {
+		t.Errorf("the third replica did not finish the deployment: %s", third.stderr.String())
+	}
+}
+
 const retryEngineConfig = `
 notifications:
   - name: hooks

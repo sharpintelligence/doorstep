@@ -205,6 +205,7 @@ Staging cannot cover this: Argo CD's install is cluster-scoped, so a staging cop
 | `kube api: 403 Forbidden` | The ServiceAccount cannot read Applications in that namespace ([install.md](install.md#argo-cd-access)). |
 | `reading migration flags failed; not enqueued` | The GitHub App lacks *Pull requests: read*, or GitHub is down. Deploys of that app wait until it can read. |
 | `cannot mirror gates to github`, `cannot report deployments to github` | The App lacks *Commit statuses* or *Deployments* write, or the repository is not selected. Deploys continue; fix it or set `source.statuses` / `source.deployments` to `false`. |
+| A commit lacks a deployment's `doorstep/` gate statuses, or shows one as pending after the deployment ended | GitHub was unreachable when doorstep posted the gate's final verdict, which is not posted again ([gates.md](gates.md)). Read the deployment's gates and events with `doorstep deployment <app> <number>` (or `doorstep deployment --id <id>`) or on its page; they are authoritative. |
 | `403` from GitHub after adding a permission | Each installation owner must accept new App permissions under **Settings → GitHub Apps**. |
 | `github app is not installed for the repository`, `installation is suspended` | Install the App on that account or add the repository to its selection; unsuspend it. |
 | A monorepo commit never goes green | More than 1,000 check results is an error; list `required_checks` so only those are read. |
