@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -252,29 +253,32 @@ func TestRecordGateResultRejectsInvalidInput(t *testing.T) {
 	st := storetest.Open(t)
 	d := mustCreate(t, st, newDeployment("web"), 0)
 	tests := []struct {
-		name   string
-		mutate func(*core.GateResult)
+		name    string
+		mutate  func(*core.GateResult)
+		wantErr string
 	}{
-		{name: "zero deployment", mutate: func(r *core.GateResult) { r.DeploymentID = 0 }},
-		{name: "negative deployment", mutate: func(r *core.GateResult) { r.DeploymentID = -1 }},
-		{name: "blank name", mutate: func(r *core.GateResult) { r.Name = " " }},
-		{name: "blank type", mutate: func(r *core.GateResult) { r.Type = "" }},
-		{name: "unknown phase", mutate: func(r *core.GateResult) { r.Phase = "during" }},
-		{name: "empty phase", mutate: func(r *core.GateResult) { r.Phase = "" }},
-		{name: "unknown status", mutate: func(r *core.GateResult) { r.Status = "running" }},
-		{name: "invalid evidence", mutate: func(r *core.GateResult) { r.Evidence = json.RawMessage(`{"job":`) }},
+		{name: "zero deployment", mutate: func(r *core.GateResult) { r.DeploymentID = 0 }, wantErr: "invalid deployment id 0"},
+		{name: "negative deployment", mutate: func(r *core.GateResult) { r.DeploymentID = -1 }, wantErr: "invalid deployment id -1"},
+		{name: "blank name", mutate: func(r *core.GateResult) { r.Name = " " }, wantErr: "gate name is empty"},
+		{name: "blank type", mutate: func(r *core.GateResult) { r.Type = "" }, wantErr: "gate type is empty"},
+		{name: "unknown phase", mutate: func(r *core.GateResult) { r.Phase = "during" }, wantErr: `unknown gate phase "during"`},
+		{name: "empty phase", mutate: func(r *core.GateResult) { r.Phase = "" }, wantErr: `unknown gate phase ""`},
+		{name: "unknown status", mutate: func(r *core.GateResult) { r.Status = "running" }, wantErr: `unknown gate status "running"`},
+		{name: "invalid evidence", mutate: func(r *core.GateResult) { r.Evidence = json.RawMessage(`{"job":`) }, wantErr: "gate evidence is not valid JSON"},
 		{name: "oversized evidence", mutate: func(r *core.GateResult) {
 			r.Evidence = json.RawMessage(`"` + strings.Repeat("x", core.MaxGateEvidenceBytes) + `"`)
-		}},
-		{name: "NUL in evidence", mutate: func(r *core.GateResult) { r.Evidence = json.RawMessage(`{"a":"\u0000"}`) }},
+		}, wantErr: "over the " + strconv.Itoa(core.MaxGateEvidenceBytes) + " byte limit"},
+		{name: "NUL in evidence", mutate: func(r *core.GateResult) { r.Evidence = json.RawMessage(`{"a":"\u0000"}`) }, wantErr: core.ErrGateEvidenceNUL.Error()},
+		{name: "several problems at once", mutate: func(r *core.GateResult) { r.Name, r.Status = "", "running" }, wantErr: "gate name is empty\nunknown gate status \"running\""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			r := gateResult(d.ID, "health-"+tt.name, core.GatePending)
 			tt.mutate(&r)
-			if _, _, err := st.RecordGateResult(t.Context(), r, ""); err == nil {
-				t.Fatal("RecordGateResult accepted invalid input")
+			_, _, err := st.RecordGateResult(t.Context(), r, "")
+			if err == nil || !strings.HasPrefix(err.Error(), "record gate result: ") || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("RecordGateResult = %v, want an error containing %q", err, tt.wantErr)
 			}
 		})
 	}

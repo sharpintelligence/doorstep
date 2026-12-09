@@ -263,6 +263,7 @@ func TestPolicyDecide(t *testing.T) {
 			wantAction: engine.FailureActionFail,
 			wantReason: engine.DecisionRetriesDisabled,
 			wantClass:  core.FailureTransient,
+			wantMax:    1,
 		},
 		{
 			name:       "a newer deployment is waiting",
@@ -373,7 +374,7 @@ func TestPolicyDecide(t *testing.T) {
 			if wantMax == 0 {
 				wantMax = tt.settings.MaxAttempts
 			}
-			if !tt.unknownApp && got.MaxAttempts != wantMax {
+			if got.MaxAttempts != wantMax {
 				t.Errorf("max attempts = %d, want %d", got.MaxAttempts, wantMax)
 			}
 			if asked := len(queue.asked) > 0; asked != tt.wantQueue {

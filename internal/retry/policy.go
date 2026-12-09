@@ -97,43 +97,56 @@ func (p *Policy) Decide(ctx context.Context, f engine.Failure) (engine.Decision,
 		slog.String("target", f.Deployment.Target.String()),
 		slog.Int("attempt", f.Attempt),
 	)
-	in := Input{Failure: f}
-	in.Pods, in.PodsInspected = p.pods(ctx, logger, f.Deployment)
-	in.Earlier, in.Recent = p.diagnoses(ctx, logger, f.Deployment.ID)
-	diagnosis := Classify(in)
+	diagnosis := p.diagnose(ctx, logger, f)
 	encoded, err := json.Marshal(diagnosis)
 	if err != nil {
 		return engine.Decision{}, err
 	}
-	unreachable := diagnosis.SyncReason == core.SyncReasonRepoUnreachable
-	budget := settings.MaxAttempts + max(f.Uncounted, 0)
-	if unreachable {
-		budget = max(budget+1, f.Attempt+1)
-	}
+	budget := attemptBudget(settings, f, diagnosis)
 	decision := engine.Decision{
 		Action:      engine.FailureActionFail,
+		Reason:      p.decisionReason(ctx, logger, f, diagnosis.Verdict, settings, budget),
 		Class:       diagnosis.Verdict,
 		Summary:     diagnosis.Summary,
 		MaxAttempts: budget,
 		Diagnosis:   encoded,
 	}
-	switch {
-	case diagnosis.Verdict == core.FailureVersion:
-		decision.Reason = engine.DecisionVersionCaused
-	case diagnosis.Verdict == core.FailureConfiguration:
-		decision.Reason = engine.DecisionNotRetryable
-	case !settings.Enabled:
-		decision.Reason = engine.DecisionRetriesDisabled
-	case f.Attempt >= budget:
-		decision.Reason = engine.DecisionRetriesExhausted
-	case p.newerWaiting(ctx, logger, f.Deployment):
-		decision.Reason = engine.DecisionNewerReleaseQueued
-	default:
+	if decision.Reason == engine.DecisionTransient {
 		decision.Action = engine.FailureActionRetry
-		decision.Reason = engine.DecisionTransient
 		decision.Delay = settings.Delay(f.Attempt)
 	}
 	return decision, nil
+}
+
+func (p *Policy) diagnose(ctx context.Context, logger *slog.Logger, f engine.Failure) Diagnosis {
+	in := Input{Failure: f}
+	in.Pods, in.PodsInspected = p.pods(ctx, logger, f.Deployment)
+	in.Earlier, in.Recent = p.diagnoses(ctx, logger, f.Deployment.ID)
+	return Classify(in)
+}
+
+func attemptBudget(settings Settings, f engine.Failure, diagnosis Diagnosis) int {
+	budget := settings.MaxAttempts + max(f.Uncounted, 0)
+	if diagnosis.SyncReason == core.SyncReasonRepoUnreachable {
+		return max(budget+1, f.Attempt+1)
+	}
+	return budget
+}
+
+func (p *Policy) decisionReason(ctx context.Context, logger *slog.Logger, f engine.Failure, verdict core.FailureClass, settings Settings, budget int) engine.DecisionReason {
+	switch {
+	case verdict == core.FailureVersion:
+		return engine.DecisionVersionCaused
+	case verdict == core.FailureConfiguration:
+		return engine.DecisionNotRetryable
+	case !settings.Enabled:
+		return engine.DecisionRetriesDisabled
+	case f.Attempt >= budget:
+		return engine.DecisionRetriesExhausted
+	case p.newerWaiting(ctx, logger, f.Deployment):
+		return engine.DecisionNewerReleaseQueued
+	}
+	return engine.DecisionTransient
 }
 
 func (p *Policy) pods(ctx context.Context, logger *slog.Logger, d core.Deployment) ([]core.PodStatus, bool) {

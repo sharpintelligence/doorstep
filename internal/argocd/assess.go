@@ -239,15 +239,11 @@ func failure(app application, status core.SyncStatus, pin string, trackable bool
 	case status.Reached && status.OperationPhase == core.OperationFailed:
 		reason, message = core.SyncReasonFailed, withDetail("sync operation failed", status.OperationMessage)
 	case !status.Reached && !trackable:
-		reason, message = core.SyncReasonUntracked, "Argo CD reports revision "+status.Revision+", which is not a Git commit, so it can never contain "+pin+
-			"; point the Application's source at the GitOps repository"
+		reason, message = core.SyncReasonUntracked, untracked(status.Revision, pin)
 	case unreachable != "":
 		reason, message = core.SyncReasonRepoUnreachable, unreachableMessage(unreachable)
 	case !status.Reached:
-		reason, message = core.SyncReasonNotObserved, notObserved(status.Revision, pin)
-		if errorCondition != nil {
-			message += "; " + errorCondition.Type + ": " + errorCondition.Message
-		}
+		reason, message = core.SyncReasonNotObserved, notObserved(status.Revision, pin, errorCondition)
 	case status.OperationPhase == core.OperationError:
 		reason, message = core.SyncReasonError, withDetail("sync operation errored", status.OperationMessage)
 	case errorCondition != nil:
@@ -255,20 +251,9 @@ func failure(app application, status core.SyncStatus, pin string, trackable bool
 	case status.OperationInProgress():
 		reason, message = core.SyncReasonRunning, withDetail("sync operation is still running", status.OperationMessage)
 	case status.State != core.SyncSynced:
-		reason, message = core.SyncReasonOutOfSync, "application is "+orUnknown(app.Status.Sync.Status)
-		if !automated {
-			message += "; automated sync is disabled, so the application must be synced by hand"
-		}
-	case status.HealthStale:
-		reason, message = core.SyncReasonProgressing, "waiting for Argo CD to reassess health after the sync operation finished"
-	case status.Health.Status == core.HealthDegraded:
-		reason, message = core.SyncReasonDegraded, healthMessage(status.Health)
-	case status.Health.Status == core.HealthMissing:
-		reason, message = core.SyncReasonMissing, healthMessage(status.Health)
-	case status.Health.Status == core.HealthSuspended:
-		reason, message = core.SyncReasonSuspended, healthMessage(status.Health)
+		reason, message = core.SyncReasonOutOfSync, outOfSync(app, automated)
 	default:
-		reason, message = core.SyncReasonProgressing, healthMessage(status.Health)
+		reason, message = unhealthy(status)
 	}
 	class := reason.Class(automated)
 	if reason == core.SyncReasonFailed {
@@ -304,11 +289,42 @@ func invalidObject(message string) bool {
 	return strings.Contains(message, " is invalid: ")
 }
 
-func notObserved(revision, pin string) string {
+func untracked(revision, pin string) string {
+	return "Argo CD reports revision " + revision + ", which is not a Git commit, so it can never contain " + pin +
+		"; point the Application's source at the GitOps repository"
+}
+
+func notObserved(revision, pin string, errorCondition *condition) string {
+	message := "synced revision " + revision + " does not contain " + pin + " yet"
 	if revision == "" {
-		return "Argo CD has not reported a synced revision yet; waiting for " + pin
+		message = "Argo CD has not reported a synced revision yet; waiting for " + pin
 	}
-	return "synced revision " + revision + " does not contain " + pin + " yet"
+	if errorCondition != nil {
+		message += "; " + errorCondition.Type + ": " + errorCondition.Message
+	}
+	return message
+}
+
+func outOfSync(app application, automated bool) string {
+	message := "application is " + orUnknown(app.Status.Sync.Status)
+	if !automated {
+		message += "; automated sync is disabled, so the application must be synced by hand"
+	}
+	return message
+}
+
+func unhealthy(status core.SyncStatus) (core.SyncFailureReason, string) {
+	switch {
+	case status.HealthStale:
+		return core.SyncReasonProgressing, "waiting for Argo CD to reassess health after the sync operation finished"
+	case status.Health.Status == core.HealthDegraded:
+		return core.SyncReasonDegraded, healthMessage(status.Health)
+	case status.Health.Status == core.HealthMissing:
+		return core.SyncReasonMissing, healthMessage(status.Health)
+	case status.Health.Status == core.HealthSuspended:
+		return core.SyncReasonSuspended, healthMessage(status.Health)
+	}
+	return core.SyncReasonProgressing, healthMessage(status.Health)
 }
 
 func healthMessage(h core.Health) string {

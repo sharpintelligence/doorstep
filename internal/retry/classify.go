@@ -76,64 +76,74 @@ func Classify(in Input) Diagnosis {
 	f := in.Failure
 	d := Diagnosis{Attempt: max(f.Attempt, 1), Digest: f.Deployment.Digest, PodsInspected: in.PodsInspected}
 	if !f.Retryable() {
-		d.Verdict = orUnknown(f.Class)
-		d.Summary = summarize(d.Verdict, cut(f.Reason))
-		return d
+		return d.judged(orUnknown(f.Class), cut(f.Reason))
 	}
-	sync := f.Sync
-	d.PinCommit, d.SyncReason = f.Deployment.PinCommitSHA, sync.Reason
-	switch {
-	case sync.Reason == core.SyncReasonRepoUnreachable:
-		d.Verdict = core.FailureTransient
-		d.Summary = summarize(d.Verdict, cut(sync.Message))
-		return d
-	case configurationReason(*sync):
-		d.Verdict = core.FailureConfiguration
-		d.Summary = summarize(d.Verdict, string(sync.Reason)+": "+cut(sync.Message))
-		return d
-	case sync.Reason == core.SyncReasonFailed && sync.Class == core.FailureVersion:
-		d.Verdict = core.FailureVersion
-		d.Summary = summarize(d.Verdict, "Argo CD sync failed: "+cut(sync.Message))
-		return d
+	d.PinCommit, d.SyncReason = f.Deployment.PinCommitSHA, f.Sync.Reason
+	if verdict, detail, ok := syncVerdict(*f.Sync); ok {
+		return d.judged(verdict, detail)
 	}
 
 	current, previous, matched := splitPods(in.Pods, f.Deployment)
 	findings := podFindings(current)
 	fromPods := len(findings) > 0
 	if !fromPods {
-		findings = textFindings(*sync)
+		findings = textFindings(*f.Sync)
 	}
 	d.Findings = capFindings(findings)
 	d.Nodes = nodesOf(findings)
 	if len(findings) == 0 {
-		d.Verdict = core.FailureUnknown
-		if sync.Reason != core.SyncReasonDegraded && !afterSync(sync.Reason) {
-			d.Verdict = orUnknown(sync.Class)
-		}
-		detail := string(sync.Reason) + ": " + cut(sync.Message)
-		if blame := versionBlame(in, false); blame != "" {
-			d.Verdict, detail = core.FailureVersion, detail+"; "+blame
-		}
-		d.Summary = summarize(d.Verdict, detail)
-		return d
+		return d.judged(withoutFindings(in))
 	}
 
-	verdict, evidence := judge(findings, previous, in)
-	slow := !slices.ContainsFunc(findings, func(f Finding) bool { return !f.Signal.slow() })
-	if afterSync(sync.Reason) && slow {
-		verdict, evidence = core.FailureUnknown, []string{"pods that never become ready do not show whether the node or the release is at fault"}
-	}
-	if blame := versionBlame(in, fromPods && matched && !slow); verdict == core.FailureUnknown && blame != "" {
-		verdict, evidence = core.FailureVersion, []string{blame}
-	}
-	d.Verdict = verdict
+	verdict, evidence := judge(findings, previous, in, fromPods && matched)
 	d.Evidence = evidence
 	detail := describe(findings)
 	if len(evidence) > 0 {
 		detail += "; " + evidence[0]
 	}
+	return d.judged(verdict, detail)
+}
+
+func (d Diagnosis) judged(verdict core.FailureClass, detail string) Diagnosis {
+	d.Verdict = verdict
 	d.Summary = summarize(verdict, detail)
 	return d
+}
+
+func syncVerdict(sync core.SyncFailure) (core.FailureClass, string, bool) {
+	switch {
+	case sync.Reason == core.SyncReasonRepoUnreachable:
+		return core.FailureTransient, cut(sync.Message), true
+	case configurationReason(sync):
+		return core.FailureConfiguration, string(sync.Reason) + ": " + cut(sync.Message), true
+	case sync.Reason == core.SyncReasonFailed && sync.Class == core.FailureVersion:
+		return core.FailureVersion, "Argo CD sync failed: " + cut(sync.Message), true
+	}
+	return "", "", false
+}
+
+func withoutFindings(in Input) (core.FailureClass, string) {
+	sync := in.Failure.Sync
+	detail := string(sync.Reason) + ": " + cut(sync.Message)
+	if blame := versionBlame(in, false); blame != "" {
+		return core.FailureVersion, detail + "; " + blame
+	}
+	if sync.Reason == core.SyncReasonDegraded || afterSync(sync.Reason) {
+		return core.FailureUnknown, detail
+	}
+	return orUnknown(sync.Class), detail
+}
+
+func judge(findings []Finding, previous []core.PodStatus, in Input, newPods bool) (core.FailureClass, []string) {
+	verdict, evidence := signalVerdict(findings, previous, in)
+	slow := !slices.ContainsFunc(findings, func(f Finding) bool { return !f.Signal.slow() })
+	if afterSync(in.Failure.Sync.Reason) && slow {
+		verdict, evidence = core.FailureUnknown, []string{"pods that never become ready do not show whether the node or the release is at fault"}
+	}
+	if blame := versionBlame(in, newPods && !slow); verdict == core.FailureUnknown && blame != "" {
+		return core.FailureVersion, []string{blame}
+	}
+	return verdict, evidence
 }
 
 func afterSync(r core.SyncFailureReason) bool {
@@ -167,7 +177,7 @@ func configurationReason(f core.SyncFailure) bool {
 	return (f.Reason == core.SyncReasonOutOfSync || f.Reason == core.SyncReasonFailed) && f.Class == core.FailureConfiguration
 }
 
-func judge(findings []Finding, previous []core.PodStatus, in Input) (core.FailureClass, []string) {
+func signalVerdict(findings []Finding, previous []core.PodStatus, in Input) (core.FailureClass, []string) {
 	if slices.ContainsFunc(findings, func(f Finding) bool { return f.Signal == SignalBadImage }) {
 		return core.FailureVersion, []string{"the image cannot be started"}
 	}
