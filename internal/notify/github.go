@@ -56,7 +56,7 @@ type GitHub struct {
 	now       func() time.Time
 	cacheSize int
 
-	warnings *warnThrottle
+	warnings *accessWarnings
 
 	mu  sync.Mutex
 	ids map[string]int64
@@ -96,7 +96,7 @@ func NewGitHub(opts GitHubOptions) (*GitHub, error) {
 	if g.cacheSize <= 0 {
 		g.cacheSize = defaultCacheSize
 	}
-	g.warnings = newWarnThrottle(permissionWarnInterval, g.now)
+	g.warnings = newAccessWarnings(g.logger, g.now, "cannot report deployments to github", permissionHint)
 	return g, nil
 }
 
@@ -149,7 +149,7 @@ func (g *GitHub) ReportEnded(ctx context.Context, ended []core.Deployment) (post
 			g.markReported(ctx, d.ID)
 			continue
 		}
-		sent, err := g.settle(ctx, n)
+		sent, err := g.finishEnded(ctx, n)
 		if settled(err) {
 			g.markReported(ctx, d.ID)
 		}
@@ -168,7 +168,7 @@ func (g *GitHub) ReportEnded(ctx context.Context, ended []core.Deployment) (post
 	return posted, failed
 }
 
-func (g *GitHub) settle(ctx context.Context, n core.Notification) (bool, error) {
+func (g *GitHub) finishEnded(ctx context.Context, n core.Notification) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
 	defer cancel()
 	state, _ := githubState(n.Kind)
@@ -177,20 +177,20 @@ func (g *GitHub) settle(ctx context.Context, n core.Notification) (bool, error) 
 	owner, repo, _ := github.SplitRepository(repository)
 	client, err := g.repos.RepoClient(ctx, owner, repo)
 	if err != nil {
-		return false, g.classify(ctx, repository, err)
+		return false, g.warnings.classify(ctx, repository, err)
 	}
 	key := cacheKey(repository, d.ID)
 	defer g.forget(key)
 	id, found, err := g.existingDeployment(ctx, client, owner, repo, key, n)
 	if err != nil {
-		return false, g.classify(ctx, repository, err)
+		return false, g.warnings.classify(ctx, repository, err)
 	}
 	if !found {
 		return false, nil
 	}
 	latest, err := client.LatestDeploymentStatus(ctx, owner, repo, id)
 	if err != nil {
-		return false, g.classify(ctx, repository, err)
+		return false, g.warnings.classify(ctx, repository, err)
 	}
 	if latest.Terminal() {
 		return false, nil
@@ -206,7 +206,7 @@ func (g *GitHub) settle(ctx context.Context, n core.Notification) (bool, error) 
 		}
 	}
 	if err := client.CreateDeploymentStatus(ctx, owner, repo, id, req); err != nil {
-		return false, g.classify(ctx, repository, err)
+		return false, g.warnings.classify(ctx, repository, err)
 	}
 	return true, nil
 }
@@ -265,7 +265,7 @@ func (g *GitHub) report(ctx context.Context, n core.Notification) error {
 	}
 	client, err := g.repos.RepoClient(ctx, owner, repo)
 	if err != nil {
-		return g.classify(ctx, repository, err)
+		return g.warnings.classify(ctx, repository, err)
 	}
 	key := cacheKey(repository, d.ID)
 	id, err := g.deploymentID(ctx, client, owner, repo, key, n)
@@ -273,14 +273,14 @@ func (g *GitHub) report(ctx context.Context, n core.Notification) error {
 		return nil
 	}
 	if err != nil {
-		return g.classify(ctx, repository, err)
+		return g.warnings.classify(ctx, repository, err)
 	}
 	err = client.CreateDeploymentStatus(ctx, owner, repo, id, g.statusRequest(n, state))
 	if err != nil || isTerminal(n.Kind) {
 		g.forget(key)
 	}
 	if err != nil {
-		return g.classify(ctx, repository, err)
+		return g.warnings.classify(ctx, repository, err)
 	}
 	return nil
 }
@@ -345,18 +345,6 @@ func (g *GitHub) deploymentID(ctx context.Context, client *github.Client, owner,
 	return created.ID, nil
 }
 
-func (g *GitHub) classify(ctx context.Context, repository string, err error) error {
-	return classifyGitHubError(err, func(err error) {
-		if g.warnings.allow(repository) {
-			g.logger.WarnContext(ctx, "cannot report deployments to github",
-				slog.String("repository", repository),
-				slog.String("hint", permissionHint),
-				slog.Any("error", err),
-			)
-		}
-	})
-}
-
 func classifyGitHubError(err error, denied func(error)) error {
 	switch {
 	case isRateLimited(err):
@@ -373,24 +361,38 @@ func classifyGitHubError(err error, denied func(error)) error {
 	}
 }
 
-type warnThrottle struct {
-	interval time.Duration
-	now      func() time.Time
+type accessWarnings struct {
+	logger  *slog.Logger
+	now     func() time.Time
+	message string
+	hint    string
 
 	mu     sync.Mutex
 	warned map[string]time.Time
 }
 
-func newWarnThrottle(interval time.Duration, now func() time.Time) *warnThrottle {
-	return &warnThrottle{interval: interval, now: now, warned: make(map[string]time.Time)}
+func newAccessWarnings(logger *slog.Logger, now func() time.Time, message, hint string) *accessWarnings {
+	return &accessWarnings{logger: logger, now: now, message: message, hint: hint, warned: make(map[string]time.Time)}
 }
 
-func (w *warnThrottle) allow(key string) bool {
-	key = strings.ToLower(key)
+func (w *accessWarnings) classify(ctx context.Context, repository string, err error) error {
+	return classifyGitHubError(err, func(err error) {
+		if w.allow(repository) {
+			w.logger.WarnContext(ctx, w.message,
+				slog.String("repository", repository),
+				slog.String("hint", w.hint),
+				slog.Any("error", err),
+			)
+		}
+	})
+}
+
+func (w *accessWarnings) allow(repository string) bool {
+	key := strings.ToLower(repository)
 	now := w.now()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if last, seen := w.warned[key]; seen && now.Sub(last) < w.interval {
+	if last, seen := w.warned[key]; seen && now.Sub(last) < permissionWarnInterval {
 		return false
 	}
 	w.warned[key] = now

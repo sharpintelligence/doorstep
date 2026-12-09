@@ -27,7 +27,7 @@ func repositoryUnreachable(message string) bool {
 	return slices.ContainsFunc(repositoryOperations, mentions) && slices.ContainsFunc(networkFailures, mentions)
 }
 
-func unreachableRepository(errorCondition *condition, status core.SyncStatus) string {
+func unreachableDetail(errorCondition *condition, status core.SyncStatus) string {
 	switch {
 	case errorCondition != nil && repositoryUnreachable(errorCondition.Message):
 		return errorCondition.Type + ": " + errorCondition.Message
@@ -42,7 +42,7 @@ func unreachableMessage(detail string) string {
 }
 
 func unreachableFailure(app application, status core.SyncStatus) *core.SyncFailure {
-	unreachable := unreachableRepository(firstErrorCondition(app), status)
+	unreachable := unreachableDetail(firstErrorCondition(app), status)
 	if unreachable == "" {
 		return nil
 	}

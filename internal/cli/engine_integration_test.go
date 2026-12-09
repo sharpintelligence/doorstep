@@ -1024,3 +1024,18 @@ func TestEngineRefusesToDeployIntoAnApplicationAnotherAppLeftUnhealthy(t *testin
 	}
 	s.stop()
 }
+
+func TestEngineSettlesEndedGatesAtStartup(t *testing.T) {
+	t.Parallel()
+
+	f := newEngineFixture(t)
+	s := startEngineServeEnv(t, f, engineConfig, map[string]string{config.EnvLogLevel: "debug"})
+	deadline := time.Now().Add(engineWaitLimit)
+	for findMessage(parseLogs(t, s.stderr.String()), "settled gates of ended deployments") == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("the engine never settled gates of ended deployments: %s", s.stderr.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.stop()
+}
