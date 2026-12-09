@@ -270,6 +270,7 @@ func logProgress(ctx context.Context, log *slog.Logger, b Binding, previous *cor
 		}
 		log.InfoContext(ctx, "gate started", attrs...)
 	}
+	logOutage(ctx, log, previous, stored)
 	if ev.Progress != "" && stored.Status == core.GatePending {
 		attrs := []any{}
 		if !ev.Deadline.IsZero() {
@@ -277,6 +278,24 @@ func logProgress(ctx context.Context, log *slog.Logger, b Binding, previous *cor
 		}
 		log.InfoContext(ctx, ev.Progress, attrs...)
 	}
+}
+
+func logOutage(ctx context.Context, log *slog.Logger, previous *core.GateResult, stored core.GateResult) {
+	before, now := outageOf(previous), outageOf(&stored)
+	switch {
+	case now.RepositoryUnreachable != "" && before.RepositoryUnreachable == "":
+		log.WarnContext(ctx, "gate waiting while Argo CD cannot reach the repository", slog.String("message", now.RepositoryUnreachable))
+	case now.RepositoryUnreachable == "" && before.RepositoryUnreachable != "":
+		log.InfoContext(ctx, "gate resumed after Argo CD could reach the repository again", slog.String("status", string(stored.Status)))
+	}
+}
+
+func outageOf(r *core.GateResult) outageEvidence {
+	var outage outageEvidence
+	if r == nil || json.Unmarshal(r.Evidence, &outage) != nil {
+		return outageEvidence{}
+	}
+	return outage
 }
 
 func (e *Evaluator) record(ctx context.Context, p pass, b Binding, candidate core.GateResult, callDuration time.Duration) (core.GateResult, error) {
@@ -383,11 +402,7 @@ func (e *Evaluator) timedOut(r core.GateResult, timeout time.Duration) (string, 
 	if r.Status != core.GatePending || timeout <= 0 || r.UpdatedAt.Sub(r.StartedAt) < timeout {
 		return "", false
 	}
-	var outage outageEvidence
-	if json.Unmarshal(r.Evidence, &outage) != nil {
-		return fmt.Sprintf("timed out after %s", timeout), true
-	}
-	since, ok := parseTimestamp(outage.RepositoryUnreachableAt)
+	since, ok := parseTimestamp(outageOf(&r).RepositoryUnreachableAt)
 	switch {
 	case !ok:
 		return fmt.Sprintf("timed out after %s", timeout), true

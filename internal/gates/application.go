@@ -50,6 +50,7 @@ type observation struct {
 }
 
 type outageEvidence struct {
+	RepositoryUnreachable   string `json:"repository_unreachable,omitempty"`
 	RepositoryUnreachableAt string `json:"repository_unreachable_at,omitempty"`
 }
 
@@ -63,7 +64,6 @@ type appEvidence struct {
 	Revision       string `json:"revision,omitempty"`
 	OperationPhase string `json:"operation_phase,omitempty"`
 	DegradedSince  string `json:"degraded_since,omitempty"`
-	Unreachable    string `json:"repository_unreachable,omitempty"`
 }
 
 func observe(ctx context.Context, reader ApplicationReader, ref applicationRef) (observation, error) {
@@ -128,22 +128,21 @@ func (o observation) evidence(ref applicationRef) appEvidence {
 		HealthMessage:  clean(o.app.HealthMessage),
 		Revision:       clean(o.app.Revision),
 		OperationPhase: clean(o.app.OperationPhase),
-		Unreachable:    clean(o.app.RepositoryUnreachable),
 	}
 }
 
 func (o observation) carry(ev *appEvidence, previous appEvidence, now time.Time) {
-	ev.RepositoryUnreachableAt = previous.lastUnreachable(o.condition == appUnreachable, now)
-	if o.condition == appWaiting || o.condition == appUnreachable {
+	ev.outageEvidence = previous.observed(o.app.RepositoryUnreachable, now)
+	if o.condition == appWaiting {
 		ev.DegradedSince = carried(previous.DegradedSince, now)
 	}
 }
 
-func (e outageEvidence) lastUnreachable(unreachable bool, now time.Time) string {
-	if unreachable {
-		return timestamp(now)
+func (e outageEvidence) observed(unreachable string, now time.Time) outageEvidence {
+	if unreachable != "" {
+		return outageEvidence{RepositoryUnreachable: clean(unreachable), RepositoryUnreachableAt: timestamp(now)}
 	}
-	return carried(e.RepositoryUnreachableAt, now)
+	return outageEvidence{RepositoryUnreachableAt: carried(e.RepositoryUnreachableAt, now)}
 }
 
 type degradedVerdict struct {

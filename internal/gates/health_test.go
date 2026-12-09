@@ -177,11 +177,13 @@ func TestHealthGate(t *testing.T) {
 			},
 		},
 		{
-			name: "an unreachable repository keeps the degraded state",
+			name: "an unreachable repository restarts the grace",
 			steps: []appStep{
-				{app: degradedApp, wantStatus: core.GatePending},
-				{advance: 30 * time.Second, app: unreachableApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": start}},
-				{advance: 30 * time.Second, app: degradedApp, wantStatus: core.GateFailed, wantFields: map[string]any{"degraded_since": start}},
+				{app: degradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": start}},
+				{advance: 30 * time.Second, app: unreachableApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil}},
+				{advance: time.Hour, app: unreachableApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil}},
+				{advance: 10 * time.Second, app: degradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": "2026-11-23T13:00:40Z"}},
+				{advance: time.Minute, app: degradedApp, wantStatus: core.GateFailed, wantMessage: "stayed degraded for 1m0s"},
 			},
 		},
 		{

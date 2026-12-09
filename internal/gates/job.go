@@ -133,7 +133,7 @@ func (g jobGate) Evaluate(ctx context.Context, req Request) (Evaluation, error) 
 	app, err := g.applications.Application(ctx, g.application.namespace, g.application.name)
 	if errors.Is(err, ErrApplicationNotFound) {
 		ev := jobEvidence{Job: g.ref.String(), Application: g.application.String(), State: jobStateNoApplication}
-		ev.RepositoryUnreachableAt = previous.lastUnreachable(false, now)
+		ev.outageEvidence = previous.observed("", now)
 		return g.evaluation(req, ev, core.GatePending, fmt.Sprintf("Argo CD Application %s not found", g.application))
 	}
 	if err != nil {
@@ -149,7 +149,7 @@ func (g jobGate) Evaluate(ctx context.Context, req Request) (Evaluation, error) 
 	}
 	o := jobObservation{job: job, found: found, app: app}
 	ev := g.evidence(o)
-	ev.RepositoryUnreachableAt = previous.lastUnreachable(app.RepositoryUnreachable != "", now)
+	ev.outageEvidence = previous.observed(app.RepositoryUnreachable, now)
 	status, state, message := g.judge(o)
 	ev.State = state
 	return g.evaluation(req, ev, status, message)

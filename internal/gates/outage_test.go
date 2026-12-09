@@ -2,6 +2,7 @@ package gates_test
 
 import (
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -155,5 +156,38 @@ func TestEvaluationErrorAfterAnOutageKeepsTheRestartedTimeout(t *testing.T) {
 	out := mustEvaluate(t, h.harness, deployment(core.KindDeploy), core.GatePhaseAfter)
 	if out.Results[0].Status != core.GatePending || !strings.Contains(out.Results[0].Message, "evaluation error") {
 		t.Fatalf("health on a read error after the outage = %s %q, want pending", out.Results[0].Status, out.Results[0].Message)
+	}
+}
+
+func TestOutageWaitIsLoggedOnceEachWay(t *testing.T) {
+	t.Parallel()
+
+	h := newOutageHarness(t)
+	h.jobs.set(gates.Job{}, gates.ErrJobNotFound)
+	h.evaluate(t, progressingApp)
+	for range 3 {
+		h.advance(time.Minute)
+		h.evaluate(t, unreachable(progressingApp))
+	}
+	h.advance(time.Minute)
+	h.evaluate(t, progressingApp)
+
+	waiting := h.logs.Find("gate waiting while Argo CD cannot reach the repository")
+	if len(waiting) != 3 {
+		t.Fatalf("waiting logged %d times, want once per gate: %+v", len(waiting), waiting)
+	}
+	for _, r := range waiting {
+		if r.Level != slog.LevelWarn || !strings.Contains(r.Attrs["message"], "i/o timeout") {
+			t.Errorf("waiting record = %+v, want a warning with the outage", r)
+		}
+	}
+	resumed := h.logs.Find("gate resumed after Argo CD could reach the repository again")
+	if len(resumed) != 3 {
+		t.Fatalf("resumed logged %d times, want once per gate: %+v", len(resumed), resumed)
+	}
+	for _, r := range resumed {
+		if r.Level != slog.LevelInfo || r.Attrs["status"] != "pending" {
+			t.Errorf("resumed record = %+v, want info with the gate's status", r)
+		}
 	}
 }

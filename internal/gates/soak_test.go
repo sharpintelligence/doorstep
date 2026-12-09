@@ -119,6 +119,16 @@ func TestSoakGate(t *testing.T) {
 			},
 		},
 		{
+			name: "an unreachable repository restarts the grace",
+			steps: []appStep{
+				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},
+				{advance: time.Minute, app: degradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": t1}},
+				{advance: 30 * time.Second, app: unreachableApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil}},
+				{advance: time.Hour, app: unreachableApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": nil}},
+				{advance: 10 * time.Second, app: degradedApp, wantStatus: core.GatePending, wantFields: map[string]any{"degraded_since": "2026-11-23T13:01:40Z"}},
+			},
+		},
+		{
 			name: "degraded while the repository is unreachable never fails",
 			steps: []appStep{
 				{app: healthyApp, wantStatus: core.GatePending, wantProgress: "soak started"},
