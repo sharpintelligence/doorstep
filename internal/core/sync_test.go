@@ -108,6 +108,7 @@ func TestSyncFailureReasonClass(t *testing.T) {
 		{SyncReasonForbidden, FailureConfiguration, FailureConfiguration},
 		{SyncReasonUnavailable, FailureTransient, FailureTransient},
 		{SyncReasonUntracked, FailureConfiguration, FailureConfiguration},
+		{SyncReasonRepoUnreachable, FailureTransient, FailureTransient},
 		{"something_new", FailureUnknown, FailureUnknown},
 	}
 	for _, tt := range tests {

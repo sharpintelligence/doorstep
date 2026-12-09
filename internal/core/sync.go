@@ -106,21 +106,22 @@ func (s SyncStatus) Ready() bool {
 type SyncFailureReason string
 
 const (
-	SyncReasonNotObserved    SyncFailureReason = "not_observed"
-	SyncReasonOutOfSync      SyncFailureReason = "out_of_sync"
-	SyncReasonRunning        SyncFailureReason = "sync_running"
-	SyncReasonError          SyncFailureReason = "sync_error"
-	SyncReasonFailed         SyncFailureReason = "sync_failed"
-	SyncReasonDegraded       SyncFailureReason = "degraded"
-	SyncReasonStayedDegraded SyncFailureReason = "stayed_degraded"
-	SyncReasonCrashLooping   SyncFailureReason = "crash_looping"
-	SyncReasonProgressing    SyncFailureReason = "progressing"
-	SyncReasonSuspended      SyncFailureReason = "suspended"
-	SyncReasonMissing        SyncFailureReason = "missing"
-	SyncReasonNotFound       SyncFailureReason = "not_found"
-	SyncReasonForbidden      SyncFailureReason = "forbidden"
-	SyncReasonUnavailable    SyncFailureReason = "unavailable"
-	SyncReasonUntracked      SyncFailureReason = "untracked_revision"
+	SyncReasonNotObserved     SyncFailureReason = "not_observed"
+	SyncReasonOutOfSync       SyncFailureReason = "out_of_sync"
+	SyncReasonRunning         SyncFailureReason = "sync_running"
+	SyncReasonError           SyncFailureReason = "sync_error"
+	SyncReasonFailed          SyncFailureReason = "sync_failed"
+	SyncReasonDegraded        SyncFailureReason = "degraded"
+	SyncReasonStayedDegraded  SyncFailureReason = "stayed_degraded"
+	SyncReasonCrashLooping    SyncFailureReason = "crash_looping"
+	SyncReasonProgressing     SyncFailureReason = "progressing"
+	SyncReasonSuspended       SyncFailureReason = "suspended"
+	SyncReasonMissing         SyncFailureReason = "missing"
+	SyncReasonNotFound        SyncFailureReason = "not_found"
+	SyncReasonForbidden       SyncFailureReason = "forbidden"
+	SyncReasonUnavailable     SyncFailureReason = "unavailable"
+	SyncReasonUntracked       SyncFailureReason = "untracked_revision"
+	SyncReasonRepoUnreachable SyncFailureReason = "repository_unreachable"
 )
 
 type FailureClass string
@@ -134,7 +135,7 @@ const (
 
 func (r SyncFailureReason) Class(automatedSync bool) FailureClass {
 	switch r {
-	case SyncReasonNotObserved, SyncReasonError, SyncReasonUnavailable:
+	case SyncReasonNotObserved, SyncReasonError, SyncReasonUnavailable, SyncReasonRepoUnreachable:
 		return FailureTransient
 	case SyncReasonDegraded, SyncReasonStayedDegraded, SyncReasonCrashLooping:
 		return FailureVersion

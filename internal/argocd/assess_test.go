@@ -148,6 +148,64 @@ func TestAssess(t *testing.T) {
 			wantMessage:   "; ComparisonError: repository not accessible",
 		},
 		{
+			name: "repository unreachable after reaching the pin",
+			app: with(synced(pinSHA), func(a *argocdtest.Application) {
+				a.Sync = "Unknown"
+				a.Conditions = []argocdtest.Condition{{Type: "ComparisonError", Message: targetState + refsTimeout}}
+			}),
+			wantReached:   true,
+			wantState:     core.SyncUnknown,
+			wantHealth:    core.HealthHealthy,
+			wantRevision:  pinSHA,
+			wantOperation: core.OperationSucceeded,
+			wantReason:    core.SyncReasonRepoUnreachable,
+			wantClass:     core.FailureTransient,
+			wantMessage:   "Argo CD cannot reach the repository: ComparisonError: " + targetState + refsTimeout,
+		},
+		{
+			name: "repository unreachable before the pin was seen",
+			app: with(synced(""), func(a *argocdtest.Application) {
+				a.Operation = nil
+				a.Sync = "Unknown"
+				a.Conditions = []argocdtest.Condition{{Type: "ComparisonError", Message: targetState + refsTimeout}}
+			}),
+			wantState:   core.SyncUnknown,
+			wantHealth:  core.HealthHealthy,
+			wantReason:  core.SyncReasonRepoUnreachable,
+			wantClass:   core.FailureTransient,
+			wantMessage: "connect: connection timed out",
+		},
+		{
+			name: "sync operation errored on an unreachable repository",
+			app: with(synced(pinSHA), func(a *argocdtest.Application) {
+				a.Sync = "OutOfSync"
+				a.Operation = &argocdtest.Operation{Phase: "Error", Message: refsTimeout, Revision: pinSHA}
+			}),
+			wantReached:   true,
+			wantState:     core.SyncOutOfSync,
+			wantHealth:    core.HealthHealthy,
+			wantRevision:  pinSHA,
+			wantOperation: core.OperationError,
+			wantReason:    core.SyncReasonRepoUnreachable,
+			wantClass:     core.FailureTransient,
+			wantMessage:   "Argo CD cannot reach the repository: sync operation errored: " + refsTimeout,
+		},
+		{
+			name: "a rejected deploy key is not unreachable",
+			app: with(synced(pinSHA), func(a *argocdtest.Application) {
+				a.Sync = "Unknown"
+				a.Conditions = []argocdtest.Condition{{Type: "ComparisonError", Message: targetState + "rpc error: code = Unknown desc = failed to list refs: ssh: handshake failed: ssh: unable to authenticate"}}
+			}),
+			wantReached:   true,
+			wantState:     core.SyncUnknown,
+			wantHealth:    core.HealthHealthy,
+			wantRevision:  pinSHA,
+			wantOperation: core.OperationSucceeded,
+			wantReason:    core.SyncReasonError,
+			wantClass:     core.FailureTransient,
+			wantMessage:   "ComparisonError: " + targetState,
+		},
+		{
 			name: "multi-source with a Helm chart",
 			app: with(synced(""), func(a *argocdtest.Application) {
 				a.Sources = []string{chartURL, "git@github.com:Acme/GitOps.git"}

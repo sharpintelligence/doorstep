@@ -166,6 +166,16 @@ func TestClassify(t *testing.T) {
 			wantVerdict: core.FailureConfiguration,
 		},
 		{
+			name: "unreachable repository is transient whatever the pods show",
+			in: retry.Input{
+				Failure:       syncFailure(core.SyncReasonRepoUnreachable, core.FailureTransient, "Argo CD cannot reach the repository: ComparisonError: failed to list refs: dial tcp 10.0.0.1:22: connect: connection timed out"),
+				Pods:          []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1)), pod("b", "pi-2", digestNew, crashing(1))},
+				PodsInspected: true,
+			},
+			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: Argo CD cannot reach the repository: ComparisonError: failed to list refs: dial tcp 10.0.0.1:22: connect: connection timed out",
+		},
+		{
 			name:        "untracked revision",
 			in:          retry.Input{Failure: syncFailure(core.SyncReasonUntracked, core.FailureConfiguration, "HEAD")},
 			wantVerdict: core.FailureConfiguration,

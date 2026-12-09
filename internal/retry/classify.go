@@ -83,6 +83,10 @@ func Classify(in Input) Diagnosis {
 	sync := f.Sync
 	d.PinCommit, d.SyncReason = f.Deployment.PinCommitSHA, sync.Reason
 	switch {
+	case sync.Reason == core.SyncReasonRepoUnreachable:
+		d.Verdict = core.FailureTransient
+		d.Summary = summarize(d.Verdict, cut(sync.Message))
+		return d
 	case configurationReason(*sync):
 		d.Verdict = core.FailureConfiguration
 		d.Summary = summarize(d.Verdict, string(sync.Reason)+": "+cut(sync.Message))

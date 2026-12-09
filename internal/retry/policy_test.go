@@ -106,6 +106,7 @@ func TestPolicyDecide(t *testing.T) {
 		wantDelay   time.Duration
 		wantSummary string
 		wantQueue   bool
+		wantMax     int
 	}{
 		{
 			name:        "transient failure is retried",
@@ -148,6 +149,75 @@ func TestPolicyDecide(t *testing.T) {
 			wantAction: engine.FailureActionFail,
 			wantReason: engine.DecisionRetriesExhausted,
 			wantClass:  core.FailureTransient,
+		},
+		{
+			name:       "an unreachable repository does not spend the budget",
+			failure:    withAttempt(unreachable(), 3),
+			settings:   defaultSettings(),
+			pods:       crash,
+			history:    fakeHistory{earlier: []json.RawMessage{json.RawMessage(`{"verdict":"transient","sync_reason":"repository_unreachable"}`), json.RawMessage(`{"verdict":"transient","sync_reason":"repository_unreachable"}`)}},
+			wantAction: engine.FailureActionRetry,
+			wantReason: engine.DecisionTransient,
+			wantClass:  core.FailureTransient,
+			wantDelay:  4 * time.Minute,
+			wantQueue:  true,
+			wantMax:    6,
+		},
+		{
+			name:       "an unreachable repository is retried even when the history cannot be read",
+			failure:    withAttempt(unreachable(), 9),
+			settings:   defaultSettings(),
+			history:    fakeHistory{err: errors.New("timeout")},
+			wantAction: engine.FailureActionRetry,
+			wantReason: engine.DecisionTransient,
+			wantClass:  core.FailureTransient,
+			wantDelay:  10 * time.Minute,
+			wantQueue:  true,
+			wantMax:    10,
+		},
+		{
+			name:       "attempts lost to an unreachable repository leave the budget whole",
+			failure:    withAttempt(degraded("x"), 3),
+			settings:   defaultSettings(),
+			pods:       imagePull,
+			history:    fakeHistory{earlier: []json.RawMessage{json.RawMessage(`{"verdict":"transient","sync_reason":"repository_unreachable"}`), json.RawMessage(`{"verdict":"unknown","sync_reason":"progressing"}`)}},
+			wantAction: engine.FailureActionRetry,
+			wantReason: engine.DecisionTransient,
+			wantClass:  core.FailureTransient,
+			wantDelay:  4 * time.Minute,
+			wantQueue:  true,
+			wantMax:    4,
+		},
+		{
+			name:       "the budget is spent once the repository is back",
+			failure:    withAttempt(degraded("x"), 4),
+			settings:   defaultSettings(),
+			pods:       imagePull,
+			history:    fakeHistory{earlier: []json.RawMessage{json.RawMessage(`{"verdict":"transient","sync_reason":"repository_unreachable"}`), json.RawMessage(`{"verdict":"unknown","sync_reason":"progressing"}`), json.RawMessage(`{"verdict":"transient","sync_reason":"degraded"}`)}},
+			wantAction: engine.FailureActionFail,
+			wantReason: engine.DecisionRetriesExhausted,
+			wantClass:  core.FailureTransient,
+			wantMax:    4,
+		},
+		{
+			name:       "an unreachable repository with retries disabled fails",
+			failure:    unreachable(),
+			settings:   retry.Settings{MaxAttempts: 3, Backoff: time.Minute, MaxBackoff: time.Minute},
+			wantAction: engine.FailureActionFail,
+			wantReason: engine.DecisionRetriesDisabled,
+			wantClass:  core.FailureTransient,
+			wantMax:    4,
+		},
+		{
+			name:       "an unreachable repository gives way to a newer deployment",
+			failure:    withAttempt(unreachable(), 5),
+			settings:   defaultSettings(),
+			waiting:    true,
+			wantAction: engine.FailureActionFail,
+			wantReason: engine.DecisionNewerReleaseQueued,
+			wantClass:  core.FailureTransient,
+			wantQueue:  true,
+			wantMax:    6,
 		},
 		{
 			name:       "version caused fails at once",
@@ -289,8 +359,12 @@ func TestPolicyDecide(t *testing.T) {
 			if diagnosis.PodsInspected != (tt.podsErr == nil) {
 				t.Errorf("pods inspected = %t, pod error %v", diagnosis.PodsInspected, tt.podsErr)
 			}
-			if !tt.unknownApp && got.MaxAttempts != tt.settings.MaxAttempts {
-				t.Errorf("max attempts = %d, want %d", got.MaxAttempts, tt.settings.MaxAttempts)
+			wantMax := tt.wantMax
+			if wantMax == 0 {
+				wantMax = tt.settings.MaxAttempts
+			}
+			if !tt.unknownApp && got.MaxAttempts != wantMax {
+				t.Errorf("max attempts = %d, want %d", got.MaxAttempts, wantMax)
 			}
 			if asked := len(queue.asked) > 0; asked != tt.wantQueue {
 				t.Errorf("queue consulted = %t, want %t", asked, tt.wantQueue)
@@ -300,6 +374,10 @@ func TestPolicyDecide(t *testing.T) {
 			}
 		})
 	}
+}
+
+func unreachable() engine.Failure {
+	return syncFailure(core.SyncReasonRepoUnreachable, core.FailureTransient, "Argo CD cannot reach the repository: ComparisonError: failed to list refs: dial tcp 10.0.0.1:22: connect: connection timed out")
 }
 
 func withAttempt(f engine.Failure, attempt int) engine.Failure {

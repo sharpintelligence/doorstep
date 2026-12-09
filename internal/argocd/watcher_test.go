@@ -513,6 +513,18 @@ func TestWaitSyncedTimeout(t *testing.T) {
 			wantMessage: "sync operation errored: retrying",
 		},
 		{
+			name: "repository unreachable keeps waiting",
+			setup: func(s *argocdtest.Server) {
+				s.Set(with(synced(pinSHA), func(a *argocdtest.Application) {
+					a.Sync = "Unknown"
+					a.Conditions = []argocdtest.Condition{{Type: "ComparisonError", Message: targetState + refsTimeout}}
+				}))
+			},
+			wantReason:  core.SyncReasonRepoUnreachable,
+			wantClass:   core.FailureTransient,
+			wantMessage: "argocd: sync timed out after 200ms: Argo CD cannot reach the repository: ComparisonError: " + targetState,
+		},
+		{
 			name: "manual sync app left out of sync",
 			setup: func(s *argocdtest.Server) {
 				s.Set(with(synced(pinSHA), func(a *argocdtest.Application) { a.Sync = "OutOfSync"; a.Automated = false }))

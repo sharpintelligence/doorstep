@@ -38,17 +38,19 @@ type notifierInput struct {
 	config     config.Config
 	secrets    secretSource
 	repos      notify.RepoClients
+	reports    notify.GitHubReports
 	logger     *slog.Logger
 	observer   notify.Observer
 	httpClient *http.Client
 	userAgent  string
 }
 
-func newNotifier(catalog config.Catalog, cfg config.Config, lookupEnv LookupEnv, githubApp *github.App, logger *slog.Logger, recorder *metrics.Recorder) (*notify.Dispatcher, error) {
+func newNotifier(catalog config.Catalog, cfg config.Config, lookupEnv LookupEnv, githubApp *github.App, reports notify.GitHubReports, logger *slog.Logger, recorder *metrics.Recorder) (*notify.Dispatcher, *notify.GitHub, error) {
 	in := notifierInput{
 		catalog:    catalog,
 		config:     cfg,
 		secrets:    secretSource{lookupEnv: lookupEnv, readFile: config.ReadSecretFile},
+		reports:    reports,
 		logger:     logger,
 		httpClient: notify.NewHTTPClient(),
 		userAgent:  userAgent(),
@@ -62,16 +64,16 @@ func newNotifier(catalog config.Catalog, cfg config.Config, lookupEnv LookupEnv,
 	return buildNotifier(in)
 }
 
-func buildNotifier(in notifierInput) (*notify.Dispatcher, error) {
+func buildNotifier(in notifierInput) (*notify.Dispatcher, *notify.GitHub, error) {
 	links, err := notificationLinks(in.config)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sinks := make([]notify.Sink, 0, len(in.catalog.Notifications))
 	for _, n := range in.catalog.Notifications {
 		sink, err := newNotificationSink(n, links, in.secrets, in.httpClient, in.userAgent)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		sinks = append(sinks, sink)
 	}
@@ -83,21 +85,28 @@ func buildNotifier(in notifierInput) (*notify.Dispatcher, error) {
 		}
 		deployments[a.Name] = a.Source.DeploymentsEnabled()
 	}
-	var global []notify.Sink
+	var (
+		global       []notify.Sink
+		deployMirror *notify.GitHub
+	)
 	if in.repos != nil {
-		sink, err := notify.NewGitHub(notify.GitHubOptions{Repos: in.repos, Apps: deployments, Links: links, Logger: in.logger})
+		deployMirror, err = notify.NewGitHub(notify.GitHubOptions{Repos: in.repos, Reports: in.reports, Apps: deployments, Links: links, Logger: in.logger})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		global = append(global, sink)
+		global = append(global, deployMirror)
 	}
-	return notify.New(notify.Options{
+	dispatcher, err := notify.New(notify.Options{
 		Sinks:    sinks,
 		Routes:   routes,
 		Global:   global,
 		Logger:   in.logger,
 		Observer: in.observer,
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return dispatcher, deployMirror, nil
 }
 
 func notificationLinks(cfg config.Config) (notify.Links, error) {
