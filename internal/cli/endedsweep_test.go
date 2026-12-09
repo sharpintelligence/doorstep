@@ -27,11 +27,3 @@ func TestSweepEveryRunsAtStartAndOnEachTick(t *testing.T) {
 		t.Errorf("sweepEvery = %v, want nil", err)
 	}
 }
-
-func TestEndedSweepsRunEveryFiveMinutes(t *testing.T) {
-	t.Parallel()
-
-	if endedSweepInterval != 5*time.Minute {
-		t.Errorf("endedSweepInterval = %s, want 5m", endedSweepInterval)
-	}
-}

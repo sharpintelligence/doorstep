@@ -23,8 +23,8 @@ type endedReporter interface {
 	ReportEnded(ctx context.Context, ended []core.Deployment) (posted, failed int)
 }
 
-func reportEndedDeployments(reporter endedReporter, ended unreportedDeployments, logger *slog.Logger) func(context.Context) error {
-	return sweepEvery(endedSweepInterval, func(ctx context.Context) {
+func reportEndedDeployments(interval time.Duration, reporter endedReporter, ended unreportedDeployments, logger *slog.Logger) func(context.Context) error {
+	return sweepEvery(interval, func(ctx context.Context) {
 		reportEnded(ctx, reporter, ended, logger)
 	})
 }
