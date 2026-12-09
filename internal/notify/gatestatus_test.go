@@ -944,7 +944,9 @@ func TestGateStatusesSettleKeepsAQueuedStatusOfALaterDeployment(t *testing.T) {
 	h.waitEntered(t)
 	record(t, g, later, gate("health", core.GatePhaseAfter, core.GatePending, ""))
 	health := gate("health", core.GatePhaseAfter, core.GateFailed, "")
-	g.SettleEnded(t.Context(), []core.PendingGates{{Deployment: earlier, Results: []core.GateResult{health}}})
+	if got := g.SettleEnded(t.Context(), []core.PendingGates{{Deployment: earlier, Results: []core.GateResult{health}}}); got != 0 {
+		t.Errorf("SettleEnded = %d, want 0: the later deployment's status was kept", got)
+	}
 	close(h.release)
 	closeMirror(t, g)
 

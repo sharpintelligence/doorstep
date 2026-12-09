@@ -518,7 +518,7 @@ func TestSettleEndedPostsVerdictsThatNeverReachedGitHub(t *testing.T) {
 	}
 }
 
-func TestGateRefusedForNoAccessIsPostedAtItsNextChange(t *testing.T) {
+func TestGateDeniedWhileRunningIsPostedAtItsNextChangeOnceAccessIsFixed(t *testing.T) {
 	t.Parallel()
 
 	st := storetest.Open(t)

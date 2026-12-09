@@ -187,8 +187,7 @@ func (g *GateStatuses) SettleEnded(ctx context.Context, ended []core.PendingGate
 		}
 		for _, r := range e.Results {
 			if r.Status.Terminal() && r.Status != core.GateNotEvaluated {
-				if st, ok := g.resultStatus(d, r); ok {
-					g.enqueue(ctx, st)
+				if st, ok := g.resultStatus(d, r); ok && g.enqueue(ctx, st) {
 					posted++
 				}
 			}
@@ -206,8 +205,7 @@ func (g *GateStatuses) settlePending(ctx context.Context, d core.Deployment, res
 		if r.Status != core.GatePending && r.Status != core.GateNotEvaluated {
 			continue
 		}
-		if st, ok := g.status(d, r, github.CommitStatusError, description); ok {
-			g.enqueue(ctx, st)
+		if st, ok := g.status(d, r, github.CommitStatusError, description); ok && g.enqueue(ctx, st) {
 			settled++
 		}
 	}
@@ -255,13 +253,13 @@ func (g *GateStatuses) status(d core.Deployment, r core.GateResult, state github
 	}, true
 }
 
-func (g *GateStatuses) enqueue(ctx context.Context, st gateStatus) {
+func (g *GateStatuses) enqueue(ctx context.Context, st gateStatus) bool {
 	key := statusKey{repository: strings.ToLower(st.repository), sha: st.sha, context: st.request.Context}
 	g.mu.Lock()
 	if g.closed {
 		g.mu.Unlock()
 		g.drop(ctx, st, "mirror is closed")
-		return
+		return false
 	}
 	if description, settled := g.settled[st.deployment]; settled && (st.request.State == github.CommitStatusPending || st.request.State == github.CommitStatusError) {
 		st.request.State = github.CommitStatusError
@@ -270,19 +268,20 @@ func (g *GateStatuses) enqueue(ctx context.Context, st gateStatus) {
 	queued, isQueued := g.latest[key]
 	if isQueued && queued.deployment > st.deployment {
 		g.mu.Unlock()
-		return
+		return false
 	}
 	if !isQueued {
 		if len(g.order) >= g.maxPending {
 			g.mu.Unlock()
 			g.drop(ctx, st, "queue is full")
-			return
+			return false
 		}
 		g.order = append(g.order, key)
 	}
 	g.latest[key] = st
 	g.wake.Signal()
 	g.mu.Unlock()
+	return true
 }
 
 func (g *GateStatuses) Close(ctx context.Context) error {
