@@ -86,26 +86,40 @@ UPDATE gate_results SET status = 'not_evaluated', finished_at = now(), posted_at
 WHERE status = 'pending'
   AND deployment_id IN (
     SELECT id FROM deployments
-    WHERE state IN ('failed', 'cancelled', 'superseded', 'skipped') AND finished_at > now() - $1::interval
+    WHERE state IN ` + settlingStatesSQL + ` AND finished_at > now() - $1::interval
   )`
 
-const unpostedGateSQL = `
+const settlingStatesSQL = `('failed', 'cancelled', 'superseded', 'skipped')`
+
+const unsettledGateSQL = `
 r.status IN ('pending', 'not_evaluated')
 AND r.posted_at IS NULL
 AND NOT ` + ownedByLaterDeploymentSQL
 
+const unpostedVerdictSQL = `
+r.status IN ('passed', 'failed', 'skipped')
+AND r.posted_at IS NULL
+AND NOT ` + ownedByLaterDeploymentSQL
+
 const endedWithUnpostedGatesSQL = `SELECT` + deploymentColumns + deploymentTables + `
-WHERE d.id IN (SELECT r.deployment_id FROM gate_results r WHERE ` + unpostedGateSQL + `)
-  AND d.state IN ('failed', 'cancelled', 'superseded', 'skipped')
+WHERE d.state IN ('succeeded', 'failed', 'cancelled', 'superseded', 'skipped')
   AND d.finished_at > now() - $1::interval
   AND a.name = ANY($3::text[])
+  AND (
+    d.id IN (SELECT r.deployment_id FROM gate_results r WHERE ` + unpostedVerdictSQL + `)
+    OR (d.state IN ` + settlingStatesSQL + ` AND d.id IN (SELECT r.deployment_id FROM gate_results r WHERE ` + unsettledGateSQL + `))
+  )
 ORDER BY d.finished_at DESC, d.id DESC
 LIMIT $2`
 
 const selectUnpostedGatesSQL = `
 SELECT ` + gateResultColumns + `
 FROM gate_results r
-WHERE r.deployment_id = ANY($1::bigint[]) AND ` + unpostedGateSQL + `
+WHERE r.deployment_id = ANY($1::bigint[])
+  AND (
+    (` + unpostedVerdictSQL + `)
+    OR (r.deployment_id IN (SELECT id FROM deployments WHERE state IN ` + settlingStatesSQL + `) AND ` + unsettledGateSQL + `)
+  )
 ORDER BY r.deployment_id, r.id`
 
 const markGatePostedSQL = `

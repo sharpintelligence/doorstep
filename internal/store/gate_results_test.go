@@ -650,6 +650,17 @@ func TestMarkGatePosted(t *testing.T) {
 		t.Error("a new status kept the mark")
 	}
 	mustMarkPosted(t, st, d.ID, "health", core.GatePassed)
+	var first string
+	if err := store.QueryRowSQL(t.Context(), st, "SELECT posted_at::text FROM gate_results WHERE deployment_id = $1 AND name = 'health'", d.ID).Scan(&first); err != nil {
+		t.Fatalf("read posted_at: %v", err)
+	}
+	if err := st.MarkGatePosted(t.Context(), d.ID, "health", core.GatePassed, core.GatePostRefused); err != nil {
+		t.Fatalf("MarkGatePosted again: %v", err)
+	}
+	var again, outcome string
+	if err := store.QueryRowSQL(t.Context(), st, "SELECT posted_at::text, post_outcome FROM gate_results WHERE deployment_id = $1 AND name = 'health'", d.ID).Scan(&again, &outcome); err != nil || again != first || outcome != string(core.GatePostAccepted) {
+		t.Errorf("after a second post = %s %s, %v; want the first mark %s accepted kept", again, outcome, err, first)
+	}
 	mustRecord(t, st, gateResult(d.ID, "window", core.GatePending))
 	mustMarkPosted(t, st, d.ID, "window", core.GatePending)
 	mustAdvance(t, st, d, core.StateCancelled)
@@ -721,15 +732,18 @@ func TestEndedWithUnpostedGates(t *testing.T) {
 	cancelled := ended(fresh("shop"), core.StateCancelled, core.GatePending)
 	superseded := ended(fresh("wiki"), core.StateSuperseded, core.GatePending)
 	skipped := ended(fresh("mail"), core.StateSkipped, core.GatePending)
-	ended(fresh("docs"), core.StateFailed, core.GatePassed, core.GateFailed)
-	ended(fresh("chat"), core.StateSucceeded, core.GatePending)
-	ended(fresh("hush"), core.StateFailed, core.GatePending)
-	old := ended(fresh("feed"), core.StateFailed, core.GatePending)
+	verdicts := ended(fresh("docs"), core.StateFailed, core.GatePassed, core.GateFailed)
+	succeeded := ended(fresh("chat"), core.StateSucceeded, core.GatePassed, core.GatePending)
+	ended(fresh("hush"), core.StateFailed, core.GatePending, core.GatePassed)
+	old := ended(fresh("feed"), core.StateFailed, core.GatePending, core.GatePassed)
 	mustExec(t, st, "UPDATE deployments SET finished_at = now() - interval '8 days' WHERE id = $1", old.ID)
 
-	posted := ended(fresh("post"), core.StateFailed, core.GatePending, core.GatePending)
+	posted := ended(fresh("post"), core.StateFailed, core.GatePending, core.GatePassed, core.GateSkipped)
 	mustMarkPosted(t, st, posted.ID, "gate-0", core.GateNotEvaluated)
-	mustMarkPosted(t, st, posted.ID, "gate-1", core.GateNotEvaluated)
+	mustMarkPosted(t, st, posted.ID, "gate-1", core.GatePassed)
+	if err := st.MarkGatePosted(t.Context(), posted.ID, "gate-2", core.GateSkipped, core.GatePostRefused); err != nil {
+		t.Fatalf("MarkGatePosted: %v", err)
+	}
 
 	legacy := ended(fresh("news"), core.StateFailed, core.GatePending)
 	mustExec(t, st, "UPDATE gate_results SET status = 'pending', finished_at = NULL WHERE deployment_id = $1", legacy.ID)
@@ -742,14 +756,16 @@ func TestEndedWithUnpostedGates(t *testing.T) {
 	record(later, "gate-0", core.GatePhaseStaging, core.GatePending)
 	record(later, "gate-1", core.GatePhaseAfter, core.GatePending)
 
-	owned := ended(fresh("tide"), core.StateFailed, core.GatePending)
-	record(mustCreate(t, st, deploymentOf("tide", owned.Commit.SHA), 0), "gate-0", core.GatePhaseAfter, core.GatePending)
+	owned := ended(fresh("tide"), core.StateFailed, core.GatePending, core.GatePassed)
+	owner := mustCreate(t, st, deploymentOf("tide", owned.Commit.SHA), 0)
+	record(owner, "gate-0", core.GatePhaseAfter, core.GatePending)
+	record(owner, "gate-1", core.GatePhaseAfter, core.GatePending)
 
 	active := mustCreate(t, st, fresh("tags"), 0)
 	record(active, "health", core.GatePhaseAfter, core.GatePending)
 	mustAdvance(t, st, active, core.StateVerifying)
 
-	order := []core.Deployment{owned, partly, retried, legacy, posted, skipped, superseded, cancelled, failed}
+	order := []core.Deployment{succeeded, verdicts, owned, partly, retried, legacy, posted, skipped, superseded, cancelled, failed}
 	for i, d := range order {
 		mustExec(t, st, "UPDATE deployments SET finished_at = now() - make_interval(mins => $2) WHERE id = $1", d.ID, i)
 	}
@@ -779,21 +795,23 @@ func TestEndedWithUnpostedGates(t *testing.T) {
 		return got
 	}
 
-	got := unposted(7*24*time.Hour, 10, partly, retried, legacy, skipped, superseded, cancelled, failed)
-	if names := gateNames(got[0].Results); !slices.Equal(names, []string{"gate-0"}) {
-		t.Errorf("gates of %d = %v, want gate-0 only: a later deployment of the commit owns gate-1", partly.ID, names)
+	got := unposted(7*24*time.Hour, 10, succeeded, verdicts, partly, retried, legacy, skipped, superseded, cancelled, failed)
+	for i, want := range map[int][]string{
+		0: {"gate-0=passed"},
+		1: {"gate-0=passed", "gate-1=failed"},
+		2: {"gate-0=not_evaluated"},
+		4: {"gate-0=pending"},
+		8: {"gate-0=passed", "gate-1=not_evaluated"},
+	} {
+		if statuses := gateStatuses(got[i].Results); !slices.Equal(statuses, want) {
+			t.Errorf("gates of %d = %v, want %v", got[i].Deployment.ID, statuses, want)
+		}
 	}
-	if r := got[2].Results; len(r) != 1 || r[0].Status != core.GatePending {
-		t.Errorf("gates of %d = %+v, want its pending gate", legacy.ID, r)
+	if want, err := st.GetDeployment(t.Context(), failed.ID); err != nil || !reflect.DeepEqual(got[8].Deployment, want) {
+		t.Errorf("deployment = %+v, want %+v (%v)", got[8].Deployment, want, err)
 	}
-	if r := got[6].Results; len(r) != 1 || r[0].Name != "gate-1" || r[0].Status != core.GateNotEvaluated {
-		t.Errorf("gates of %d = %+v, want the not evaluated gate-1", failed.ID, r)
-	}
-	if want, err := st.GetDeployment(t.Context(), failed.ID); err != nil || !reflect.DeepEqual(got[6].Deployment, want) {
-		t.Errorf("deployment = %+v, want %+v (%v)", got[6].Deployment, want, err)
-	}
-	unposted(7*24*time.Hour, 2, partly, retried)
-	unposted(150*time.Second, 10, partly, retried)
+	unposted(7*24*time.Hour, 2, succeeded, verdicts)
+	unposted(210*time.Second, 10, succeeded, verdicts, partly)
 	if got, err := st.EndedWithUnpostedGates(t.Context(), []string{"shop", "wiki"}, 7*24*time.Hour, 10); err != nil || len(got) != 2 {
 		t.Errorf("EndedWithUnpostedGates(shop, wiki) = %+v, %v; want only their deployments", got, err)
 	}
@@ -806,6 +824,14 @@ func TestEndedWithUnpostedGates(t *testing.T) {
 	unposted(7*24*time.Hour, 10)
 }
 
+func gateStatuses(results []core.GateResult) []string {
+	var out []string
+	for _, r := range results {
+		out = append(out, r.Name+"="+string(r.Status))
+	}
+	return out
+}
+
 func gateNames(results []core.GateResult) []string {
 	var names []string
 	for _, r := range results {
@@ -814,11 +840,79 @@ func gateNames(results []core.GateResult) []string {
 	return names
 }
 
-func TestEndedWithUnpostedGatesUsesTheUnpostedIndex(t *testing.T) {
+func TestEndedWithUnpostedGatesUsesTheUnpostedIndexes(t *testing.T) {
 	t.Parallel()
 
-	if plan := queryPlan(t, store.EndedWithUnpostedGatesSQL, 7*24*time.Hour, 50, []string{"blog"}); !strings.Contains(plan, "gate_results_unposted_idx") {
-		t.Errorf("plan does not use gate_results_unposted_idx:\n%s", plan)
+	plan := queryPlan(t, store.EndedWithUnpostedGatesSQL, 7*24*time.Hour, 50, []string{"blog"})
+	for _, index := range []string{"gate_results_unposted_idx", "gate_results_unposted_verdicts_idx"} {
+		if !strings.Contains(plan, index) {
+			t.Errorf("plan does not use %s:\n%s", index, plan)
+		}
+	}
+}
+
+func TestUnpostedVerdictsBackfill(t *testing.T) {
+	t.Parallel()
+
+	st := openUnmigrated(t, storetest.DatabaseURL(t))
+	ctx := t.Context()
+	if err := store.MigrateTo(ctx, st, 28); err != nil {
+		t.Fatalf("MigrateTo(28): %v", err)
+	}
+	deployment := func(state string, finished bool) int64 {
+		t.Helper()
+		id, err := insertRaw(t, st, "web", validRaw())
+		if err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+		if finished {
+			mustExec(t, st, "UPDATE deployments SET state = $2, started_at = now() - interval '1 day', finished_at = now() - interval '1 day' WHERE id = $1", id, state)
+		} else {
+			mustExec(t, st, "UPDATE deployments SET state = $2, started_at = now() WHERE id = $1", id, state)
+		}
+		return id
+	}
+	gate := func(id int64, name, status, posted string) {
+		t.Helper()
+		mustExec(t, st, `INSERT INTO gate_results (deployment_id, name, type, phase, status, finished_at, posted_at, post_outcome, updated_at)
+VALUES ($1, $2, 'health', 'after', $3, CASE WHEN $3 = 'pending' THEN NULL ELSE now() - interval '1 day' END,
+        CASE WHEN $4 = '' THEN NULL ELSE now() - interval '2 hours' END, NULLIF($4, ''), '2026-01-02T03:04:05Z')`, id, name, status, posted)
+	}
+	succeeded, failed, verifying := deployment("succeeded", true), deployment("failed", true), deployment("verifying", false)
+	gate(succeeded, "health", "passed", "")
+	gate(succeeded, "soak", "skipped", "")
+	gate(failed, "health", "failed", "")
+	gate(failed, "checks", "passed", "accepted")
+	gate(failed, "soak", "not_evaluated", "")
+	gate(verifying, "checks", "passed", "")
+	gate(verifying, "health", "pending", "")
+	if err := store.MigrateTo(ctx, st, 29); err != nil {
+		t.Fatalf("MigrateTo(29): %v", err)
+	}
+	for _, tt := range []struct {
+		id   int64
+		gate string
+		want string
+	}{
+		{succeeded, "health", "finished"},
+		{succeeded, "soak", "finished"},
+		{failed, "health", "finished"},
+		{failed, "checks", "accepted"},
+		{failed, "soak", "unposted"},
+		{verifying, "checks", "unposted"},
+		{verifying, "health", "unposted"},
+	} {
+		var got string
+		var kept bool
+		if err := store.QueryRowSQL(ctx, st, `
+SELECT CASE WHEN posted_at IS NULL THEN 'unposted' WHEN posted_at = finished_at AND post_outcome IS NULL THEN 'finished' ELSE coalesce(post_outcome, '?') END,
+       updated_at = '2026-01-02T03:04:05Z'
+FROM gate_results WHERE deployment_id = $1 AND name = $2`, tt.id, tt.gate).Scan(&got, &kept); err != nil {
+			t.Fatalf("read gate %s of deployment %d: %v", tt.gate, tt.id, err)
+		}
+		if got != tt.want || !kept {
+			t.Errorf("gate %s of deployment %d = %s (updated_at kept %t), want %s", tt.gate, tt.id, got, kept, tt.want)
+		}
 	}
 }
 
