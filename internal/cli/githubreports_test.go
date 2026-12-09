@@ -10,7 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/notify"
+	"github.com/sharpintelligence/doorstep/internal/store/storetest"
 )
 
 type fakeUnreported struct {
@@ -110,5 +114,33 @@ func TestReportEnded(t *testing.T) {
 				t.Errorf("logs = %q, want %q", logs.String(), tt.wantLog)
 			}
 		})
+	}
+}
+
+func TestCollectRunsReportsEndedDeployments(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	st.Close()
+	sink, err := notify.NewGitHub(notify.GitHubOptions{Repos: &github.App{}, Apps: map[string]bool{"blog": true}})
+	if err != nil {
+		t.Fatalf("NewGitHub: %v", err)
+	}
+	logs := &lockedBuffer{}
+	d := &serveDeps{config: config.Config{Staged: true}, store: st, deployments: sink, logger: slog.New(slog.NewJSONHandler(logs, nil))}
+	runs := d.collectRuns(nil, nil, nil, nil)
+	if len(runs) != 1 {
+		t.Fatalf("runs = %d, want only the ended-deployment report sweep", len(runs))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- runs[0](ctx) }()
+	waitForLog(t, logs, make(chan int), "cannot find ended deployments whose GitHub deployment may not be finished")
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("report sweep = %v, want nil", err)
+	}
+	if runs := (&serveDeps{config: config.Config{Staged: true}}).collectRuns(nil, nil, nil, nil); len(runs) != 0 {
+		t.Errorf("runs without a GitHub deployments sink = %d, want 0", len(runs))
 	}
 }
