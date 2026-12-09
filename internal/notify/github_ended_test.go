@@ -12,9 +12,19 @@ import (
 )
 
 type fakeReports struct {
-	mu     sync.Mutex
-	marked []core.DeploymentID
-	err    error
+	mu        sync.Mutex
+	marked    []core.DeploymentID
+	err       error
+	since     bool
+	sinceErr  error
+	sinceAsks int
+}
+
+func (f *fakeReports) SucceededSince(context.Context, core.DeploymentID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sinceAsks++
+	return f.since, f.sinceErr
 }
 
 func (f *fakeReports) MarkGitHubReported(_ context.Context, id core.DeploymentID) error {
@@ -153,6 +163,45 @@ func TestReportEndedStates(t *testing.T) {
 			_, statuses, _, _ := f.api.snapshot()
 			if last := statuses[len(statuses)-1]; len(statuses) != 2 || last.State != tt.wantState || last.Description != tt.wantDescription {
 				t.Errorf("statuses = %+v, want %s %q last", statuses, tt.wantState, tt.wantDescription)
+			}
+		})
+	}
+}
+
+func TestReportEndedLateSuccess(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		sample       string
+		started      string
+		reports      *fakeReports
+		wantPosted   int
+		wantState    string
+		wantInactive bool
+		wantAsks     int
+	}{
+		{name: "still the latest success", sample: "deploy-succeeded", started: "deploy-started", reports: &fakeReports{}, wantPosted: 1, wantState: "success", wantInactive: true, wantAsks: 1},
+		{name: "a newer deployment succeeded since", sample: "deploy-succeeded", started: "deploy-started", reports: &fakeReports{since: true}, wantPosted: 1, wantState: "inactive", wantAsks: 1},
+		{name: "a rollback replaced since", sample: "deploy-rolled-back", started: "rollback-started", reports: &fakeReports{since: true}, wantPosted: 1, wantState: "inactive", wantAsks: 1},
+		{name: "the history cannot be read", sample: "deploy-succeeded", started: "deploy-started", reports: &fakeReports{sinceErr: errors.New("timeout")}, wantState: "in_progress", wantInactive: true, wantAsks: 1},
+		{name: "a failure needs no history", sample: "deploy-failed", started: "deploy-started", reports: &fakeReports{since: true}, wantPosted: 1, wantState: "failure", wantInactive: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newGitHubFixture(t)
+			if err := deliver(t, f.sink(t), sampleNamed(t, tt.started)); err != nil {
+				t.Fatalf("%s: %v", tt.started, err)
+			}
+			posted, _ := f.reportingSink(t, tt.reports).ReportEnded(t.Context(), []core.Deployment{*sampleNamed(t, tt.sample).Deployment})
+			_, statuses, _, _ := f.api.snapshot()
+			last := statuses[len(statuses)-1]
+			if posted != tt.wantPosted || last.State != tt.wantState || last.AutoInactive != tt.wantInactive || tt.reports.sinceAsks != tt.wantAsks {
+				t.Errorf("posted %d, last status %+v, asked %d; want %d, %s with auto_inactive %t, asked %d", posted, last, tt.reports.sinceAsks, tt.wantPosted, tt.wantState, tt.wantInactive, tt.wantAsks)
+			}
+			if marked := len(tt.reports.ids()) > 0; marked != (tt.wantPosted > 0) {
+				t.Errorf("marked = %t, want %t", marked, tt.wantPosted > 0)
 			}
 		})
 	}

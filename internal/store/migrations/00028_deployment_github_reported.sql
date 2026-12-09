@@ -7,3 +7,6 @@ CREATE OR REPLACE TRIGGER deployments_set_updated_at BEFORE UPDATE ON deployment
 
 CREATE INDEX deployments_github_unreported_idx ON deployments (finished_at)
     WHERE github_reported_at IS NULL AND finished_at IS NOT NULL;
+
+UPDATE deployments SET github_reported_at = finished_at
+WHERE finished_at < now() - interval '7 days';

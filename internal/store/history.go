@@ -506,12 +506,14 @@ type RetryState struct {
 	Retries     int
 	Delay       time.Duration
 	MaxAttempts int
+	Unreachable int
 }
 
 const retryStateSQL = `
 SELECT count(*)::int,
     COALESCE((array_agg((data->'retry'->>'delay_ms')::bigint ORDER BY id DESC))[1], 0),
-    COALESCE((array_agg((data->'retry'->>'max_attempts')::int ORDER BY id DESC))[1], 0)
+    COALESCE((array_agg((data->'retry'->>'max_attempts')::int ORDER BY id DESC))[1], 0),
+    (count(*) FILTER (WHERE data->>'sync_reason' = 'repository_unreachable'))::int
 FROM deployment_events
 WHERE deployment_id = $1
   AND type = 'transition'
@@ -522,7 +524,7 @@ WHERE deployment_id = $1
 func (s *Store) RetryState(ctx context.Context, id core.DeploymentID) (RetryState, error) {
 	var state RetryState
 	var delayMS int64
-	if err := s.db.QueryRow(ctx, retryStateSQL, id).Scan(&state.Retries, &delayMS, &state.MaxAttempts); err != nil {
+	if err := s.db.QueryRow(ctx, retryStateSQL, id).Scan(&state.Retries, &delayMS, &state.MaxAttempts, &state.Unreachable); err != nil {
 		return RetryState{}, fmt.Errorf("read the retries of deployment %d: %w", id, err)
 	}
 	state.Delay = time.Duration(max(delayMS, 0)) * time.Millisecond

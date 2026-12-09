@@ -34,6 +34,7 @@ type RepoClients interface {
 
 type GitHubReports interface {
 	MarkGitHubReported(ctx context.Context, id core.DeploymentID) error
+	SucceededSince(ctx context.Context, id core.DeploymentID) (bool, error)
 }
 
 type GitHubOptions struct {
@@ -194,7 +195,17 @@ func (g *GitHub) settle(ctx context.Context, n core.Notification) (bool, error) 
 	if latest.Terminal() {
 		return false, nil
 	}
-	if err := client.CreateDeploymentStatus(ctx, owner, repo, id, g.statusRequest(n, state)); err != nil {
+	req := g.statusRequest(n, state)
+	if state == github.DeploymentSuccess && g.reports != nil {
+		replaced, err := g.reports.SucceededSince(ctx, d.ID)
+		if err != nil {
+			return false, err
+		}
+		if replaced {
+			req.State, req.AutoInactive = github.DeploymentInactive, false
+		}
+	}
+	if err := client.CreateDeploymentStatus(ctx, owner, repo, id, req); err != nil {
 		return false, g.classify(ctx, repository, err)
 	}
 	return true, nil

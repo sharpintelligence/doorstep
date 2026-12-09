@@ -106,7 +106,7 @@ func (p *Policy) Decide(ctx context.Context, f engine.Failure) (engine.Decision,
 		return engine.Decision{}, err
 	}
 	unreachable := diagnosis.SyncReason == core.SyncReasonRepoUnreachable
-	budget := settings.MaxAttempts + uncounted(in.Earlier)
+	budget := settings.MaxAttempts + max(f.Uncounted, 0)
 	if unreachable {
 		budget = max(budget+1, f.Attempt+1)
 	}
@@ -134,16 +134,6 @@ func (p *Policy) Decide(ctx context.Context, f engine.Failure) (engine.Decision,
 		decision.Delay = settings.Delay(f.Attempt)
 	}
 	return decision, nil
-}
-
-func uncounted(earlier []Diagnosis) int {
-	n := 0
-	for _, d := range earlier {
-		if d.SyncReason == core.SyncReasonRepoUnreachable {
-			n++
-		}
-	}
-	return n
 }
 
 func (p *Policy) pods(ctx context.Context, logger *slog.Logger, d core.Deployment) ([]core.PodStatus, bool) {

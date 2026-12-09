@@ -223,7 +223,7 @@ func (s engineStore) RetryState(ctx context.Context, id core.DeploymentID) (engi
 	if err != nil {
 		return engine.RetryState{}, err
 	}
-	return engine.RetryState{Retries: state.Retries, Delay: state.Delay, MaxAttempts: state.MaxAttempts}, nil
+	return engine.RetryState{Retries: state.Retries, Delay: state.Delay, MaxAttempts: state.MaxAttempts, Unreachable: state.Unreachable}, nil
 }
 
 type failedPins interface {

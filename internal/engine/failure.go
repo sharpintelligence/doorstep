@@ -54,6 +54,7 @@ type Failure struct {
 	Gates      *core.GateOutcome
 	KeepPin    bool
 	Attempt    int
+	Uncounted  int
 }
 
 func (f Failure) Retryable() bool {
@@ -107,6 +108,7 @@ func (e *Engine) fail(ctx context.Context, d core.Deployment, f Failure) (core.D
 		return d, Result{}, fmt.Errorf("read the retry state of deployment %d: %w", d.ID, err)
 	}
 	f.Attempt = state.Retries + 1
+	f.Uncounted = state.Unreachable
 	decision := e.decide(ctx, f)
 	if decision.Action == FailureActionRetry {
 		return e.retryAttempt(ctx, d, f, decision)

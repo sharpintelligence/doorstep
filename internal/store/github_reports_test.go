@@ -78,6 +78,30 @@ func TestEndedUnreported(t *testing.T) {
 	}
 }
 
+func TestSucceededSince(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	succeed := func(app, age string) core.Deployment {
+		t.Helper()
+		d := mustAdvance(t, st, mustCreate(t, st, deploymentOf(app, randomSHA(t)), 0), core.StateSucceeded)
+		mustExec(t, st, "UPDATE deployments SET finished_at = now() - $2::interval WHERE id = $1", d.ID, age)
+		return d
+	}
+	older := succeed("blog", "1 hour")
+	newer := succeed("blog", "10 minutes")
+	succeed("shop", "1 minute")
+	failed := mustAdvance(t, st, mustCreate(t, st, deploymentOf("blog", randomSHA(t)), 0), core.StateFailed)
+	for _, tt := range []struct {
+		d    core.Deployment
+		want bool
+	}{{older, true}, {newer, false}, {failed, false}} {
+		if got, err := st.SucceededSince(t.Context(), tt.d.ID); err != nil || got != tt.want {
+			t.Errorf("SucceededSince(%d) = %t, %v; want %t", tt.d.ID, got, err, tt.want)
+		}
+	}
+}
+
 func TestMarkGitHubReportedSkipsUnfinishedDeployments(t *testing.T) {
 	t.Parallel()
 

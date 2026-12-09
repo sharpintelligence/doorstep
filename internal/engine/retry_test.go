@@ -241,6 +241,37 @@ func TestHandleRetriesUntilTheBudgetIsSpent(t *testing.T) {
 	}
 }
 
+func TestHandleCountsAttemptsLostToAnUnreachableRepository(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness()
+	var mu sync.Mutex
+	waits := 0
+	h.sync.waitFn = func(ctx context.Context, revision string, digest core.Digest) (core.SyncStatus, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		waits++
+		if waits > 2 {
+			return degradedSync(ctx, revision, digest)
+		}
+		return core.SyncStatus{Failure: &core.SyncFailure{Reason: core.SyncReasonRepoUnreachable, Class: core.FailureTransient, Message: "failed to list refs: connection timed out"}},
+			fmt.Errorf("argocd: %w after 10m", core.ErrSyncTimeout)
+	}
+	h.policy.decide = retryUpTo(0)
+	d := h.store.add(in(core.StateSyncing, deploy()))
+
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	var uncounted []int
+	for _, f := range h.policy.decided() {
+		uncounted = append(uncounted, f.Uncounted)
+	}
+	if !slices.Equal(uncounted, []int{0, 1, 2}) {
+		t.Errorf("policy saw uncounted attempts %v, want 0, 1, 2", uncounted)
+	}
+}
+
 func TestHandleFinalDecisions(t *testing.T) {
 	t.Parallel()
 

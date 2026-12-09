@@ -3,6 +3,8 @@ package argocd
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -341,6 +343,42 @@ func TestWaitSyncedAncestry(t *testing.T) {
 			t.Fatalf("ancestry calls = %d, want 1", got)
 		}
 	})
+}
+
+func TestCheckWhenGitHubCannotBeReached(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		err         error
+		wantReason  core.SyncFailureReason
+		wantMessage string
+	}{
+		{
+			name:        "network failure",
+			err:         fmt.Errorf("ancestry: %w", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")}),
+			wantReason:  core.SyncReasonRepoUnreachable,
+			wantMessage: "doorstep cannot reach GitHub to check whether revision " + laterSHA + " contains " + pinSHA + ": ancestry: dial tcp: i/o timeout",
+		},
+		{
+			name:        "github answered with an error",
+			err:         errors.New("github api: 404 Not Found"),
+			wantReason:  core.SyncReasonNotObserved,
+			wantMessage: "synced revision " + laterSHA + " does not contain " + pinSHA + " yet",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, nil)
+			f.ancestry.errs = []error{tt.err}
+			f.srv.Set(synced(laterSHA))
+			status, err := f.watcher.Check(t.Context(), blogTarget, pinSHA)
+			if err != nil || status.Failure == nil || status.Failure.Reason != tt.wantReason || status.Failure.Class != core.FailureTransient || status.Failure.Message != tt.wantMessage {
+				t.Fatalf("Check = %+v, %v; want %s: %q", status.Failure, err, tt.wantReason, tt.wantMessage)
+			}
+		})
+	}
 }
 
 func TestWaitSyncedFailsFast(t *testing.T) {

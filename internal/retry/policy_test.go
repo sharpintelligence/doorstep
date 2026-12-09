@@ -152,10 +152,9 @@ func TestPolicyDecide(t *testing.T) {
 		},
 		{
 			name:       "an unreachable repository does not spend the budget",
-			failure:    withAttempt(unreachable(), 3),
+			failure:    withUncounted(withAttempt(unreachable(), 3), 2),
 			settings:   defaultSettings(),
 			pods:       crash,
-			history:    fakeHistory{earlier: []json.RawMessage{json.RawMessage(`{"verdict":"transient","sync_reason":"repository_unreachable"}`), json.RawMessage(`{"verdict":"transient","sync_reason":"repository_unreachable"}`)}},
 			wantAction: engine.FailureActionRetry,
 			wantReason: engine.DecisionTransient,
 			wantClass:  core.FailureTransient,
@@ -177,10 +176,10 @@ func TestPolicyDecide(t *testing.T) {
 		},
 		{
 			name:       "attempts lost to an unreachable repository leave the budget whole",
-			failure:    withAttempt(degraded("x"), 3),
+			failure:    withUncounted(withAttempt(degraded("x"), 3), 1),
 			settings:   defaultSettings(),
 			pods:       imagePull,
-			history:    fakeHistory{earlier: []json.RawMessage{json.RawMessage(`{"verdict":"transient","sync_reason":"repository_unreachable"}`), json.RawMessage(`{"verdict":"unknown","sync_reason":"progressing"}`)}},
+			history:    fakeHistory{err: errors.New("timeout")},
 			wantAction: engine.FailureActionRetry,
 			wantReason: engine.DecisionTransient,
 			wantClass:  core.FailureTransient,
@@ -189,11 +188,22 @@ func TestPolicyDecide(t *testing.T) {
 			wantMax:    4,
 		},
 		{
-			name:       "the budget is spent once the repository is back",
-			failure:    withAttempt(degraded("x"), 4),
+			name:       "a long outage leaves the budget whole",
+			failure:    withUncounted(withAttempt(degraded("x"), 60), 58),
 			settings:   defaultSettings(),
 			pods:       imagePull,
-			history:    fakeHistory{earlier: []json.RawMessage{json.RawMessage(`{"verdict":"transient","sync_reason":"repository_unreachable"}`), json.RawMessage(`{"verdict":"unknown","sync_reason":"progressing"}`), json.RawMessage(`{"verdict":"transient","sync_reason":"degraded"}`)}},
+			wantAction: engine.FailureActionRetry,
+			wantReason: engine.DecisionTransient,
+			wantClass:  core.FailureTransient,
+			wantDelay:  10 * time.Minute,
+			wantQueue:  true,
+			wantMax:    61,
+		},
+		{
+			name:       "the budget is spent once the repository is back",
+			failure:    withUncounted(withAttempt(degraded("x"), 4), 1),
+			settings:   defaultSettings(),
+			pods:       imagePull,
 			wantAction: engine.FailureActionFail,
 			wantReason: engine.DecisionRetriesExhausted,
 			wantClass:  core.FailureTransient,
@@ -378,6 +388,11 @@ func TestPolicyDecide(t *testing.T) {
 
 func unreachable() engine.Failure {
 	return syncFailure(core.SyncReasonRepoUnreachable, core.FailureTransient, "Argo CD cannot reach the repository: ComparisonError: failed to list refs: dial tcp 10.0.0.1:22: connect: connection timed out")
+}
+
+func withUncounted(f engine.Failure, n int) engine.Failure {
+	f.Uncounted = n
+	return f
 }
 
 func withAttempt(f engine.Failure, attempt int) engine.Failure {
