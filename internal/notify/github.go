@@ -173,21 +173,12 @@ func (g *GitHub) finishEnded(ctx context.Context, n core.Notification) (bool, er
 	defer cancel()
 	state, _ := githubState(n.Kind)
 	d := n.Deployment
-	repository := d.Commit.Repository
-	owner, repo, _ := github.SplitRepository(repository)
-	client, err := g.repos.RepoClient(ctx, owner, repo)
-	if err != nil {
-		return false, g.warnings.classify(ctx, repository, err)
+	ref, found, err := g.locate(ctx, n, false)
+	defer g.forget(ref.key)
+	if err != nil || !found {
+		return false, err
 	}
-	key := cacheKey(repository, d.ID)
-	defer g.forget(key)
-	id, found, err := g.existingDeployment(ctx, client, owner, repo, key, n)
-	if err != nil {
-		return false, g.warnings.classify(ctx, repository, err)
-	}
-	if !found {
-		return false, nil
-	}
+	client, owner, repo, id, repository := ref.client, ref.owner, ref.repo, ref.id, ref.repository
 	latest, err := client.LatestDeploymentStatus(ctx, owner, repo, id)
 	if err != nil {
 		return false, g.warnings.classify(ctx, repository, err)
@@ -257,24 +248,11 @@ func (g *GitHub) report(ctx context.Context, n core.Notification) error {
 	if !ok {
 		return nil
 	}
-	d := n.Deployment
-	repository := d.Commit.Repository
-	owner, repo, ok := github.SplitRepository(repository)
-	if !ok {
-		return permanent(fmt.Errorf("%w: %q", github.ErrInvalidRepository, repository))
+	ref, found, err := g.locate(ctx, n, true)
+	if err != nil || !found {
+		return err
 	}
-	client, err := g.repos.RepoClient(ctx, owner, repo)
-	if err != nil {
-		return g.warnings.classify(ctx, repository, err)
-	}
-	key := cacheKey(repository, d.ID)
-	id, err := g.deploymentID(ctx, client, owner, repo, key, n)
-	if errors.Is(err, errNoGitHubDeployment) {
-		return nil
-	}
-	if err != nil {
-		return g.warnings.classify(ctx, repository, err)
-	}
+	client, owner, repo, id, repository, key := ref.client, ref.owner, ref.repo, ref.id, ref.repository, ref.key
 	err = client.CreateDeploymentStatus(ctx, owner, repo, id, g.statusRequest(n, state))
 	if err != nil || isTerminal(n.Kind) {
 		g.forget(key)
@@ -283,6 +261,42 @@ func (g *GitHub) report(ctx context.Context, n core.Notification) error {
 		return g.warnings.classify(ctx, repository, err)
 	}
 	return nil
+}
+
+type located struct {
+	client     *github.Client
+	owner      string
+	repo       string
+	repository string
+	key        string
+	id         int64
+}
+
+func (g *GitHub) locate(ctx context.Context, n core.Notification, create bool) (located, bool, error) {
+	repository := n.Deployment.Commit.Repository
+	owner, repo, ok := github.SplitRepository(repository)
+	if !ok {
+		return located{}, false, permanent(fmt.Errorf("%w: %q", github.ErrInvalidRepository, repository))
+	}
+	client, err := g.repos.RepoClient(ctx, owner, repo)
+	if err != nil {
+		return located{}, false, g.warnings.classify(ctx, repository, err)
+	}
+	ref := located{client: client, owner: owner, repo: repo, repository: repository, key: cacheKey(repository, n.Deployment.ID)}
+	var found bool
+	if create {
+		ref.id, err = g.deploymentID(ctx, client, owner, repo, ref.key, n)
+		found = err == nil
+		if errors.Is(err, errNoGitHubDeployment) {
+			err = nil
+		}
+	} else {
+		ref.id, found, err = g.existingDeployment(ctx, client, owner, repo, ref.key, n)
+	}
+	if err != nil {
+		return ref, false, g.warnings.classify(ctx, repository, err)
+	}
+	return ref, found, nil
 }
 
 func (g *GitHub) statusRequest(n core.Notification, state github.DeploymentState) github.DeploymentStatusRequest {
