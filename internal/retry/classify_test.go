@@ -153,6 +153,7 @@ func TestClassify(t *testing.T) {
 			name:        "syncing failure without an Argo CD failure",
 			in:          retry.Input{Failure: engine.Failure{Deployment: deployment(), Stage: core.StateSyncing, Class: core.FailureConfiguration, Reason: "app blog is not configured"}},
 			wantVerdict: core.FailureConfiguration,
+			wantSummary: "configuration: app blog is not configured",
 		},
 		{
 			name:        "application not found",
@@ -164,6 +165,7 @@ func TestClassify(t *testing.T) {
 			name:        "forbidden",
 			in:          retry.Input{Failure: syncFailure(core.SyncReasonForbidden, core.FailureConfiguration, "rbac")},
 			wantVerdict: core.FailureConfiguration,
+			wantSummary: "configuration: forbidden: rbac",
 		},
 		{
 			name: "unreachable repository is transient whatever the pods show",
@@ -179,16 +181,19 @@ func TestClassify(t *testing.T) {
 			name:        "untracked revision",
 			in:          retry.Input{Failure: syncFailure(core.SyncReasonUntracked, core.FailureConfiguration, "HEAD")},
 			wantVerdict: core.FailureConfiguration,
+			wantSummary: "configuration: untracked_revision: HEAD",
 		},
 		{
 			name:        "out of sync with manual sync",
 			in:          retry.Input{Failure: syncFailure(core.SyncReasonOutOfSync, core.FailureConfiguration, "sync by hand")},
 			wantVerdict: core.FailureConfiguration,
+			wantSummary: "configuration: out_of_sync: sync by hand",
 		},
 		{
 			name:        "out of sync with automated sync",
 			in:          retry.Input{Failure: syncFailure(core.SyncReasonOutOfSync, core.FailureUnknown, "application is OutOfSync")},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: out_of_sync: application is OutOfSync",
 		},
 		{
 			name:        "sync failed in a hook is the version even when pods look transient",
@@ -200,6 +205,7 @@ func TestClassify(t *testing.T) {
 			name:        "sync failed outside a hook falls through to pod signals",
 			in:          retry.Input{Failure: syncFailure(core.SyncReasonFailed, core.FailureUnknown, "one or more objects failed to apply"), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, waiting("ImagePullBackOff"))}},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: image pull failing on node pi-1",
 			wantSignals: []retry.Signal{retry.SignalImagePull},
 		},
 		{
@@ -212,6 +218,7 @@ func TestClassify(t *testing.T) {
 			name:        "sync failed on an invalid object is configuration",
 			in:          retry.Input{Failure: syncFailure(core.SyncReasonFailed, core.FailureConfiguration, "is invalid: spec.replicas")},
 			wantVerdict: core.FailureConfiguration,
+			wantSummary: "configuration: sync_failed: is invalid: spec.replicas",
 		},
 		{
 			name:        "degraded without signals is unknown",
@@ -240,33 +247,39 @@ func TestClassify(t *testing.T) {
 				stayedBefore(""),
 			}},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: stayed_degraded: application health is degraded",
 		},
 		{
 			name:        "stayed degraded on a rollback stays unknown after an earlier stayed degraded attempt",
 			in:          retry.Input{Failure: secondAttempt(stayedDegraded("application health is degraded", rollback)), Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: stayed_degraded: application health is degraded",
 		},
 		{
 			name:        "stayed degraded past the progress deadline is not a transient sign",
 			in:          retry.Input{Failure: stayedDegraded(`application health is Degraded; Deployment blog: Deployment "blog" exceeded its progress deadline`, nil)},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: pods running but not ready; pods that never become ready do not show whether the node or the release is at fault",
 			wantSignals: []retry.Signal{retry.SignalNotReady},
 		},
 		{
 			name:        "stayed degraded past the progress deadline again is the version",
 			in:          retry.Input{Failure: secondAttempt(stayedDegraded(`application health is Degraded; Deployment blog: Deployment "blog" exceeded its progress deadline`, nil)), Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
 			wantVerdict: core.FailureVersion,
+			wantSummary: "version: pods running but not ready; the Application stayed degraded after the sync in an earlier attempt too",
 		},
 		{
 			name:        "stayed degraded with a crash loop only in the text is unknown on the first attempt",
 			in:          retry.Input{Failure: stayedDegraded("application health is degraded; Deployment blog: CrashLoopBackOff", nil)},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: crash loop; no evidence yet whether the node or the release is at fault",
 			wantSignals: []retry.Signal{retry.SignalCrashLoop},
 		},
 		{
 			name:         "stayed degraded with a crash loop only in the text is the version when an earlier attempt stayed degraded",
 			in:           retry.Input{Failure: secondAttempt(stayedDegraded("application health is degraded; Deployment blog: CrashLoopBackOff", nil)), Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
 			wantVerdict:  core.FailureVersion,
+			wantSummary:  "version: crash loop; the Application stayed degraded after the sync in an earlier attempt too",
 			wantSignals:  []retry.Signal{retry.SignalCrashLoop},
 			wantEvidence: "earlier attempt",
 		},
@@ -274,6 +287,7 @@ func TestClassify(t *testing.T) {
 			name:         "crash looping new pods are the version on the first attempt",
 			in:           retry.Input{Failure: crashLooping(nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
 			wantVerdict:  core.FailureVersion,
+			wantSummary:  "version: crash loop (exit code 1) on node pi-1; the new version's pods kept crashing during the sync",
 			wantSignals:  []retry.Signal{retry.SignalCrashLoop},
 			wantEvidence: "kept crashing",
 		},
@@ -288,57 +302,67 @@ func TestClassify(t *testing.T) {
 			name:        "crash looping new pods that have come up since are still the version",
 			in:          retry.Input{Failure: crashLooping(nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew)}, PodsInspected: true},
 			wantVerdict: core.FailureVersion,
+			wantSummary: "version: pods running but not ready on node pi-1; the new version's pods kept crashing during the sync",
 			wantSignals: []retry.Signal{retry.SignalNotReady},
 		},
 		{
 			name:         "crash looping new pods next to an unhealthy previous pod are the hardware",
 			in:           retry.Input{Failure: crashLooping(nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1)), pod("b", "pi-1", digestOld)}, PodsInspected: true},
 			wantVerdict:  core.FailureTransient,
+			wantSummary:  "transient: crash loop (exit code 1) on node pi-1; the previous version is also unhealthy on node pi-1 (hardware, not the release)",
 			wantEvidence: "previous version is also unhealthy",
 		},
 		{
 			name:        "crash looping pods on a rollback are unknown",
 			in:          retry.Input{Failure: crashLooping(rollback), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: crash loop (exit code 1) on node pi-1; no evidence yet whether the node or the release is at fault",
 		},
 		{
 			name:         "stayed degraded with pods crash-looping on one node is the version on the first attempt",
 			in:           retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
 			wantVerdict:  core.FailureVersion,
+			wantSummary:  "version: crash loop (exit code 1) on node pi-1; the new version's pods fail while the Application stayed degraded after the sync",
 			wantEvidence: "pods fail",
 		},
 		{
 			name:        "stayed degraded on a promoted app with a crash loop is unknown on the first attempt",
 			in:          retry.Input{Failure: stayedDegraded("x", promoted), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: crash loop (exit code 1) on node pi-1; no evidence yet whether the node or the release is at fault",
 		},
 		{
 			name:         "stayed degraded on a promoted app with a crash loop is the version when an earlier attempt stayed degraded",
 			in:           retry.Input{Failure: secondAttempt(stayedDegraded("x", promoted)), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1))}, PodsInspected: true, Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
 			wantVerdict:  core.FailureVersion,
+			wantSummary:  "version: crash loop (exit code 1) on node pi-1; the Application stayed degraded after the sync in an earlier attempt too",
 			wantEvidence: "earlier attempt",
 		},
 		{
 			name:        "stayed degraded with only pods of other images crash-looping is unknown on the first attempt",
 			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("db", "pi-1", digestOther, crashing(1))}, PodsInspected: true},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: crash loop (exit code 1) on node pi-1; no evidence yet whether the node or the release is at fault",
 			wantSignals: []retry.Signal{retry.SignalCrashLoop},
 		},
 		{
 			name:        "stayed degraded with only pods of other images crash-looping is the version when an earlier attempt stayed degraded",
 			in:          retry.Input{Failure: secondAttempt(stayedDegraded("x", nil)), Pods: []core.PodStatus{pod("db", "pi-1", digestOther, crashing(1))}, PodsInspected: true, Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
 			wantVerdict: core.FailureVersion,
+			wantSummary: "version: crash loop (exit code 1) on node pi-1; the Application stayed degraded after the sync in an earlier attempt too",
 		},
 		{
 			name:        "stayed degraded with a never-ready new pod beside a crash-looping pod of another image is unknown",
 			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew), pod("db", "pi-2", digestOther, crashing(1))}, PodsInspected: true},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: pods running but not ready on node pi-1; pods that never become ready do not show whether the node or the release is at fault",
 			wantSignals: []retry.Signal{retry.SignalNotReady},
 		},
 		{
 			name:         "stayed degraded with a crash-looping new pod beside a crash-looping pod of another image is the version",
 			in:           retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, crashing(1)), pod("db", "pi-2", digestOther, crashing(2))}, PodsInspected: true},
 			wantVerdict:  core.FailureVersion,
+			wantSummary:  "version: crash loop (exit code 1) on node pi-1; the new version's pods fail while the Application stayed degraded after the sync",
 			wantNodes:    []string{"pi-1"},
 			wantEvidence: "pods fail",
 		},
@@ -346,28 +370,33 @@ func TestClassify(t *testing.T) {
 			name:        "stayed degraded with new pods that never become ready is unknown on the first attempt",
 			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew)}, PodsInspected: true},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: pods running but not ready on node pi-1; pods that never become ready do not show whether the node or the release is at fault",
 			wantSignals: []retry.Signal{retry.SignalNotReady},
 		},
 		{
 			name:        "stayed degraded with new pods that never become ready is the version when an earlier attempt stayed degraded",
 			in:          retry.Input{Failure: secondAttempt(stayedDegraded("x", nil)), Pods: []core.PodStatus{pod("a", "pi-1", digestNew)}, PodsInspected: true, Earlier: []retry.Diagnosis{stayedBefore(pinCommit)}},
 			wantVerdict: core.FailureVersion,
+			wantSummary: "version: pods running but not ready on node pi-1; the Application stayed degraded after the sync in an earlier attempt too",
 		},
 		{
 			name:        "stayed degraded with containers stuck creating is unknown on the first attempt",
 			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, waiting("ContainerCreating"))}, PodsInspected: true},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: containers stuck creating on node pi-1; pods that never become ready do not show whether the node or the release is at fault",
 			wantSignals: []retry.Signal{retry.SignalContainerCreating},
 		},
 		{
 			name:        "stayed degraded with unschedulable pods is transient",
 			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "", digestNew, pending)}, PodsInspected: true},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: pods cannot be scheduled",
 		},
 		{
 			name:        "stayed degraded with failing image pulls is transient",
 			in:          retry.Input{Failure: stayedDegraded("x", nil), Pods: []core.PodStatus{pod("a", "pi-3", digestNew, waiting("ImagePullBackOff"))}, PodsInspected: true},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: image pull failing on node pi-3",
 			wantSignals: []retry.Signal{retry.SignalImagePull},
 		},
 		{
@@ -377,17 +406,20 @@ func TestClassify(t *testing.T) {
 				pod("old", "pi-2", digestOld, waiting("CrashLoopBackOff")),
 			}},
 			wantVerdict:  core.FailureTransient,
+			wantSummary:  "transient: crash loop (exit code 1) on node pi-2; the previous version is also unhealthy on node pi-2 (hardware, not the release)",
 			wantEvidence: "hardware",
 		},
 		{
 			name:        "progressing without signals",
 			in:          retry.Input{Failure: syncFailure(core.SyncReasonProgressing, core.FailureUnknown, "application health is progressing")},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: progressing: application health is progressing",
 		},
 		{
 			name:        "unavailable without signals keeps its transient class",
 			in:          retry.Input{Failure: syncFailure(core.SyncReasonUnavailable, core.FailureTransient, "connection refused")},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: unavailable: connection refused",
 		},
 		{
 			name:        "image pull",
@@ -408,6 +440,7 @@ func TestClassify(t *testing.T) {
 			name:        "evicted",
 			in:          retry.Input{Failure: degraded("x"), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, reason("Evicted"))}},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: pods evicted on node pi-1",
 			wantSignals: []retry.Signal{retry.SignalEvicted},
 		},
 		{
@@ -421,17 +454,20 @@ func TestClassify(t *testing.T) {
 			name:        "terminating on an unreachable node",
 			in:          retry.Input{Failure: degraded("x"), Pods: []core.PodStatus{pod("a", "pi-2", digestNew, terminating("Unknown"))}},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: node lost on node pi-2",
 			wantSignals: []retry.Signal{retry.SignalNodeLost},
 		},
 		{
 			name:        "terminating pods are otherwise ignored",
 			in:          retry.Input{Failure: degraded("x"), Pods: []core.PodStatus{pod("a", "pi-2", digestNew, terminating("Running"))}},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: degraded: x",
 		},
 		{
 			name:        "container creating",
 			in:          retry.Input{Failure: degraded("x"), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, waiting("ContainerCreating"))}},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: containers stuck creating on node pi-1",
 			wantSignals: []retry.Signal{retry.SignalContainerCreating},
 		},
 		{
@@ -452,6 +488,7 @@ func TestClassify(t *testing.T) {
 			name:        "run container error is the version",
 			in:          retry.Input{Failure: degraded("x"), Pods: []core.PodStatus{pod("a", "pi-1", digestNew, waiting("RunContainerError"))}},
 			wantVerdict: core.FailureVersion,
+			wantSummary: "version: image cannot be started on node pi-1; the image cannot be started",
 			wantSignals: []retry.Signal{retry.SignalBadImage},
 		},
 		{
@@ -469,6 +506,7 @@ func TestClassify(t *testing.T) {
 				pod("old", "pi-3", digestOld, crashing(139)),
 			}},
 			wantVerdict:  core.FailureTransient,
+			wantSummary:  "transient: crash loop (exit code 1) on node pi-3; the previous version is also unhealthy on node pi-3 (hardware, not the release)",
 			wantSignals:  []retry.Signal{retry.SignalCrashLoop},
 			wantEvidence: "the previous version is also unhealthy on node pi-3 (hardware, not the release)",
 		},
@@ -480,6 +518,7 @@ func TestClassify(t *testing.T) {
 				Recent:  []retry.Diagnosis{crashed(core.FailureTransient, digestOther, "pi-3")},
 			},
 			wantVerdict:  core.FailureTransient,
+			wantSummary:  "transient: out of memory (OOMKilled) on node pi-3; other versions crashed on node pi-3 in the last 7 days (hardware, not the release)",
 			wantSignals:  []retry.Signal{retry.SignalOOMKilled},
 			wantEvidence: "other versions crashed on node pi-3 in the last 7 days",
 		},
@@ -491,6 +530,7 @@ func TestClassify(t *testing.T) {
 				Recent:  []retry.Diagnosis{crashed(core.FailureUnknown, digestOther, "pi-3")},
 			},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: crash loop (exit code 1) on node pi-3; other versions crashed on node pi-3 in the last 7 days (hardware, not the release)",
 		},
 		{
 			name: "a crash of another version later found version-caused does not blame the node",
@@ -503,6 +543,7 @@ func TestClassify(t *testing.T) {
 				},
 			},
 			wantVerdict:  core.FailureUnknown,
+			wantSummary:  "unknown: crash loop (exit code 1) on node pi-1; no evidence yet whether the node or the release is at fault",
 			wantEvidence: "no evidence yet",
 		},
 		{
@@ -516,6 +557,7 @@ func TestClassify(t *testing.T) {
 				}},
 			},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: crash loop (exit code 1) on node pi-3; no evidence yet whether the node or the release is at fault",
 		},
 		{
 			name: "a terminating previous pod is not evidence against the node",
@@ -524,6 +566,7 @@ func TestClassify(t *testing.T) {
 				pod("old", "pi-3", digestOld, terminating("Running")),
 			}},
 			wantVerdict:  core.FailureUnknown,
+			wantSummary:  "unknown: crash loop (exit code 1) on node pi-3; no evidence yet whether the node or the release is at fault",
 			wantEvidence: "no evidence yet",
 		},
 		{
@@ -545,6 +588,7 @@ func TestClassify(t *testing.T) {
 				Earlier: []retry.Diagnosis{{Findings: []retry.Finding{{Signal: retry.SignalCrashLoop, Node: "pi-1", Reason: "Error", ExitCode: 1, Pods: 1}}}},
 			},
 			wantVerdict:  core.FailureVersion,
+			wantSummary:  "version: crash loop (exit code 1) on node pi-2; the same crash_loop (Error, exit code 1) on 2 nodes: pi-1, pi-2",
 			wantEvidence: "the same crash_loop (Error, exit code 1) on 2 nodes: pi-1, pi-2",
 		},
 		{
@@ -554,6 +598,7 @@ func TestClassify(t *testing.T) {
 				pod("b", "pi-2", digestNew, crashing(2)),
 			}},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: crash loop (exit code 1) on nodes pi-1, pi-2; no evidence yet whether the node or the release is at fault",
 		},
 		{
 			name: "same crash twice on one node is not enough",
@@ -563,6 +608,7 @@ func TestClassify(t *testing.T) {
 				Earlier: []retry.Diagnosis{{Findings: []retry.Finding{{Signal: retry.SignalCrashLoop, Node: "pi-1", Reason: "Error", ExitCode: 1}}}},
 			},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: crash loop (exit code 1) on node pi-1; no evidence yet whether the node or the release is at fault",
 			wantSignals: []retry.Signal{retry.SignalCrashLoop, retry.SignalCrashLoop},
 			wantNodes:   []string{"pi-1"},
 		},
@@ -573,6 +619,7 @@ func TestClassify(t *testing.T) {
 				pod("old", "pi-1", digestOld, ready),
 			}},
 			wantVerdict:  core.FailureVersion,
+			wantSummary:  "version: out of memory (OOMKilled) on node pi-1; the previous version runs fine on node pi-1",
 			wantEvidence: "the previous version runs fine on node pi-1",
 		},
 		{
@@ -583,6 +630,7 @@ func TestClassify(t *testing.T) {
 				Recent:  []retry.Diagnosis{crashed(core.FailureTransient, digestOther, "pi-2")},
 			},
 			wantVerdict:  core.FailureVersion,
+			wantSummary:  "version: crash loop (exit code 1) on nodes pi-1, pi-2; the same crash_loop (Error, exit code 1) on 2 nodes: pi-1, pi-2",
 			wantEvidence: "on 2 nodes",
 		},
 		{
@@ -595,6 +643,7 @@ func TestClassify(t *testing.T) {
 				},
 			},
 			wantVerdict:  core.FailureTransient,
+			wantSummary:  "transient: crash loop (exit code 1) on nodes pi-1, pi-2; the previous version is also unhealthy on node pi-2 (hardware, not the release)",
 			wantEvidence: "the previous version is also unhealthy on node pi-2",
 		},
 		{
@@ -606,6 +655,7 @@ func TestClassify(t *testing.T) {
 				Recent:  []retry.Diagnosis{crashed(core.FailureTransient, digestOther, "pi-1")},
 			},
 			wantVerdict: core.FailureVersion,
+			wantSummary: "version: crash loop (exit code 1) on node pi-1; the same crash_loop (Error, exit code 1) on 2 nodes: pi-1, pi-2",
 		},
 		{
 			name: "single-node homelab with an earlier failure of another version",
@@ -615,6 +665,7 @@ func TestClassify(t *testing.T) {
 				Recent:  []retry.Diagnosis{crashed(core.FailureTransient, digestOther, "homelab")},
 			},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: crash loop (exit code 1) on node homelab; other versions crashed on node homelab in the last 7 days (hardware, not the release)",
 		},
 		{
 			name: "single-node homelab with a healthy previous version",
@@ -623,6 +674,7 @@ func TestClassify(t *testing.T) {
 				Pods:    []core.PodStatus{pod("a", "homelab", digestNew, crashing(1)), pod("old", "homelab", digestOld, ready)},
 			},
 			wantVerdict: core.FailureVersion,
+			wantSummary: "version: crash loop (exit code 1) on node homelab; the previous version runs fine on node homelab",
 		},
 		{
 			name: "healthy pods and previous pods give no signal",
@@ -631,6 +683,7 @@ func TestClassify(t *testing.T) {
 				pod("old", "pi-2", digestOld, waiting("ImagePullBackOff")),
 			}},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: degraded: x",
 		},
 		{
 			name: "pods without a matching image count as new",
@@ -638,12 +691,14 @@ func TestClassify(t *testing.T) {
 				{Name: "a", Node: "pi-1", Images: []string{"ghcr.io/example-user/blog:v2"}, Phase: "Pending", Scheduled: true, Containers: []core.ContainerStatus{{Waiting: "ImagePullBackOff"}}},
 			}},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: image pull failing on node pi-1",
 			wantSignals: []retry.Signal{retry.SignalImagePull},
 		},
 		{
 			name:        "text fallback finds a crash loop",
 			in:          retry.Input{Failure: degraded("application health is degraded; Deployment blog: back-off restarting failed container: CrashLoopBackOff")},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: crash loop; no evidence yet whether the node or the release is at fault",
 			wantSignals: []retry.Signal{retry.SignalCrashLoop},
 		},
 		{
@@ -655,6 +710,7 @@ func TestClassify(t *testing.T) {
 				}},
 			}},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: image pull failing",
 			wantSignals: []retry.Signal{retry.SignalImagePull},
 		},
 		{
@@ -668,6 +724,7 @@ func TestClassify(t *testing.T) {
 				}},
 			}},
 			wantVerdict: core.FailureUnknown,
+			wantSummary: "unknown: degraded: degraded",
 			wantSignals: []retry.Signal{},
 		},
 		{
@@ -681,17 +738,20 @@ func TestClassify(t *testing.T) {
 				}},
 			}},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: pods evicted; containers stuck creating",
 			wantSignals: []retry.Signal{retry.SignalEvicted, retry.SignalContainerCreating, retry.SignalNotReady},
 		},
 		{
 			name:        "text fallback for an invalid image",
 			in:          retry.Input{Failure: degraded("InvalidImageName: couldn't parse image reference")},
 			wantVerdict: core.FailureVersion,
+			wantSummary: "version: image cannot be started; the image cannot be started",
 		},
 		{
 			name:        "text fallback for an unschedulable pod",
 			in:          retry.Input{Failure: syncFailure(core.SyncReasonProgressing, core.FailureUnknown, "0/3 nodes are available: Insufficient cpu")},
 			wantVerdict: core.FailureTransient,
+			wantSummary: "transient: pods cannot be scheduled",
 			wantSignals: []retry.Signal{retry.SignalUnschedulable},
 		},
 	}
@@ -719,11 +779,17 @@ func TestClassify(t *testing.T) {
 			if tt.wantNodes != nil && !slices.Equal(got.Nodes, tt.wantNodes) {
 				t.Errorf("nodes = %v, want %v", got.Nodes, tt.wantNodes)
 			}
-			if tt.wantSummary != "" && got.Summary != tt.wantSummary {
+			if got.Summary != tt.wantSummary {
 				t.Errorf("summary = %q, want %q", got.Summary, tt.wantSummary)
 			}
-			if !strings.HasPrefix(got.Summary, string(got.Verdict)+": ") {
-				t.Errorf("summary %q does not start with the verdict", got.Summary)
+			f := tt.in.Failure
+			var wantPin string
+			var wantReason core.SyncFailureReason
+			if f.Retryable() {
+				wantPin, wantReason = f.Deployment.PinCommitSHA, f.Sync.Reason
+			}
+			if got.Digest != f.Deployment.Digest || got.PinCommit != wantPin || got.SyncReason != wantReason || got.PodsInspected != tt.in.PodsInspected {
+				t.Errorf("diagnosis = %+v, want digest %q, pin %q, sync reason %q, pods inspected %t", got, f.Deployment.Digest, wantPin, wantReason, tt.in.PodsInspected)
 			}
 			if tt.wantEvidence != "" && !slices.ContainsFunc(got.Evidence, func(e string) bool { return strings.Contains(e, tt.wantEvidence) }) {
 				t.Errorf("evidence = %v, want one containing %q", got.Evidence, tt.wantEvidence)
