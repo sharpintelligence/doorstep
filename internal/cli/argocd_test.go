@@ -18,8 +18,8 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/argocd/argocdtest"
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
-	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
 	"github.com/sharpintelligence/doorstep/internal/kube"
 )
 
@@ -226,10 +226,7 @@ func TestGitHubAncestry(t *testing.T) {
 	fake.CreateBranch("side", "main")
 	second := fake.Commit("main", "second", map[string]string{"a.yaml": "a: 2\n"})
 	side := fake.Commit("side", "side", map[string]string{"b.yaml": "b: 1\n"})
-	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
-	if err != nil {
-		t.Fatalf("github.New: %v", err)
-	}
+	app := apptest.New(t, srv)
 
 	tests := []struct {
 		name                 string

@@ -8,17 +8,14 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
 	"github.com/sharpintelligence/doorstep/internal/intake"
 )
 
 func newGitHub(t *testing.T) (*githubtest.Server, intake.GitHub) {
 	t.Helper()
 	srv := githubtest.NewServer(t)
-	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
-	if err != nil {
-		t.Fatalf("github.New: %v", err)
-	}
-	return srv, intake.GitHub{Clients: app}
+	return srv, intake.GitHub{Clients: apptest.New(t, srv)}
 }
 
 func TestGitHubChecks(t *testing.T) {

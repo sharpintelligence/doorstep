@@ -20,6 +20,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/gates"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
 	"github.com/sharpintelligence/doorstep/internal/metrics"
 	"github.com/sharpintelligence/doorstep/internal/notify"
 	"github.com/sharpintelligence/doorstep/internal/store"
@@ -32,11 +33,7 @@ func installedGitHub(t *testing.T, repos ...string) (*githubtest.Server, *github
 	for _, repo := range repos {
 		srv.Install("example-user", repo, 1)
 	}
-	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
-	if err != nil {
-		t.Fatalf("github.New: %v", err)
-	}
-	return srv, app
+	return srv, apptest.New(t, srv)
 }
 
 func blogMirror(t *testing.T, app *github.App, results notify.GateResults, maxPending int) *notify.GateStatuses {

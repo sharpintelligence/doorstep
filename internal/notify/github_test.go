@@ -14,6 +14,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
 )
 
 func (g *GitHub) cacheLen() int {
@@ -170,11 +171,7 @@ func newGitHubFixture(t *testing.T) *githubFixture {
 	srv.Install("example-user", "blog", 1)
 	api := &fakeDeploymentsAPI{}
 	api.register(srv)
-	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
-	if err != nil {
-		t.Fatalf("github.New: %v", err)
-	}
-	return &githubFixture{srv: srv, api: api, app: app, clock: clocktest.New(testTime)}
+	return &githubFixture{srv: srv, api: api, app: apptest.New(t, srv), clock: clocktest.New(testTime)}
 }
 
 func (f *githubFixture) sink(t *testing.T) *GitHub {

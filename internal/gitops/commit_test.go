@@ -13,6 +13,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
 )
 
 type cancelAfterPut struct {
@@ -41,15 +42,7 @@ func TestPinCommitWriteCompletesWhenCallerCancelsMidRequest(t *testing.T) {
 	repo.Seed("main", kustomizationPath, kustomization(digestA))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	app, err := github.New(github.Options{
-		AppID:      srv.AppID,
-		PrivateKey: srv.PrivateKey,
-		BaseURL:    srv.URL,
-		HTTPClient: &http.Client{Transport: cancelAfterPut{base: http.DefaultTransport, cancel: cancel}},
-	})
-	if err != nil {
-		t.Fatalf("github.New: %v", err)
-	}
+	app := apptest.NewWithTransport(t, srv, cancelAfterPut{base: http.DefaultTransport, cancel: cancel})
 
 	got, err := New(app, Options{}).Pin(ctx, deployRequest())
 	if err != nil {

@@ -10,16 +10,14 @@ import (
 
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
 )
 
 func newRepo(t *testing.T) (*githubtest.Repo, *github.Repo) {
 	t.Helper()
 	srv := githubtest.NewServer(t)
 	fake := srv.AddRepo("acme", "gitops", 3)
-	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
-	if err != nil {
-		t.Fatalf("github.New: %v", err)
-	}
+	app := apptest.New(t, srv)
 	repo, err := app.Repo(t.Context(), "acme", "gitops")
 	if err != nil {
 		t.Fatalf("Repo: %v", err)
@@ -286,10 +284,7 @@ func TestFakeRepoRequiresItsInstallation(t *testing.T) {
 	srv := githubtest.NewServer(t)
 	srv.AddRepo("acme", "gitops", 3)
 	srv.Install("acme", "other", 4)
-	app, err := github.New(github.Options{AppID: srv.AppID, PrivateKey: srv.PrivateKey, BaseURL: srv.URL})
-	if err != nil {
-		t.Fatalf("github.New: %v", err)
-	}
+	app := apptest.New(t, srv)
 	other, err := app.Repo(t.Context(), "acme", "other")
 	if err != nil {
 		t.Fatalf("Repo: %v", err)
