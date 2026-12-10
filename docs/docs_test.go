@@ -516,11 +516,11 @@ func TestStateDiagramMatchesTransitions(t *testing.T) {
 	t.Parallel()
 
 	doc := readFile(t, "docs/architecture.md")
-	_, block, found := strings.Cut(doc, "stateDiagram-v2")
-	if !found {
-		t.Fatal("docs/architecture.md has no stateDiagram-v2 block")
+	if n := strings.Count(doc, "stateDiagram-v2"); n != 1 {
+		t.Fatalf("docs/architecture.md has %d stateDiagram-v2 blocks, want exactly 1", n)
 	}
-	block, _, found = strings.Cut(block, "```")
+	_, block, _ := strings.Cut(doc, "stateDiagram-v2")
+	block, _, found := strings.Cut(block, "```")
 	if !found {
 		t.Fatal("docs/architecture.md state diagram is not closed")
 	}
@@ -539,6 +539,9 @@ func TestStateDiagramMatchesTransitions(t *testing.T) {
 		}
 	}
 
+	if len(documented) == 0 || len(actual) == 0 {
+		t.Fatal("state diagram or transition table parsed to no edges")
+	}
 	slices.Sort(documented)
 	slices.Sort(actual)
 	if !slices.Equal(documented, actual) {
