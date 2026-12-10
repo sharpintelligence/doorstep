@@ -106,28 +106,10 @@ func New(opts Options) (*Service, error) {
 			errs = append(errs, fmt.Errorf("apps[%d]: duplicate target %s", i, app.Target))
 			continue
 		}
-		app.RequiredChecks = append([]string(nil), app.RequiredChecks...)
-		if app.Promoted && (opts.Candidates == nil || opts.Deployments == nil) {
-			errs = append(errs, fmt.Errorf("apps[%d] (%s): a promoted app needs candidates and deployments", i, app.Target))
+		app, err := opts.ownApp(app)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("apps[%d] (%s): %w", i, app.Target, err))
 			continue
-		}
-		if app.Migrations != nil {
-			if opts.Migrations == nil || opts.Baselines == nil {
-				errs = append(errs, fmt.Errorf("apps[%d] (%s): migration detection needs a migration source and baselines", i, app.Target))
-				continue
-			}
-			if len(app.Migrations.Paths) > 0 && opts.Changes == nil {
-				errs = append(errs, fmt.Errorf("apps[%d] (%s): migration paths need a change source", i, app.Target))
-				continue
-			}
-			app.Migrations = app.Migrations.clone()
-		}
-		if len(app.IgnorePaths) > 0 && !app.Promoted {
-			if opts.Changes == nil || opts.Baselines == nil {
-				errs = append(errs, fmt.Errorf("apps[%d] (%s): ignore paths need a change source and baselines", i, app.Target))
-				continue
-			}
-			app.IgnorePaths = append([]string(nil), app.IgnorePaths...)
 		}
 		s.targets[app.Target] = app
 		s.apps = append(s.apps, app)
@@ -137,6 +119,29 @@ func New(opts Options) (*Service, error) {
 		return nil, fmt.Errorf("intake: %w", err)
 	}
 	return s, nil
+}
+
+func (opts Options) ownApp(app App) (App, error) {
+	if app.Promoted && (opts.Candidates == nil || opts.Deployments == nil) {
+		return app, errors.New("a promoted app needs candidates and deployments")
+	}
+	if app.Migrations != nil {
+		if opts.Migrations == nil || opts.Baselines == nil {
+			return app, errors.New("migration detection needs a migration source and baselines")
+		}
+		if len(app.Migrations.Paths) > 0 && opts.Changes == nil {
+			return app, errors.New("migration paths need a change source")
+		}
+		app.Migrations = app.Migrations.clone()
+	}
+	if len(app.IgnorePaths) > 0 && !app.Promoted {
+		if opts.Changes == nil || opts.Baselines == nil {
+			return app, errors.New("ignore paths need a change source and baselines")
+		}
+		app.IgnorePaths = append([]string(nil), app.IgnorePaths...)
+	}
+	app.RequiredChecks = append([]string(nil), app.RequiredChecks...)
+	return app, nil
 }
 
 func (s *Service) HandlePush(ctx context.Context, p Push) ([]Result, error) {
@@ -480,22 +485,27 @@ func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSna
 		log.WarnContext(ctx, "settling commit checks failed", "error", err)
 		return Result{Commit: c}, fmt.Errorf("settle %s: %w", c.Commit.SHA, err)
 	}
+	result := Result{Commit: settled, Enqueued: enqueued, Skipped: skipped && settled.SkippedAt != nil, Blocked: blocked}
+	s.logSettled(ctx, log, result, flag, skip)
+	return result, nil
+}
+
+func (s *Service) logSettled(ctx context.Context, log *slog.Logger, r Result, flag MigrationFlag, skip *deployable.Skip) {
 	switch {
-	case enqueued && flag.Flagged:
-		log.InfoContext(ctx, "evaluated commit checks", "enqueued", true, "deployment_id", int64(*settled.DeploymentID),
+	case r.Enqueued && flag.Flagged:
+		log.InfoContext(ctx, "evaluated commit checks", "enqueued", true, "deployment_id", int64(*r.Commit.DeploymentID),
 			"migration", true, "migration_reason", flag.Reason)
-	case enqueued:
-		log.InfoContext(ctx, "evaluated commit checks", "enqueued", true, "deployment_id", int64(*settled.DeploymentID))
-	case blocked != nil:
+	case r.Enqueued:
+		log.InfoContext(ctx, "evaluated commit checks", "enqueued", true, "deployment_id", int64(*r.Commit.DeploymentID))
+	case r.Blocked != nil:
 		log.InfoContext(ctx, "commit is blocked; not enqueued",
-			"block_id", int64(blocked.ID), "blocked_commit", blocked.Commit.SHA, "files", core.BlockFilePaths(blocked.Files),
-			"reason", blocked.Reason, "created_by", blocked.CreatedBy)
-	case skipped && settled.SkippedAt != nil:
+			"block_id", int64(r.Blocked.ID), "blocked_commit", r.Blocked.Commit.SHA, "files", core.BlockFilePaths(r.Blocked.Files),
+			"reason", r.Blocked.Reason, "created_by", r.Blocked.CreatedBy)
+	case r.Skipped:
 		log.InfoContext(ctx, "commit changes nothing deployable; not enqueued", "baseline", skip.Baseline.Commit.SHA, "files", skip.Files(),
-			"deployment_id", deploymentIDOf(settled))
-		s.observer.CommitSkipped(c.Target.App)
+			"deployment_id", deploymentIDOf(r.Commit))
+		s.observer.CommitSkipped(r.Commit.Target.App)
 	default:
-		log.InfoContext(ctx, "evaluated commit checks", "enqueued", false, "saved_state", string(settled.ChecksState))
+		log.InfoContext(ctx, "evaluated commit checks", "enqueued", false, "saved_state", string(r.Commit.ChecksState))
 	}
-	return Result{Commit: settled, Enqueued: enqueued, Skipped: skipped && settled.SkippedAt != nil, Blocked: blocked}, nil
 }

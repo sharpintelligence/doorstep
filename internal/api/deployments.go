@@ -157,15 +157,8 @@ func parseListFilter(app string, q url.Values) (store.DeploymentFilter, error) {
 	if strings.TrimSpace(app) == "" {
 		return store.DeploymentFilter{}, errors.New("app must not be blank")
 	}
-	for name := range q {
-		if !slices.Contains(listParams, name) {
-			return store.DeploymentFilter{}, fmt.Errorf("unknown query parameter %q", name)
-		}
-	}
-	for _, name := range []string{paramEnvironment, paramCommit, paramDigest, paramLimit, paramCursor} {
-		if len(q[name]) > 1 {
-			return store.DeploymentFilter{}, fmt.Errorf("query parameter %q may only be given once", name)
-		}
+	if err := checkListParams(q); err != nil {
+		return store.DeploymentFilter{}, err
 	}
 
 	f := store.DeploymentFilter{App: app}
@@ -207,22 +200,42 @@ func parseListFilter(app string, q url.Values) (store.DeploymentFilter, error) {
 		}
 	}
 
+	if err := parsePage(q, &f); err != nil {
+		return store.DeploymentFilter{}, err
+	}
+	return f, nil
+}
+
+func checkListParams(q url.Values) error {
+	for name := range q {
+		if !slices.Contains(listParams, name) {
+			return fmt.Errorf("unknown query parameter %q", name)
+		}
+	}
+	for _, name := range []string{paramEnvironment, paramCommit, paramDigest, paramLimit, paramCursor} {
+		if len(q[name]) > 1 {
+			return fmt.Errorf("query parameter %q may only be given once", name)
+		}
+	}
+	return nil
+}
+
+func parsePage(q url.Values, f *store.DeploymentFilter) error {
 	if q.Has(paramLimit) {
 		limit, err := strconv.Atoi(q.Get(paramLimit))
 		if err != nil || limit < 1 || limit > store.MaxPageSize {
-			return store.DeploymentFilter{}, fmt.Errorf("limit must be an integer from 1 to %d", store.MaxPageSize)
+			return fmt.Errorf("limit must be an integer from 1 to %d", store.MaxPageSize)
 		}
 		f.Limit = limit
 	}
-
 	if q.Has(paramCursor) {
 		before, err := parseID(q.Get(paramCursor))
 		if err != nil {
-			return store.DeploymentFilter{}, errors.New("cursor must be a next_cursor value from a previous page")
+			return errors.New("cursor must be a next_cursor value from a previous page")
 		}
 		f.Before = before
 	}
-	return f, nil
+	return nil
 }
 
 func parseList[T comparable](q url.Values, name string, parse func(string) (T, error)) ([]T, error) {

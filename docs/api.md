@@ -79,8 +79,11 @@ A promoted app's deployment has `pull_request` (`number`, `url`) next to `deploy
 | 400 | `invalid_request` |
 | 401, 403 | `unauthorized`, `forbidden` (role too low, or not in a gate's `reporters`) |
 | 404 | `not_found` |
+| 405 | `method_not_allowed` (the `Allow` header lists the methods the path takes) |
 | 409 | `locked`, `blocked`, `no_rollback_target`, `rollback_in_progress`, `migration_confirmation_required`, `commit_not_on_branch`, `not_cancellable`, `deployment_finished`, `gate_not_external`, `gate_not_applicable`, `gate_not_ready`, `gate_decided` |
+| 413 | `invalid_request` (the request body is too large) |
 | 415 | `unsupported_media_type` (send `Content-Type: application/json`) |
+| 500 | `internal` |
 | 503 | `contended`, `unavailable`: retry after `Retry-After` |
 
 Conflicts carry the object in the way, such as `lock`, `block` or `deployment`.

@@ -215,18 +215,24 @@ func TestPhaseStepsWithoutGatesOrEvents(t *testing.T) {
 		history store.DeploymentHistory
 		want    []stepState
 		notes   []string
+		spoken  []string
+		took    []string
 	}{
 		{
 			name:    "succeeded with no gates",
 			history: store.DeploymentHistory{Deployment: succeeded},
 			want:    []stepState{stepDone, stepDone, stepDone, stepDone, stepDone, stepDone},
 			notes:   []string{"", "no gates", "", "", "no gates", ""},
+			spoken:  []string{"done", "done", "done", "done", "done", "done"},
+			took:    []string{"1h", "", "", "", "", ""},
 		},
 		{
 			name:    "queued behind a pending before gate",
 			history: store.DeploymentHistory{Deployment: queued, Gates: []core.GateResult{waiting}},
 			want:    []stepState{stepDone, stepCurrent, stepTodo, stepTodo, stepTodo, stepTodo},
 			notes:   make([]string, 6),
+			spoken:  []string{"done", "current step", "not reached", "not reached", "not reached", "not reached"},
+			took:    []string{"59m", "", "", "", "", ""},
 		},
 		{
 			name: "cancelled while pinning",
@@ -235,8 +241,10 @@ func TestPhaseStepsWithoutGatesOrEvents(t *testing.T) {
 				transition(2, core.StateResolving, core.StatePinning, -time.Hour, ""),
 				transition(3, core.StatePinning, core.StateCancelled, 0, ""),
 			}},
-			want:  []stepState{stepDone, stepDone, stepStopped, stepTodo, stepTodo, stepTodo},
-			notes: []string{"", "no gates", "", "", "", ""},
+			want:   []stepState{stepDone, stepDone, stepStopped, stepTodo, stepTodo, stepTodo},
+			notes:  []string{"", "no gates", "", "", "", ""},
+			spoken: []string{"done", "done", "cancelled here", "not reached", "not reached", "not reached"},
+			took:   []string{"0s", "", "1h", "", "", ""},
 		},
 		{
 			name: "failed with the terminal event truncated",
@@ -244,16 +252,18 @@ func TestPhaseStepsWithoutGatesOrEvents(t *testing.T) {
 				transition(1, core.StatePinning, core.StateSyncing, -time.Hour, ""),
 				transition(2, core.StateSyncing, core.StateSyncing, -time.Hour, ""),
 			}},
-			want:  []stepState{stepDone, stepUnknown, stepUnknown, stepDone, stepUnknown, stepStopped},
-			notes: []string{"", "not known", "not known", "", "not known", ""},
+			want:   []stepState{stepDone, stepUnknown, stepUnknown, stepDone, stepUnknown, stepStopped},
+			notes:  []string{"", "not known", "not known", "", "not known", ""},
+			spoken: []string{"done", "not known", "not known", "done", "not known", "failed; the step it stopped in is not shown"},
+			took:   []string{"0s", "", "", "1h", "", ""},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := phaseSteps(tt.history)
 			for i, s := range got {
-				if s.State != tt.want[i] || s.Note != tt.notes[i] {
-					t.Errorf("step %s = %s %q, want %s %q", s.Label, s.State, s.Note, tt.want[i], tt.notes[i])
+				if s.State != tt.want[i] || s.Note != tt.notes[i] || s.Spoken != tt.spoken[i] || s.Took != tt.took[i] {
+					t.Errorf("step %s = %s %q %q %q, want %s %q %q %q", s.Label, s.State, s.Note, s.Spoken, s.Took, tt.want[i], tt.notes[i], tt.spoken[i], tt.took[i])
 				}
 			}
 		})
@@ -270,25 +280,37 @@ func TestGateCardProgress(t *testing.T) {
 	soak := func(status core.GateStatus, since time.Time) core.GateResult {
 		return soakAt(status, "Healthy", since, testNow, "")
 	}
+	prometheus := func(status core.GateStatus, evidence string) core.GateResult {
+		return core.GateResult{Type: "prometheus", Status: status, Evidence: json.RawMessage(evidence)}
+	}
 	for _, tt := range []struct {
 		name   string
 		result core.GateResult
+		detail string
 		want   *gateProgress
 	}{
-		{"soak over its time is capped", soak(core.GatePending, at(-time.Hour)), &gateProgress{Value: 300, Max: 300, Text: "5m of 5m healthy", End: "passes about 11:05:00"}},
-		{"soak with a future start shows none elapsed", soak(core.GatePending, at(time.Minute)), &gateProgress{Value: 0, Max: 300, Text: "0s of 5m healthy", End: "passes about 12:06:00"}},
-		{"soak stops one poll after a stale evaluation", soakAt(core.GatePending, "Healthy", at(-4*time.Minute), at(-3*time.Minute), ""), &gateProgress{Value: 70, Max: 300, Text: "1m 10s of 5m healthy", End: "passes about 12:01:00"}},
-		{"soak does not advance after an unhealthy evaluation", soakAt(core.GatePending, "Progressing", at(-4*time.Minute), at(-time.Minute), ""), &gateProgress{Value: 180, Max: 300, Text: "3m of 5m healthy"}},
-		{"soak stops at the recorded end", soakAt(core.GatePending, "Healthy", at(-4*time.Minute), testNow, at(-3*time.Minute).Format(time.RFC3339)), &gateProgress{Value: 60, Max: 300, Text: "1m of 5m healthy", End: "passes about 11:57:00"}},
-		{"passed soak has no bar", soak(core.GatePassed, at(-time.Hour)), nil},
-		{"soak not yet healthy has no bar", core.GateResult{Type: "soak", Status: core.GatePending, Evidence: json.RawMessage(`{"soak":"5m0s"}`)}, nil},
-		{"prometheus counting failures", core.GateResult{Type: "prometheus", Status: core.GatePending, Evidence: json.RawMessage(`{"success_threshold":3,"failure_threshold":2,"consecutive_failures":1}`)}, &gateProgress{Value: 0, Max: 3, Text: "0 of 3 good samples in a row", End: "1 of 2 bad samples before it fails"}},
-		{"prometheus without thresholds has no bar", core.GateResult{Type: "prometheus", Status: core.GatePending, Evidence: json.RawMessage(`not json`)}, nil},
-		{"other gates have no bar", core.GateResult{Type: "external", Status: core.GatePending}, nil},
+		{"soak over its time is capped", soak(core.GatePending, at(-time.Hour)), "5m", &gateProgress{Value: 300, Max: 300, Text: "5m of 5m healthy", End: "passes about 11:05:00"}},
+		{"soak with a future start shows none elapsed", soak(core.GatePending, at(time.Minute)), "5m", &gateProgress{Value: 0, Max: 300, Text: "0s of 5m healthy", End: "passes about 12:06:00"}},
+		{"soak stops one poll after a stale evaluation", soakAt(core.GatePending, "Healthy", at(-4*time.Minute), at(-3*time.Minute), ""), "5m", &gateProgress{Value: 70, Max: 300, Text: "1m 10s of 5m healthy", End: "passes about 12:01:00"}},
+		{"soak does not advance after an unhealthy evaluation", soakAt(core.GatePending, "Progressing", at(-4*time.Minute), at(-time.Minute), ""), "5m", &gateProgress{Value: 180, Max: 300, Text: "3m of 5m healthy"}},
+		{"soak stops at the recorded end", soakAt(core.GatePending, "Healthy", at(-4*time.Minute), testNow, at(-3*time.Minute).Format(time.RFC3339)), "5m", &gateProgress{Value: 60, Max: 300, Text: "1m of 5m healthy", End: "passes about 11:57:00"}},
+		{"passed soak has no bar", soak(core.GatePassed, at(-time.Hour)), "5m", nil},
+		{"soak not yet healthy has no bar", core.GateResult{Type: "soak", Status: core.GatePending, Evidence: json.RawMessage(`{"soak":"5m0s"}`)}, "5m", nil},
+		{"soak without a duration shows nothing", core.GateResult{Type: "soak", Status: core.GatePending, Evidence: json.RawMessage(`{"soak":"0s"}`)}, "", nil},
+		{"prometheus counting successes", prometheus(core.GatePending, `{"interval":"1m0s","success_threshold":4,"failure_threshold":3,"consecutive_successes":2}`), "every 1m", &gateProgress{Value: 2, Max: 4, Text: "2 of 4 good samples in a row", End: "fails after 3 bad"}},
+		{"prometheus counting failures", prometheus(core.GatePending, `{"success_threshold":3,"failure_threshold":2,"consecutive_failures":1}`), "", &gateProgress{Value: 0, Max: 3, Text: "0 of 3 good samples in a row", End: "1 of 2 bad samples before it fails"}},
+		{"prometheus without a failure threshold", prometheus(core.GatePending, `{"success_threshold":3,"consecutive_successes":5}`), "", &gateProgress{Value: 3, Max: 3, Text: "3 of 3 good samples in a row"}},
+		{"passed prometheus has no bar", prometheus(core.GatePassed, `{"interval":"30s","success_threshold":3}`), "every 30s", nil},
+		{"prometheus without thresholds has no bar", prometheus(core.GatePending, `not json`), "", nil},
+		{"other gates have no bar", core.GateResult{Type: "external", Status: core.GatePending}, "", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := newGateCard(tt.result, testNow).Progress
+			card := newGateCard(tt.result, testNow)
+			if card.Detail != tt.detail {
+				t.Errorf("detail = %q, want %q", card.Detail, tt.detail)
+			}
+			got := card.Progress
 			if (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
 				t.Errorf("progress = %+v, want %+v", got, tt.want)
 			}

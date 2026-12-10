@@ -658,16 +658,16 @@ func TestNewRequiresMigrationPorts(t *testing.T) {
 		opts intake.Options
 		want string
 	}{
-		{name: "no source", app: labels, opts: intake.Options{Baselines: &fakeBaselines{}}, want: "migration detection needs"},
-		{name: "no baselines", app: labels, opts: intake.Options{Migrations: newFakeMigrations()}, want: "migration detection needs"},
-		{name: "no change source for paths", app: paths, opts: intake.Options{Migrations: newFakeMigrations(), Baselines: &fakeBaselines{}}, want: "migration paths need a change source"},
+		{name: "no source", app: labels, opts: intake.Options{Baselines: &fakeBaselines{}}, want: "intake: apps[0] (blog-prod/prod): migration detection needs a migration source and baselines"},
+		{name: "no baselines", app: labels, opts: intake.Options{Migrations: newFakeMigrations()}, want: "intake: apps[0] (blog-prod/prod): migration detection needs a migration source and baselines"},
+		{name: "no change source for paths", app: paths, opts: intake.Options{Migrations: newFakeMigrations(), Baselines: &fakeBaselines{}}, want: "intake: apps[0] (blog-prod/prod): migration paths need a change source"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			opts := tt.opts
 			opts.Apps, opts.Commits, opts.Checks, opts.Branches = []intake.App{tt.app}, newFakeCommits(), newFakeChecks(), newFakeBranches()
-			if _, err := intake.New(opts); err == nil || !strings.Contains(err.Error(), tt.want) {
+			if _, err := intake.New(opts); err == nil || err.Error() != tt.want {
 				t.Errorf("New error = %v, want %q", err, tt.want)
 			}
 		})
@@ -675,7 +675,7 @@ func TestNewRequiresMigrationPorts(t *testing.T) {
 
 	invalid := migratingApp("prod", intake.MigrationPolicy{})
 	_, err := intake.New(intake.Options{Apps: []intake.App{invalid}, Commits: newFakeCommits(), Checks: newFakeChecks(), Branches: newFakeBranches(), Migrations: newFakeMigrations(), Baselines: &fakeBaselines{}})
-	if err == nil || !strings.Contains(err.Error(), "at least one label, path or the trailer") {
+	if err == nil || err.Error() != "intake: apps[0] (blog-prod/prod): migration policy needs at least one label, path or the trailer" {
 		t.Errorf("New with an empty policy error = %v", err)
 	}
 }

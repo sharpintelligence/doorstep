@@ -21,13 +21,17 @@ func TestNewRequiresPorts(t *testing.T) {
 	t.Parallel()
 
 	_, err := engine.New(engine.Options{})
-	if err == nil {
-		t.Fatal("New without ports succeeded")
-	}
-	for _, want := range []string{"deployment store", "digest resolver", "pin writer", "sync watcher", "gate evaluator", "block list", "sync timeout"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not mention %q", err, want)
-		}
+	want := strings.Join([]string{
+		"engine: a deployment store is required",
+		"engine: a digest resolver is required",
+		"engine: a pin writer is required",
+		"engine: a sync watcher is required",
+		"engine: a gate evaluator is required",
+		"engine: a block list is required",
+		"engine: the sync timeout of each app is required",
+	}, "\n")
+	if err == nil || err.Error() != want {
+		t.Errorf("New error = %v, want %q", err, want)
 	}
 }
 
