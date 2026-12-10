@@ -1491,6 +1491,19 @@ details.detail summary {
   color: var(--accent);
 }
 
+details.retired-blocks {
+  margin-top: var(--s-4);
+}
+
+details.retired-blocks summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+details.retired-blocks .app-blocks, details.retired-blocks .table-scroll {
+  margin-top: var(--s-2);
+}
+
 details.detail pre {
   margin: var(--s-2) 0 0;
   max-width: 40rem;
@@ -1834,7 +1847,7 @@ ul.related li + li {
   margin-top: var(--s-4);
 }
 
-details.row-action summary, details.detail summary, details.evidence summary, .freeze-release summary, .app-action summary, .add-restriction summary {
+details.row-action summary, details.detail summary, details.evidence summary, details.retired-blocks summary, .freeze-release summary, .app-action summary, .add-restriction summary {
   padding-block: 7px;
 }
 

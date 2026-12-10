@@ -322,3 +322,34 @@ func between(t *testing.T, html, start, end string) string {
 	}
 	return html[i : i+j+len(end)]
 }
+
+func TestAppRetiredBlocksAreFolded(t *testing.T) {
+	t.Parallel()
+
+	f := appFakes()
+	retiredAt := testNow.Add(-time.Hour)
+	f.rollbacks.blocks = append(f.rollbacks.blocks, core.Block{
+		ID: 9, Target: blog, Digest: digestB, Reason: "old outage", CreatedBy: "u", CreatedAt: testNow, RetiredAt: &retiredAt, RetiredByNumber: 24,
+	})
+	html := pageAs(t, f, "/apps/blog", deployer)
+	blocks := between(t, html, `<section aria-labelledby="blocks-heading">`, `</section>`)
+	holding, retired, ok := strings.Cut(blocks, `<details class="retired-blocks">`)
+	if !ok {
+		t.Fatalf("no retired group:\n%s", blocks)
+	}
+	if !strings.Contains(holding, `Blocked versions <span class="app-count">1</span>`) || !strings.Contains(holding, "RSS feed returns 500") {
+		t.Errorf("holding blocks:\n%s", holding)
+	}
+	for _, want := range []string{
+		`<summary>Retired blocks <span class="app-count">1</span></summary>`,
+		"old outage",
+		`· retired by <a href="/apps/blog/deployments/24">#24</a>`,
+	} {
+		if !strings.Contains(retired, want) {
+			t.Errorf("retired blocks lack %q:\n%s", want, retired)
+		}
+	}
+	if strings.Contains(holding, "old outage") {
+		t.Error("the retired block is listed as holding")
+	}
+}

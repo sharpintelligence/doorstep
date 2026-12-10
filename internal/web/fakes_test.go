@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -277,7 +278,19 @@ func (f *fakeRollbacks) ListActiveBlocks(_ context.Context, limit int) (store.Ac
 	defer f.mu.Unlock()
 	f.blockLists++
 	all := append(append([]core.Block(nil), f.blocks...), f.otherBlocks...)
-	return store.ActiveBlocks{Items: all[:min(limit, len(all))], Total: len(all)}, f.listErr
+	slices.SortStableFunc(all, func(a, b core.Block) int { return cmp.Compare(boolInt(a.Retired()), boolInt(b.Retired())) })
+	retired := 0
+	for _, b := range all {
+		retired += boolInt(b.Retired())
+	}
+	return store.ActiveBlocks{Items: all[:min(limit, len(all))], Total: len(all), Retired: retired}, f.listErr
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func (f *fakeRollbacks) CountActiveBlocks(context.Context) (int, error) {
@@ -287,7 +300,11 @@ func (f *fakeRollbacks) CountActiveBlocks(context.Context) (int, error) {
 	if f.listErr != nil {
 		return 0, f.listErr
 	}
-	return len(f.blocks) + len(f.otherBlocks), nil
+	n := 0
+	for _, b := range append(append([]core.Block(nil), f.blocks...), f.otherBlocks...) {
+		n += 1 - boolInt(b.Retired())
+	}
+	return n, nil
 }
 
 func (f *fakeRollbacks) Block(_ context.Context, req rollback.BlockRequest) (core.Block, bool, error) {

@@ -77,23 +77,35 @@
 <div class="table-scroll" role="region" aria-labelledby="blocks-caption" tabindex="0">
 <table>
 <caption id="blocks-caption">Versions that will not be deployed automatically, newest first</caption>
-<thead><tr><th scope="col">App</th><th scope="col">Version</th><th scope="col">Reason</th><th scope="col">Blocked by</th>{{if .CanOperate}}<th scope="col"><span class="visually-hidden">Actions</span></th>{{end}}</tr></thead>
+{{template "blockTableHead" $}}
 <tbody>
-{{range .Content.Blocks}}
-<tr>
-<th scope="row">{{if .Configured}}<a href="/apps/{{pathEscape .Target.App}}">{{.Target.App}}</a>{{else}}{{.Target}}<br><span class="muted">app not in the current config, so it cannot be unblocked here</span>{{end}}</th>
-<td>{{with change .Commit.Repository .Change}}{{template "change" .}}{{end}}<div class="change-version">{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} <span class="muted">commit</span> <code title="{{.}}">{{shortSHA .}}</code>{{end}}</div></td>
-<td>{{.Reason}}{{$b := .}}{{with .RollbackNumber}} <span class="muted">(rollback <a href="{{deployment $b.Target.App .}}">#{{.}}</a>)</span>{{end}}</td>
-<td>{{.CreatedBy}}, {{template "time" .CreatedAt}}</td>
-{{if $.CanOperate}}<td class="actions">{{if .Configured}}<details class="row-action"><summary>Unblock</summary><form method="post" action="/apps/{{pathEscape .Target.App}}/unblock">{{template "csrf" $}}<input type="hidden" name="return" value="/locks"><input type="hidden" name="ref" value="{{.Ref.String}}"><p class="hint">Lets this version of {{.Target.App}} be deployed again, automatically or by hand.</p><button type="submit" class="danger">Unblock this version</button></form></details>{{end}}</td>{{end}}
-</tr>
-{{end}}
+{{range .Content.Blocks}}{{template "blockTableRow" (blockRowView $ .)}}{{end}}
 </tbody>
 </table>
 </div>
 {{if lt (len .Content.Blocks) .Content.BlocksTotal}}<p class="muted">Showing the newest {{len .Content.Blocks}} of {{.Content.BlocksTotal}} blocked versions.</p>{{end}}
+{{else if .Content.RetiredTotal}}
+<p class="muted">No blocks are holding anything back.</p>
 {{else}}
 <p class="muted">No versions are blocked.</p>
+{{end}}
+{{if .Content.RetiredTotal}}
+<details class="retired-blocks">
+<summary>Retired blocks <span class="count">{{.Content.RetiredTotal}}</span></summary>
+<p class="hint">A newer version of each app has deployed since, so these blocks no longer hold anything back. They still stop a deploy of the blocked version by hand and its use as a rollback target. Unblock one only if the block was a mistake.</p>
+{{if .Content.Retired}}
+<div class="table-scroll" role="region" aria-labelledby="retired-blocks-caption" tabindex="0">
+<table>
+<caption id="retired-blocks-caption">Retired blocks, newest first</caption>
+{{template "blockTableHead" $}}
+<tbody>
+{{range .Content.Retired}}{{template "blockTableRow" (blockRowView $ .)}}{{end}}
+</tbody>
+</table>
+</div>
+{{end}}
+{{if lt (len .Content.Retired) .Content.RetiredTotal}}<p class="muted">Showing the newest {{len .Content.Retired}} of {{.Content.RetiredTotal}} retired blocks.</p>{{end}}
+</details>
 {{end}}
 </section>
 
@@ -151,3 +163,13 @@
 </section>
 </div>
 {{end}}
+
+{{define "blockTableHead"}}<thead><tr><th scope="col">App</th><th scope="col">Version</th><th scope="col">Reason</th><th scope="col">Blocked by</th>{{if .CanOperate}}<th scope="col"><span class="visually-hidden">Actions</span></th>{{end}}</tr></thead>{{end}}
+
+{{define "blockTableRow"}}{{$p := .Page}}{{with .Row}}<tr>
+<th scope="row">{{if .Configured}}<a href="/apps/{{pathEscape .Target.App}}">{{.Target.App}}</a>{{else}}{{.Target}}<br><span class="muted">app not in the current config, so it cannot be unblocked here</span>{{end}}</th>
+<td>{{with change .Commit.Repository .Change}}{{template "change" .}}{{end}}<div class="change-version">{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} <span class="muted">commit</span> <code title="{{.}}">{{shortSHA .}}</code>{{end}}</div></td>
+<td>{{.Reason}}{{$b := .}}{{with .RollbackNumber}} <span class="muted">(rollback <a href="{{deployment $b.Target.App .}}">#{{.}}</a>)</span>{{end}}{{if .Retired}}{{with .RetiredByNumber}} <span class="muted">(retired by <a href="{{deployment $b.Target.App .}}">#{{.}}</a>)</span>{{end}}{{end}}</td>
+<td>{{.CreatedBy}}, {{template "time" .CreatedAt}}</td>
+{{if $p.CanOperate}}<td class="actions">{{if .Configured}}<details class="row-action"><summary>Unblock</summary><form method="post" action="/apps/{{pathEscape .Target.App}}/unblock">{{template "csrf" $p}}<input type="hidden" name="return" value="/locks"><input type="hidden" name="ref" value="{{.Ref.String}}"><p class="hint">Lets this version of {{.Target.App}} be deployed again, automatically or by hand.</p><button type="submit" class="danger">Unblock this version</button></form></details>{{end}}</td>{{end}}
+</tr>{{end}}{{end}}

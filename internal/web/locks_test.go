@@ -304,3 +304,54 @@ func TestLocksPageKeepsTheAddFormOnError(t *testing.T) {
 		}
 	}
 }
+
+func TestLocksPageListsRetiredBlocksApart(t *testing.T) {
+	t.Parallel()
+
+	f := richFakes()
+	retiredAt := testNow.Add(-time.Hour)
+	f.rollbacks.blocks = []core.Block{
+		{ID: 1, Target: blog, Digest: digestA, Reason: "broke checkout", CreatedBy: "u", CreatedAt: testNow, RetiredAt: &retiredAt, RetiredByNumber: 30},
+		{ID: 2, Target: blog, Digest: digestB, Reason: "broke feeds", CreatedBy: "u", CreatedAt: testNow},
+	}
+	f.rollbacks.otherBlocks = nil
+	html := pageAs(t, f, "/locks", deployer)
+	blocks := between(t, html, `<section aria-labelledby="blocks-heading">`, `</section>`)
+	holding, retired, ok := strings.Cut(blocks, `<details class="retired-blocks">`)
+	if !ok {
+		t.Fatalf("no retired group:\n%s", blocks)
+	}
+	for _, want := range []string{`<span class="count">1, across all apps</span>`, "broke feeds"} {
+		if !strings.Contains(holding, want) {
+			t.Errorf("holding blocks lack %q:\n%s", want, holding)
+		}
+	}
+	for _, want := range []string{
+		`<summary>Retired blocks <span class="count">1</span></summary>`,
+		"broke checkout",
+		`(retired by <a href="/apps/blog/deployments/30">#30</a>)`,
+		`action="/apps/blog/unblock"`,
+	} {
+		if !strings.Contains(retired, want) {
+			t.Errorf("retired blocks lack %q:\n%s", want, retired)
+		}
+	}
+	if strings.Contains(holding, "broke checkout") || strings.Contains(retired, "broke feeds") {
+		t.Error("a block is listed in the wrong group")
+	}
+	if !strings.Contains(html, "1 version is blocked.") {
+		t.Error("status sentence counts the retired block")
+	}
+
+	f.rollbacks.blocks = f.rollbacks.blocks[:1]
+	html = pageAs(t, f, "/locks", viewer)
+	blocks = between(t, html, `<section aria-labelledby="blocks-heading">`, `</section>`)
+	for _, want := range []string{`<span class="count">0</span>`, "No blocks are holding anything back.", `<details class="retired-blocks">`} {
+		if !strings.Contains(blocks, want) {
+			t.Errorf("only retired blocks: section lacks %q:\n%s", want, blocks)
+		}
+	}
+	if strings.Contains(blocks, "unblock") {
+		t.Error("a viewer sees an unblock control")
+	}
+}

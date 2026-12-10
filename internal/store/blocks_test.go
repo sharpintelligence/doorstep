@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -864,5 +865,92 @@ func TestCountFailedSinceUsesTheFailedFinishedIndex(t *testing.T) {
 
 	if plan := queryPlan(t, store.CountFailedSinceSQL, time.Now()); !strings.Contains(plan, "deployments_failed_finished_idx") {
 		t.Errorf("plan does not use deployments_failed_finished_idx:\n%s", plan)
+	}
+}
+
+func TestBlocksRetireOnceANewerAutomaticDeploySucceeds(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	deploy := func(source core.Source, env string, to core.State) core.Deployment {
+		t.Helper()
+		d := deploymentOf("blog", randomSHA(t))
+		d.Source, d.Target.Environment = source, env
+		return mustCreateIn(t, st, d, to)
+	}
+	listed := func() core.Block {
+		t.Helper()
+		blocks, err := st.ListBlocks(t.Context(), blogProd, false)
+		if err != nil || len(blocks) != 1 {
+			t.Fatalf("ListBlocks = %+v, %v, want one block", blocks, err)
+		}
+		return blocks[0]
+	}
+	wantHolding := func(why string) {
+		t.Helper()
+		if b := listed(); b.Retired() || b.RetiredAt != nil || b.RetiredByNumber != 0 {
+			t.Errorf("%s: block retired at %v by #%d, want it holding", why, b.RetiredAt, b.RetiredByNumber)
+		}
+		if n, err := st.CountActiveBlocks(t.Context()); err != nil || n != 1 {
+			t.Errorf("%s: CountActiveBlocks = %d, %v, want 1", why, n, err)
+		}
+	}
+
+	queuedBefore := deploy(core.SourceWebhook, "prod", core.StateQueued)
+	block := mustBlock(t, st, newBlock(testDigest, ""))
+	mustAdvance(t, st, queuedBefore, core.StateSucceeded)
+	wantHolding("a deploy queued before the block")
+	deploy(core.SourceAPI, "prod", core.StateSucceeded)
+	deploy(core.SourceCLI, "prod", core.StateSucceeded)
+	wantHolding("manual deploys")
+	deploy(core.SourceWebhook, "prod", core.StateFailed)
+	wantHolding("a failed automatic deploy")
+	deploy(core.SourcePoll, "staging", core.StateSucceeded)
+	wantHolding("a deploy of another environment")
+
+	retiring := deploy(core.SourcePoll, "prod", core.StateSucceeded)
+	deploy(core.SourceWebhook, "prod", core.StateSucceeded)
+	b := listed()
+	if !b.Retired() || b.RetiredByNumber != retiring.Number || b.RetiredAt == nil {
+		t.Fatalf("block = retired %v at %v by #%d, want retired by #%d", b.Retired(), b.RetiredAt, b.RetiredByNumber, retiring.Number)
+	}
+	if n, err := st.CountActiveBlocks(t.Context()); err != nil || n != 0 {
+		t.Errorf("CountActiveBlocks = %d, %v, want 0 once retired", n, err)
+	}
+	if _, found, err := st.ActiveBlock(t.Context(), blogProd, core.BlockRef{Digest: testDigest}); err != nil || !found {
+		t.Errorf("ActiveBlock of a retired block = %v, %v, want it still enforced", found, err)
+	}
+
+	holding := mustBlock(t, st, newBlock(otherDigest, ""))
+	page, err := st.ListActiveBlocks(t.Context(), 10)
+	if err != nil || !slices.Equal(blockIDs(page.Items), []core.BlockID{holding.ID, block.ID}) || page.Total != 2 || page.Retired != 1 {
+		t.Errorf("ListActiveBlocks = %v of %d (%d retired), %v, want the holding block first, 1 of 2 retired", blockIDs(page.Items), page.Total, page.Retired, err)
+	}
+	if capped, err := st.ListActiveBlocks(t.Context(), 1); err != nil || !slices.Equal(blockIDs(capped.Items), []core.BlockID{holding.ID}) || capped.Retired != 1 {
+		t.Errorf("ListActiveBlocks(1) = %v (%d retired), %v, want the holding block", blockIDs(capped.Items), capped.Retired, err)
+	}
+	if _, err := st.ClearBlocks(t.Context(), blogProd, core.BlockRef{Digest: otherDigest}, "user:bob"); err != nil {
+		t.Fatalf("ClearBlocks: %v", err)
+	}
+
+	c := mustTrack(t, st, newTrackedCommit("blog", shaOf('b')))
+	held := &core.BlockedError{Block: block}
+	if _, ok, err := st.SettleTrackedCommit(t.Context(), c.ID, evaluation(core.ChecksSuccess, evaluatedAt), func(*store.Store) (core.DeploymentID, error) {
+		return 0, fmt.Errorf("refused: %w", held)
+	}); err != nil || ok {
+		t.Fatalf("SettleTrackedCommit = %v, %v, want held", ok, err)
+	}
+	wantHolding("holding a commit again")
+	deploy(core.SourceWebhook, "prod", core.StateSucceeded)
+	if b := listed(); !b.Retired() {
+		t.Error("block not retired by an automatic deploy queued after the hold")
+	}
+
+	if _, err := st.ClearBlocks(t.Context(), blogProd, core.BlockRef{Digest: testDigest}, "user:bob"); err != nil {
+		t.Fatalf("ClearBlocks: %v", err)
+	}
+	all, err := st.ListBlocks(t.Context(), blogProd, true)
+	if err != nil || len(all) != 2 || all[0].Retired() || all[0].RetiredAt != nil || all[1].Retired() {
+		t.Errorf("cleared blocks = %+v, %v, want neither retired", all, err)
 	}
 }

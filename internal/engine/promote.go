@@ -37,7 +37,7 @@ func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.
 			return e.retryUntilDeadline(ctx, d, e.resolveTimeout, err, "check blocks")
 		}
 		if found {
-			return e.fail(ctx, d, Failure{Class: core.FailureVersion, Reason: (&core.BlockedError{Block: block}).Error()})
+			return e.refuseBlocked(ctx, d, block)
 		}
 	}
 	version := content.Version()
@@ -58,6 +58,16 @@ func (e *Engine) startPinning(ctx context.Context, d core.Deployment, reason str
 		return d, Result{}, err
 	}
 	return pinning, Result{}, nil
+}
+
+// refuseBlocked fails a deploy a block refuses. The block is marked held first,
+// so a retired block that refuses a deploy is listed as holding again; that
+// mark only affects listings, so a failure to write it is logged, not retried.
+func (e *Engine) refuseBlocked(ctx context.Context, d core.Deployment, block core.Block) (core.Deployment, Result, error) {
+	if err := e.blocks.MarkHeld(ctx, block.ID); err != nil {
+		e.logFor(d).WarnContext(ctx, "mark block held", slog.Int64("block_id", int64(block.ID)), slog.String("error", err.Error()))
+	}
+	return e.fail(ctx, d, Failure{Class: core.FailureVersion, Reason: (&core.BlockedError{Block: block}).Error()})
 }
 
 func (e *Engine) contentBlock(ctx context.Context, d core.Deployment, content core.Content) (core.Block, bool, error) {

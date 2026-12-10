@@ -55,7 +55,30 @@ func (h *Handler) funcs() template.FuncMap {
 		"pathEscape":    url.PathEscape,
 		"deployment":    core.DeploymentPath,
 		"describedBy":   describedBy,
+		"blockRowView":  newBlockRowView,
+		"blockItemView": newBlockItemView,
 	}
+}
+
+// blockRowView carries the page into a shared block table row, which needs it
+// for the operator controls and the CSRF token.
+type blockRowView struct {
+	Page page
+	Row  blockRow
+}
+
+func newBlockRowView(p page, row blockRow) blockRowView {
+	return blockRowView{Page: p, Row: row}
+}
+
+// blockItemView does the same for a block on an app's page.
+type blockItemView struct {
+	Page  page
+	Block core.Block
+}
+
+func newBlockItemView(p page, b core.Block) blockItemView {
+	return blockItemView{Page: p, Block: b}
 }
 
 func describedBy(ids ...any) string {

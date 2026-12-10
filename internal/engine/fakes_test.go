@@ -629,6 +629,7 @@ type fakeBlocks struct {
 	trailerErr error
 	mirrored   []mirrorCall
 	markErr    error
+	held       []core.BlockID
 }
 
 func (b *fakeBlocks) Blocked(context.Context, core.Target, core.Commit, core.Digest) (core.Block, bool, error) {
@@ -653,6 +654,13 @@ func (b *fakeBlocks) Holding(_ context.Context, _ core.Target, content core.Cont
 		}
 	}
 	return core.Block{}, false, nil
+}
+
+func (b *fakeBlocks) MarkHeld(_ context.Context, id core.BlockID) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.held = append(b.held, id)
+	return nil
 }
 
 func (b *fakeBlocks) PendingTrailers(context.Context, core.Target) (core.BlockTrailers, error) {

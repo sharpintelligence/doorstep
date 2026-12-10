@@ -47,6 +47,9 @@ type blockResponse struct {
 	RecordedInGit  bool                  `json:"recorded_in_git"`
 	ClearedAt      *time.Time            `json:"cleared_at,omitempty"`
 	ClearedBy      string                `json:"cleared_by,omitempty"`
+	Retired        bool                  `json:"retired"`
+	RetiredAt      *time.Time            `json:"retired_at,omitempty"`
+	RetiredBy      core.DeploymentNumber `json:"retired_by_number,omitempty"`
 }
 
 type blockListResponse struct {
@@ -76,6 +79,11 @@ func newBlockResponse(b core.Block) blockResponse {
 		RecordedInGit:  b.BlockCommitSHA != "",
 		ClearedAt:      utc(b.ClearedAt),
 		ClearedBy:      b.ClearedBy,
+		Retired:        b.Retired(),
+	}
+	if b.Retired() {
+		resp.RetiredAt = utc(b.RetiredAt)
+		resp.RetiredBy = b.RetiredByNumber
 	}
 	if b.Commit.SHA != "" {
 		resp.Commit = &blockCommit{Repository: b.Commit.Repository, SHA: b.Commit.SHA}

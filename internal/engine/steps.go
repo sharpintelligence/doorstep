@@ -98,7 +98,7 @@ func (e *Engine) resolve(ctx context.Context, d core.Deployment) (core.Deploymen
 			return e.retryUntilDeadline(ctx, d, e.resolveTimeout, err, "check blocks")
 		}
 		if found {
-			return e.fail(ctx, d, Failure{Class: core.FailureVersion, Reason: (&core.BlockedError{Block: block}).Error()})
+			return e.refuseBlocked(ctx, d, block)
 		}
 	}
 	resolved, lineage := "resolved "+d.Image.String()+" to "+string(digest), core.Lineage{Digest: digest}

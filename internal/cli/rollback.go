@@ -45,6 +45,8 @@ type blockInfo struct {
 	CreatedBy     string           `json:"created_by"`
 	CreatedAt     time.Time        `json:"created_at"`
 	RecordedInGit bool             `json:"recorded_in_git"`
+	Retired       bool             `json:"retired"`
+	RetiredBy     int64            `json:"retired_by_number"`
 }
 
 type rollbackInfo struct {

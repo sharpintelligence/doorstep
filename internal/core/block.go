@@ -36,10 +36,20 @@ type Block struct {
 	ClearedBy        string
 	UnblockCommitSHA string
 	Change           Change
+	RetiredAt        *time.Time
+	RetiredByNumber  DeploymentNumber
 }
 
 func (b Block) Active() bool {
 	return b.ClearedAt == nil
+}
+
+// Retired reports whether an automatic deploy queued after the block, and after
+// intake last held a commit with it, has succeeded: the branch has moved past
+// the blocked version. A retired block is still enforced; it is only listed
+// apart and left out of the count of blocks holding something back.
+func (b Block) Retired() bool {
+	return b.Active() && b.RetiredAt != nil
 }
 
 func (b Block) Subject() string {

@@ -286,6 +286,9 @@ func (s *Store) SettleTrackedCommit(ctx context.Context, id core.TrackedCommitID
 			deploymentID, err = enqueue(sp)
 			return err
 		})
+		if blocked, ok := errors.AsType[*core.BlockedError](err); ok {
+			return tx.MarkBlockHeld(ctx, blocked.Block.ID)
+		}
 		if errors.Is(err, core.ErrBlocked) {
 			return nil
 		}
