@@ -478,6 +478,15 @@ func (s *Store) ListActiveBlocks(ctx context.Context, limit int) (ActiveBlocks, 
 	return page, nil
 }
 
+// MarkBlockHeld records that the block just refused a commit or a deploy, so it
+// holds something back again and is no longer retired.
+func (s *Store) MarkBlockHeld(ctx context.Context, id core.BlockID) error {
+	if _, err := s.db.Exec(ctx, markBlockHeldSQL, id); err != nil {
+		return fmt.Errorf("mark block %d held: %w", id, err)
+	}
+	return nil
+}
+
 func (s *Store) CountActiveBlocks(ctx context.Context) (int, error) {
 	var n int
 	if err := s.db.QueryRow(ctx, countActiveBlocksSQL).Scan(&n); err != nil {

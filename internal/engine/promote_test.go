@@ -106,6 +106,7 @@ func TestHandlePromotionFailures(t *testing.T) {
 		mutate    func(*core.Deployment)
 		wantState core.State
 		want      string
+		wantHeld  []core.BlockID
 	}{
 		{
 			name:      "commit missing",
@@ -134,6 +135,7 @@ func TestHandlePromotionFailures(t *testing.T) {
 			},
 			wantState: core.StateResolving,
 			want:      "breaks ntfy",
+			wantHeld:  []core.BlockID{3},
 		},
 		{
 			name: "content still blocked",
@@ -146,6 +148,7 @@ func TestHandlePromotionFailures(t *testing.T) {
 			},
 			wantState: core.StateResolving,
 			want:      "broke ntfy; it still has the blocked content of kubernetes/apps/ntfy/app.yaml, kubernetes/apps/ntfy/old.yaml",
+			wantHeld:  []core.BlockID{4},
 		},
 		{
 			name:      "no promoter",
@@ -176,6 +179,9 @@ func TestHandlePromotionFailures(t *testing.T) {
 			decided := h.policy.decided()
 			if len(decided) != 1 || decided[0].Stage != tt.wantState {
 				t.Errorf("failure stage = %+v, want %s", decided, tt.wantState)
+			}
+			if !slices.Equal(h.blocks.held, tt.wantHeld) {
+				t.Errorf("blocks marked held = %v, want %v", h.blocks.held, tt.wantHeld)
 			}
 		})
 	}

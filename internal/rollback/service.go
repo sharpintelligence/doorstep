@@ -585,6 +585,10 @@ func (s *Service) Blocked(ctx context.Context, t core.Target, commit core.Commit
 	return s.repo.ActiveBlock(ctx, t, core.BlockRef{Digest: digest, CommitSHA: commit.SHA})
 }
 
+func (s *Service) MarkHeld(ctx context.Context, id core.BlockID) error {
+	return s.repo.MarkBlockHeld(ctx, id)
+}
+
 func (s *Service) PendingTrailers(ctx context.Context, t core.Target) (core.BlockTrailers, error) {
 	return s.repo.PendingBlockTrailers(ctx, t)
 }

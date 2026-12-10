@@ -468,6 +468,10 @@ func (f *fakeRepo) CommitEverBlocked(_ context.Context, t core.Target, sha strin
 	return false, nil
 }
 
+func (f *fakeRepo) MarkBlockHeld(context.Context, core.BlockID) error {
+	return nil
+}
+
 func (f *fakeRepo) PendingBlockTrailers(context.Context, core.Target) (core.BlockTrailers, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
