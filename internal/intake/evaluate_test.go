@@ -103,16 +103,16 @@ func TestEvaluateStatusStates(t *testing.T) {
 	}
 }
 
-func TestEvaluate(t *testing.T) {
-	t.Parallel()
+type evaluateCase struct {
+	name       string
+	required   []string
+	snapshot   intake.Snapshot
+	want       core.ChecksState
+	wantChecks []core.Check
+}
 
-	tests := []struct {
-		name       string
-		required   []string
-		snapshot   intake.Snapshot
-		want       core.ChecksState
-		wantChecks []core.Check
-	}{
+func evaluateAllChecksCases() []evaluateCase {
+	return []evaluateCase{
 		{
 			name: "all checks: nothing reported yet",
 			want: core.ChecksPending,
@@ -185,6 +185,34 @@ func TestEvaluate(t *testing.T) {
 			},
 		},
 		{
+			name: "all checks: doorstep's own statuses are ignored",
+			snapshot: intake.Snapshot{
+				CheckRuns: []github.CheckRun{done(1, "test", "success")},
+				Statuses: []github.CommitStatus{
+					status("doorstep/blog/before/checks", "pending"),
+					status("doorstep/blog/after/health", "failure"),
+					status("ci/doorstep", "success"),
+				},
+			},
+			want: core.ChecksSuccess,
+			wantChecks: []core.Check{
+				{Name: "ci/doorstep", Kind: core.CheckKindStatus, State: core.ChecksSuccess, Detail: "success"},
+				{Name: "test", Kind: core.CheckKindRun, State: core.ChecksSuccess, Detail: "success"},
+			},
+		},
+		{
+			name: "all checks: only doorstep's own statuses is nothing reported",
+			snapshot: intake.Snapshot{
+				Statuses: []github.CommitStatus{status("doorstep/blog/before/checks", "success")},
+			},
+			want: core.ChecksPending,
+		},
+	}
+}
+
+func evaluateRequiredCases() []evaluateCase {
+	return []evaluateCase{
+		{
 			name:     "required: suites ignored",
 			required: []string{"build"},
 			snapshot: intake.Snapshot{
@@ -256,6 +284,22 @@ func TestEvaluate(t *testing.T) {
 			},
 		},
 		{
+			name:     "required: a doorstep status never satisfies a check of the same name",
+			required: []string{"doorstep/blog/after/e2e"},
+			snapshot: intake.Snapshot{
+				Statuses: []github.CommitStatus{status("doorstep/blog/after/e2e", "success")},
+			},
+			want: core.ChecksPending,
+			wantChecks: []core.Check{
+				{Name: "doorstep/blog/after/e2e", State: core.ChecksPending, Detail: "not reported"},
+			},
+		},
+	}
+}
+
+func evaluateRerunCases() []evaluateCase {
+	return []evaluateCase{
+		{
 			name:     "re-run: highest run id wins over an older failure",
 			required: []string{"test"},
 			snapshot: intake.Snapshot{CheckRuns: []github.CheckRun{done(9, "test", "success"), done(3, "test", "failure")}},
@@ -273,6 +317,11 @@ func TestEvaluate(t *testing.T) {
 				{Name: "test", Kind: core.CheckKindRun, State: core.ChecksPending, Detail: "in_progress"},
 			},
 		},
+	}
+}
+
+func evaluateSharedNamesCases() []evaluateCase {
+	return []evaluateCase{
 		{
 			name:     "run and status share a name: worst wins",
 			required: []string{"ci"},
@@ -306,52 +355,42 @@ func TestEvaluate(t *testing.T) {
 				{Name: "ci", Kind: core.CheckKindStatus, State: core.ChecksPending, Detail: "pending"},
 			},
 		},
-		{
-			name: "all checks: doorstep's own statuses are ignored",
-			snapshot: intake.Snapshot{
-				CheckRuns: []github.CheckRun{done(1, "test", "success")},
-				Statuses: []github.CommitStatus{
-					status("doorstep/blog/before/checks", "pending"),
-					status("doorstep/blog/after/health", "failure"),
-					status("ci/doorstep", "success"),
-				},
-			},
-			want: core.ChecksSuccess,
-			wantChecks: []core.Check{
-				{Name: "ci/doorstep", Kind: core.CheckKindStatus, State: core.ChecksSuccess, Detail: "success"},
-				{Name: "test", Kind: core.CheckKindRun, State: core.ChecksSuccess, Detail: "success"},
-			},
-		},
-		{
-			name: "all checks: only doorstep's own statuses is nothing reported",
-			snapshot: intake.Snapshot{
-				Statuses: []github.CommitStatus{status("doorstep/blog/before/checks", "success")},
-			},
-			want: core.ChecksPending,
-		},
-		{
-			name:     "required: a doorstep status never satisfies a check of the same name",
-			required: []string{"doorstep/blog/after/e2e"},
-			snapshot: intake.Snapshot{
-				Statuses: []github.CommitStatus{status("doorstep/blog/after/e2e", "success")},
-			},
-			want: core.ChecksPending,
-			wantChecks: []core.Check{
-				{Name: "doorstep/blog/after/e2e", State: core.ChecksPending, Detail: "not reported"},
-			},
-		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+}
+
+func TestEvaluate(t *testing.T) {
+	t.Parallel()
+
+	groups := []struct {
+		name  string
+		cases []evaluateCase
+	}{
+		{"all checks", evaluateAllChecksCases()},
+		{"required checks", evaluateRequiredCases()},
+		{"re-runs", evaluateRerunCases()},
+		{"shared names", evaluateSharedNamesCases()},
+	}
+	for _, g := range groups {
+		t.Run(g.name, func(t *testing.T) {
 			t.Parallel()
-			state, checks := intake.Evaluate(tt.required, tt.snapshot)
-			if state != tt.want {
-				t.Errorf("state = %s, want %s", state, tt.want)
-			}
-			if !slices.Equal(checks, tt.wantChecks) {
-				t.Errorf("checks = %+v\nwant %+v", checks, tt.wantChecks)
+			for _, tt := range g.cases {
+				t.Run(tt.name, func(t *testing.T) {
+					t.Parallel()
+					runEvaluateCase(t, tt)
+				})
 			}
 		})
+	}
+}
+
+func runEvaluateCase(t *testing.T, tt evaluateCase) {
+	t.Helper()
+	state, checks := intake.Evaluate(tt.required, tt.snapshot)
+	if state != tt.want {
+		t.Errorf("state = %s, want %s", state, tt.want)
+	}
+	if !slices.Equal(checks, tt.wantChecks) {
+		t.Errorf("checks = %+v\nwant %+v", checks, tt.wantChecks)
 	}
 }
 

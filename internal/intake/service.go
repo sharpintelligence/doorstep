@@ -163,44 +163,52 @@ func (s *Service) HandlePush(ctx context.Context, p Push) ([]Result, error) {
 		if !app.matches(p.Repository, p.Branch) {
 			continue
 		}
-		if app.Promoted {
-			candidate, err := s.candidate(ctx, app, p.SHA)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("%s: decide whether %s is a candidate: %w", app.Target, p.SHA, err))
-				continue
-			}
-			if !candidate {
-				s.logger.DebugContext(ctx, "ignoring push that changes nothing the promoted app runs",
-					"app", app.Target.String(), "repository", app.Repository, "sha", p.SHA)
-				continue
-			}
-		}
-		c, outcome, err := s.commits.Track(ctx, core.TrackedCommit{
-			Target:      app.Target,
-			Commit:      core.Commit{Repository: app.Repository, SHA: p.SHA},
-			Branch:      app.Branch,
-			Source:      p.Source,
-			PushedBy:    p.PushedBy,
-			ChecksState: core.ChecksPending,
-		}, s.isHead(app, p.SHA))
+		c, ok, err := s.trackPush(ctx, app, p)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", app.Target, err))
-			continue
+			errs = append(errs, err)
 		}
-		log := s.logger.With("app", app.Target.String(), "repository", app.Repository, "sha", p.SHA, "branch", app.Branch)
-		switch outcome {
-		case core.TrackStale:
-			log.InfoContext(ctx, "ignoring push that is no longer the branch head")
-			continue
-		case core.TrackCreated, core.TrackReopened:
-			log.InfoContext(ctx, "tracking commit", "outcome", string(outcome))
-		case core.TrackExisting:
-			log.DebugContext(ctx, "commit already tracked")
+		if ok {
+			tracked = append(tracked, c)
 		}
-		tracked = append(tracked, c)
 	}
 	results, err := s.evaluate(ctx, tracked)
 	return results, errors.Join(append(errs, err)...)
+}
+
+func (s *Service) trackPush(ctx context.Context, app App, p Push) (core.TrackedCommit, bool, error) {
+	if app.Promoted {
+		candidate, err := s.candidate(ctx, app, p.SHA)
+		if err != nil {
+			return core.TrackedCommit{}, false, fmt.Errorf("%s: decide whether %s is a candidate: %w", app.Target, p.SHA, err)
+		}
+		if !candidate {
+			s.logger.DebugContext(ctx, "ignoring push that changes nothing the promoted app runs",
+				"app", app.Target.String(), "repository", app.Repository, "sha", p.SHA)
+			return core.TrackedCommit{}, false, nil
+		}
+	}
+	c, outcome, err := s.commits.Track(ctx, core.TrackedCommit{
+		Target:      app.Target,
+		Commit:      core.Commit{Repository: app.Repository, SHA: p.SHA},
+		Branch:      app.Branch,
+		Source:      p.Source,
+		PushedBy:    p.PushedBy,
+		ChecksState: core.ChecksPending,
+	}, s.isHead(app, p.SHA))
+	if err != nil {
+		return core.TrackedCommit{}, false, fmt.Errorf("%s: %w", app.Target, err)
+	}
+	log := s.logger.With("app", app.Target.String(), "repository", app.Repository, "sha", p.SHA, "branch", app.Branch)
+	switch outcome {
+	case core.TrackStale:
+		log.InfoContext(ctx, "ignoring push that is no longer the branch head")
+		return core.TrackedCommit{}, false, nil
+	case core.TrackCreated, core.TrackReopened:
+		log.InfoContext(ctx, "tracking commit", "outcome", string(outcome))
+	case core.TrackExisting:
+		log.DebugContext(ctx, "commit already tracked")
+	}
+	return c, true, nil
 }
 
 func (s *Service) Reevaluate(ctx context.Context, repository, sha string) ([]Result, error) {
@@ -427,67 +435,84 @@ func blockOf(ctx context.Context, b Blocks, c core.TrackedCommit, content core.C
 	return core.Block{}, false, nil
 }
 
+type settleVerdict struct {
+	blocked *core.Block
+	skipped bool
+}
+
+type settleFacts struct {
+	flag     MigrationFlag
+	detected bool
+	skip     *deployable.Skip
+	change   core.Change
+	content  core.Content
+}
+
 func (s *Service) settle(ctx context.Context, c core.TrackedCommit, read readSnapshot, migrations *migrationReader, changes *changeReader) (Result, error) {
 	app := s.targets[c.Target]
 	state, checks := Evaluate(app.RequiredChecks, read.snapshot)
 	eval := core.ChecksEvaluation{State: state, Checks: checks, ReadAt: read.readAt}
 	log := s.logger.With("app", c.Target.String(), "repository", c.Commit.Repository, "sha", c.Commit.SHA, "state", string(state))
-	var (
-		flag     MigrationFlag
-		detected bool
-		skip     *deployable.Skip
-	)
-	if state == core.ChecksSuccess && !app.Promoted {
-		skip = s.skipCheck(ctx, changes, app, c.Commit, log)
-	}
-	if state == core.ChecksSuccess && skip == nil && app.Migrations != nil {
-		var err error
-		if flag, err = s.migration(ctx, migrations, app, c.Commit); err != nil {
-			log.WarnContext(ctx, "reading migration flags failed; not enqueued", "error", err)
-			s.observer.MigrationDetectionFailed(c.Target.App)
-			return Result{Commit: c}, fmt.Errorf("detect migrations of %s: %w", c.Commit.SHA, err)
-		}
-		detected = true
-	}
-	var change core.Change
+	var facts settleFacts
 	if state == core.ChecksSuccess {
-		change = s.describe(ctx, migrations, app, c.Commit, log)
+		var err error
+		if facts, err = s.gather(ctx, app, c, migrations, changes, log); err != nil {
+			return Result{Commit: c}, err
+		}
 	}
-	var content core.Content
-	if state == core.ChecksSuccess && app.Promoted {
-		content = s.content(ctx, app, c.Commit, log)
-	}
-	var (
-		blocked *core.Block
-		skipped bool
-	)
+	var verdict settleVerdict
 	settled, enqueued, err := s.commits.Settle(ctx, c.ID, eval, func(ctx context.Context, q Queue, b Blocks) (core.DeploymentID, error) {
-		blocked, skipped = nil, false
-		block, found, err := blockOf(ctx, b, c, content)
-		if err != nil {
-			return 0, fmt.Errorf("check blocks: %w", err)
-		}
-		if found {
-			blocked = &block
-			return 0, &core.BlockedError{Block: block}
-		}
-		if skip != nil {
-			skipped = true
-			return 0, &core.SkippedError{Reason: skip.Reason(), Deployment: app.deployment(c, change, MigrationFlag{})}
-		}
-		if app.Migrations != nil && !detected {
-			return 0, errMigrationsUnread
-		}
-		d, err := q.Enqueue(ctx, app.deployment(c, change, flag))
-		return d.ID, err
+		verdict = settleVerdict{}
+		return s.enqueue(ctx, q, b, app, c, facts, &verdict)
 	})
 	if err != nil {
 		log.WarnContext(ctx, "settling commit checks failed", "error", err)
 		return Result{Commit: c}, fmt.Errorf("settle %s: %w", c.Commit.SHA, err)
 	}
-	result := Result{Commit: settled, Enqueued: enqueued, Skipped: skipped && settled.SkippedAt != nil, Blocked: blocked}
-	s.logSettled(ctx, log, result, flag, skip)
+	result := Result{Commit: settled, Enqueued: enqueued, Skipped: verdict.skipped && settled.SkippedAt != nil, Blocked: verdict.blocked}
+	s.logSettled(ctx, log, result, facts.flag, facts.skip)
 	return result, nil
+}
+
+func (s *Service) gather(ctx context.Context, app App, c core.TrackedCommit, migrations *migrationReader, changes *changeReader, log *slog.Logger) (settleFacts, error) {
+	var facts settleFacts
+	if !app.Promoted {
+		facts.skip = s.skipCheck(ctx, changes, app, c.Commit, log)
+	}
+	if facts.skip == nil && app.Migrations != nil {
+		var err error
+		if facts.flag, err = s.migration(ctx, migrations, app, c.Commit); err != nil {
+			log.WarnContext(ctx, "reading migration flags failed; not enqueued", "error", err)
+			s.observer.MigrationDetectionFailed(c.Target.App)
+			return settleFacts{}, fmt.Errorf("detect migrations of %s: %w", c.Commit.SHA, err)
+		}
+		facts.detected = true
+	}
+	facts.change = s.describe(ctx, migrations, app, c.Commit, log)
+	if app.Promoted {
+		facts.content = s.content(ctx, app, c.Commit, log)
+	}
+	return facts, nil
+}
+
+func (s *Service) enqueue(ctx context.Context, q Queue, b Blocks, app App, c core.TrackedCommit, facts settleFacts, verdict *settleVerdict) (core.DeploymentID, error) {
+	block, found, err := blockOf(ctx, b, c, facts.content)
+	if err != nil {
+		return 0, fmt.Errorf("check blocks: %w", err)
+	}
+	if found {
+		verdict.blocked = &block
+		return 0, &core.BlockedError{Block: block}
+	}
+	if facts.skip != nil {
+		verdict.skipped = true
+		return 0, &core.SkippedError{Reason: facts.skip.Reason(), Deployment: app.deployment(c, facts.change, MigrationFlag{})}
+	}
+	if app.Migrations != nil && !facts.detected {
+		return 0, errMigrationsUnread
+	}
+	d, err := q.Enqueue(ctx, app.deployment(c, facts.change, facts.flag))
+	return d.ID, err
 }
 
 func (s *Service) logSettled(ctx context.Context, log *slog.Logger, r Result, flag MigrationFlag, skip *deployable.Skip) {

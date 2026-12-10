@@ -205,11 +205,9 @@ type failureCase struct {
 	wantNotes   []core.NotificationKind
 }
 
-func TestHandleOutcomes(t *testing.T) {
-	t.Parallel()
-
+func outcomeBeforeGatesCases() []failureCase {
 	transient := errors.New("connection reset")
-	tests := []failureCase{
+	return []failureCase{
 		{
 			name:       "unknown app",
 			setup:      func(h *harness) { h.apps = nil },
@@ -245,6 +243,177 @@ func TestHandleOutcomes(t *testing.T) {
 			},
 			wantErr: true,
 		},
+	}
+}
+
+func outcomeResolvingCases() []failureCase {
+	transient := errors.New("connection reset")
+	return []failureCase{
+		{
+			name:  "image not ready",
+			start: core.StateResolving,
+			setup: func(h *harness) {
+				h.resolver.steps = []func() (core.Digest, error){func() (core.Digest, error) { return "", engine.ErrImageNotReady }}
+			},
+			wantResult: engine.Result{RequeueAfter: engine.DefaultResolveRetryInterval},
+		},
+		{
+			name:  "image never became ready",
+			start: core.StateResolving,
+			setup: func(h *harness) {
+				h.resolver.steps = []func() (core.Digest, error){func() (core.Digest, error) { return "", fmt.Errorf("manifest unknown: %w", engine.ErrImageNotReady) }}
+				h.clock.Advance(engine.DefaultResolveTimeout)
+			},
+			wantStates: []core.State{core.StateFailed},
+			wantStage:  core.StateResolving,
+			wantClass:  core.FailureTransient,
+			wantReason: []string{"was not available within 15m0s", "manifest unknown"},
+			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
+		},
+		{
+			name:  "invalid image reference",
+			start: core.StateResolving,
+			setup: func(h *harness) {
+				h.resolver.steps = []func() (core.Digest, error){func() (core.Digest, error) { return "", fmt.Errorf("bad tag: %w", engine.ErrPermanent) }}
+			},
+			wantStates: []core.State{core.StateFailed},
+			wantStage:  core.StateResolving,
+			wantClass:  core.FailureConfiguration,
+			wantReason: []string{"resolve ghcr.io/example-user/blog:" + appSHA, "bad tag"},
+			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
+		},
+		{
+			name:  "registry unavailable",
+			start: core.StateResolving,
+			setup: func(h *harness) {
+				h.resolver.steps = []func() (core.Digest, error){func() (core.Digest, error) { return "", transient }}
+			},
+			wantErr: true,
+		},
+		{
+			name:  "registry unavailable past the deadline",
+			start: core.StateResolving,
+			setup: func(h *harness) {
+				h.resolver.steps = []func() (core.Digest, error){func() (core.Digest, error) { return "", transient }}
+				h.clock.Advance(engine.DefaultResolveTimeout + time.Second)
+			},
+			wantStates: []core.State{core.StateFailed},
+			wantStage:  core.StateResolving,
+			wantClass:  core.FailureTransient,
+			wantReason: []string{"gave up after 15m0s", "connection reset"},
+			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
+		},
+		{
+			name:  "blocked digest",
+			start: core.StateResolving,
+			setup: func(h *harness) {
+				h.blocks.blocked = &core.Block{Target: target, Digest: digestNew, CreatedBy: "alice", Reason: "leaks memory"}
+			},
+			wantStates: []core.State{core.StateFailed},
+			wantStage:  core.StateResolving,
+			wantClass:  core.FailureVersion,
+			wantReason: []string{string(digestNew), "blocked by alice: leaks memory"},
+			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
+		},
+		{
+			name:    "block lookup fails",
+			start:   core.StateResolving,
+			setup:   func(h *harness) { h.blocks.blockedErr = transient },
+			wantErr: true,
+		},
+		{
+			name:  "rollback without digest",
+			start: core.StateResolving,
+			kind:  core.KindRollback,
+			setup: func(h *harness) {
+				h.store.mu.Lock()
+				defer h.store.mu.Unlock()
+				for id, d := range h.store.deployments {
+					if d.Kind == core.KindRollback {
+						d.Digest = ""
+						h.store.deployments[id] = d
+					}
+				}
+			},
+			wantStates: []core.State{core.StateFailed},
+			wantStage:  core.StateResolving,
+			wantClass:  core.FailureConfiguration,
+			wantReason: []string{"rollback has no digest"},
+			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
+		},
+	}
+}
+
+func outcomePinningCases() []failureCase {
+	transient := errors.New("connection reset")
+	return []failureCase{
+		{
+			name:  "pin refused",
+			start: core.StatePinning,
+			setup: func(h *harness) {
+				h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
+					return engine.PinResult{}, fmt.Errorf("branch protected: %w", engine.ErrPermanent)
+				}
+			},
+			wantStates:  []core.State{core.StateFailed},
+			wantStage:   core.StatePinning,
+			wantClass:   core.FailureConfiguration,
+			wantReason:  []string{"pin " + string(digestNew), "branch protected"},
+			wantAbandon: true,
+			wantNotes:   []core.NotificationKind{core.NotificationDeployFailed},
+		},
+		{
+			name:  "pin needs a person",
+			start: core.StatePinning,
+			setup: func(h *harness) {
+				h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
+					return engine.PinResult{}, fmt.Errorf("pull request from a fork: %w", engine.ErrNeedsAttention)
+				}
+			},
+			wantStates: []core.State{core.StateFailed},
+			wantStage:  core.StatePinning,
+			wantClass:  core.FailureConfiguration,
+			wantReason: []string{"pin " + string(digestNew), "pull request from a fork"},
+			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
+		},
+		{
+			name:  "pin transient",
+			start: core.StatePinning,
+			setup: func(h *harness) {
+				h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
+					return engine.PinResult{}, transient
+				}
+			},
+			wantErr: true,
+		},
+		{
+			name:  "pin transient past the deadline",
+			start: core.StatePinning,
+			setup: func(h *harness) {
+				h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
+					return engine.PinResult{}, transient
+				}
+				h.clock.Advance(engine.DefaultPinTimeout)
+			},
+			wantStates:  []core.State{core.StateFailed},
+			wantStage:   core.StatePinning,
+			wantClass:   core.FailureTransient,
+			wantReason:  []string{"gave up after 45m0s"},
+			wantAbandon: true,
+			wantNotes:   []core.NotificationKind{core.NotificationDeployFailed},
+		},
+		{
+			name:    "pending trailers unavailable",
+			start:   core.StatePinning,
+			setup:   func(h *harness) { h.blocks.trailerErr = transient },
+			wantErr: true,
+		},
+	}
+}
+
+func outcomeVerifyingCases() []failureCase {
+	transient := errors.New("connection reset")
+	return []failureCase{
 		{
 			name:  "after gates report an unknown status",
 			start: core.StateVerifying,
@@ -373,159 +542,6 @@ func TestHandleOutcomes(t *testing.T) {
 			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
 		},
 		{
-			name:  "image not ready",
-			start: core.StateResolving,
-			setup: func(h *harness) {
-				h.resolver.steps = []func() (core.Digest, error){func() (core.Digest, error) { return "", engine.ErrImageNotReady }}
-			},
-			wantResult: engine.Result{RequeueAfter: engine.DefaultResolveRetryInterval},
-		},
-		{
-			name:  "image never became ready",
-			start: core.StateResolving,
-			setup: func(h *harness) {
-				h.resolver.steps = []func() (core.Digest, error){func() (core.Digest, error) { return "", fmt.Errorf("manifest unknown: %w", engine.ErrImageNotReady) }}
-				h.clock.Advance(engine.DefaultResolveTimeout)
-			},
-			wantStates: []core.State{core.StateFailed},
-			wantStage:  core.StateResolving,
-			wantClass:  core.FailureTransient,
-			wantReason: []string{"was not available within 15m0s", "manifest unknown"},
-			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
-		},
-		{
-			name:  "invalid image reference",
-			start: core.StateResolving,
-			setup: func(h *harness) {
-				h.resolver.steps = []func() (core.Digest, error){func() (core.Digest, error) { return "", fmt.Errorf("bad tag: %w", engine.ErrPermanent) }}
-			},
-			wantStates: []core.State{core.StateFailed},
-			wantStage:  core.StateResolving,
-			wantClass:  core.FailureConfiguration,
-			wantReason: []string{"resolve ghcr.io/example-user/blog:" + appSHA, "bad tag"},
-			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
-		},
-		{
-			name:  "registry unavailable",
-			start: core.StateResolving,
-			setup: func(h *harness) {
-				h.resolver.steps = []func() (core.Digest, error){func() (core.Digest, error) { return "", transient }}
-			},
-			wantErr: true,
-		},
-		{
-			name:  "registry unavailable past the deadline",
-			start: core.StateResolving,
-			setup: func(h *harness) {
-				h.resolver.steps = []func() (core.Digest, error){func() (core.Digest, error) { return "", transient }}
-				h.clock.Advance(engine.DefaultResolveTimeout + time.Second)
-			},
-			wantStates: []core.State{core.StateFailed},
-			wantStage:  core.StateResolving,
-			wantClass:  core.FailureTransient,
-			wantReason: []string{"gave up after 15m0s", "connection reset"},
-			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
-		},
-		{
-			name:  "blocked digest",
-			start: core.StateResolving,
-			setup: func(h *harness) {
-				h.blocks.blocked = &core.Block{Target: target, Digest: digestNew, CreatedBy: "alice", Reason: "leaks memory"}
-			},
-			wantStates: []core.State{core.StateFailed},
-			wantStage:  core.StateResolving,
-			wantClass:  core.FailureVersion,
-			wantReason: []string{string(digestNew), "blocked by alice: leaks memory"},
-			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
-		},
-		{
-			name:    "block lookup fails",
-			start:   core.StateResolving,
-			setup:   func(h *harness) { h.blocks.blockedErr = transient },
-			wantErr: true,
-		},
-		{
-			name:  "rollback without digest",
-			start: core.StateResolving,
-			kind:  core.KindRollback,
-			setup: func(h *harness) {
-				h.store.mu.Lock()
-				defer h.store.mu.Unlock()
-				for id, d := range h.store.deployments {
-					if d.Kind == core.KindRollback {
-						d.Digest = ""
-						h.store.deployments[id] = d
-					}
-				}
-			},
-			wantStates: []core.State{core.StateFailed},
-			wantStage:  core.StateResolving,
-			wantClass:  core.FailureConfiguration,
-			wantReason: []string{"rollback has no digest"},
-			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
-		},
-		{
-			name:  "pin refused",
-			start: core.StatePinning,
-			setup: func(h *harness) {
-				h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
-					return engine.PinResult{}, fmt.Errorf("branch protected: %w", engine.ErrPermanent)
-				}
-			},
-			wantStates:  []core.State{core.StateFailed},
-			wantStage:   core.StatePinning,
-			wantClass:   core.FailureConfiguration,
-			wantReason:  []string{"pin " + string(digestNew), "branch protected"},
-			wantAbandon: true,
-			wantNotes:   []core.NotificationKind{core.NotificationDeployFailed},
-		},
-		{
-			name:  "pin needs a person",
-			start: core.StatePinning,
-			setup: func(h *harness) {
-				h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
-					return engine.PinResult{}, fmt.Errorf("pull request from a fork: %w", engine.ErrNeedsAttention)
-				}
-			},
-			wantStates: []core.State{core.StateFailed},
-			wantStage:  core.StatePinning,
-			wantClass:  core.FailureConfiguration,
-			wantReason: []string{"pin " + string(digestNew), "pull request from a fork"},
-			wantNotes:  []core.NotificationKind{core.NotificationDeployFailed},
-		},
-		{
-			name:  "pin transient",
-			start: core.StatePinning,
-			setup: func(h *harness) {
-				h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
-					return engine.PinResult{}, transient
-				}
-			},
-			wantErr: true,
-		},
-		{
-			name:  "pin transient past the deadline",
-			start: core.StatePinning,
-			setup: func(h *harness) {
-				h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
-					return engine.PinResult{}, transient
-				}
-				h.clock.Advance(engine.DefaultPinTimeout)
-			},
-			wantStates:  []core.State{core.StateFailed},
-			wantStage:   core.StatePinning,
-			wantClass:   core.FailureTransient,
-			wantReason:  []string{"gave up after 45m0s"},
-			wantAbandon: true,
-			wantNotes:   []core.NotificationKind{core.NotificationDeployFailed},
-		},
-		{
-			name:    "pending trailers unavailable",
-			start:   core.StatePinning,
-			setup:   func(h *harness) { h.blocks.trailerErr = transient },
-			wantErr: true,
-		},
-		{
 			name:       "after gates pending",
 			start:      core.StateVerifying,
 			setup:      func(h *harness) { h.gates.set(core.GatePhaseAfter, pending()) },
@@ -548,10 +564,29 @@ func TestHandleOutcomes(t *testing.T) {
 			wantErr: true,
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+}
+
+func TestHandleOutcomes(t *testing.T) {
+	t.Parallel()
+
+	groups := []struct {
+		name  string
+		cases []failureCase
+	}{
+		{"before gates", outcomeBeforeGatesCases()},
+		{"resolving", outcomeResolvingCases()},
+		{"pinning", outcomePinningCases()},
+		{"verifying", outcomeVerifyingCases()},
+	}
+	for _, g := range groups {
+		t.Run(g.name, func(t *testing.T) {
 			t.Parallel()
-			runFailureCase(t, tt)
+			for _, tt := range g.cases {
+				t.Run(tt.name, func(t *testing.T) {
+					t.Parallel()
+					runFailureCase(t, tt)
+				})
+			}
 		})
 	}
 }

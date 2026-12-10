@@ -108,8 +108,8 @@ func assertError(t *testing.T, rec *httptest.ResponseRecorder, status int, code,
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("error body %q: %v", rec.Body.String(), err)
 	}
-	if body.Error.Code != code || !strings.Contains(body.Error.Message, message) {
-		t.Errorf("error = %+v, want code %s containing %q", body.Error, code, message)
+	if body.Error.Code != code || body.Error.Message != message {
+		t.Errorf("error = %+v, want code %s message %q", body.Error, code, message)
 	}
 }
 
@@ -206,12 +206,12 @@ func TestGetDeploymentRejectsBadRequests(t *testing.T) {
 		path    string
 		message string
 	}{
-		{name: "text id", path: "/api/v1/deployments/abc", message: "positive integer"},
-		{name: "zero id", path: "/api/v1/deployments/0", message: "positive integer"},
-		{name: "negative id", path: "/api/v1/deployments/-3", message: "positive integer"},
-		{name: "signed id", path: "/api/v1/deployments/+3", message: "positive integer"},
-		{name: "overflowing id", path: "/api/v1/deployments/9223372036854775808", message: "positive integer"},
-		{name: "query parameter", path: "/api/v1/deployments/3?verbose=1", message: "no query parameters"},
+		{name: "text id", path: "/api/v1/deployments/abc", message: "deployment id must be a positive integer"},
+		{name: "zero id", path: "/api/v1/deployments/0", message: "deployment id must be a positive integer"},
+		{name: "negative id", path: "/api/v1/deployments/-3", message: "deployment id must be a positive integer"},
+		{name: "signed id", path: "/api/v1/deployments/+3", message: "deployment id must be a positive integer"},
+		{name: "overflowing id", path: "/api/v1/deployments/9223372036854775808", message: "deployment id must be a positive integer"},
+		{name: "query parameter", path: "/api/v1/deployments/3?verbose=1", message: "this endpoint takes no query parameters"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -510,15 +510,16 @@ func TestGetAppDeployment(t *testing.T) {
 		path       string
 		wantStatus int
 		wantCode   string
+		wantMsg    string
 		wantTarget core.Target
 	}{
 		{name: "number in the environment", path: "/api/v1/apps/web/deployments/4?environment=prod", wantStatus: http.StatusOK, wantTarget: core.Target{App: "web", Environment: "prod"}},
-		{name: "number in the default environment", path: "/api/v1/apps/web/deployments/4", wantStatus: http.StatusNotFound, wantCode: "not_found", wantTarget: core.AppTarget("web")},
-		{name: "unknown number", path: "/api/v1/apps/web/deployments/9?environment=prod", wantStatus: http.StatusNotFound, wantCode: "not_found", wantTarget: core.Target{App: "web", Environment: "prod"}},
-		{name: "zero", path: "/api/v1/apps/web/deployments/0", wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
-		{name: "not a number", path: "/api/v1/apps/web/deployments/%2304", wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
-		{name: "unknown parameter", path: "/api/v1/apps/web/deployments/4?limit=1", wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
-		{name: "blank environment", path: "/api/v1/apps/web/deployments/4?environment=", wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "number in the default environment", path: "/api/v1/apps/web/deployments/4", wantStatus: http.StatusNotFound, wantCode: "not_found", wantMsg: "deployment #4 of web not found", wantTarget: core.AppTarget("web")},
+		{name: "unknown number", path: "/api/v1/apps/web/deployments/9?environment=prod", wantStatus: http.StatusNotFound, wantCode: "not_found", wantMsg: "deployment #9 of web not found", wantTarget: core.Target{App: "web", Environment: "prod"}},
+		{name: "zero", path: "/api/v1/apps/web/deployments/0", wantStatus: http.StatusBadRequest, wantCode: "invalid_request", wantMsg: "deployment number must be a positive integer"},
+		{name: "not a number", path: "/api/v1/apps/web/deployments/%2304", wantStatus: http.StatusBadRequest, wantCode: "invalid_request", wantMsg: "deployment number must be a positive integer"},
+		{name: "unknown parameter", path: "/api/v1/apps/web/deployments/4?limit=1", wantStatus: http.StatusBadRequest, wantCode: "invalid_request", wantMsg: "unknown query parameter \"limit\""},
+		{name: "blank environment", path: "/api/v1/apps/web/deployments/4?environment=", wantStatus: http.StatusBadRequest, wantCode: "invalid_request", wantMsg: "environment must not be blank"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -529,7 +530,7 @@ func TestGetAppDeployment(t *testing.T) {
 				t.Fatalf("status = %d, want %d (%s)", rec.Code, tt.wantStatus, rec.Body.String())
 			}
 			if tt.wantCode != "" {
-				assertError(t, rec, tt.wantStatus, tt.wantCode, "")
+				assertError(t, rec, tt.wantStatus, tt.wantCode, tt.wantMsg)
 			}
 			if tt.wantTarget != (core.Target{}) && (len(h.targets) != 1 || h.targets[0] != tt.wantTarget) {
 				t.Errorf("looked up %v, want %v", h.targets, tt.wantTarget)
