@@ -74,24 +74,25 @@
 </section>
 
 <section aria-labelledby="blocks-heading">
-<h2 id="blocks-heading">Blocked versions <span class="app-count">{{len $v.Blocks}}</span></h2>
-{{if $v.Blocks}}
+{{$holding := $v.HoldingBlocks}}{{$retired := $v.RetiredBlocks}}
+<h2 id="blocks-heading">Blocked versions <span class="app-count">{{len $holding}}</span></h2>
+{{if $holding}}
 <ul class="app-blocks">
-{{range $v.Blocks}}
-<li class="app-block">
-{{template "chip" $v.BlockedChip}}
-<div class="app-block-body">
-{{with change .Commit.Repository .Change}}<div>{{template "change" .}}</div>{{end}}
-<div>{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} commit <code>{{shortSHA .}}</code>{{end}}</div>
-{{if .Files}}<div class="app-note">held while these files are unchanged:</div><ul class="block-files">{{range .Files}}<li><code>{{.Path}}</code>{{if not .Blob}} (deleted){{end}}</li>{{end}}</ul>{{end}}
-<div class="app-note">{{.Reason}} · {{.CreatedBy}}, {{template "time" .CreatedAt}}{{with .RollbackNumber}} · by rollback <a href="{{deployment $app.Name .}}">#{{.}}</a>{{end}}</div>
-</div>
-{{if $v.CanOperate}}<details class="row-action"><summary>Unblock</summary><form method="post" action="/apps/{{pathEscape $app.Name}}/unblock">{{template "csrf" $}}<input type="hidden" name="ref" value="{{.Ref.String}}"><p class="hint">Lets this version be deployed again, automatically or by hand.</p><button type="submit" class="danger">Unblock this version</button></form></details>{{end}}
-</li>
-{{end}}
+{{range $holding}}{{template "appBlock" (blockItemView $ .)}}{{end}}
 </ul>
+{{else if $retired}}
+<p class="muted">No blocks are holding anything back.</p>
 {{else}}
 <p class="muted">No versions are blocked.</p>
+{{end}}
+{{if $retired}}
+<details class="retired-blocks">
+<summary>Retired blocks <span class="app-count">{{len $retired}}</span></summary>
+<p class="hint">A newer version has deployed since, so these blocks no longer hold anything back. They still stop a deploy of the blocked version by hand and its use as a rollback target. Unblock one only if the block was a mistake.</p>
+<ul class="app-blocks">
+{{range $retired}}{{template "appBlock" (blockItemView $ .)}}{{end}}
+</ul>
+</details>
 {{end}}
 </section>
 
@@ -216,3 +217,14 @@
 {{end}}
 </div>
 {{end}}
+
+{{define "appBlock"}}{{$p := .Page}}{{$v := $p.Content}}{{$app := $v.App}}{{with .Block}}<li class="app-block">
+{{template "chip" $v.BlockedChip}}
+<div class="app-block-body">
+{{with change .Commit.Repository .Change}}<div>{{template "change" .}}</div>{{end}}
+<div>{{with .Digest}}<code title="{{.}}">{{shortDigest .}}</code>{{end}}{{with .Commit.SHA}} commit <code>{{shortSHA .}}</code>{{end}}</div>
+{{if .Files}}<div class="app-note">held while these files are unchanged:</div><ul class="block-files">{{range .Files}}<li><code>{{.Path}}</code>{{if not .Blob}} (deleted){{end}}</li>{{end}}</ul>{{end}}
+<div class="app-note">{{.Reason}} · {{.CreatedBy}}, {{template "time" .CreatedAt}}{{with .RollbackNumber}} · by rollback <a href="{{deployment $app.Name .}}">#{{.}}</a>{{end}}{{if .Retired}}{{with .RetiredByNumber}} · retired by <a href="{{deployment $app.Name .}}">#{{.}}</a>{{end}}{{end}}</div>
+</div>
+{{if $v.CanOperate}}<details class="row-action"><summary>Unblock</summary><form method="post" action="/apps/{{pathEscape $app.Name}}/unblock">{{template "csrf" $p}}<input type="hidden" name="ref" value="{{.Ref.String}}"><p class="hint">Lets this version be deployed again, automatically or by hand.</p><button type="submit" class="danger">Unblock this version</button></form></details>{{end}}
+</li>{{end}}{{end}}

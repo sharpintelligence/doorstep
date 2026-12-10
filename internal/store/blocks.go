@@ -22,7 +22,8 @@ FROM blocks b
 JOIN apps a ON a.id = b.app_id`
 
 const listedBlockColumns = blockColumns + `,
-    COALESCE(c.change_subject, ''), COALESCE(c.change_pull_number, 0), COALESCE(c.change_pull_title, '')`
+    COALESCE(c.change_subject, ''), COALESCE(c.change_pull_number, 0), COALESCE(c.change_pull_title, ''),
+    r.finished_at, COALESCE(r.number, 0)`
 
 const listedBlockTables = blockTables + `
 LEFT JOIN LATERAL (
@@ -31,7 +32,19 @@ LEFT JOIN LATERAL (
     WHERE d.id = b.deployment_id OR (d.app_id = b.app_id AND d.commit_sha = b.commit_sha)
     ORDER BY d.id = b.deployment_id DESC, d.id DESC
     LIMIT 1
-) c ON true`
+) c ON true
+LEFT JOIN LATERAL (
+    SELECT d.number, d.finished_at
+    FROM deployments d
+    WHERE d.app_id = b.app_id
+      AND b.cleared_at IS NULL
+      AND d.kind = 'deploy'
+      AND d.source IN ('webhook', 'poll')
+      AND d.state = 'succeeded'
+      AND d.created_at > COALESCE(b.last_held_at, b.created_at)
+    ORDER BY d.id
+    LIMIT 1
+) r ON true`
 
 const activeBlockByDigestSQL = `SELECT` + blockColumns + blockTables + `
 WHERE b.app_id = $1 AND b.cleared_at IS NULL AND b.digest = $2
@@ -159,12 +172,25 @@ WHERE b.app_id = $1
       WHERE x.app_id = b.app_id AND x.commit_sha = b.commit_sha AND x.files IS NOT NULL AND x.cleared_at IS NULL
   )`
 
-const listActiveBlocksSQL = `SELECT` + listedBlockColumns + `, count(*) OVER ()` + listedBlockTables + `
+const listActiveBlocksSQL = `SELECT` + listedBlockColumns + `, count(*) OVER (), count(*) FILTER (WHERE r.number IS NOT NULL) OVER ()` + listedBlockTables + `
 WHERE b.cleared_at IS NULL
-ORDER BY b.id DESC
+ORDER BY r.number IS NOT NULL, b.id DESC
 LIMIT $1`
 
-const countActiveBlocksSQL = `SELECT count(*) FROM blocks WHERE cleared_at IS NULL`
+const countActiveBlocksSQL = `
+SELECT count(*)
+FROM blocks b
+WHERE b.cleared_at IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM deployments d
+      WHERE d.app_id = b.app_id
+        AND d.kind = 'deploy'
+        AND d.source IN ('webhook', 'poll')
+        AND d.state = 'succeeded'
+        AND d.created_at > COALESCE(b.last_held_at, b.created_at)
+  )`
+
+const markBlockHeldSQL = `UPDATE blocks SET last_held_at = now() WHERE id = $1 AND cleared_at IS NULL`
 
 const pendingBlockDigestsSQL = `
 SELECT b.digest
@@ -232,7 +258,7 @@ func blockFields(b *core.Block) []any {
 }
 
 func listedBlockFields(b *core.Block) []any {
-	return append(blockFields(b), &b.Change.Subject, &b.Change.PullNumber, &b.Change.PullTitle)
+	return append(blockFields(b), &b.Change.Subject, &b.Change.PullNumber, &b.Change.PullTitle, &b.RetiredAt, &b.RetiredByNumber)
 }
 
 func scanBlock(row pgx.Row) (core.Block, error) {
@@ -424,9 +450,12 @@ func (s *Store) ListBlocks(ctx context.Context, t core.Target, includeCleared bo
 	return blocks, nil
 }
 
+// ActiveBlocks lists blocks not cleared, those still holding something back
+// first. Total counts them all; Retired counts the retired ones among them.
 type ActiveBlocks struct {
-	Items []core.Block
-	Total int
+	Items   []core.Block
+	Total   int
+	Retired int
 }
 
 func (s *Store) ListActiveBlocks(ctx context.Context, limit int) (ActiveBlocks, error) {
@@ -440,7 +469,7 @@ func (s *Store) ListActiveBlocks(ctx context.Context, limit int) (ActiveBlocks, 
 	var page ActiveBlocks
 	page.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (core.Block, error) {
 		var b core.Block
-		err := row.Scan(append(listedBlockFields(&b), &page.Total)...)
+		err := row.Scan(append(listedBlockFields(&b), &page.Total, &page.Retired)...)
 		return b, err
 	})
 	if err != nil {

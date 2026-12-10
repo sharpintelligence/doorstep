@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
@@ -29,7 +30,7 @@ func TestListBlocksEndpoint(t *testing.T) {
 			wantStatus: http.StatusOK,
 			wantBody: `{"blocks":[{"id":3,"app":"web","environment":"default","digest":"` + string(badDigest) +
 				`","commit":{"repository":"acme/web","sha":"` + badSHA + `"},"reason":"rolled back by user:alice","created_by":"user:alice",` +
-				`"deployment_id":7,"rollback_id":9,"created_at":"2026-11-23T12:00:00Z","recorded_in_git":true}]}` + "\n",
+				`"deployment_id":7,"rollback_id":9,"created_at":"2026-11-23T12:00:00Z","recorded_in_git":true,"retired":false}]}` + "\n",
 		},
 		{
 			name:       "commit-only without repository",
@@ -37,7 +38,7 @@ func TestListBlocksEndpoint(t *testing.T) {
 			listed:     []core.Block{{ID: 4, Target: web, Commit: core.Commit{SHA: badSHA}, Reason: "r", CreatedBy: "user:bob", CreatedAt: createdAt}},
 			wantStatus: http.StatusOK,
 			wantBody: `{"blocks":[{"id":4,"app":"web","environment":"default","commit":{"sha":"` + badSHA +
-				`"},"reason":"r","created_by":"user:bob","created_at":"2026-11-23T12:00:00Z","recorded_in_git":false}]}` + "\n",
+				`"},"reason":"r","created_by":"user:bob","created_at":"2026-11-23T12:00:00Z","recorded_in_git":false,"retired":false}]}` + "\n",
 		},
 		{
 			name: "content block",
@@ -49,7 +50,31 @@ func TestListBlocksEndpoint(t *testing.T) {
 			wantStatus: http.StatusOK,
 			wantBody: `{"blocks":[{"id":5,"app":"web","environment":"default","commit":{"repository":"acme/homelab","sha":"` + badSHA +
 				`"},"files":[{"path":"apps/web/Chart.yaml","blob":"` + badSHA + `"},{"path":"apps/web/old.yaml","deleted":true}],` +
-				`"reason":"r","created_by":"system:doorstep","created_at":"2026-11-23T12:00:00Z","recorded_in_git":false}]}` + "\n",
+				`"reason":"r","created_by":"system:doorstep","created_at":"2026-11-23T12:00:00Z","recorded_in_git":false,"retired":false}]}` + "\n",
+		},
+		{
+			name: "retired",
+			path: "/api/v1/apps/web/blocks",
+			listed: []core.Block{{
+				ID: 6, Target: web, Commit: core.Commit{SHA: badSHA}, Reason: "r", CreatedBy: "user:bob", CreatedAt: createdAt,
+				RetiredAt: new(createdAt.Add(time.Hour)), RetiredByNumber: 12,
+			}},
+			wantStatus: http.StatusOK,
+			wantBody: `{"blocks":[{"id":6,"app":"web","environment":"default","commit":{"sha":"` + badSHA +
+				`"},"reason":"r","created_by":"user:bob","created_at":"2026-11-23T12:00:00Z","recorded_in_git":false,` +
+				`"retired":true,"retired_at":"2026-11-23T13:00:00Z","retired_by_number":12}]}` + "\n",
+		},
+		{
+			name: "cleared is not retired",
+			path: "/api/v1/apps/web/blocks",
+			listed: []core.Block{{
+				ID: 7, Target: web, Commit: core.Commit{SHA: badSHA}, Reason: "r", CreatedBy: "user:bob", CreatedAt: createdAt,
+				ClearedAt: new(createdAt.Add(2 * time.Hour)), ClearedBy: "user:bob", RetiredAt: new(createdAt.Add(time.Hour)), RetiredByNumber: 12,
+			}},
+			wantStatus: http.StatusOK,
+			wantBody: `{"blocks":[{"id":7,"app":"web","environment":"default","commit":{"sha":"` + badSHA +
+				`"},"reason":"r","created_by":"user:bob","created_at":"2026-11-23T12:00:00Z","recorded_in_git":false,` +
+				`"cleared_at":"2026-11-23T14:00:00Z","cleared_by":"user:bob","retired":false}]}` + "\n",
 		},
 		{name: "unknown app", path: "/api/v1/apps/nope/blocks", wantStatus: http.StatusNotFound, wantCode: "not_found"},
 		{name: "internal error", path: "/api/v1/apps/web/blocks", listErr: errBoom, wantStatus: http.StatusInternalServerError, wantCode: "internal"},

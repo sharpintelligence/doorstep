@@ -41,17 +41,19 @@ type freezeProgress struct {
 }
 
 type locksView struct {
-	Global      *core.Lock
-	Held        []core.QueueEntry
-	HeldTotal   int
-	Progress    *freezeProgress
-	Apps        []core.Lock
-	Blocks      []blockRow
-	BlocksTotal int
-	lockCount   int
-	Events      []core.LockEvent
-	Form        locksForm
-	Choices     []App
+	Global       *core.Lock
+	Held         []core.QueueEntry
+	HeldTotal    int
+	Progress     *freezeProgress
+	Apps         []core.Lock
+	Blocks       []blockRow
+	BlocksTotal  int
+	Retired      []blockRow
+	RetiredTotal int
+	lockCount    int
+	Events       []core.LockEvent
+	Form         locksForm
+	Choices      []App
 }
 
 func (v locksView) status() string {
@@ -157,10 +159,16 @@ func (h *Handler) loadLocks(ctx context.Context) (locksView, error) {
 	if err != nil {
 		return locksView{}, fmt.Errorf("list blocks: %w", err)
 	}
-	view.BlocksTotal = blocks.Total
+	view.BlocksTotal = blocks.Total - blocks.Retired
+	view.RetiredTotal = blocks.Retired
 	for _, b := range blocks.Items {
 		app, ok := h.byName[b.Target.App]
-		view.Blocks = append(view.Blocks, blockRow{Block: b, Configured: ok && app.Target == b.Target})
+		row := blockRow{Block: b, Configured: ok && app.Target == b.Target}
+		if b.Retired() {
+			view.Retired = append(view.Retired, row)
+		} else {
+			view.Blocks = append(view.Blocks, row)
+		}
 	}
 	if view.Events, err = h.lockEvents.ListLockEvents(ctx, lockEventsMax); err != nil {
 		return locksView{}, fmt.Errorf("list lock events: %w", err)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -162,6 +163,16 @@ func (v appView) Shown() string {
 
 func (v appView) RollbackOpen() bool {
 	return v.RollbackTo > 0 || v.Form.RollbackReason != "" || v.Form.Failed == "rollback"
+}
+
+// HoldingBlocks are the app's blocks that still hold something back.
+func (v appView) HoldingBlocks() []core.Block {
+	return slices.DeleteFunc(slices.Clone(v.Blocks), core.Block.Retired)
+}
+
+// RetiredBlocks are the app's blocks a newer automatic deploy has moved past.
+func (v appView) RetiredBlocks() []core.Block {
+	return slices.DeleteFunc(slices.Clone(v.Blocks), func(b core.Block) bool { return !b.Retired() })
 }
 
 func (h *Handler) lookupApp(w http.ResponseWriter, r *http.Request) (App, bool) {

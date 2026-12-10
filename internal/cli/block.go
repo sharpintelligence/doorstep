@@ -151,7 +151,7 @@ func writeBlockTable(out io.Writer, app string, blocks []blockInfo) error {
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "ID\tDIGEST\tCOMMIT\tFILES\tBY\tSINCE\tIN GIT\tREASON")
+	_, _ = fmt.Fprintln(w, "ID\tSTATE\tDIGEST\tCOMMIT\tFILES\tBY\tSINCE\tIN GIT\tREASON")
 	for _, b := range blocks {
 		digest, commit, inGit := "-", "-", "no"
 		if b.Digest != "" {
@@ -163,8 +163,19 @@ func writeBlockTable(out io.Writer, app string, blocks []blockInfo) error {
 		if b.RecordedInGit {
 			inGit = "yes"
 		}
-		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			b.ID, digest, commit, valueOrDash(b.files()), printable(b.CreatedBy), b.CreatedAt.UTC().Format(time.RFC3339), inGit, printable(b.Reason))
+		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			b.ID, b.state(), digest, commit, valueOrDash(b.files()), printable(b.CreatedBy), b.CreatedAt.UTC().Format(time.RFC3339), inGit, printable(b.Reason))
 	}
 	return w.Flush()
+}
+
+func (b blockInfo) state() string {
+	switch {
+	case !b.Retired:
+		return "active"
+	case b.RetiredBy > 0:
+		return fmt.Sprintf("retired by #%d", b.RetiredBy)
+	default:
+		return "retired"
+	}
 }
