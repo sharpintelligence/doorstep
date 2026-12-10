@@ -98,13 +98,17 @@ func New(opts Options) (*Service, error) {
 	}
 	var errs []error
 	for i, app := range opts.Apps {
-		app, err := opts.ownApp(app)
-		if err != nil {
+		if err := app.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("apps[%d] (%s): %w", i, app.Target, err))
 			continue
 		}
 		if _, dup := s.targets[app.Target]; dup {
 			errs = append(errs, fmt.Errorf("apps[%d]: duplicate target %s", i, app.Target))
+			continue
+		}
+		app, err := opts.ownApp(app)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("apps[%d] (%s): %w", i, app.Target, err))
 			continue
 		}
 		s.targets[app.Target] = app
@@ -118,9 +122,6 @@ func New(opts Options) (*Service, error) {
 }
 
 func (opts Options) ownApp(app App) (App, error) {
-	if err := app.Validate(); err != nil {
-		return app, err
-	}
 	if app.Promoted && (opts.Candidates == nil || opts.Deployments == nil) {
 		return app, errors.New("a promoted app needs candidates and deployments")
 	}

@@ -128,6 +128,7 @@ func TestNewValidatesApps(t *testing.T) {
 			mutate: func(o *intake.Options) { o.Changes = newFakeChanges() }, wantErr: "intake: apps[0] (blog-prod/prod): ignore paths need a change source and baselines",
 		},
 		{name: "duplicate target", apps: []intake.App{blogApp("prod"), blogApp("prod", "test")}, wantErr: "intake: apps[1]: duplicate target blog-prod/prod"},
+		{name: "duplicate target missing a dependency", apps: []intake.App{blogApp("prod"), skippingApp("prod", "docs/**")}, wantErr: "intake: apps[1]: duplicate target blog-prod/prod"},
 		{name: "missing commits", mutate: func(o *intake.Options) { o.Commits = nil }, wantErr: "intake: commits store is required"},
 		{name: "missing checks", mutate: func(o *intake.Options) { o.Checks = nil }, wantErr: "intake: check source is required"},
 		{name: "missing branches", mutate: func(o *intake.Options) { o.Branches = nil }, wantErr: "intake: branch source is required"},
