@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/sharpintelligence/doorstep/internal/core"
 )
 
 var (
@@ -505,5 +507,41 @@ func TestTestVariablesAreDocumentedInContributing(t *testing.T) {
 				t.Errorf("CONTRIBUTING.md does not mention %s", name)
 			}
 		})
+	}
+}
+
+var diagramEdge = regexp.MustCompile(`(?m)^\s*(\w+)\s+-->\s+(\w+)\s*$`)
+
+func TestStateDiagramMatchesTransitions(t *testing.T) {
+	t.Parallel()
+
+	doc := readFile(t, "docs/architecture.md")
+	_, block, found := strings.Cut(doc, "stateDiagram-v2")
+	if !found {
+		t.Fatal("docs/architecture.md has no stateDiagram-v2 block")
+	}
+	block, _, found = strings.Cut(block, "```")
+	if !found {
+		t.Fatal("docs/architecture.md state diagram is not closed")
+	}
+
+	var documented []string
+	for _, m := range diagramEdge.FindAllStringSubmatch(block, -1) {
+		documented = append(documented, m[1]+" --> "+m[2])
+	}
+
+	var actual []string
+	for _, from := range core.States() {
+		for _, to := range core.States() {
+			if from.CanTransitionTo(to) {
+				actual = append(actual, string(from)+" --> "+string(to))
+			}
+		}
+	}
+
+	slices.Sort(documented)
+	slices.Sort(actual)
+	if !slices.Equal(documented, actual) {
+		t.Errorf("docs/architecture.md state diagram edges differ from core transitions\ndiagram: %v\ncore:    %v", documented, actual)
 	}
 }

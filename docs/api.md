@@ -25,7 +25,7 @@ Behaviour behind each action is in [operating.md](operating.md). A manual deploy
 
 ## Deployment numbers
 
-Every deployment has a `number`, counted from 1 per app in the order deployments were created: an app's first deployment is #1. The web UI, the CLI, notifications and GitHub show it as `#<number>`. Each deployment also has an `id`, unique across all apps, which doorstep uses internally and writes into `Doorstep-Deployment` trailers, pull request branch names and staging environment names. Either names a deployment in the API: `/apps/{app}/deployments/{number}` or `/deployments/{id}`. The app-scoped routes take `environment` for an app deployed to more than one environment; without it they look in the default one.
+Every deployment has a `number`, counted from 1 per app in the order deployments were created: an app's first deployment is #1. The web UI, the CLI, notifications and GitHub show it as `#<number>`. Each deployment also has an `id`, unique across all apps, which doorstep uses internally and writes into `Doorstep-Deployment` trailers, pull request branch names and staging environment names. Either names a deployment in the API: `/apps/{app}/deployments/{number}` or `/deployments/{id}`. For an app deployed to more than one environment, `GET /apps/{app}/deployments`, `GET /apps/{app}/deployments/{number}` and `POST /apps/{app}/deployments/{number}/cancel` take `environment`; without it they look in the default one. The two by-number routes answer `400` to any other query parameter, as do `GET /deployments/{id}` and `GET /apps/{app}/pending`, which take none. Every other route ignores query parameters; an app's blocks, lock, deploy and rollback routes act on its default environment.
 
 ## History filters
 

@@ -76,8 +76,13 @@ stateDiagram-v2
     pinning --> failed
     syncing --> failed
     verifying --> failed
+    syncing --> syncing
     queued --> cancelled
+    resolving --> cancelled
+    staging --> cancelled
+    pinning --> cancelled
     syncing --> cancelled
+    verifying --> cancelled
 ```
 
 Any unfinished deployment can be cancelled. A rollback is a new deployment of kind `rollback` that runs the same path with the target digest preset ([operating.md](operating.md#rolling-back)).
