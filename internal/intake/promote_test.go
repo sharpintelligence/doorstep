@@ -157,10 +157,10 @@ func TestPromotedAppValidation(t *testing.T) {
 		candidates intake.Candidates
 		want       string
 	}{
-		{name: "no candidates", app: promotedApp(), want: "a promoted app needs candidates and deployments"},
-		{name: "image", app: func() intake.App { a := promotedApp(); a.ImageRepository = "ghcr.io/x/y"; return a }(), candidates: &fakeCandidates{}, want: "no image repository"},
-		{name: "no promote paths", app: func() intake.App { a := promotedApp(); a.PromotePaths = nil; return a }(), candidates: &fakeCandidates{}, want: "needs its promote paths"},
-		{name: "promote paths on an image app", app: func() intake.App { a := blogApp("prod"); a.PromotePaths = []string{"apps/blog"}; return a }(), candidates: &fakeCandidates{}, want: "only a promoted app has promote paths"},
+		{name: "no candidates", app: promotedApp(), want: "intake: apps[0] (ntfy/default): a promoted app needs candidates and deployments"},
+		{name: "image", app: func() intake.App { a := promotedApp(); a.ImageRepository = "ghcr.io/x/y"; return a }(), candidates: &fakeCandidates{}, want: "intake: apps[0] (ntfy/default): a promoted app has no image repository"},
+		{name: "no promote paths", app: func() intake.App { a := promotedApp(); a.PromotePaths = nil; return a }(), candidates: &fakeCandidates{}, want: "intake: apps[0] (ntfy/default): a promoted app needs its promote paths"},
+		{name: "promote paths on an image app", app: func() intake.App { a := blogApp("prod"); a.PromotePaths = []string{"apps/blog"}; return a }(), candidates: &fakeCandidates{}, want: "intake: apps[0] (blog-prod/prod): only a promoted app has promote paths"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -170,7 +170,7 @@ func TestPromotedAppValidation(t *testing.T) {
 				opts.Candidates = tt.candidates
 			}
 			_, err := intake.New(opts)
-			if err == nil || !strings.Contains(err.Error(), tt.want) {
+			if err == nil || err.Error() != tt.want {
 				t.Errorf("New() error = %v, want %q", err, tt.want)
 			}
 		})

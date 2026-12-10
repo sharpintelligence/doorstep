@@ -623,7 +623,8 @@ func TestNewRequiresAStagerForStaging(t *testing.T) {
 		SyncTimeout: func(core.Target) (time.Duration, bool) { return time.Minute, true },
 		Staging:     func(core.Target) engine.StagingSettings { return engine.StagingSettings{} },
 	})
-	if err == nil || !strings.Contains(err.Error(), "stager") || !strings.Contains(err.Error(), "staging lock") {
-		t.Fatalf("New() error = %v", err)
+	want := "engine: a stager for apps that stage is required\nengine: a staging lock for apps that stage is required"
+	if err == nil || err.Error() != want {
+		t.Fatalf("New() error = %v, want %q", err, want)
 	}
 }

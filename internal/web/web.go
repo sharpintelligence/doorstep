@@ -81,23 +81,23 @@ type Handler struct {
 func New(opts Options) (*Handler, error) {
 	var errs []error
 	required := []struct {
+		missing bool
 		name    string
-		present bool
 	}{
-		{"history", opts.History != nil},
-		{"queue", opts.Queue != nil},
-		{"locks", opts.Locks != nil},
-		{"lock events", opts.LockEvents != nil},
-		{"block list", opts.BlockList != nil},
-		{"rollbacks", opts.Rollbacks != nil},
-		{"blocks", opts.Blocks != nil},
-		{"audit", opts.Audit != nil},
-		{"tokens", opts.Tokens != nil},
-		{"require login", opts.RequireLogin != nil},
+		{opts.History == nil, "history"},
+		{opts.Queue == nil, "queue"},
+		{opts.Locks == nil, "locks"},
+		{opts.LockEvents == nil, "lock events"},
+		{opts.BlockList == nil, "block list"},
+		{opts.Rollbacks == nil, "rollbacks"},
+		{opts.Blocks == nil, "blocks"},
+		{opts.Audit == nil, "audit"},
+		{opts.Tokens == nil, "tokens"},
+		{opts.RequireLogin == nil, "require login"},
 	}
-	for _, dep := range required {
-		if !dep.present {
-			errs = append(errs, fmt.Errorf("web: %s is required", dep.name))
+	for _, r := range required {
+		if r.missing {
+			errs = append(errs, errors.New("web: "+r.name+" is required"))
 		}
 	}
 	h := &Handler{

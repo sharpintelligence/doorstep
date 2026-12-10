@@ -302,71 +302,81 @@ func newGateCard(r core.GateResult, now time.Time) gateCard {
 	c := gateCard{GateResult: r, Started: clockOf(r.StartedAt), Finished: clockPtr(r.FinishedAt)}
 	switch r.Type {
 	case "soak":
-		var ev struct {
-			Sync         string `json:"sync"`
-			Health       string `json:"health"`
-			HealthySince string `json:"healthy_since"`
-			Soak         string `json:"soak"`
-			Until        string `json:"until"`
-		}
-		_ = json.Unmarshal(r.Evidence, &ev)
-		total, err := time.ParseDuration(ev.Soak)
-		if err != nil || total <= 0 {
-			return c
-		}
-		c.Detail = span(total)
-		since, err := time.Parse(time.RFC3339, ev.HealthySince)
-		if r.Status != core.GatePending || err != nil {
-			return c
-		}
-		end := since.Add(total)
-		if until, err := time.Parse(time.RFC3339, ev.Until); err == nil && until.Before(end) {
-			end = until
-		}
-		healthy := ev.Health == healthHealthy && ev.Sync == syncSynced
-		reached := r.UpdatedAt
-		if healthy {
-			reached = earliest(now, r.UpdatedAt.Add(gateEvaluationAllowance))
-		}
-		elapsed := min(max(earliest(reached, end).Sub(since), 0), total)
-		c.Progress = &gateProgress{
-			Value: int64(elapsed / time.Second),
-			Max:   int64(total / time.Second),
-			Text:  span(elapsed) + " of " + span(total) + " healthy",
-		}
-		if healthy {
-			c.Progress.End = "passes about " + end.UTC().Format(clockLayout)
-		}
+		c.Detail, c.Progress = soakProgress(r, now)
 	case "prometheus":
-		var ev struct {
-			Interval             string `json:"interval"`
-			SuccessThreshold     int    `json:"success_threshold"`
-			FailureThreshold     int    `json:"failure_threshold"`
-			ConsecutiveSuccesses int    `json:"consecutive_successes"`
-			ConsecutiveFailures  int    `json:"consecutive_failures"`
-		}
-		_ = json.Unmarshal(r.Evidence, &ev)
-		if interval, err := time.ParseDuration(ev.Interval); err == nil && interval > 0 {
-			c.Detail = "every " + span(interval)
-		}
-		if r.Status != core.GatePending || ev.SuccessThreshold <= 0 {
-			return c
-		}
-		good := min(max(ev.ConsecutiveSuccesses, 0), ev.SuccessThreshold)
-		c.Progress = &gateProgress{
-			Value: int64(good),
-			Max:   int64(ev.SuccessThreshold),
-			Text:  fmt.Sprintf("%d of %d good samples in a row", good, ev.SuccessThreshold),
-		}
-		switch {
-		case ev.FailureThreshold <= 0:
-		case ev.ConsecutiveFailures > 0:
-			c.Progress.End = fmt.Sprintf("%d of %d bad samples before it fails", ev.ConsecutiveFailures, ev.FailureThreshold)
-		default:
-			c.Progress.End = fmt.Sprintf("fails after %d bad", ev.FailureThreshold)
-		}
+		c.Detail, c.Progress = prometheusProgress(r)
 	}
 	return c
+}
+
+func soakProgress(r core.GateResult, now time.Time) (string, *gateProgress) {
+	var ev struct {
+		Sync         string `json:"sync"`
+		Health       string `json:"health"`
+		HealthySince string `json:"healthy_since"`
+		Soak         string `json:"soak"`
+		Until        string `json:"until"`
+	}
+	_ = json.Unmarshal(r.Evidence, &ev)
+	total, err := time.ParseDuration(ev.Soak)
+	if err != nil || total <= 0 {
+		return "", nil
+	}
+	since, err := time.Parse(time.RFC3339, ev.HealthySince)
+	if r.Status != core.GatePending || err != nil {
+		return span(total), nil
+	}
+	end := since.Add(total)
+	if until, err := time.Parse(time.RFC3339, ev.Until); err == nil && until.Before(end) {
+		end = until
+	}
+	healthy := ev.Health == healthHealthy && ev.Sync == syncSynced
+	reached := r.UpdatedAt
+	if healthy {
+		reached = earliest(now, r.UpdatedAt.Add(gateEvaluationAllowance))
+	}
+	elapsed := min(max(earliest(reached, end).Sub(since), 0), total)
+	p := &gateProgress{
+		Value: int64(elapsed / time.Second),
+		Max:   int64(total / time.Second),
+		Text:  span(elapsed) + " of " + span(total) + " healthy",
+	}
+	if healthy {
+		p.End = "passes about " + end.UTC().Format(clockLayout)
+	}
+	return span(total), p
+}
+
+func prometheusProgress(r core.GateResult) (string, *gateProgress) {
+	var ev struct {
+		Interval             string `json:"interval"`
+		SuccessThreshold     int    `json:"success_threshold"`
+		FailureThreshold     int    `json:"failure_threshold"`
+		ConsecutiveSuccesses int    `json:"consecutive_successes"`
+		ConsecutiveFailures  int    `json:"consecutive_failures"`
+	}
+	_ = json.Unmarshal(r.Evidence, &ev)
+	var detail string
+	if interval, err := time.ParseDuration(ev.Interval); err == nil && interval > 0 {
+		detail = "every " + span(interval)
+	}
+	if r.Status != core.GatePending || ev.SuccessThreshold <= 0 {
+		return detail, nil
+	}
+	good := min(max(ev.ConsecutiveSuccesses, 0), ev.SuccessThreshold)
+	p := &gateProgress{
+		Value: int64(good),
+		Max:   int64(ev.SuccessThreshold),
+		Text:  fmt.Sprintf("%d of %d good samples in a row", good, ev.SuccessThreshold),
+	}
+	switch {
+	case ev.FailureThreshold <= 0:
+	case ev.ConsecutiveFailures > 0:
+		p.End = fmt.Sprintf("%d of %d bad samples before it fails", ev.ConsecutiveFailures, ev.FailureThreshold)
+	default:
+		p.End = fmt.Sprintf("fails after %d bad", ev.FailureThreshold)
+	}
+	return detail, p
 }
 
 func earliest(a, b time.Time) time.Time {
@@ -398,34 +408,7 @@ func stepOf(s core.State, hasBefore bool) int {
 
 func phaseSteps(h store.DeploymentHistory) []phaseStep {
 	d := h.Deployment
-	starts := make([]*time.Time, len(stepLabels))
-	starts[stepQueued] = &d.CreatedAt
-	hasGates := map[core.GatePhase]bool{}
-	for i := range h.Gates {
-		g := &h.Gates[i]
-		hasGates[g.Phase] = true
-		if g.Phase == core.GatePhaseBefore && (starts[stepBefore] == nil || g.StartedAt.Before(*starts[stepBefore])) {
-			starts[stepBefore] = &g.StartedAt
-		}
-	}
-	stoppedFrom := core.State("")
-	for i := range h.Events {
-		e := &h.Events[i]
-		if e.Type != core.EventTransition || e.From == e.To {
-			continue
-		}
-		if e.To.Terminal() && e.To != core.StateSucceeded {
-			stoppedFrom = e.From
-			continue
-		}
-		if step := stepOf(e.To, false); step > stepQueued && starts[step] == nil {
-			starts[step] = &e.OccurredAt
-		}
-	}
-	if d.State == core.StateSucceeded {
-		starts[stepFinished] = d.FinishedAt
-	}
-
+	starts, hasGates, stoppedFrom := stepStarts(h)
 	current := stepOf(d.State, hasGates[core.GatePhaseBefore])
 	stopped := d.State.Terminal() && d.State != core.StateSucceeded
 	if stopped {
@@ -458,17 +441,7 @@ func phaseSteps(h store.DeploymentHistory) []phaseStep {
 		case i == current:
 			s.State, s.Role, s.Icon, s.Spoken = stepCurrent, roleRun, iconArc, "current step"
 		}
-		if s.State != stepTodo && s.State != stepUnknown {
-			s.At = clockPtr(starts[i])
-		}
-		switch {
-		case s.State == stepDone && i < stepFinished:
-			if next := nextStart(starts, i); next != nil && s.At != nil {
-				s.Took = span(next.Sub(*starts[i]))
-			}
-		case s.State == stepStopped && i < stepFinished && s.At != nil && d.FinishedAt != nil:
-			s.Took = span(d.FinishedAt.Sub(*starts[i]))
-		}
+		timeStep(&s, i, starts, d.FinishedAt)
 		gateless := (i == stepBefore && !hasGates[core.GatePhaseBefore]) || (i == stepAfter && !hasGates[core.GatePhaseAfter])
 		if s.State == stepDone && s.At == nil && gateless {
 			s.Note = "no gates"
@@ -476,6 +449,52 @@ func phaseSteps(h store.DeploymentHistory) []phaseStep {
 		steps[i] = s
 	}
 	return steps
+}
+
+func stepStarts(h store.DeploymentHistory) ([]*time.Time, map[core.GatePhase]bool, core.State) {
+	d := h.Deployment
+	starts := make([]*time.Time, len(stepLabels))
+	starts[stepQueued] = &d.CreatedAt
+	hasGates := map[core.GatePhase]bool{}
+	for i := range h.Gates {
+		g := &h.Gates[i]
+		hasGates[g.Phase] = true
+		if g.Phase == core.GatePhaseBefore && (starts[stepBefore] == nil || g.StartedAt.Before(*starts[stepBefore])) {
+			starts[stepBefore] = &g.StartedAt
+		}
+	}
+	stoppedFrom := core.State("")
+	for i := range h.Events {
+		e := &h.Events[i]
+		if e.Type != core.EventTransition || e.From == e.To {
+			continue
+		}
+		if e.To.Terminal() && e.To != core.StateSucceeded {
+			stoppedFrom = e.From
+			continue
+		}
+		if step := stepOf(e.To, false); step > stepQueued && starts[step] == nil {
+			starts[step] = &e.OccurredAt
+		}
+	}
+	if d.State == core.StateSucceeded {
+		starts[stepFinished] = d.FinishedAt
+	}
+	return starts, hasGates, stoppedFrom
+}
+
+func timeStep(s *phaseStep, i int, starts []*time.Time, finished *time.Time) {
+	if s.State != stepTodo && s.State != stepUnknown {
+		s.At = clockPtr(starts[i])
+	}
+	switch {
+	case s.State == stepDone && i < stepFinished:
+		if next := nextStart(starts, i); next != nil && s.At != nil {
+			s.Took = span(next.Sub(*starts[i]))
+		}
+	case s.State == stepStopped && i < stepFinished && s.At != nil && finished != nil:
+		s.Took = span(finished.Sub(*starts[i]))
+	}
 }
 
 func nextStart(starts []*time.Time, i int) *time.Time {

@@ -273,18 +273,23 @@ func TestNewValidatesOptions(t *testing.T) {
 		mutate func(o *Options)
 		want   string
 	}{
-		{name: "no history", mutate: func(o *Options) { o.History = nil }, want: "history is required"},
-		{name: "no tokens", mutate: func(o *Options) { o.Tokens = nil }, want: "tokens is required"},
-		{name: "no login wrapper", mutate: func(o *Options) { o.RequireLogin = nil }, want: "require login is required"},
-		{name: "duplicate app", mutate: func(o *Options) { o.Apps = []App{blogApp, blogApp} }, want: "duplicate app"},
-		{name: "app name mismatch", mutate: func(o *Options) { o.Apps = []App{{Name: "shop", Target: blog}} }, want: "must match"},
+		{name: "no history", mutate: func(o *Options) { o.History = nil }, want: "web: history is required"},
+		{name: "no tokens", mutate: func(o *Options) { o.Tokens = nil }, want: "web: tokens is required"},
+		{name: "no login wrapper", mutate: func(o *Options) { o.RequireLogin = nil }, want: "web: require login is required"},
+		{name: "duplicate app", mutate: func(o *Options) { o.Apps = []App{blogApp, blogApp} }, want: `web: apps[1]: duplicate app "blog"`},
+		{name: "app name mismatch", mutate: func(o *Options) { o.Apps = []App{{Name: "shop", Target: blog}} }, want: `web: apps[0] "shop": name must match a valid target`},
+		{name: "nothing given", mutate: func(o *Options) { *o = Options{} }, want: strings.Join([]string{
+			"web: history is required", "web: queue is required", "web: locks is required", "web: lock events is required",
+			"web: block list is required", "web: rollbacks is required", "web: blocks is required", "web: audit is required",
+			"web: tokens is required", "web: require login is required",
+		}, "\n")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			opts := newFakes().options(io.Discard)
 			tt.mutate(&opts)
-			if _, err := New(opts); err == nil || !strings.Contains(err.Error(), tt.want) {
+			if _, err := New(opts); err == nil || err.Error() != tt.want {
 				t.Fatalf("New error = %v, want %q", err, tt.want)
 			}
 		})

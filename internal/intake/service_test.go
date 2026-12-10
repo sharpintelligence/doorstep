@@ -114,23 +114,23 @@ func TestNewValidatesApps(t *testing.T) {
 	}{
 		{name: "valid", apps: []intake.App{blogApp("staging"), blogApp("prod", "test")}},
 		{name: "no apps", apps: nil},
-		{name: "missing environment", apps: []intake.App{{Target: core.Target{App: "blog"}, Repository: "a/b", Branch: "main", ImageRepository: "ghcr.io/a/b"}}, wantErr: "target environment"},
-		{name: "repository without owner", apps: []intake.App{{Target: core.Target{App: "blog", Environment: "prod"}, Repository: "blog", Branch: "main", ImageRepository: "ghcr.io/a/b"}}, wantErr: "owner/name"},
-		{name: "repository with extra segment", apps: []intake.App{{Target: core.Target{App: "blog", Environment: "prod"}, Repository: "a/b/c", Branch: "main", ImageRepository: "ghcr.io/a/b"}}, wantErr: "owner/name"},
-		{name: "empty owner", apps: []intake.App{{Target: core.Target{App: "blog", Environment: "prod"}, Repository: "/b", Branch: "main", ImageRepository: "ghcr.io/a/b"}}, wantErr: "owner/name"},
-		{name: "missing branch", apps: []intake.App{{Target: core.Target{App: "blog", Environment: "prod"}, Repository: "a/b", ImageRepository: "ghcr.io/a/b"}}, wantErr: "branch"},
-		{name: "missing image", apps: []intake.App{{Target: core.Target{App: "blog", Environment: "prod"}, Repository: "a/b", Branch: "main"}}, wantErr: "image repository"},
-		{name: "blank required check", apps: []intake.App{blogApp("prod", "test", " ")}, wantErr: "required check 1"},
-		{name: "malformed ignore path", apps: []intake.App{skippingApp("prod", "docs/**", "[a")}, wantErr: "ignore path 1"},
-		{name: "ignore paths without a change source", apps: []intake.App{skippingApp("prod", "docs/**")}, wantErr: "ignore paths need a change source and baselines"},
+		{name: "missing environment", apps: []intake.App{{Target: core.Target{App: "blog"}, Repository: "a/b", Branch: "main", ImageRepository: "ghcr.io/a/b"}}, wantErr: "intake: apps[0] (blog/): target environment must not be empty"},
+		{name: "repository without owner", apps: []intake.App{{Target: core.Target{App: "blog", Environment: "prod"}, Repository: "blog", Branch: "main", ImageRepository: "ghcr.io/a/b"}}, wantErr: `intake: apps[0] (blog/prod): repository "blog" must be owner/name`},
+		{name: "repository with extra segment", apps: []intake.App{{Target: core.Target{App: "blog", Environment: "prod"}, Repository: "a/b/c", Branch: "main", ImageRepository: "ghcr.io/a/b"}}, wantErr: `intake: apps[0] (blog/prod): repository "a/b/c" must be owner/name`},
+		{name: "empty owner", apps: []intake.App{{Target: core.Target{App: "blog", Environment: "prod"}, Repository: "/b", Branch: "main", ImageRepository: "ghcr.io/a/b"}}, wantErr: `intake: apps[0] (blog/prod): repository "/b" must be owner/name`},
+		{name: "missing branch", apps: []intake.App{{Target: core.Target{App: "blog", Environment: "prod"}, Repository: "a/b", ImageRepository: "ghcr.io/a/b"}}, wantErr: "intake: apps[0] (blog/prod): branch must not be empty"},
+		{name: "missing image", apps: []intake.App{{Target: core.Target{App: "blog", Environment: "prod"}, Repository: "a/b", Branch: "main"}}, wantErr: "intake: apps[0] (blog/prod): image repository must not be empty"},
+		{name: "blank required check", apps: []intake.App{blogApp("prod", "test", " ")}, wantErr: "intake: apps[0] (blog-prod/prod): required check 1 must not be empty"},
+		{name: "malformed ignore path", apps: []intake.App{skippingApp("prod", "docs/**", "[a")}, wantErr: `intake: apps[0] (blog-prod/prod): ignore path 1: bad path pattern: "[a": syntax error in pattern`},
+		{name: "ignore paths without a change source", apps: []intake.App{skippingApp("prod", "docs/**")}, wantErr: "intake: apps[0] (blog-prod/prod): ignore paths need a change source and baselines"},
 		{
 			name: "ignore paths without baselines", apps: []intake.App{skippingApp("prod", "docs/**")},
-			mutate: func(o *intake.Options) { o.Changes = newFakeChanges() }, wantErr: "ignore paths need a change source and baselines",
+			mutate: func(o *intake.Options) { o.Changes = newFakeChanges() }, wantErr: "intake: apps[0] (blog-prod/prod): ignore paths need a change source and baselines",
 		},
-		{name: "duplicate target", apps: []intake.App{blogApp("prod"), blogApp("prod", "test")}, wantErr: "duplicate target blog-prod/prod"},
-		{name: "missing commits", mutate: func(o *intake.Options) { o.Commits = nil }, wantErr: "commits store"},
-		{name: "missing checks", mutate: func(o *intake.Options) { o.Checks = nil }, wantErr: "check source"},
-		{name: "missing branches", mutate: func(o *intake.Options) { o.Branches = nil }, wantErr: "branch source"},
+		{name: "duplicate target", apps: []intake.App{blogApp("prod"), blogApp("prod", "test")}, wantErr: "intake: apps[1]: duplicate target blog-prod/prod"},
+		{name: "missing commits", mutate: func(o *intake.Options) { o.Commits = nil }, wantErr: "intake: commits store is required"},
+		{name: "missing checks", mutate: func(o *intake.Options) { o.Checks = nil }, wantErr: "intake: check source is required"},
+		{name: "missing branches", mutate: func(o *intake.Options) { o.Branches = nil }, wantErr: "intake: branch source is required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -146,7 +146,7 @@ func TestNewValidatesApps(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+			if err == nil || err.Error() != tt.wantErr {
 				t.Errorf("New error = %v, want %q", err, tt.wantErr)
 			}
 		})
