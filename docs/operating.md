@@ -70,6 +70,19 @@ A rollback is a new deployment that re-pins an earlier digest, ahead of everythi
 
 Only one rollback per app runs at a time. Rolling back twice in a row skips blocked digests (with `gitops.pin_source_ref`, also deployments of blocked commits), so it lands on the version before both. `--to` refuses a blocked target the same way.
 
+### A rollback that Argo CD does not apply
+
+An app with a [`job` gate](gates.md#job) has a PostSync hook, and Argo CD keeps a sync operation `Running` until every resource it synced is `Healthy` and the hook has finished. A resource that never becomes healthy without turning `Degraded`, such as a DaemonSet whose rollout never completes, leaves the operation running with no end. While it runs, Argo CD's auto-sync skips the Application, so it does not apply the rollback commit doorstep writes.
+
+The symptom: the deployment shows as rolled back in doorstep, but the Application stays on the bad revision with `operationState.phase` `Running`. Terminate the operation and auto-sync then applies the rollback:
+
+```sh
+argocd app terminate-op <app>
+kubectl -n <argocd namespace> patch application <app> --type json -p '[{"op":"remove","path":"/operation"}]'
+```
+
+The second command is the kubectl equivalent: it removes the Application's `operation` field. To prevent it, set Argo CD's `controller.sync.timeout.seconds` (in `argocd-cmd-params-cm`) above the largest [`argocd.sync_timeout`](configuration.md) of any app, so that Argo CD ends a stuck operation itself, after doorstep has given up on it. The default, `0`, never times out.
+
 ### Promoted apps
 
 A [promoted app](configuration.md#promoted-apps) has no digest. Its version is the content of its `promote.paths`, without ignored files, so two deployments of different merges that change only ignored files run the same version. Rolling one back writes a forward `rollback(<app>)` commit to `deploy/<app>` carrying the target's tree; if the branch already carries that tree, no commit is written and the rollback waits for the commit it found. Without `--to`, the target is the last succeeded deployment with different content whose merge is not blocked. `auto_rollback` works as for image apps, and is skipped when the target runs the same content.
@@ -205,6 +218,7 @@ Staging cannot cover this: Argo CD's install is cluster-scoped, so a staging cop
 | Sync times out with `not_observed` | Argo CD has not seen the pin: configure its GitHub webhook, or check it tracks the same repository, branch and path. |
 | Sync fails with `stayed_degraded` | Argo CD synced the pin and reported the Application `Degraded` for a minute. The reason names the first unhealthy resource; look at its pods with `kubectl describe` and `kubectl logs --previous`. |
 | Sync fails with `crash_looping` | A pod running the new digest stayed in `CrashLoopBackOff`, or kept restarting after `OOMKilled`, for a minute. The reason names the pod, its node and the container's exit code; read its logs with `kubectl logs --previous`. |
+| A rolled-back app stays on the bad revision, and the Application's `operationState.phase` is `Running` | A sync with a PostSync hook never finished because a resource never became `Healthy`, and Argo CD does not auto-sync while an operation runs. Run `argocd app terminate-op <app>`; auto-sync then applies the rollback. Set Argo CD's `controller.sync.timeout.seconds` above the largest `argocd.sync_timeout` to prevent it ([details](#a-rollback-that-argo-cd-does-not-apply)). |
 | Job gate fails with `without a sync operation` | The deploy changed only an Argo CD hook, or nothing Argo CD compares, so Argo CD marked the pin synced without syncing and the PostSync Job did not run. The deployment fails as `configuration` and stays pinned, without an automatic rollback. Sync the Application in Argo CD so the Job runs, then `doorstep deploy <app> <sha>` the same commit to judge it; ship new hooks with a change to a synced resource ([gates.md](gates.md#job)). |
 | `untracked_revision` | The Application's source is not the Git repository in `gitops.repo` (for example a Helm chart). |
 | `out_of_sync`, class `configuration` | Automated sync is off; sync by hand or enable it. |
