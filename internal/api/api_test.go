@@ -304,18 +304,18 @@ func TestAuthorization(t *testing.T) {
 	}
 }
 
-func TestLock(t *testing.T) {
-	t.Parallel()
+type lockCase struct {
+	name       string
+	req        request
+	lockErr    error
+	wantStatus int
+	wantCode   string
+	wantBody   map[string]any
+	wantReq    func(t *testing.T, req locks.Request)
+}
 
-	tests := []struct {
-		name       string
-		req        request
-		lockErr    error
-		wantStatus int
-		wantCode   string
-		wantBody   map[string]any
-		wantReq    func(t *testing.T, req locks.Request)
-	}{
+func lockCreatedCases() []lockCase {
+	return []lockCase{
 		{
 			name:       "app lock",
 			req:        request{method: http.MethodPost, path: "/api/v1/apps/web/lock", body: `{"reason":"database migration"}`},
@@ -352,6 +352,37 @@ func TestLock(t *testing.T) {
 				}
 			},
 		},
+	}
+}
+
+func lockServiceErrorsCases() []lockCase {
+	return []lockCase{
+		{
+			name:       "validation error",
+			req:        request{method: http.MethodPost, path: "/api/v1/lock", body: `{"reason":""}`},
+			lockErr:    errors.Join(core.ErrInvalidLock, errors.New("reason is required")),
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "invalid_request",
+		},
+		{
+			name:       "contended",
+			req:        request{method: http.MethodPost, path: "/api/v1/apps/web/lock", body: `{"reason":"r"}`},
+			lockErr:    fmt.Errorf("lock web: %w", core.ErrLockContended),
+			wantStatus: http.StatusServiceUnavailable,
+			wantCode:   "contended",
+		},
+		{
+			name:       "internal error",
+			req:        request{method: http.MethodPost, path: "/api/v1/lock", body: `{"reason":"r"}`},
+			lockErr:    errBoom,
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   "internal",
+		},
+	}
+}
+
+func lockRejectedCases() []lockCase {
+	return []lockCase{
 		{
 			name:       "owner field is not accepted",
 			req:        request{method: http.MethodPost, path: "/api/v1/lock", body: `{"reason":"r","owner":"mallory"}`},
@@ -436,78 +467,80 @@ func TestLock(t *testing.T) {
 			wantStatus: http.StatusRequestEntityTooLarge,
 			wantCode:   "invalid_request",
 		},
-		{
-			name:       "validation error",
-			req:        request{method: http.MethodPost, path: "/api/v1/lock", body: `{"reason":""}`},
-			lockErr:    errors.Join(core.ErrInvalidLock, errors.New("reason is required")),
-			wantStatus: http.StatusBadRequest,
-			wantCode:   "invalid_request",
-		},
-		{
-			name:       "contended",
-			req:        request{method: http.MethodPost, path: "/api/v1/apps/web/lock", body: `{"reason":"r"}`},
-			lockErr:    fmt.Errorf("lock web: %w", core.ErrLockContended),
-			wantStatus: http.StatusServiceUnavailable,
-			wantCode:   "contended",
-		},
-		{
-			name:       "internal error",
-			req:        request{method: http.MethodPost, path: "/api/v1/lock", body: `{"reason":"r"}`},
-			lockErr:    errBoom,
-			wantStatus: http.StatusInternalServerError,
-			wantCode:   "internal",
-		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+}
+
+func TestLock(t *testing.T) {
+	t.Parallel()
+
+	groups := []struct {
+		name  string
+		cases []lockCase
+	}{
+		{"created", lockCreatedCases()},
+		{"service errors", lockServiceErrorsCases()},
+		{"rejected requests", lockRejectedCases()},
+	}
+	for _, g := range groups {
+		t.Run(g.name, func(t *testing.T) {
 			t.Parallel()
-			locks := &fakeLocks{lockErr: tt.lockErr}
-			var logs bytes.Buffer
-			rec := do(t, newHandler(t, locks, fakeAuth{}, &logs), tt.req)
-			if rec.Code != tt.wantStatus {
-				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantStatus, rec.Body.String())
-			}
-			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-				t.Errorf("Content-Type = %q", ct)
-			}
-			if strings.Contains(rec.Body.String(), "hunter2") {
-				t.Errorf("response leaks internal error: %s", rec.Body.String())
-			}
-			if tt.wantCode != "" {
-				if code := errorCode(t, rec); code != tt.wantCode {
-					t.Errorf("code = %q, want %q", code, tt.wantCode)
-				}
-			}
-			if tt.wantStatus == http.StatusServiceUnavailable && rec.Header().Get("Retry-After") == "" {
-				t.Error("503 without Retry-After")
-			}
-			if tt.wantCode == "internal" && !strings.Contains(logs.String(), "hunter2") {
-				t.Errorf("internal error not logged: %s", logs.String())
-			}
-			if tt.wantBody != nil {
-				var got map[string]any
-				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-					t.Fatalf("body: %v", err)
-				}
-				if len(got) != len(tt.wantBody) {
-					t.Errorf("body = %v, want %v", got, tt.wantBody)
-				}
-				for k, v := range tt.wantBody {
-					if got[k] != v {
-						t.Errorf("body[%q] = %v, want %v", k, got[k], v)
-					}
-				}
-			}
-			if tt.wantReq != nil {
-				if len(locks.lockReqs) != 1 {
-					t.Fatalf("service called %d times", len(locks.lockReqs))
-				}
-				tt.wantReq(t, locks.lockReqs[0])
-			}
-			if tt.wantStatus >= 400 && tt.lockErr == nil && len(locks.lockReqs) != 0 {
-				t.Errorf("rejected request reached the service: %+v", locks.lockReqs)
+			for _, tt := range g.cases {
+				t.Run(tt.name, func(t *testing.T) {
+					t.Parallel()
+					runLockCase(t, tt)
+				})
 			}
 		})
+	}
+}
+
+func runLockCase(t *testing.T, tt lockCase) {
+	t.Helper()
+	locks := &fakeLocks{lockErr: tt.lockErr}
+	var logs bytes.Buffer
+	rec := do(t, newHandler(t, locks, fakeAuth{}, &logs), tt.req)
+	if rec.Code != tt.wantStatus {
+		t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantStatus, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	if strings.Contains(rec.Body.String(), "hunter2") {
+		t.Errorf("response leaks internal error: %s", rec.Body.String())
+	}
+	if tt.wantCode != "" {
+		if code := errorCode(t, rec); code != tt.wantCode {
+			t.Errorf("code = %q, want %q", code, tt.wantCode)
+		}
+	}
+	if tt.wantStatus == http.StatusServiceUnavailable && rec.Header().Get("Retry-After") == "" {
+		t.Error("503 without Retry-After")
+	}
+	if tt.wantCode == "internal" && !strings.Contains(logs.String(), "hunter2") {
+		t.Errorf("internal error not logged: %s", logs.String())
+	}
+	if tt.wantBody != nil {
+		var got map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("body: %v", err)
+		}
+		if len(got) != len(tt.wantBody) {
+			t.Errorf("body = %v, want %v", got, tt.wantBody)
+		}
+		for k, v := range tt.wantBody {
+			if got[k] != v {
+				t.Errorf("body[%q] = %v, want %v", k, got[k], v)
+			}
+		}
+	}
+	if tt.wantReq != nil {
+		if len(locks.lockReqs) != 1 {
+			t.Fatalf("service called %d times", len(locks.lockReqs))
+		}
+		tt.wantReq(t, locks.lockReqs[0])
+	}
+	if tt.wantStatus >= 400 && tt.lockErr == nil && len(locks.lockReqs) != 0 {
+		t.Errorf("rejected request reached the service: %+v", locks.lockReqs)
 	}
 }
 

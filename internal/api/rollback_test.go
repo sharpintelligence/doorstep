@@ -162,18 +162,18 @@ func TestRollbackRoutesNeedEveryDependency(t *testing.T) {
 	}
 }
 
-func TestRollbackEndpoint(t *testing.T) {
-	t.Parallel()
+type rollbackCase struct {
+	name        string
+	req         request
+	rollbackErr error
+	wantStatus  int
+	wantCode    string
+	wantCalled  bool
+	check       func(t *testing.T, req rollback.Request, body map[string]any)
+}
 
-	tests := []struct {
-		name        string
-		req         request
-		rollbackErr error
-		wantStatus  int
-		wantCode    string
-		wantCalled  bool
-		check       func(t *testing.T, req rollback.Request, body map[string]any)
-	}{
+func rollbackCreatedCases() []rollbackCase {
+	return []rollbackCase{
 		{
 			name:       "one click with an empty body",
 			req:        request{method: http.MethodPost, path: "/api/v1/apps/web/rollback"},
@@ -231,31 +231,6 @@ func TestRollbackEndpoint(t *testing.T) {
 			},
 		},
 		{
-			name: "migration confirmation required",
-			req:  request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_id":4}`},
-			rollbackErr: fmt.Errorf("roll back web: %w", &core.MigrationRollbackError{
-				To:         sampleDeployment(4, core.KindDeploy, core.StateSucceeded, goodSHA, rollbackDigest),
-				Migrations: []core.Deployment{migrationDeployment()},
-			}),
-			wantStatus: http.StatusConflict, wantCode: "migration_confirmation_required", wantCalled: true,
-			check: func(t *testing.T, _ rollback.Request, body map[string]any) {
-				t.Helper()
-				msg := body["error"].(map[string]any)["message"].(string)
-				for _, part := range []string{"deployment #14", "deployment #15", "confirm_migration_rollback=true", "--confirm-migration-rollback"} {
-					if !strings.Contains(msg, part) {
-						t.Errorf("message %q does not mention %q", msg, part)
-					}
-				}
-				if to := body["to"].(map[string]any); to["id"] != float64(4) {
-					t.Errorf("to = %v", to)
-				}
-				if m := body["migrations"].([]any); len(m) != 1 || m[0].(map[string]any)["migration"] != true {
-					t.Errorf("migrations = %v", m)
-				}
-			},
-		},
-		{name: "confirmation must be a boolean", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"confirm_migration_rollback":"yes"}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
-		{
 			name:       "explicit deployment and reason",
 			req:        request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_id":4,"reason":"5xx"}`},
 			wantStatus: http.StatusCreated,
@@ -279,8 +254,6 @@ func TestRollbackEndpoint(t *testing.T) {
 				}
 			},
 		},
-		{name: "deployment id and number", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_id":4,"to_deployment_number":3}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
-		{name: "deployment number and digest", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_number":3,"to_digest":"` + string(rollbackDigest) + `"}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
 		{
 			name:       "explicit digest",
 			req:        request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_digest":"` + string(rollbackDigest) + `"}`},
@@ -293,11 +266,35 @@ func TestRollbackEndpoint(t *testing.T) {
 				}
 			},
 		},
-		{name: "unknown app", req: request{method: http.MethodPost, path: "/api/v1/apps/nope/rollback", body: `{}`}, wantStatus: http.StatusNotFound, wantCode: "not_found"},
-		{name: "both targets", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_id":4,"to_digest":"` + string(rollbackDigest) + `"}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
-		{name: "bad digest", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_digest":"latest"}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
-		{name: "unknown field", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to":4}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
-		{name: "wrong content type", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{}`, contentType: "text/plain"}, wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
+	}
+}
+
+func rollbackServiceErrorsCases() []rollbackCase {
+	return []rollbackCase{
+		{
+			name: "migration confirmation required",
+			req:  request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_id":4}`},
+			rollbackErr: fmt.Errorf("roll back web: %w", &core.MigrationRollbackError{
+				To:         sampleDeployment(4, core.KindDeploy, core.StateSucceeded, goodSHA, rollbackDigest),
+				Migrations: []core.Deployment{migrationDeployment()},
+			}),
+			wantStatus: http.StatusConflict, wantCode: "migration_confirmation_required", wantCalled: true,
+			check: func(t *testing.T, _ rollback.Request, body map[string]any) {
+				t.Helper()
+				msg := body["error"].(map[string]any)["message"].(string)
+				for _, part := range []string{"deployment #14", "deployment #15", "confirm_migration_rollback=true", "--confirm-migration-rollback"} {
+					if !strings.Contains(msg, part) {
+						t.Errorf("message %q does not mention %q", msg, part)
+					}
+				}
+				if to := body["to"].(map[string]any); to["id"] != float64(4) {
+					t.Errorf("to = %v", to)
+				}
+				if m := body["migrations"].([]any); len(m) != 1 || m[0].(map[string]any)["migration"] != true {
+					t.Errorf("migrations = %v", m)
+				}
+			},
+		},
 		{
 			name:        "invalid rollback",
 			req:         request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_id":7}`},
@@ -348,44 +345,80 @@ func TestRollbackEndpoint(t *testing.T) {
 			rollbackErr: errBoom,
 			wantStatus:  http.StatusInternalServerError, wantCode: "internal", wantCalled: true,
 		},
+	}
+}
+
+func rollbackRejectedCases() []rollbackCase {
+	return []rollbackCase{
+		{name: "confirmation must be a boolean", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"confirm_migration_rollback":"yes"}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "deployment id and number", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_id":4,"to_deployment_number":3}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "deployment number and digest", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_number":3,"to_digest":"` + string(rollbackDigest) + `"}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "unknown app", req: request{method: http.MethodPost, path: "/api/v1/apps/nope/rollback", body: `{}`}, wantStatus: http.StatusNotFound, wantCode: "not_found"},
+		{name: "both targets", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_deployment_id":4,"to_digest":"` + string(rollbackDigest) + `"}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "bad digest", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to_digest":"latest"}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "unknown field", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{"to":4}`}, wantStatus: http.StatusBadRequest, wantCode: "invalid_request"},
+		{name: "wrong content type", req: request{method: http.MethodPost, path: "/api/v1/apps/web/rollback", body: `{}`, contentType: "text/plain"}, wantStatus: http.StatusUnsupportedMediaType, wantCode: "unsupported_media_type"},
 		{name: "wrong method", req: request{method: http.MethodGet, path: "/api/v1/apps/web/rollback"}, wantStatus: http.StatusMethodNotAllowed, wantCode: "method_not_allowed"},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+}
+
+func TestRollbackEndpoint(t *testing.T) {
+	t.Parallel()
+
+	groups := []struct {
+		name  string
+		cases []rollbackCase
+	}{
+		{"created", rollbackCreatedCases()},
+		{"service errors", rollbackServiceErrorsCases()},
+		{"rejected requests", rollbackRejectedCases()},
+	}
+	for _, g := range groups {
+		t.Run(g.name, func(t *testing.T) {
 			t.Parallel()
-			f := &fakeRollbacks{rollbackErr: tt.rollbackErr}
-			var logs strings.Builder
-			rec := do(t, newRollbackHandler(t, f, fakeAuth{}, &logs), tt.req)
-			if rec.Code != tt.wantStatus {
-				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantStatus, rec.Body)
-			}
-			if tt.wantCode != "" {
-				if code := errorCode(t, rec); code != tt.wantCode {
-					t.Errorf("error code = %q, want %q", code, tt.wantCode)
-				}
-			}
-			if strings.Contains(rec.Body.String(), "hunter2") {
-				t.Errorf("response leaks the internal error: %s", rec.Body)
-			}
-			if (len(f.requests) == 1) != tt.wantCalled {
-				t.Fatalf("service called %d times, want called %v", len(f.requests), tt.wantCalled)
-			}
-			if tt.wantStatus == http.StatusCreated {
-				if loc := rec.Header().Get("Location"); loc != "/api/v1/apps/web/deployments/19" {
-					t.Errorf("Location = %q", loc)
-				}
-			}
-			if tt.wantStatus == http.StatusServiceUnavailable && rec.Header().Get("Retry-After") == "" {
-				t.Error("503 without Retry-After")
-			}
-			if tt.check != nil {
-				var req rollback.Request
-				if len(f.requests) > 0 {
-					req = f.requests[0]
-				}
-				tt.check(t, req, decodeBody(t, rec.Body.String()))
+			for _, tt := range g.cases {
+				t.Run(tt.name, func(t *testing.T) {
+					t.Parallel()
+					runRollbackCase(t, tt)
+				})
 			}
 		})
+	}
+}
+
+func runRollbackCase(t *testing.T, tt rollbackCase) {
+	t.Helper()
+	f := &fakeRollbacks{rollbackErr: tt.rollbackErr}
+	var logs strings.Builder
+	rec := do(t, newRollbackHandler(t, f, fakeAuth{}, &logs), tt.req)
+	if rec.Code != tt.wantStatus {
+		t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantStatus, rec.Body)
+	}
+	if tt.wantCode != "" {
+		if code := errorCode(t, rec); code != tt.wantCode {
+			t.Errorf("error code = %q, want %q", code, tt.wantCode)
+		}
+	}
+	if strings.Contains(rec.Body.String(), "hunter2") {
+		t.Errorf("response leaks the internal error: %s", rec.Body)
+	}
+	if (len(f.requests) == 1) != tt.wantCalled {
+		t.Fatalf("service called %d times, want called %v", len(f.requests), tt.wantCalled)
+	}
+	if tt.wantStatus == http.StatusCreated {
+		if loc := rec.Header().Get("Location"); loc != "/api/v1/apps/web/deployments/19" {
+			t.Errorf("Location = %q", loc)
+		}
+	}
+	if tt.wantStatus == http.StatusServiceUnavailable && rec.Header().Get("Retry-After") == "" {
+		t.Error("503 without Retry-After")
+	}
+	if tt.check != nil {
+		var req rollback.Request
+		if len(f.requests) > 0 {
+			req = f.requests[0]
+		}
+		tt.check(t, req, decodeBody(t, rec.Body.String()))
 	}
 }
 
