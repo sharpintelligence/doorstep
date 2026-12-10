@@ -83,6 +83,7 @@ A Kubernetes API log URL is not usable in a browser, reading `pods/log` widens R
 
 - `argocd.sync_timeout` must cover the rollout plus the Job's runtime, because the syncing step waits for the running hook. The gate's timeout covers only a missing, replaced or still running Job after the sync. doorstep cannot know a Job's runtime, so this is documented, not validated.
 - The Job needs a fixed name and `BeforeHookCreation`, and must avoid `HookSucceeded` and short `ttlSecondsAfterFinished`; violations show as a pending gate with a message and then a timeout, never a silent pass. Retries belong to `backoffLimit`, since the first terminal failure is sticky.
+- A sync that contains the hook stays `Running` while any resource is not `Healthy`, and Argo CD's auto-sync skips an Application with an operation in progress, so a rollback is not applied until the operation is terminated or Argo CD's `controller.sync.timeout.seconds` ends it; the docs recommend setting that above the largest `argocd.sync_timeout`.
 - A failed PostSync hook fails the deploy only when the app has a `job` gate.
 - A deploy that changes only a hook, or nothing Argo CD renders, fails as `configuration` with the pin in place and no rollback. Syncing the Application by hand runs the Job, and deploying the same commit again then judges it. A new hook is best shipped with a change to a synced resource.
 - `gate_results` gains a nullable `failure_class` column (migration 00030), compatible with the previous release.
