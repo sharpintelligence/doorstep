@@ -92,9 +92,9 @@ func (n *argoCDNotes) observe(s core.SyncStatus) {
 		ReconciledAt:        optionalTime(s.ReconciledAt),
 	}
 	if s.Failure != nil {
-		note.Waiting, note.Detail = s.Failure.Reason, s.Failure.Message
+		note.Waiting, note.Detail = s.Failure.Reason, core.Truncate(s.Failure.Message, core.MaxNoteText)
 	}
-	n.engine.note(n.ctx, n.d, argoCDMessage(s), note)
+	n.engine.note(n.ctx, n.d, core.Truncate(argoCDMessage(s), core.MaxNoteText), note)
 }
 
 func argoCDMessage(s core.SyncStatus) string {

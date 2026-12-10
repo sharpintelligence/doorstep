@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"time"
+	"unicode/utf8"
 )
 
 type EventType string
@@ -34,6 +35,19 @@ type Event struct {
 	Message      string
 	Data         json.RawMessage
 	OccurredAt   time.Time
+}
+
+const MaxNoteText = 500
+
+func Truncate(s string, limit int) string {
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	return string(runes[:limit-1]) + "…"
 }
 
 type NoteStep string

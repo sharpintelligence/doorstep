@@ -541,6 +541,14 @@ func TestQueueRecordsInterruptedAttempts(t *testing.T) {
 	if warned := logs.Find("record deployment note"); len(warned) != 1 || warned[0].Level != slog.LevelWarn {
 		t.Errorf("record deployment note logs = %+v, want one warning for the worker without the lease", warned)
 	}
+	q.Interrupted(ctx, id, "pod-a", errors.New(strings.Repeat("x", 2*core.MaxNoteText)), time.Second)
+	notes = notesOf(t, st, id)
+	if len(notes) != 2 || len([]rune(notes[1].Message)) != core.MaxNoteText {
+		t.Fatalf("notes = %+v, want the long error cut to %d characters", notes, core.MaxNoteText)
+	}
+	if want := `"error": "` + strings.Repeat("x", core.MaxNoteText-1) + `…"`; !strings.Contains(string(notes[1].Data), want) {
+		t.Errorf("interruption data = %s, want the error cut to %d characters", notes[1].Data, core.MaxNoteText)
+	}
 }
 
 func TestQueueLogsClaimsAndHandovers(t *testing.T) {

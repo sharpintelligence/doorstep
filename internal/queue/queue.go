@@ -201,11 +201,11 @@ type interruptedNote struct {
 }
 
 func (q *Queue) Interrupted(ctx context.Context, id core.DeploymentID, workerID string, cause error, retryIn time.Duration) {
-	message := fmt.Sprintf("%s stopped this attempt and tries again in %s: %v", workerID, retryIn, cause)
+	message := core.Truncate(fmt.Sprintf("%s stopped this attempt and tries again in %s: %v", workerID, retryIn, cause), core.MaxNoteText)
 	q.note(ctx, q.logger.With(slog.Int64("deployment_id", int64(id))), id, workerID, message, interruptedNote{
 		Step:    core.NoteInterrupted,
 		Holder:  workerID,
-		Error:   cause.Error(),
+		Error:   core.Truncate(cause.Error(), core.MaxNoteText),
 		RetryMS: retryIn.Milliseconds(),
 	})
 }
