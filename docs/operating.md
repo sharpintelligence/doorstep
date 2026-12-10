@@ -55,6 +55,18 @@ Waiting between these lines is quiet; `log.level: debug` also logs each poll.
 
 A replica that lost a deployment's lease (a long pause, or a lost database connection) stops working on it and logs at `warn`: `queue lease lost; stopping` when the database refuses its next write for that deployment (with the deployment's `state` and an `error` naming the replica), or `queue lease lost; handler cancelled` when its heartbeat finds the lease gone first. It records nothing more for that deployment: the replica that took it over logs `deployment resumed` and carries on, or, if none has yet, the next claim resumes it.
 
+### What the history keeps after the pod is gone
+
+Logs go with the pod that wrote them, and doorstep upgrading itself replaces the pod that runs its own deploy. So the deployment's timeline (its page, `doorstep deployment <app> <number>` and `GET /apps/{app}/deployments/{number}`) also keeps the steps needed to explain a deploy afterwards, as `note` events from `doorstep` whose `data.step` says which kind:
+
+| `step` | Recorded when | Message and `data` |
+| --- | --- | --- |
+| `takeover` | a replica resumes a deployment another one held, the first time it does (the same moments as `deployment resumed` at `info`) | who took over in which state, and whether the previous holder released it or its lease expired: `holder`, `previous_holder`, `state`, `lease_expired_at` when it expired |
+| `argocd` | while syncing, at the first reading of the Application and each time its sync status, revision, whether the pin is reached, health, sync operation phase or the reason doorstep is still waiting changes; at most 20 per wait, then one note that later changes were not recorded | Argo CD's view and what doorstep waits for: `pin`, `sync`, `revision`, `reached`, `health`, `health_stale`, `operation_phase`, `operation_started_at`, `operation_finished_at`, `reconciled_at` (Argo CD's own times), `waiting` (a [sync reason](#troubleshooting)) and `detail` |
+| `interrupted` | a step stops with an error and the deployment is retried after a backoff (a failed GitHub, registry or database call, for example); again only when the error differs from the previous one | `holder`, `error`, `retry_in_ms` |
+
+Only the replica holding the deployment's lease records these, as with every other write. Reading the timeline from the bottom then shows, for example, that Argo CD reported the pin synced and healthy, that doorstep still waited because it could not reach GitHub to check the revision, and that a new pod took over when the old one's lease expired.
+
 ## Rolling back
 
 ```sh

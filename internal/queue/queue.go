@@ -2,6 +2,8 @@ package queue
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -162,6 +164,59 @@ func (q *Queue) logClaim(ctx context.Context, log *slog.Logger, d core.Deploymen
 		log.InfoContext(ctx, "deployment claimed", attrs...)
 	default:
 		log.InfoContext(ctx, "deployment resumed", attrs...)
+		q.recordTakeover(ctx, log, d, c, workerID)
+	}
+}
+
+type takeoverNote struct {
+	Step           core.NoteStep `json:"step"`
+	Holder         string        `json:"holder"`
+	PreviousHolder string        `json:"previous_holder"`
+	State          core.State    `json:"state"`
+	LeaseExpiredAt *time.Time    `json:"lease_expired_at,omitempty"`
+}
+
+func (q *Queue) recordTakeover(ctx context.Context, log *slog.Logger, d core.Deployment, c store.Claim, workerID string) {
+	if c.PreviousHolder == "" {
+		return
+	}
+	message := fmt.Sprintf("%s took over in %s from %s, which released it", workerID, d.State, c.PreviousHolder)
+	if c.ExpiredLease != nil {
+		message = fmt.Sprintf("%s took over in %s from %s, whose lease expired at %s", workerID, d.State, c.PreviousHolder, c.ExpiredLease.UTC().Format(time.RFC3339))
+	}
+	q.note(ctx, log, d.ID, workerID, message, takeoverNote{
+		Step:           core.NoteTakeover,
+		Holder:         workerID,
+		PreviousHolder: c.PreviousHolder,
+		State:          d.State,
+		LeaseExpiredAt: c.ExpiredLease,
+	})
+}
+
+type interruptedNote struct {
+	Step    core.NoteStep `json:"step"`
+	Holder  string        `json:"holder"`
+	Error   string        `json:"error"`
+	RetryMS int64         `json:"retry_in_ms"`
+}
+
+func (q *Queue) Interrupted(ctx context.Context, id core.DeploymentID, workerID string, cause error, retryIn time.Duration) {
+	message := fmt.Sprintf("%s stopped this attempt and tries again in %s: %v", workerID, retryIn, cause)
+	q.note(ctx, q.logger.With(slog.Int64("deployment_id", int64(id))), id, workerID, message, interruptedNote{
+		Step:    core.NoteInterrupted,
+		Holder:  workerID,
+		Error:   cause.Error(),
+		RetryMS: retryIn.Milliseconds(),
+	})
+}
+
+func (q *Queue) note(ctx context.Context, log *slog.Logger, id core.DeploymentID, workerID, message string, data any) {
+	raw, err := json.Marshal(data)
+	if err == nil {
+		err = q.store.RecordStepNote(ctx, id, store.StepNote{LeaseHolder: workerID, Message: message, Data: raw})
+	}
+	if err != nil && ctx.Err() == nil {
+		log.WarnContext(ctx, "record deployment note", slog.String("error", err.Error()))
 	}
 }
 

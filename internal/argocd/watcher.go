@@ -193,7 +193,7 @@ func (w *Watcher) read(ctx context.Context, t core.Target, pin string) (core.Syn
 	return contains.explain(assessFor(obj, app, pin, contains.check(ctx), w.now())), nil
 }
 
-func (w *Watcher) WaitSynced(ctx context.Context, t core.Target, revision string, digest core.Digest) (core.SyncStatus, error) {
+func (w *Watcher) WaitSynced(ctx context.Context, t core.Target, revision string, digest core.Digest, observe func(core.SyncStatus)) (core.SyncStatus, error) {
 	if err := core.ValidateCommitSHA(revision); err != nil {
 		return core.SyncStatus{}, fmt.Errorf("argocd: %w", err)
 	}
@@ -203,7 +203,7 @@ func (w *Watcher) WaitSynced(ctx context.Context, t core.Target, revision string
 	}
 	waitCtx, cancel := context.WithTimeoutCause(ctx, app.SyncTimeout, core.ErrSyncTimeout)
 	defer cancel()
-	run := &waitRun{watcher: w, app: app, target: t, pin: revision, contains: newContainment(w, app, revision)}
+	run := &waitRun{watcher: w, app: app, target: t, pin: revision, contains: newContainment(w, app, revision), observer: observe}
 	loopCtx, stop := context.WithCancelCause(waitCtx)
 	var polling sync.WaitGroup
 	if w.pods != nil && digest != "" {
@@ -233,6 +233,7 @@ type waitRun struct {
 	target   core.Target
 	pin      string
 	contains *containment
+	observer func(core.SyncStatus)
 
 	last     core.SyncStatus
 	observed bool
@@ -286,6 +287,9 @@ func (r *waitRun) observe(ctx context.Context, obj application) (core.SyncStatus
 	r.workloads, r.atPin = workloads(obj), status.Reached
 	r.mu.Unlock()
 	r.logTransitions(ctx, status)
+	if r.observer != nil {
+		r.observer(status)
+	}
 	switch {
 	case status.Ready():
 		r.watcher.logger.InfoContext(ctx, "argocd application synced and healthy", r.attrs(slog.String("argocd_revision", status.Revision))...)

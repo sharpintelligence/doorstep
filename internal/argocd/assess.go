@@ -47,6 +47,9 @@ func assessCandidates(app application, pin string, candidates []string, contains
 		Revisions: slices.Clone(revisions),
 		Health:    appHealth(app, now),
 	}
+	if reconciled, err := time.Parse(time.RFC3339, app.Status.ReconciledAt); err == nil {
+		status.ReconciledAt = reconciled
+	}
 	if op := app.Status.OperationState; op != nil {
 		status.LastOperation = op.revisions(app.multiSource())
 	}
@@ -55,6 +58,9 @@ func assessCandidates(app application, pin string, candidates []string, contains
 		status.OperationMessage = cut(op.Message)
 		if started, err := time.Parse(time.RFC3339, op.StartedAt); err == nil {
 			status.OperationStartedAt = started
+		}
+		if finished, err := time.Parse(time.RFC3339, op.FinishedAt); err == nil {
+			status.OperationFinishedAt = finished
 		}
 		status.HealthStale = !status.OperationInProgress() && healthStale(app, op)
 	}

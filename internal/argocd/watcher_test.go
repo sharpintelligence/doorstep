@@ -101,7 +101,7 @@ type result struct {
 func (f *fixture) start(ctx context.Context, target core.Target) <-chan result {
 	done := make(chan result, 1)
 	go func() {
-		status, err := f.watcher.WaitSynced(ctx, target, pinSHA, f.digest)
+		status, err := f.watcher.WaitSynced(ctx, target, pinSHA, f.digest, nil)
 		done <- result{status: status, err: err}
 	}()
 	return done
@@ -128,7 +128,7 @@ func TestWaitSyncedAlreadyReady(t *testing.T) {
 
 	f := newFixture(t, nil)
 	f.srv.Set(synced(pinSHA))
-	status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA, "")
+	status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA, "", nil)
 	if err != nil || !status.Ready() || status.Revision != pinSHA {
 		t.Fatalf("WaitSynced = %+v, %v", status, err)
 	}
@@ -176,6 +176,49 @@ func TestWaitSyncedThroughWatchEvents(t *testing.T) {
 	}
 	if got := f.ancestry.callsFor(otherSHA); got != 1 {
 		t.Fatalf("ancestry calls for %s = %d, want 1", otherSHA, got)
+	}
+}
+
+func TestWaitSyncedReportsEachObservation(t *testing.T) {
+	t.Parallel()
+
+	started := time.Date(2026, 12, 9, 5, 0, 30, 0, time.UTC)
+	finished := started.Add(10 * time.Second)
+	reconciled := finished.Add(5 * time.Second)
+	f := newFixture(t, nil)
+	f.srv.Set(with(synced(pinSHA), func(a *argocdtest.Application) {
+		a.Health = "Progressing"
+		a.Operation = &argocdtest.Operation{Phase: "Succeeded", Revision: pinSHA, StartedAt: started, FinishedAt: finished}
+		a.ReconciledAt = reconciled
+	}))
+	var mu sync.Mutex
+	var observed []core.SyncStatus
+	done := make(chan result, 1)
+	go func() {
+		status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA, "", func(s core.SyncStatus) {
+			mu.Lock()
+			defer mu.Unlock()
+			observed = append(observed, s)
+		})
+		done <- result{status: status, err: err}
+	}()
+	f.srv.AwaitWatch(t, 1)
+	f.srv.Update("argocd", "blog", func(a *argocdtest.Application) { a.Health = "Healthy" })
+
+	if r := await(t, done); r.err != nil || !r.status.Ready() {
+		t.Fatalf("WaitSynced = %+v, %v", r.status, r.err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(observed) != 2 {
+		t.Fatalf("observed %d statuses, want 2: %+v", len(observed), observed)
+	}
+	first, last := observed[0], observed[1]
+	if first.Ready() || first.Health.Status != core.HealthProgressing || !last.Ready() {
+		t.Fatalf("observed %+v then %+v, want progressing then ready", first, last)
+	}
+	if !first.OperationStartedAt.Equal(started) || !first.OperationFinishedAt.Equal(finished) || !first.ReconciledAt.Equal(reconciled) {
+		t.Fatalf("times = started %s, finished %s, reconciled %s", first.OperationStartedAt, first.OperationFinishedAt, first.ReconciledAt)
 	}
 }
 
@@ -296,7 +339,7 @@ func TestWaitSyncedRetriesAPIErrors(t *testing.T) {
 	f := newFixture(t, nil)
 	f.srv.Set(synced(pinSHA))
 	f.srv.FailNext(argocdtest.Get, http.StatusInternalServerError, 3)
-	status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA, "")
+	status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA, "", nil)
 	if err != nil || !status.Ready() {
 		t.Fatalf("WaitSynced = %+v, %v", status, err)
 	}
@@ -524,7 +567,7 @@ func TestWaitSyncedFailsFast(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, nil)
 			tt.setup(f.srv)
-			status, err := f.watcher.WaitSynced(t.Context(), tt.target, tt.revision, "")
+			status, err := f.watcher.WaitSynced(t.Context(), tt.target, tt.revision, "", nil)
 			for _, want := range tt.wantIs {
 				if !errors.Is(err, want) {
 					t.Errorf("WaitSynced error = %v, want %v", err, want)
@@ -650,7 +693,7 @@ func TestWaitSyncedTimeout(t *testing.T) {
 			})
 			tt.setup(f.srv)
 			f.ancestry.answer = map[string]bool{}
-			status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA, "")
+			status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA, "", nil)
 			if !errors.Is(err, core.ErrSyncTimeout) {
 				t.Fatalf("WaitSynced error = %v, want ErrSyncTimeout", err)
 			}
@@ -692,7 +735,7 @@ func TestWaitSyncedFailsOnceDegradedPastTheGrace(t *testing.T) {
 	f := degradedFixture(t, grace)
 	f.srv.Set(degradedAt(pinSHA))
 	started := time.Now()
-	status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA, "")
+	status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA, "", nil)
 	elapsed := time.Since(started)
 	if !errors.Is(err, core.ErrSyncDegraded) || errors.Is(err, core.ErrSyncTimeout) {
 		t.Fatalf("WaitSynced error = %v, want only ErrSyncDegraded", err)
@@ -755,7 +798,7 @@ func TestWaitSyncedDegradedWithinTheGraceKeepsWaiting(t *testing.T) {
 		})
 		f.srv.Set(degradedAt(otherSHA))
 		f.ancestry.answer = map[string]bool{otherSHA: false}
-		status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA, "")
+		status, err := f.watcher.WaitSynced(t.Context(), blogTarget, pinSHA, "", nil)
 		if !errors.Is(err, core.ErrSyncTimeout) || errors.Is(err, core.ErrSyncDegraded) {
 			t.Fatalf("WaitSynced error = %v, want only ErrSyncTimeout", err)
 		}
@@ -774,7 +817,7 @@ func TestWaitSyncedCallerContext(t *testing.T) {
 		f.srv.Set(with(synced(pinSHA), func(a *argocdtest.Application) { a.Health = "Progressing" }))
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		defer cancel()
-		status, err := f.watcher.WaitSynced(ctx, blogTarget, pinSHA, "")
+		status, err := f.watcher.WaitSynced(ctx, blogTarget, pinSHA, "", nil)
 		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, core.ErrSyncTimeout) {
 			t.Fatalf("WaitSynced error = %v, want only context.DeadlineExceeded", err)
 		}

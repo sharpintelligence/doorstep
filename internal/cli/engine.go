@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -216,6 +217,10 @@ func (s engineStore) ListGateResults(ctx context.Context, id core.DeploymentID) 
 
 func (s engineStore) StagingLocations(ctx context.Context, finishedWithin time.Duration) ([]core.StagingLocation, error) {
 	return s.store.StagingLocations(ctx, finishedWithin)
+}
+
+func (s engineStore) RecordNote(ctx context.Context, id core.DeploymentID, leaseHolder, message string, data json.RawMessage) error {
+	return s.store.RecordStepNote(ctx, id, store.StepNote{LeaseHolder: leaseHolder, Message: message, Data: data})
 }
 
 func (s engineStore) RetryState(ctx context.Context, id core.DeploymentID) (engine.RetryState, error) {

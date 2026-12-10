@@ -485,6 +485,62 @@ func TestRunnerRecoversCrashedWorker(t *testing.T) {
 	if got.Deployment.ID != r.Deployment.ID || got.Attempt != 2 || got.PreviousHolder != "crashed" || got.LeaseHolder != "survivor" {
 		t.Errorf("survivor handled %d at attempt %d from %q under %q, want %d at attempt 2 from crashed under survivor", got.Deployment.ID, got.Attempt, got.PreviousHolder, got.LeaseHolder, r.Deployment.ID)
 	}
+	notes := notesOf(t, st, r.Deployment.ID)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0].Message, "survivor took over in queued from crashed, whose lease expired at ") {
+		t.Fatalf("notes = %+v, want the takeover after the expired lease", notes)
+	}
+	for _, want := range []string{`"step": "takeover"`, `"holder": "survivor"`, `"previous_holder": "crashed"`, `"state": "queued"`, `"lease_expired_at": "`} {
+		if !strings.Contains(string(notes[0].Data), want) {
+			t.Errorf("takeover data = %s, want %s", notes[0].Data, want)
+		}
+	}
+}
+
+func notesOf(t *testing.T, st *store.Store, id core.DeploymentID) []core.Event {
+	t.Helper()
+	history, err := st.GetDeploymentHistory(context.WithoutCancel(t.Context()), id)
+	if err != nil {
+		t.Fatalf("GetDeploymentHistory: %v", err)
+	}
+	var notes []core.Event
+	for _, e := range history.Events {
+		if e.Type == core.EventNote {
+			notes = append(notes, e)
+		}
+	}
+	return notes
+}
+
+func TestQueueRecordsInterruptedAttempts(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	logger, logs := logtest.New()
+	q := queue.New(queue.Options{Store: st, Lease: time.Minute, Logger: logger})
+	ctx := t.Context()
+	r, err := q.Enqueue(ctx, deployment(t, "web"), queue.EnqueueOptions{})
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	id := r.Deployment.ID
+	if _, ok, err := q.Claim(ctx, "pod-a"); err != nil || !ok {
+		t.Fatalf("Claim = %v, %v", ok, err)
+	}
+	q.Interrupted(ctx, id, "pod-a", errors.New("evaluate after gates: github unreachable"), 20*time.Second)
+	q.Interrupted(ctx, id, "pod-b", errors.New("not the holder"), time.Second)
+
+	notes := notesOf(t, st, id)
+	if len(notes) != 1 || notes[0].Message != "pod-a stopped this attempt and tries again in 20s: evaluate after gates: github unreachable" || notes[0].Actor != "doorstep" {
+		t.Fatalf("notes = %+v, want one interruption by pod-a", notes)
+	}
+	for _, want := range []string{`"step": "interrupted"`, `"holder": "pod-a"`, `"error": "evaluate after gates: github unreachable"`, `"retry_in_ms": 20000`} {
+		if !strings.Contains(string(notes[0].Data), want) {
+			t.Errorf("interruption data = %s, want %s", notes[0].Data, want)
+		}
+	}
+	if warned := logs.Find("record deployment note"); len(warned) != 1 || warned[0].Level != slog.LevelWarn {
+		t.Errorf("record deployment note logs = %+v, want one warning for the worker without the lease", warned)
+	}
 }
 
 func TestQueueLogsClaimsAndHandovers(t *testing.T) {
@@ -548,6 +604,10 @@ func TestQueueLogsClaimsAndHandovers(t *testing.T) {
 		if got := resumed[0].Attrs[k]; got != v {
 			t.Errorf("deployment resumed %s = %q, want %q", k, got, v)
 		}
+	}
+	notes := notesOf(t, st, id)
+	if len(notes) != 1 || notes[0].Message != "new-pod took over in resolving from old-pod, which released it" {
+		t.Errorf("notes = %+v, want one takeover by new-pod", notes)
 	}
 }
 

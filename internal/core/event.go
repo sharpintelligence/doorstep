@@ -35,3 +35,11 @@ type Event struct {
 	Data         json.RawMessage
 	OccurredAt   time.Time
 }
+
+type NoteStep string
+
+const (
+	NoteTakeover    NoteStep = "takeover"
+	NoteArgoCD      NoteStep = "argocd"
+	NoteInterrupted NoteStep = "interrupted"
+)

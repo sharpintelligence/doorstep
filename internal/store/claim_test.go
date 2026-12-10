@@ -840,13 +840,13 @@ func TestClaimConcurrentWithLateHighPriorityEntries(t *testing.T) {
 func TestClaimReportsThePreviousHolder(t *testing.T) {
 	t.Parallel()
 
-	claim := func(t *testing.T, st *store.Store, worker string, want core.DeploymentID) string {
+	claim := func(t *testing.T, st *store.Store, worker string, want core.DeploymentID) store.Claim {
 		t.Helper()
 		d, c, ok, err := st.Claim(t.Context(), worker, testLease)
 		if err != nil || !ok || d.ID != want {
 			t.Fatalf("Claim(%s) = %d, %v, %v; want deployment %d", worker, d.ID, ok, err, want)
 		}
-		return c.PreviousHolder
+		return c
 	}
 	release := func(t *testing.T, st *store.Store, id core.DeploymentID, worker string) {
 		t.Helper()
@@ -855,13 +855,14 @@ func TestClaimReportsThePreviousHolder(t *testing.T) {
 		}
 	}
 	tests := []struct {
-		name string
-		run  func(t *testing.T, st *store.Store, id core.DeploymentID) string
-		want string
+		name        string
+		run         func(t *testing.T, st *store.Store, id core.DeploymentID) store.Claim
+		want        string
+		wantExpired bool
 	}{
 		{
 			name: "never claimed",
-			run: func(t *testing.T, st *store.Store, id core.DeploymentID) string {
+			run: func(t *testing.T, st *store.Store, id core.DeploymentID) store.Claim {
 				t.Helper()
 				return claim(t, st, "w1", id)
 			},
@@ -869,7 +870,7 @@ func TestClaimReportsThePreviousHolder(t *testing.T) {
 		},
 		{
 			name: "released by another worker",
-			run: func(t *testing.T, st *store.Store, id core.DeploymentID) string {
+			run: func(t *testing.T, st *store.Store, id core.DeploymentID) store.Claim {
 				t.Helper()
 				claim(t, st, "w1", id)
 				release(t, st, id, "w1")
@@ -879,7 +880,7 @@ func TestClaimReportsThePreviousHolder(t *testing.T) {
 		},
 		{
 			name: "lease expired after an earlier release",
-			run: func(t *testing.T, st *store.Store, id core.DeploymentID) string {
+			run: func(t *testing.T, st *store.Store, id core.DeploymentID) store.Claim {
 				t.Helper()
 				claim(t, st, "w1", id)
 				release(t, st, id, "w1")
@@ -887,7 +888,8 @@ func TestClaimReportsThePreviousHolder(t *testing.T) {
 				mustExec(t, st, expireLease, id)
 				return claim(t, st, "w3", id)
 			},
-			want: "w2",
+			want:        "w2",
+			wantExpired: true,
 		},
 	}
 	for _, tt := range tests {
@@ -895,8 +897,15 @@ func TestClaimReportsThePreviousHolder(t *testing.T) {
 			t.Parallel()
 			st := storetest.Open(t)
 			d := mustCreate(t, st, newDeployment("web"), 0)
-			if got := tt.run(t, st, d.ID); got != tt.want {
-				t.Errorf("PreviousHolder = %q, want %q", got, tt.want)
+			got := tt.run(t, st, d.ID)
+			if got.PreviousHolder != tt.want {
+				t.Errorf("PreviousHolder = %q, want %q", got.PreviousHolder, tt.want)
+			}
+			if expired := got.ExpiredLease != nil; expired != tt.wantExpired {
+				t.Errorf("ExpiredLease = %v, want one: %t", got.ExpiredLease, tt.wantExpired)
+			}
+			if got.ExpiredLease != nil && got.ExpiredLease.After(dbNow(t, st)) {
+				t.Errorf("ExpiredLease = %v, want a time in the past", got.ExpiredLease)
 			}
 		})
 	}
@@ -915,7 +924,25 @@ func TestClaimBatchReportsThePreviousHolderOfTheWinner(t *testing.T) {
 	if err != nil || !ok || got.Deployment.ID != winner.ID {
 		t.Fatalf("ClaimBatch = %d, %v, %v; want deployment %d", got.Deployment.ID, ok, err, winner.ID)
 	}
-	if got.Claim.PreviousHolder != "w0" {
-		t.Errorf("PreviousHolder = %q, want w0", got.Claim.PreviousHolder)
+	if got.Claim.PreviousHolder != "w0" || got.Claim.ExpiredLease != nil {
+		t.Errorf("PreviousHolder = %q, ExpiredLease = %v; want w0, which released it", got.Claim.PreviousHolder, got.Claim.ExpiredLease)
+	}
+}
+
+func TestClaimBatchReportsTheExpiredLeaseOfTheWinner(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	mustCreate(t, st, newDeployment("web"), 0)
+	newer := newDeployment("web")
+	newer.Commit.SHA = "1123456789abcdef0123456789abcdef01234567"
+	winner := mustCreate(t, st, newer, 0)
+	mustExec(t, st, "UPDATE queue_entries SET lease_owner = 'w0', lease_expires_at = now() - interval '1 minute' WHERE deployment_id = $1", winner.ID)
+	got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 2 }, nil)
+	if err != nil || !ok || got.Deployment.ID != winner.ID {
+		t.Fatalf("ClaimBatch = %d, %v, %v; want deployment %d", got.Deployment.ID, ok, err, winner.ID)
+	}
+	if got.Claim.PreviousHolder != "w0" || got.Claim.ExpiredLease == nil {
+		t.Errorf("PreviousHolder = %q, ExpiredLease = %v; want w0 with its expired lease", got.Claim.PreviousHolder, got.Claim.ExpiredLease)
 	}
 }
