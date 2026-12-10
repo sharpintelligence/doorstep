@@ -12,8 +12,6 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
 
-const supersedeActor = "doorstep"
-
 type BatchLimit func(core.Target) int
 
 type ClaimedBatch struct {
@@ -83,7 +81,8 @@ ORDER BY n`
 
 const leaseWinnerSQL = `
 WITH previous AS (
-    SELECT deployment_id, coalesce(lease_owner, last_lease_owner, '') AS holder
+    SELECT deployment_id, coalesce(lease_owner, last_lease_owner, '') AS holder,
+        CASE WHEN lease_owner IS NOT NULL THEN lease_expires_at END AS expired_lease
     FROM queue_entries
     WHERE deployment_id = $1
 )
@@ -94,7 +93,7 @@ SET lease_owner = $2,
     available_at = LEAST(q.available_at, now())
 FROM previous
 WHERE q.deployment_id = previous.deployment_id
-RETURNING q.attempts, q.lease_expires_at, previous.holder`
+RETURNING q.attempts, q.lease_expires_at, previous.holder, previous.expired_lease`
 
 func (s *Store) ClaimBatch(ctx context.Context, workerID string, lease time.Duration, limit BatchLimit, shared Shared) (ClaimedBatch, bool, error) {
 	if err := validateClaimArgs(workerID, lease); err != nil {
@@ -150,7 +149,7 @@ func (s *Store) batch(ctx context.Context, r *claimResult, workerID string, leas
 		return nil
 	}
 
-	if err := s.db.QueryRow(ctx, leaseWinnerSQL, winner, workerID, lease).Scan(&r.claim.Attempt, &r.claim.LeaseExpiresAt, &r.claim.PreviousHolder); err != nil {
+	if err := s.db.QueryRow(ctx, leaseWinnerSQL, winner, workerID, lease).Scan(&r.claim.Attempt, &r.claim.LeaseExpiresAt, &r.claim.PreviousHolder, &r.claim.ExpiredLease); err != nil {
 		return fmt.Errorf("lease deployment %d: %w", winner, err)
 	}
 	r.deployment, err = s.GetDeployment(ctx, winner)
@@ -204,7 +203,7 @@ func (s *Store) supersede(ctx context.Context, appID AppID, ids []core.Deploymen
 		return nil, fmt.Errorf("read the number of deployment %d: %w", winner, err)
 	}
 	message := "superseded by deployment " + number.Ref()
-	if _, err := s.db.Exec(ctx, insertSupersededEventsSQL, superseded, appID, supersedeActor, message); err != nil {
+	if _, err := s.db.Exec(ctx, insertSupersededEventsSQL, superseded, appID, systemActor, message); err != nil {
 		return nil, fmt.Errorf("record deployments superseded by %d: %w", winner, err)
 	}
 	return superseded, nil

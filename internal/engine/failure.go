@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
@@ -373,16 +372,5 @@ func cleanReason(reason string) string {
 	if reason == "" {
 		reason = unknownFailure
 	}
-	return truncate(reason, maxFailureReason)
-}
-
-func truncate(s string, limit int) string {
-	if utf8.RuneCountInString(s) <= limit {
-		return s
-	}
-	if limit <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	return string(runes[:limit-1]) + "…"
+	return core.Truncate(reason, maxFailureReason)
 }

@@ -276,7 +276,7 @@ func (e *Engine) awaitSync(ctx context.Context, d core.Deployment, revision stri
 	if d.Kind == core.KindDeploy {
 		digest = d.Digest
 	}
-	status, err := e.sync.WaitSynced(waitCtx, d.Target, revision, digest)
+	status, err := e.sync.WaitSynced(waitCtx, d.Target, revision, digest, e.argoCDNotes(ctx, d, revision).observe)
 	ownDeadline := errors.Is(context.Cause(waitCtx), errSyncDeadline)
 	cancel()
 	if err == nil || ctx.Err() != nil || !ownDeadline {

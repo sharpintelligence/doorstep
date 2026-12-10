@@ -55,6 +55,14 @@ type fakeStore struct {
 	failBaseline error
 	gateResults  []core.GateResult
 	leaseHolder  string
+	notes        []recordedNote
+}
+
+type recordedNote struct {
+	id      core.DeploymentID
+	holder  string
+	message string
+	data    map[string]any
 }
 
 func newFakeStore(c *clocktest.Clock) *fakeStore {
@@ -136,6 +144,26 @@ func (s *fakeStore) recorded() []engine.Transition {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]engine.Transition(nil), s.transitions...)
+}
+
+func (s *fakeStore) RecordNote(_ context.Context, id core.DeploymentID, leaseHolder, message string, data json.RawMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkLease(id, leaseHolder); err != nil {
+		return err
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	s.notes = append(s.notes, recordedNote{id: id, holder: leaseHolder, message: message, data: decoded})
+	return nil
+}
+
+func (s *fakeStore) recordedNotes() []recordedNote {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.notes)
 }
 
 func (s *fakeStore) states() []core.State {
@@ -457,6 +485,7 @@ type fakeSync struct {
 	mu      sync.Mutex
 	waits   []waitCall
 	waitFn  func(ctx context.Context, revision string, digest core.Digest) (core.SyncStatus, error)
+	seen    []core.SyncStatus
 	checkFn func(revision string) (core.SyncStatus, error)
 	checked []string
 	health  []core.Health
@@ -464,15 +493,18 @@ type fakeSync struct {
 	checks  int
 }
 
-func (s *fakeSync) WaitSynced(ctx context.Context, _ core.Target, revision string, digest core.Digest) (core.SyncStatus, error) {
+func (s *fakeSync) WaitSynced(ctx context.Context, _ core.Target, revision string, digest core.Digest, observe func(core.SyncStatus)) (core.SyncStatus, error) {
 	call := waitCall{revision: revision, digest: digest}
 	if deadline, ok := ctx.Deadline(); ok {
 		call.timeout = time.Until(deadline)
 	}
 	s.mu.Lock()
 	s.waits = append(s.waits, call)
-	fn := s.waitFn
+	fn, seen := s.waitFn, slices.Clone(s.seen)
 	s.mu.Unlock()
+	for _, status := range seen {
+		observe(status)
+	}
 	if fn != nil {
 		return fn(ctx, revision, digest)
 	}

@@ -130,11 +130,11 @@ func inDeployments(ds []core.Deployment) string {
 }
 
 func withheldReason(reason string) string {
-	return truncate(reason, maxFailureReason-len([]rune(withheldSuffix))) + withheldSuffix
+	return core.Truncate(reason, maxFailureReason-len([]rune(withheldSuffix))) + withheldSuffix
 }
 
 func blockReason(number core.DeploymentNumber, reason string) string {
-	return truncate(fmt.Sprintf("automatic rollback of deployment %s: %s", number.Ref(), reason), core.MaxBlockReasonLength)
+	return core.Truncate(fmt.Sprintf("automatic rollback of deployment %s: %s", number.Ref(), reason), core.MaxBlockReasonLength)
 }
 
 func versionName(d core.Deployment) string {

@@ -28,7 +28,7 @@ INSERT INTO deployments (
 )
 RETURNING id`
 
-const skipActor = "doorstep"
+const systemActor = "doorstep"
 
 const insertQueueEntrySQL = `
 INSERT INTO queue_entries (deployment_id, app_id, priority) VALUES ($1, $2, $3)`
@@ -184,7 +184,7 @@ func (s *Store) CreateSkippedDeployment(ctx context.Context, d core.Deployment, 
 			ID:      id,
 			From:    core.StateQueued,
 			To:      core.StateSkipped,
-			Actor:   skipActor,
+			Actor:   systemActor,
 			Message: reason,
 		})
 		return err

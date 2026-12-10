@@ -28,6 +28,7 @@ type Source interface {
 	Claim(ctx context.Context, workerID string) (Claimed, bool, error)
 	Heartbeat(ctx context.Context, id core.DeploymentID, workerID string) (time.Time, error)
 	Release(ctx context.Context, id core.DeploymentID, workerID string, delay time.Duration) error
+	Interrupted(ctx context.Context, id core.DeploymentID, workerID string, cause error, retryIn time.Duration)
 }
 
 type Result struct {
@@ -64,6 +65,7 @@ type Runner struct {
 type failure struct {
 	count int
 	last  time.Time
+	cause string
 }
 
 func NewRunner(opts RunnerOptions) *Runner {
@@ -202,14 +204,19 @@ func (r *Runner) process(ctx context.Context, handle Handler, c Claimed) {
 	case ctx.Err() != nil:
 		delay = 0
 	case err != nil:
-		delay = r.backoff(r.recordFailure(id))
+		failures, repeated := r.recordFailure(id, err)
+		delay = r.backoff(failures)
 		logger.ErrorContext(ctx, "queue handler failed", slog.String("error", err.Error()), slog.Duration("retry_in", delay))
+		if !repeated {
+			r.noteInterrupted(ctx, id, err, delay)
+		}
 	default:
 		r.forget(id)
 	}
 
 	releaseCtx, cancelRelease := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancelRelease()
+
 	switch err := r.source.Release(releaseCtx, id, r.workerID, delay); {
 	case errors.Is(err, core.ErrLeaseLost):
 		r.forget(id)
@@ -247,7 +254,13 @@ func (r *Runner) heartbeat(ctx context.Context, cancel context.CancelCauseFunc, 
 	}
 }
 
-func (r *Runner) recordFailure(id core.DeploymentID) int {
+func (r *Runner) noteInterrupted(ctx context.Context, id core.DeploymentID, cause error, retryIn time.Duration) {
+	noteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+	r.source.Interrupted(noteCtx, id, r.workerID, cause, retryIn)
+}
+
+func (r *Runner) recordFailure(id core.DeploymentID, cause error) (int, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
@@ -255,10 +268,12 @@ func (r *Runner) recordFailure(id core.DeploymentID) int {
 		return now.Sub(f.last) > failureMemory
 	})
 	f := r.failures[id]
+	repeated := f.count > 0 && f.cause == cause.Error()
 	f.count++
 	f.last = now
+	f.cause = cause.Error()
 	r.failures[id] = f
-	return f.count
+	return f.count, repeated
 }
 
 func (r *Runner) forget(id core.DeploymentID) {

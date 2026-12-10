@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,6 +37,14 @@ type fakeSource struct {
 	claims       int
 	heartbeats   int
 	releases     []releaseCall
+	interrupted  []interruptedCall
+}
+
+type interruptedCall struct {
+	id      core.DeploymentID
+	worker  string
+	cause   string
+	retryIn time.Duration
 }
 
 func (f *fakeSource) add(id core.DeploymentID) {
@@ -112,6 +121,18 @@ func (f *fakeSource) Release(ctx context.Context, id core.DeploymentID, worker s
 	it.leased = false
 	it.availableAt = time.Now().Add(delay)
 	return nil
+}
+
+func (f *fakeSource) Interrupted(_ context.Context, id core.DeploymentID, worker string, cause error, retryIn time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.interrupted = append(f.interrupted, interruptedCall{id: id, worker: worker, cause: cause.Error(), retryIn: retryIn})
+}
+
+func (f *fakeSource) interruptions() []interruptedCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]interruptedCall(nil), f.interrupted...)
 }
 
 func (f *fakeSource) snapshot() (claims, heartbeats int, releases []releaseCall) {
@@ -427,6 +448,13 @@ func TestRunnerBackoff(t *testing.T) {
 				t.Errorf("release %d delay = %s, want %s", i, rel.delay, want[i])
 			}
 		}
+		wantInterrupted := []interruptedCall{
+			{id: 1, worker: "worker-1", cause: "registry unavailable", retryIn: time.Minute},
+			{id: 1, worker: "worker-1", cause: "failed again", retryIn: time.Minute},
+		}
+		if got := src.interruptions(); !slices.Equal(got, wantInterrupted) {
+			t.Errorf("interruptions = %+v, want %+v", got, wantInterrupted)
+		}
 	})
 }
 
@@ -435,21 +463,26 @@ func TestRunnerForgetsStaleFailures(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		r := NewRunner(RunnerOptions{Source: &fakeSource{}})
-		if got := r.recordFailure(1); got != 1 {
-			t.Fatalf("first failure of 1 = %d", got)
+		cause := errors.New("registry unavailable")
+		steps := []struct {
+			id           core.DeploymentID
+			cause        error
+			wait         time.Duration
+			wantCount    int
+			wantRepeated bool
+		}{
+			{id: 1, cause: cause, wantCount: 1},
+			{id: 1, cause: cause, wantCount: 2, wantRepeated: true},
+			{id: 1, cause: errors.New("registry timed out"), wantCount: 3},
+			{id: 2, cause: cause, wait: failureMemory + time.Second, wantCount: 1},
+			{id: 1, cause: cause, wantCount: 1},
 		}
-		if got := r.recordFailure(1); got != 2 {
-			t.Fatalf("second failure of 1 = %d", got)
-		}
-		time.Sleep(failureMemory + time.Second)
-		if got := r.recordFailure(2); got != 1 {
-			t.Fatalf("first failure of 2 = %d", got)
-		}
-		if _, ok := r.failures[1]; ok {
-			t.Errorf("failures still tracks deployment 1 after %s: %v", failureMemory, r.failures)
-		}
-		if got := r.recordFailure(1); got != 1 {
-			t.Errorf("failure of 1 after it was forgotten = %d, want 1", got)
+		for i, step := range steps {
+			time.Sleep(step.wait)
+			count, repeated := r.recordFailure(step.id, step.cause)
+			if count != step.wantCount || repeated != step.wantRepeated {
+				t.Fatalf("step %d: recordFailure(%d, %q) = %d, %t; want %d, %t", i, step.id, step.cause, count, repeated, step.wantCount, step.wantRepeated)
+			}
 		}
 		if len(r.failures) != 2 {
 			t.Errorf("failures = %v, want two entries", r.failures)

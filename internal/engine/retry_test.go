@@ -642,7 +642,7 @@ func newWatchedRun(t *testing.T, pods []core.PodStatus, pollPods bool) *degraded
 		t.Fatalf("retry.New: %v", err)
 	}
 	r.h.sync.waitFn = func(ctx context.Context, revision string, digest core.Digest) (core.SyncStatus, error) {
-		return watcher.WaitSynced(ctx, target, revision, digest)
+		return watcher.WaitSynced(ctx, target, revision, digest, nil)
 	}
 	r.h.policy.decide = func(f engine.Failure) engine.Decision {
 		decision, err := policy.Decide(t.Context(), f)

@@ -71,6 +71,7 @@ type DeploymentStore interface {
 	StagingRun(ctx context.Context, id core.DeploymentID) (core.StagingRun, error)
 	ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error)
 	StagingLocations(ctx context.Context, finishedWithin time.Duration) ([]core.StagingLocation, error)
+	RecordNote(ctx context.Context, id core.DeploymentID, leaseHolder, message string, data json.RawMessage) error
 }
 
 type RetryState struct {
@@ -92,7 +93,7 @@ type PinWriter interface {
 }
 
 type SyncWatcher interface {
-	WaitSynced(ctx context.Context, t core.Target, revision string, digest core.Digest) (core.SyncStatus, error)
+	WaitSynced(ctx context.Context, t core.Target, revision string, digest core.Digest, observe func(core.SyncStatus)) (core.SyncStatus, error)
 	Check(ctx context.Context, t core.Target, revision string) (core.SyncStatus, error)
 	Health(ctx context.Context, t core.Target) (core.Health, error)
 }
