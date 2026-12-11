@@ -42,7 +42,14 @@ func Validate(pattern string) error {
 }
 
 func Match(pattern, name string) bool {
-	return matchSegments(strings.Split(pattern, "/"), strings.Split(name, "/"))
+	patternSegments := strings.Split(pattern, "/")
+	nameSegments := strings.Split(name, "/")
+	for n := 1; n <= len(nameSegments); n++ {
+		if matchSegments(patternSegments, nameSegments[:n]) {
+			return true
+		}
+	}
+	return false
 }
 
 func MatchAny(patterns []string, name string) bool {
