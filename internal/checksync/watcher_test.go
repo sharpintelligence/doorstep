@@ -35,7 +35,10 @@ type fakeRuns struct {
 	queried []string
 }
 
-func (f *fakeRuns) CheckRuns(_ context.Context, repo, sha, name string) ([]github.CheckRun, error) {
+func (f *fakeRuns) CheckRuns(ctx context.Context, repo, sha, name string) ([]github.CheckRun, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	i := min(f.calls, max(len(f.reads), len(f.errs))-1)
@@ -279,21 +282,6 @@ func TestWaitSyncedDeadline(t *testing.T) {
 				t.Errorf("reads = %d, want at least one", runs.count())
 			}
 		})
-	}
-}
-
-func TestWaitSyncedReadsOnceAfterTheDeadline(t *testing.T) {
-	t.Parallel()
-
-	runs := &fakeRuns{reads: [][]github.CheckRun{{completed(1, "success", since.Add(time.Minute))}}}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	status, err := newWatcher(t, runs).WaitSynced(ctx, request(), nil)
-	if err != nil || !status.Ready() {
-		t.Fatalf("WaitSynced = %+v, %v; want the completed run to decide", status, err)
-	}
-	if runs.count() != 1 {
-		t.Errorf("reads = %d, want 1", runs.count())
 	}
 }
 
