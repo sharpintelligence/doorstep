@@ -1,7 +1,7 @@
 # 0001: Go, and doorstep's core design
 
 - Status: Accepted
-- Date: 2026-12-06
+- Date: 2026-12-10
 
 ## Context
 
@@ -31,9 +31,9 @@ Go is the Argo ecosystem's language, client-go and go-github are the reference c
 
 Trade-off: less compile-time safety than Rust and more error-handling boilerplate.
 
-### 2. doorstep sits upstream of Argo CD and never writes deployment state to the cluster
+### 2. doorstep sits upstream of what applies deployments and never writes deployment state itself
 
-A hard invariant: git is the source of truth for what runs. Deployment state is which images run with which manifests and Argo CD sync state; doorstep changes it only through git. It never applies manifests, never changes workloads and never triggers or patches Argo CD syncs. Its Kubernetes access is read-only (get, list and watch on Argo CD Applications, plus the opt-in reads recorded in [ADR 0016](0016-validation-job-gate.md) for Jobs and [ADR 0017](0017-retry-before-rollback.md) for pods) except for one opt-in write ([ADR 0015](0015-migration-aware-releases.md)): before a migration release it may instantiate a backup whose spec is already in git, a Job from a named CronJob's job template or a CloudNativePG Backup of a declared cluster. doorstep never writes a spec of its own and never modifies existing objects. The one delete is of CloudNativePG Backup records doorstep itself created, labelled as its own, for the same cluster and app, completed, beyond the newest few; never another object, and never backup data, since deleting a Backup leaves its data in the object store. RBAC cannot restrict `create` to named objects, nor `list` or `delete` to labelled ones, so these rules are enforced by doorstep's code, and binding the role trusts doorstep with running pods in that namespace. Its only write targets are:
+A hard invariant: git is the source of truth for what runs. Deployment state is which images run with which manifests and Argo CD sync state, or for a promoted Compose stack on a host outside the cluster what that host runs; doorstep changes it only through git. It never applies manifests, never changes workloads and never triggers or patches Argo CD syncs. A push to a check-synced app's `deploy/<app>` starts the GitOps repository's own CI apply, which converges only reviewed, merged content and only the branch's head, so that repository's workflows are part of the trust boundary ([ADR 0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md)); doorstep holds no credential for the host and starts no workflow by any other means. Its Kubernetes access is read-only (get, list and watch on Argo CD Applications, plus the opt-in reads recorded in [ADR 0016](0016-validation-job-gate.md) for Jobs and [ADR 0017](0017-retry-before-rollback.md) for pods) except for one opt-in write ([ADR 0015](0015-migration-aware-releases.md)): before a migration release it may instantiate a backup whose spec is already in git, a Job from a named CronJob's job template or a CloudNativePG Backup of a declared cluster. doorstep never writes a spec of its own and never modifies existing objects. The one delete is of CloudNativePG Backup records doorstep itself created, labelled as its own, for the same cluster and app, completed, beyond the newest few; never another object, and never backup data, since deleting a Backup leaves its data in the object store. RBAC cannot restrict `create` to named objects, nor `list` or `delete` to labelled ones, so these rules are enforced by doorstep's code, and binding the role trusts doorstep with running pods in that namespace. Its only write targets are:
 
 - the GitOps repository (a commit, or a pull request doorstep merges itself; for promoted apps, creating `deploy/<app>` branches and commits on them through the Git Data API, never changing a workflow file, [ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md); for apps with staging, creating a dedicated orphan staging branch through the Git Data API and committing and deleting per-run parameter files on it directly, which a user-owned ApplicationSet renders into staging environments, [ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)),
 - GitHub commit statuses and deployments,
@@ -47,11 +47,11 @@ Inbound, every GitHub webhook is verified with HMAC-SHA256 against `X-Hub-Signat
 
 In pull request mode doorstep merges its own pull request once the GitOps repository's required checks pass, with the same GitHub App installation that commits in direct mode (contents and pull request write on the GitOps repository, nothing else). Waiting for a human merge would add a second approval; the approval is the merge on the app repository.
 
-Trade-off: doorstep cannot repair the cluster, so recovery is bounded by Argo CD's sync.
+Trade-off: doorstep cannot repair the cluster or a host, so recovery is bounded by Argo CD's sync, or for a check-synced app by the GitOps repository's CI.
 
 ### 3. Git is the source of truth
 
-The desired version is the image digest pinned in the GitOps repository at the Application's target revision, together with the `?ref=` of the app's remote manifests where `gitops.pin_source_ref` is set ([ADR 0005](0005-pin-commits-and-trailers.md)), or, for a promoted app, the content of the app's paths at `deploy/<app>` ([ADR 0026](0026-promoted-app-versions-and-blocks.md)); what runs is read from the Application's status. Images are pinned by digest, not tag. Postgres holds operational state (queue, locks, history, gate results) but the cluster is never reconciled from it.
+The desired version is the image digest pinned in the GitOps repository at the Application's target revision, together with the `?ref=` of the app's remote manifests where `gitops.pin_source_ref` is set ([ADR 0005](0005-pin-commits-and-trailers.md)), or, for a promoted app, the content of the app's paths at `deploy/<app>` ([ADR 0026](0026-promoted-app-versions-and-blocks.md)); what runs is read from the Application's status, or for a check-synced promoted app from the apply check run on its promotion commit ([ADR 0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md)). Images are pinned by digest, not tag. Postgres holds operational state (queue, locks, history, gate results) but the cluster is never reconciled from it.
 
 Rollback targets and blocks live in Postgres. Blocks are mirrored to git as `Doorstep-Block` and `Doorstep-Unblock` trailers on pin and promotion commits, an audit record that git history alone can show ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)); doorstep does not rebuild state from them, with one exception: when Postgres has no deployment of a promoted app, its blocks are rebuilt from the `deploy/<app>` log, because its deploy branch differs from `main` on purpose after a rollback and would otherwise promote the rolled-back change again ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)).
 
@@ -118,7 +118,7 @@ See decision 1.
 
 ### Negative
 
-- Recovery speed is bounded by Argo CD's sync.
+- Recovery speed is bounded by Argo CD's sync, or for a check-synced app by the GitOps repository's CI.
 - Postgres is required and is a second state store beside git.
 - Read-only access still needs a ServiceAccount and RBAC.
 - GitHub-only and Argo CD-only by design.

@@ -1,7 +1,7 @@
 # 0025: Promoted apps deploy through forward-only deploy branches
 
 - Status: Accepted
-- Date: 2026-12-08
+- Date: 2026-12-10
 
 ## Context
 
@@ -28,6 +28,8 @@ A promoted app is configured with `promote.paths`, one or more directories or fi
 
 The prod Application of a promoted app tracks the branch `deploy/<app>` instead of `main`. The name is fixed. doorstep never merges pull requests and never edits files for these apps; it writes commits to `deploy/<app>`. Apps doorstep does not manage keep tracking `main`.
 
+A promoted app with no Application, such as a Docker Compose stack on a host outside the cluster, is synced by a GitHub check run instead (`promote.sync.check`, [ADR 0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md)): the GitOps repository's CI applies each push to `deploy/<app>`, and doorstep reads the apply job's check run on the promotion commit. Everything in this ADR applies to such an app except what reads the Application: the source check, the watcher below, onboarding at the synced revision and the tracking window, retries, and the gates and staging that read Argo CD. ADR 0028 replaces those for it, and there a rollback always writes a commit.
+
 ### Promotion commits on a forward-only branch
 
 Each promotion is one commit on `deploy/<app>`:
@@ -42,7 +44,7 @@ Carrying `.github/workflows` forward means no doorstep write to `deploy/<app>` e
 
 doorstep writes the commit through the Git Data API: read the head of `deploy/<app>`, create the commit with that head as parent, then update the ref with `force: false`. The fast-forward-only update is the compare-and-set: if the branch moved since it was read, GitHub refuses the update. Before every attempt (the first, and each retry after a refusal, a timeout or a crash) doorstep reads the head and checks whether it is already this deployment's commit: its `Doorstep-Deployment` and `Doorstep-App-Commit` trailers match the deployment and its committer time is not earlier than the deployment's move to `pinning`, so a commit from before a database restore that reused the deployment id does not match. If it is, the commit was written and the attempt ends. Otherwise doorstep builds on the head it read, unless that head is foreign (see below), a bounded number of times. A commit left unreferenced by a failed attempt is harmless. doorstep never force-pushes `deploy/<app>` and never deletes it.
 
-A rollback is another forward commit whose tree is the rollback target's promoted `main` tree, built the same way. A rollback whose target tree equals the current head's tree writes no commit, as a pin rollback to an already pinned digest writes none ([ADR 0005](0005-pin-commits-and-trailers.md)), and waits for the head it found instead. Pending `Doorstep-Block` and `Doorstep-Unblock` trailers ride on the app's next promotion commit, with no empty commits ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)).
+A rollback is another forward commit whose tree is the rollback target's promoted `main` tree, built the same way. For an Argo CD-synced app, a rollback whose target tree equals the current head's tree writes no commit, as a pin rollback to an already pinned digest writes none ([ADR 0005](0005-pin-commits-and-trailers.md)), and waits for the head it found instead. Pending `Doorstep-Block` and `Doorstep-Unblock` trailers ride on the app's next promotion commit, with no empty commits ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)).
 
 ### The branch log and losing Postgres
 
@@ -50,7 +52,7 @@ A rollback is another forward commit whose tree is the rollback target's promote
 
 ### Deployments, states and the queue
 
-A promoted app's deployments use the existing kinds and states ([ADR 0002](0002-rollback-is-a-new-deployment.md)). `resolving` reads the candidate `main` commit and its tree and applies the block check ([ADR 0026](0026-promoted-app-versions-and-blocks.md)); `pinning` writes the promotion commit; `syncing` and `verifying` are unchanged. With staging enabled, a deploy goes `resolving → staging → pinning`: the staging candidate is the merged `main` commit, rendered from the GitOps repository at that commit into a temporary namespace, and the promotion commit is written only after staging passes ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md), decision 1). Staging stays opt-in, and cluster-scoped promoted apps leave it off. Queueing, batching (the newest candidate wins), urgent deploys, freeze locks, before gates, after gates, retries ([ADR 0017](0017-retry-before-rollback.md)) and automatic rollback ([ADR 0020](0020-automatic-rollback.md)) apply as for image apps. So does flagging a release that cannot be rolled back safely (`migrations`, [ADR 0015](0015-migration-aware-releases.md)), for upgrades that change CRDs or migrate an operator's or Argo CD's state: the paths and the commits whose trailer or label counts are limited to those that change the app's paths, and a flagged promotion needs a confirmed rollback, is never rolled back automatically, and runs a `when: migration` backup gate. A manual deploy names a commit on `main`.
+A promoted app's deployments use the existing kinds and states ([ADR 0002](0002-rollback-is-a-new-deployment.md)). `resolving` reads the candidate `main` commit and its tree and applies the block check ([ADR 0026](0026-promoted-app-versions-and-blocks.md)); `pinning` writes the promotion commit; `syncing` and `verifying` are unchanged. With staging enabled, a deploy goes `resolving → staging → pinning`: the staging candidate is the merged `main` commit, rendered from the GitOps repository at that commit into a temporary namespace, and the promotion commit is written only after staging passes ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md), decision 1). Staging stays opt-in, and cluster-scoped promoted apps leave it off. Queueing, batching (the newest candidate wins), urgent deploys, freeze locks, before gates, after gates, retries ([ADR 0017](0017-retry-before-rollback.md)) and automatic rollback ([ADR 0020](0020-automatic-rollback.md)) apply as for image apps, except that a check-synced app is never retried and its rollback eligibility follows [ADR 0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md). So does flagging a release that cannot be rolled back safely (`migrations`, [ADR 0015](0015-migration-aware-releases.md)), for upgrades that change CRDs or migrate an operator's or Argo CD's state: the paths and the commits whose trailer or label counts are limited to those that change the app's paths, and a flagged promotion needs a confirmed rollback, is never rolled back automatically, and runs a `when: migration` backup gate. A manual deploy names a commit on `main`.
 
 ### Which changes promote
 
@@ -70,7 +72,7 @@ The checks a candidate must pass are the GitOps repository's own CI on the `main
 
 ### The Argo CD watcher
 
-For a promoted app, the watcher considers the Application's sources whose `targetRevision` is `deploy/<app>`. The deploy is reached when the revision Argo CD reports for them is exactly the deployment's promotion commit or, for a rollback that wrote no commit, the head it found. The "revision contains the pin commit" rule is not used: on `deploy/<app>` a descendant of the promotion commit is a later promotion, a rollback or a write by someone else, none of which is this deployment's version. If the branch head moves past the promotion commit by a write doorstep did not make, the deploy is not reached and fails at its sync deadline with a reason naming the foreign head.
+For an Argo CD-synced promoted app, the watcher considers the Application's sources whose `targetRevision` is `deploy/<app>`. The deploy is reached when the revision Argo CD reports for them is exactly the deployment's promotion commit or, for a rollback that wrote no commit, the head it found. The "revision contains the pin commit" rule is not used: on `deploy/<app>` a descendant of the promotion commit is a later promotion, a rollback or a write by someone else, none of which is this deployment's version. If the branch head moves past the promotion commit by a write doorstep did not make, the deploy is not reached and fails at its sync deadline with a reason naming the foreign head.
 
 ### Writes doorstep did not make
 
@@ -78,7 +80,7 @@ A head of `deploy/<app>` that is neither a commit doorstep wrote nor the onboard
 
 ### Onboarding and leaving
 
-When a promoted app is configured and `deploy/<app>` does not exist, doorstep creates it with `POST /git/refs` at the `main` commit the prod Application last synced, read from the Application's status, or at the head of `main` when the status names no commit of `main`. The new ref points at an existing commit and brings in no new commits.
+When an Argo CD-synced promoted app is configured and `deploy/<app>` does not exist, doorstep creates it with `POST /git/refs` at the `main` commit the prod Application last synced, read from the Application's status, or at the head of `main` when the status names no commit of `main`. The new ref points at an existing commit and brings in no new commits.
 
 Until doorstep observes that the Application's sources track `deploy/<app>`, it queues no promotions for the app and keeps the branch level with what runs: whenever the Application syncs a newer `main` commit, doorstep writes a commit with subject `track(<app>): <owner/repo>@<12 hex>`, that commit's tree (with `.github/workflows` carried forward) and the `Doorstep-App` and `Doorstep-App-Commit` trailers. Merges to the app's paths in that window reach the cluster from `main` as before, and when the switch lands Argo CD finds the content it already runs. The newest commit written before the switch is the onboarding commit, the first baseline for candidacy. No deployment is recorded for any of it, so the app has no rollback target until its first promotion. A merge that lands between doorstep's last observation and the switch can be undone in the cluster by the switch; it is then a candidate and is promoted through the queue: the poller hands the head of `main` in once the switch is observed, and with polling disabled the onboarding pass hands it in.
 
