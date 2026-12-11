@@ -404,6 +404,16 @@ func TestMigrationPathsFlagRelease(t *testing.T) {
 			wantCommits: 1,
 		},
 		{
+			name:   "migration path naming a directory",
+			policy: intake.MigrationPolicy{Paths: []string{"db/migrations"}},
+			setup: func(h *migrationHarness) {
+				since(h)
+				h.changes.set(shaBase, shaA, github.ComparisonAhead, changed("main.go", "db/migrations/0012_add_column.sql")...)
+			},
+			wantReason: "changed db/migrations/0012_add_column.sql", wantCompares: 1,
+			wantCommits: 1,
+		},
+		{
 			name:   "migration file renamed away",
 			policy: pathsOnly,
 			setup: func(h *migrationHarness) {
