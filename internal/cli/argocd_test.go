@@ -50,6 +50,13 @@ apps:
       application: shop-prod
       namespace: apps
       sync_timeout: 20m
+  - name: datastore
+    source:
+      repo: example-user/homelab
+    promote:
+      paths: [compose/datastore]
+      sync:
+        check: converge / apply
 `
 
 func TestArgoCDStatusCommand(t *testing.T) {
@@ -122,7 +129,13 @@ func TestArgoCDStatusCommand(t *testing.T) {
 			name:     "unknown app",
 			args:     []string{"wiki"},
 			wantCode: 1,
-			wantErr:  `unknown app "wiki" (configured: blog, shop)`,
+			wantErr:  `unknown app "wiki" (configured: blog, shop, datastore)`,
+		},
+		{
+			name:     "app synced by a check run",
+			args:     []string{"datastore"},
+			wantCode: 1,
+			wantErr:  `app datastore has no Argo CD Application: it is synced by the check run "converge / apply" (promote.sync.check)`,
 		},
 		{
 			name:     "application missing",

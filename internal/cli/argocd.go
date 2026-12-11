@@ -141,6 +141,9 @@ func newArgoCDStatusCommand(lookupEnv LookupEnv) *cobra.Command {
 			if !ok {
 				return fmt.Errorf("unknown app %q (configured: %s)", args[0], appNames(catalog))
 			}
+			if app.CheckSynced() {
+				return fmt.Errorf("app %s has no Argo CD Application: it is synced by the check run %q (promote.sync.check)", app.Name, app.Promote.Sync.Check)
+			}
 			logger, err := logging.New(cmd.ErrOrStderr(), "warn", logging.FormatText)
 			if err != nil {
 				return err

@@ -42,12 +42,16 @@ func TestWebApps(t *testing.T) {
 		t.Fatalf("Parse: %v", err)
 	}
 	got := webApps(file.Catalog())
-	if len(got) != 2 {
+	if len(got) != 3 {
 		t.Fatalf("webApps = %+v", got)
 	}
 	want := web.App{Name: "shop", Target: core.AppTarget("shop"), Repository: got[1].Repository, Branch: got[1].Branch, GitOpsRepository: "example-user/homelab", ArgoCDApplication: "apps/shop-prod"}
 	if got[1] != want || got[1].Repository == "" || got[1].Branch == "" {
 		t.Fatalf("webApps[1] = %+v, want %+v", got[1], want)
+	}
+	checkSynced := web.App{Name: "datastore", Target: core.AppTarget("datastore"), Repository: "example-user/homelab", Branch: "main", Promoted: true}
+	if got[2] != checkSynced {
+		t.Errorf("webApps[2] = %+v, want %+v without an Argo CD Application", got[2], checkSynced)
 	}
 }
 

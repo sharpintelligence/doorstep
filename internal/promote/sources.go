@@ -18,6 +18,9 @@ func (s *Service) CheckApplication(ctx context.Context, t core.Target) error {
 	if !ok {
 		return fmt.Errorf("%w: %s is not a promoted app", ErrUnpromotable, t)
 	}
+	if app.CheckSynced {
+		return nil
+	}
 	sources, err := s.applications.Sources(ctx, t)
 	if err != nil {
 		return err

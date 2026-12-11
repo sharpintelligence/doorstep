@@ -29,7 +29,7 @@ Constraints:
 
 ### A promoted app synced by a check run
 
-A promoted app ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)) is synced either by an Argo CD Application (`argocd`, as before) or by a GitHub check run (`promote.sync.check: <name>`, with `promote.sync.timeout`). The two are exclusive. For a check-synced app, ADR 0025 and [ADR 0026](0026-promoted-app-versions-and-blocks.md) apply unchanged in the branch, the promotion commits and their trailers, candidacy, blocks rebuilt from the branch log, foreign heads, `migrations`, queueing, freeze locks and before gates, with the differences below. The check of the sources an Application reads has no Application and does not run.
+A promoted app ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)) is synced either by an Argo CD Application (`argocd`, as before) or by a GitHub check run (`promote.sync.check: <name>`, with `promote.sync.timeout`, which defaults to 10 minutes like `argocd.sync_timeout`). The two are exclusive. For a check-synced app, ADR 0025 and [ADR 0026](0026-promoted-app-versions-and-blocks.md) apply unchanged in the branch, the promotion commits and their trailers, candidacy, blocks rebuilt from the branch log, foreign heads, `migrations`, queueing, freeze locks and before gates, with the differences below. The check of the sources an Application reads has no Application and does not run.
 
 ### What applies a promotion
 
@@ -56,7 +56,7 @@ Three things a converge uses stay outside `deploy/<app>` and reach the host from
 
 ### How doorstep learns the stack is synced
 
-doorstep reads check runs on exactly the deployment's promotion commit through the Checks API it already uses for `required_checks`. It counts only check runs created by the GitHub Actions app, named `promote.sync.check`, and started no earlier than one minute before the deployment's move to `pinning`, which allows for clock skew between GitHub and doorstep. The newest such run decides:
+doorstep reads check runs on exactly the deployment's promotion commit through the Checks API it already uses for `required_checks`. It counts only check runs created by the GitHub Actions app, named `promote.sync.check`, and started no earlier than one minute before the deployment's move to `pinning`, which allows for clock skew between GitHub and doorstep. The newest such run, by start time and then by run id, decides:
 
 - `success`: the deploy is reached;
 - `failure` or `timed_out`: the converge failed in the apply job;
@@ -65,11 +65,11 @@ doorstep reads check runs on exactly the deployment's promotion commit through t
 
 A check run on a descendant of the promotion commit does not count. For a check-synced app a rollback always writes a commit, even when the target's tree equals the head's, so every rollback gets a fresh converge and a fresh check run instead of an old one on the head.
 
-doorstep does not retry a check-synced sync: the retries of [ADR 0017](0017-retry-before-rollback.md) re-observe Argo CD and pods, and nothing here can be observed again without a new converge. Re-running the apply job from GitHub before the deadline makes a newer check run on the same commit, and the head check keeps that safe. A failure of the apply job is version-caused and eligible for automatic rollback ([ADR 0020](0020-automatic-rollback.md)). A deadline with no completed apply run is transient, and so is one where only runs that are not results completed. That covers a trigger that never fired, a refused tree, a runner that never started, a fault before the converge and a CI outage, and none of them is eligible, so a CI outage does not turn into a failed deploy plus a failed rollback.
+doorstep does not retry a check-synced sync: the retries of [ADR 0017](0017-retry-before-rollback.md) re-observe Argo CD and pods, and nothing here can be observed again without a new converge. Re-running the apply job from GitHub before the deadline makes a newer check run on the same commit, and the head check keeps that safe. A failure of the apply job is version-caused (decision `version_caused`) and eligible for automatic rollback ([ADR 0020](0020-automatic-rollback.md)). A deadline with no completed apply run is transient (decision `not_retryable`), and so is one where only runs that are not results completed. That covers a trigger that never fired, a refused tree, a runner that never started, a fault before the converge and a CI outage, and none of them is eligible, so a CI outage does not turn into a failed deploy plus a failed rollback.
 
 ### Gates that apply
 
-What a check-synced app runs is visible to doorstep only through the check run and through metrics. Configuration validation refuses the gates and settings that read Argo CD or Kubernetes objects for it: `health`, `soak` and `job`, staging ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)), whose second copy on the same host and ports would collide, and pod diagnostics. Its after gates are `prometheus` and `external`. Watching a stack for a while after it starts is the prometheus gate's `initial_delay` and `success_threshold`: blackbox probes of the stack's endpoints, the host exporter's `up` and the stack's own metrics. `backup`, `lock`, `schedule` and `external` work as before gates.
+What a check-synced app runs is visible to doorstep only through the check run and through metrics. Configuration validation refuses the gates and settings that read Argo CD or Kubernetes objects for it: `argocd`, `health`, `soak` and `job`, and staging ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)), whose second copy on the same host and ports would collide. It also refuses `retry`, since such a sync is never retried. Pod diagnostics is a server-wide setting, so it is not refused; it never reads a check-synced app, whose failures are classified without pods. Its after gates have no default, and they are `prometheus` and `external`. Watching a stack for a while after it starts is the prometheus gate's `initial_delay` and `success_threshold`: blackbox probes of the stack's endpoints, the host exporter's `up` and the stack's own metrics. `backup`, `lock`, `schedule` and `external` work as before gates.
 
 ### Rollback and flagged releases
 

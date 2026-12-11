@@ -27,7 +27,7 @@ Settings come from, highest first: command-line flags, `DOORSTEP_*` environment 
 | `DOORSTEP_REGISTRY_CREDENTIALS_FILE` | `--registry-credentials-file` | `registry.credentials_file` | none | Docker `config.json` for private registries ([below](#registry-credentials)). |
 | `DOORSTEP_KUBECONFIG` | `--kubeconfig` | `kubernetes.kubeconfig` | in-cluster | Kubeconfig for reading Argo CD. `$KUBECONFIG` and `~/.kube/config` are never used. |
 | `DOORSTEP_KUBE_CONTEXT` | `--kube-context` | `kubernetes.context` | `current-context` | Needs a kubeconfig. |
-| `DOORSTEP_KUBE_POD_DIAGNOSTICS` | | `kubernetes.pod_diagnostics` | `false` | Read pods of a failing deploy to tell a bad node from a bad version, and end a deploy's sync wait once its new pods crash-loop for a minute ([install.md](install.md#argo-cd-access)). |
+| `DOORSTEP_KUBE_POD_DIAGNOSTICS` | | `kubernetes.pod_diagnostics` | `false` | Read pods of a failing deploy to tell a bad node from a bad version, and end a deploy's sync wait once its new pods crash-loop for a minute ([install.md](install.md#argo-cd-access)). Never reads an app synced by `promote.sync.check`. |
 | `DOORSTEP_STAGED` | `--staged` | | `false` | Staged copy of doorstep ([staging.md](staging.md)): serves the UI, API and health endpoints from the database and refuses writes with `403`. Runs no deployment worker, intake, poller, staging sweep, mirrors or notifier, and connects to no GitHub, registry, Kubernetes, Prometheus, sign-in provider or notification endpoint. |
 | `DOORSTEP_LOCK_REMINDER_INTERVAL` | | `locks.reminder_interval` | `24h` | Remind about held freeze locks; `0s` disables. |
 
@@ -265,12 +265,14 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `pin.yaml.path` | | Dot path to the value; numbers index lists (`spec.template.spec.containers.0.image`). |
 | `pin.yaml.format` | `digest` | `digest` writes `sha256:...`; `reference` writes `repository@sha256:...`. |
 | `promote.paths` | | Makes this a promoted app ([below](#promoted-apps)): directories or files in `source.repo` whose content is the app's version. |
+| `promote.sync.check` | | Sync the promoted app by a GitHub check run instead of an Argo CD Application: the full name of the apply job's check run, as GitHub shows it (`converge / apply` for a job `apply` in a reusable workflow called by a job `converge`) ([promoted-apps.md](promoted-apps.md#apps-synced-by-a-check-run)). |
+| `promote.sync.timeout` | `10m` | With `promote.sync.check`, how long a promotion waits for a completed apply run. |
 | `deploy.mode` | `commit` | `commit` pushes to `gitops.branch`; `pull_request` opens a pull request and squash-merges it once its checks pass. |
 | `deploy.max_batch` | `10` | Queued deploys collapsed into the newest, 1 to 100. |
-| `argocd.application` | app name | Application to wait for. Apps that share one deploy one at a time. |
-| `argocd.namespace` | `argocd` | Its namespace. |
-| `argocd.sync_timeout` | `10m` | Wait for synced and healthy, per attempt. With a `job` gate, must cover the Job too. |
-| `gates.before`, `gates.after` | `[checks]`, `[health]` | See [gates.md](gates.md); `[]` runs none. |
+| `argocd.application` | app name | Application to wait for. Apps that share one deploy one at a time. Not allowed with `promote.sync`. |
+| `argocd.namespace` | `argocd` | Its namespace. Not allowed with `promote.sync`. |
+| `argocd.sync_timeout` | `10m` | Wait for synced and healthy, per attempt. With a `job` gate, must cover the Job too. Not allowed with `promote.sync`. |
+| `gates.before`, `gates.after` | `[checks]`, `[health]` (no after gate with `promote.sync`) | See [gates.md](gates.md); `[]` runs none. |
 | `gates.staging` | `[{name: staging-health, type: health}]` with staging enabled | Gates run against the staging environment ([gates.md](gates.md#staging-gates)). Needs `staging.enabled`. |
 | `staging.enabled` | `false` | Run each deploy in a temporary namespace before the pin ([staging.md](staging.md)). Rollbacks never stage. The app name must be at most 37 characters. For a promoted app, staging runs the merged `main` commit before the promotion ([staging.md](staging.md#promoted-apps)). |
 | `staging.path` | required with staging | Staging overlay in `gitops.repo` (`source.repo` for a promoted app); must differ from `gitops.path`, and must not be or lie under any of `promote.paths`. |
@@ -316,6 +318,21 @@ apps:
       required_checks: [lint]
     promote:
       paths: [kubernetes/apps/ntfy, kubernetes/app-baseline]
+```
+
+With `promote.sync.check`, the app has no Argo CD Application: the GitOps repository's CI applies each push to `deploy/<app>`, for example to a Docker Compose host outside the cluster, and a promotion waits for that workflow's apply check run on exactly the promotion commit instead of an Argo CD sync ([promoted-apps.md](promoted-apps.md#apps-synced-by-a-check-run), [ADR 0028](decisions/0028-promoted-compose-stacks-converge-from-their-deploy-branch.md)). doorstep creates `deploy/<app>` at the head of `source.branch` and queues merges from the start. `argocd`, `retry`, `staging` and the `health`, `soak` and `job` gates are not allowed, since they read an Application or Kubernetes objects the app does not have or retry a sync doorstep cannot observe again; use `prometheus` and `external` after gates.
+
+```yaml
+apps:
+  - name: datastore
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [compose/datastore]
+      sync:
+        check: converge / apply
+        timeout: 20m
 ```
 
 #### Required checks

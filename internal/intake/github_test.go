@@ -106,6 +106,27 @@ func TestGitHubChecksErrors(t *testing.T) {
 	}
 }
 
+func TestGitHubCheckRuns(t *testing.T) {
+	t.Parallel()
+
+	srv, gh := newGitHub(t)
+	srv.Install("example-org", "gitops", 7)
+	srv.SetCheckRuns("example-org", "gitops", shaA,
+		githubtest.CheckRun{ID: 1, Name: "converge / apply", Status: "completed", Conclusion: "cancelled", StartedAt: "2026-02-03T04:05:06Z", AppSlug: "github-actions"},
+		githubtest.CheckRun{ID: 2, Name: "converge / apply", Status: "completed", Conclusion: "success", StartedAt: "2026-02-03T04:15:06Z", AppSlug: "github-actions"},
+		githubtest.CheckRun{ID: 3, Name: "lint", Status: "completed", Conclusion: "success", AppSlug: "github-actions"},
+	)
+	runs, err := gh.CheckRuns(t.Context(), "Example-Org/gitops", shaA, "converge / apply")
+	if err != nil {
+		t.Fatalf("CheckRuns: %v", err)
+	}
+	if len(runs) != 2 || runs[0].ID != 1 || runs[1].ID != 2 || runs[1].StartedAt != "2026-02-03T04:15:06Z" {
+		t.Errorf("CheckRuns = %+v, want every run of the name, earlier ones included", runs)
+	}
+	_, err = gh.CheckRuns(t.Context(), "example-org/private", shaA, "converge / apply")
+	assertGitHubError(t, err, github.ErrNotInstalled, 0)
+}
+
 func TestGitHubBranchHead(t *testing.T) {
 	t.Parallel()
 

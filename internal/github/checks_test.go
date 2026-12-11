@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -116,7 +117,7 @@ func TestListCheckRunsDecodesFields(t *testing.T) {
 	}
 }
 
-func TestCheckRunDecodesCompletedAt(t *testing.T) {
+func TestCheckRunDecodesTimes(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -127,7 +128,7 @@ func TestCheckRunDecodesCompletedAt(t *testing.T) {
 		{
 			name:    "finished but in_progress",
 			payload: `{"id": 138681794707, "name": "lint-manifests", "status": "in_progress", "conclusion": "success", "started_at": "2026-11-24T18:32:24Z", "completed_at": "2026-11-24T18:32:33Z"}`,
-			want:    CheckRun{ID: 138681794707, Name: "lint-manifests", Status: "in_progress", Conclusion: "success", CompletedAt: "2026-11-24T18:32:33Z"},
+			want:    CheckRun{ID: 138681794707, Name: "lint-manifests", Status: "in_progress", Conclusion: "success", StartedAt: "2026-11-24T18:32:24Z", CompletedAt: "2026-11-24T18:32:33Z"},
 		},
 		{
 			name:    "running",
@@ -339,5 +340,32 @@ func TestListCheckRunsNamed(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestListAllCheckRunsNamed(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.srv.Install("acme", "app", 1)
+	f.srv.SetCheckRuns("acme", "app", checksSHA,
+		githubtest.CheckRun{ID: 1, Name: "converge / apply", Status: "completed", Conclusion: "cancelled", StartedAt: "2026-01-02T03:04:05Z", AppSlug: "github-actions"},
+		githubtest.CheckRun{ID: 2, Name: "converge / apply", Status: "in_progress", StartedAt: "2026-01-02T03:10:00Z", AppSlug: "github-actions"},
+		githubtest.CheckRun{ID: 3, Name: "lint", Status: "completed", Conclusion: "success"},
+	)
+
+	got, err := f.repoClient(t, "acme", "app").ListAllCheckRunsNamed(t.Context(), "acme", "app", checksSHA, "converge / apply")
+	if err != nil {
+		t.Fatalf("ListAllCheckRunsNamed: %v", err)
+	}
+	want := []CheckRun{
+		{ID: 1, Name: "converge / apply", Status: "completed", Conclusion: "cancelled", StartedAt: "2026-01-02T03:04:05Z", App: AppRef{Slug: "github-actions"}},
+		{ID: 2, Name: "converge / apply", Status: "in_progress", StartedAt: "2026-01-02T03:10:00Z", App: AppRef{Slug: "github-actions"}},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("ListAllCheckRunsNamed = %+v, want %+v", got, want)
+	}
+	if _, err := f.repoClient(t, "acme", "app").ListAllCheckRunsNamed(t.Context(), "acme", "app", checksSHA, ""); err == nil || !strings.Contains(err.Error(), "check name") {
+		t.Errorf("ListAllCheckRunsNamed with no name error = %v, want a check name error", err)
 	}
 }

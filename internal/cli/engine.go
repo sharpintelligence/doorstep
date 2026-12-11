@@ -99,6 +99,10 @@ func newEngine(in engineInput) (engineWiring, error) {
 	if err != nil {
 		return engineWiring{}, err
 	}
+	sync, err := newSyncWatchers(in.catalog, in.watcher, intake.GitHub{Clients: in.githubApp}, in.logger)
+	if err != nil {
+		return engineWiring{}, err
+	}
 	e, err := engine.New(engine.Options{
 		Store:    engineStore{store: in.store},
 		Resolver: digestResolver{resolver: registry.New(resolverOpts), logger: in.logger},
@@ -107,7 +111,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 			targets: targets,
 		},
 		Promoter:  enginePromoter(in.writer, in.promotions),
-		Sync:      in.watcher,
+		Sync:      sync,
 		Shared:    sharedApplications{apps: in.apps, failures: in.store},
 		Gates:     evaluator,
 		Blocks:    in.blocks,

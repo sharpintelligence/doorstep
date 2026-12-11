@@ -123,6 +123,7 @@ func (p promoter) Promote(ctx context.Context, req engine.PromoteRequest) (engin
 		Unblocks:         req.Trailers.UnblockedCommits,
 		Since:            req.Since,
 		BuildOnForeign:   d.Source == core.SourceAPI || d.Source == core.SourceCLI,
+		AlwaysCommit:     app.CheckSynced,
 	})
 	if err != nil {
 		return engine.PinResult{}, classifyPromoteError(err)

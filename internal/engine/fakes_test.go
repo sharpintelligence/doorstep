@@ -94,6 +94,9 @@ func (s *fakeStore) add(d core.Deployment) core.Deployment {
 	}
 	s.deployments[d.ID] = d
 	s.entered[enteredKey{d.ID, d.State}] = now
+	if d.State == core.StateSyncing || d.State == core.StateVerifying {
+		s.entered[enteredKey{d.ID, core.StatePinning}] = now
+	}
 	return d
 }
 
@@ -478,6 +481,7 @@ func (p *fakePins) abandoned() []engine.PinRequest {
 type waitCall struct {
 	revision string
 	digest   core.Digest
+	since    time.Time
 	timeout  time.Duration
 }
 
@@ -493,8 +497,9 @@ type fakeSync struct {
 	checks  int
 }
 
-func (s *fakeSync) WaitSynced(ctx context.Context, _ core.Target, revision string, digest core.Digest, observe func(core.SyncStatus)) (core.SyncStatus, error) {
-	call := waitCall{revision: revision, digest: digest}
+func (s *fakeSync) WaitSynced(ctx context.Context, req engine.SyncRequest, observe func(core.SyncStatus)) (core.SyncStatus, error) {
+	revision, digest := req.Revision, req.Digest
+	call := waitCall{revision: revision, digest: digest, since: req.Since}
 	if deadline, ok := ctx.Deadline(); ok {
 		call.timeout = time.Until(deadline)
 	}
@@ -511,7 +516,8 @@ func (s *fakeSync) WaitSynced(ctx context.Context, _ core.Target, revision strin
 	return syncedStatus(), nil
 }
 
-func (s *fakeSync) Check(_ context.Context, _ core.Target, revision string) (core.SyncStatus, error) {
+func (s *fakeSync) Check(_ context.Context, req engine.SyncRequest) (core.SyncStatus, error) {
+	revision := req.Revision
 	s.mu.Lock()
 	s.checked = append(s.checked, revision)
 	fn := s.checkFn

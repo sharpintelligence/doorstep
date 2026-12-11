@@ -271,24 +271,37 @@ func (e *Engine) syncElapsed(ctx context.Context, d core.Deployment) (time.Durat
 }
 
 func (e *Engine) awaitSync(ctx context.Context, d core.Deployment, revision string, wait time.Duration) (core.SyncStatus, error) {
-	waitCtx, cancel := context.WithTimeoutCause(ctx, wait, errSyncDeadline)
-	var digest core.Digest
-	if d.Kind == core.KindDeploy {
-		digest = d.Digest
+	req, err := e.syncRequest(ctx, d, revision)
+	if err != nil {
+		return core.SyncStatus{}, err
 	}
-	status, err := e.sync.WaitSynced(waitCtx, d.Target, revision, digest, e.argoCDNotes(ctx, d, revision).observe)
+	waitCtx, cancel := context.WithTimeoutCause(ctx, wait, errSyncDeadline)
+	status, err := e.sync.WaitSynced(waitCtx, req, e.argoCDNotes(ctx, d, revision).observe)
 	ownDeadline := errors.Is(context.Cause(waitCtx), errSyncDeadline)
 	cancel()
 	if err == nil || ctx.Err() != nil || !ownDeadline {
 		return status, err
 	}
-	return e.finalCheck(ctx, d, revision, status)
+	return e.finalCheck(ctx, req, status)
 }
 
-func (e *Engine) finalCheck(ctx context.Context, d core.Deployment, revision string, last core.SyncStatus) (core.SyncStatus, error) {
+func (e *Engine) syncRequest(ctx context.Context, d core.Deployment, revision string) (SyncRequest, error) {
+	req := SyncRequest{Target: d.Target, Revision: revision}
+	if d.Kind == core.KindDeploy {
+		req.Digest = d.Digest
+	}
+	pinning, err := e.store.TimeInState(ctx, d.ID, core.StatePinning)
+	if err != nil {
+		return req, fmt.Errorf("read when deployment %d started pinning: %w", d.ID, err)
+	}
+	req.Since = e.now().Add(-pinning)
+	return req, nil
+}
+
+func (e *Engine) finalCheck(ctx context.Context, req SyncRequest, last core.SyncStatus) (core.SyncStatus, error) {
 	checkCtx, cancel := context.WithTimeout(ctx, e.cleanupTimeout)
 	defer cancel()
-	status, err := e.sync.Check(checkCtx, d.Target, revision)
+	status, err := e.sync.Check(checkCtx, req)
 	switch {
 	case ctx.Err() != nil:
 		return last, ctx.Err()
@@ -296,7 +309,7 @@ func (e *Engine) finalCheck(ctx context.Context, d core.Deployment, revision str
 		return status, nil
 	case err == nil:
 		return status, fmt.Errorf("%w: %w", core.ErrSyncTimeout, errSyncDeadline)
-	case errors.Is(err, core.ErrSyncTargetNotFound), errors.Is(err, core.ErrSyncForbidden):
+	case errors.Is(err, core.ErrSyncTargetNotFound), errors.Is(err, core.ErrSyncForbidden), errors.Is(err, core.ErrSyncFailed):
 		return status, err
 	}
 	if last.Failure == nil {
@@ -364,6 +377,10 @@ func (e *Engine) failSync(ctx context.Context, d core.Deployment, status core.Sy
 	}
 	var summary string
 	switch {
+	case failure.Reason == core.SyncReasonCheckRunFailed:
+		summary = "the apply check run failed"
+	case failure.Reason == core.SyncReasonNoCheckRun:
+		summary = fmt.Sprintf("no apply check run completed within %s", timeout)
 	case errors.Is(err, core.ErrSyncFailed):
 		summary = "Argo CD sync failed"
 	case errors.Is(err, core.ErrSyncDegraded):

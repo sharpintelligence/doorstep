@@ -361,6 +361,20 @@ func TestPromoteRollsBackWithAForwardCommit(t *testing.T) {
 	if same.Changed || same.Commit.SHA != head {
 		t.Errorf("Promote(rollback to the carried tree) = %+v, want no commit and the head %s", same, head)
 	}
+
+	fresh := rollback
+	fresh.Deployment, fresh.AlwaysCommit = 7, true
+	written, err := f.writer.Promote(t.Context(), fresh)
+	if err != nil {
+		t.Fatalf("Promote a rollback that always commits: %v", err)
+	}
+	newHead, _ := f.repo.BranchSHA("deploy/ntfy")
+	if !written.Changed || written.Commit.SHA != newHead || newHead == head {
+		t.Errorf("Promote(rollback to the carried tree, always committing) = %+v, want a new commit on top of %s", written, head)
+	}
+	if tree, _ := f.repo.Tree("deploy/ntfy"); !maps.Equal(tree, map[string]string{".github/workflows/ci.yaml": "on: push\n", "apps/ntfy/values.yaml": "tag: v1\n"}) {
+		t.Errorf("deploy/ntfy tree after an always-committed rollback = %v, want the carried tree", tree)
+	}
 }
 
 func TestAnotherAppsPinCommitIsAnOrdinaryMainCommit(t *testing.T) {

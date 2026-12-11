@@ -152,7 +152,7 @@ func (c Catalog) Validate() error {
 func validatePromotedApplications(errs *[]error, apps []App) {
 	for i, a := range apps {
 		for j, other := range apps {
-			if i == j || (!a.Promoted() && !other.Promoted()) {
+			if i == j || (!a.Promoted() && !other.Promoted()) || a.CheckSynced() || other.CheckSynced() {
 				continue
 			}
 			if a.ArgoCD.Namespace == other.ArgoCD.Namespace && a.ArgoCD.Application == other.ArgoCD.Application {
@@ -322,14 +322,18 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 		r.addf("deploy.max_batch", "%d is out of range (want 1 to %d)", n, MaxMaxBatch)
 	}
 
-	r.check("argocd.application", validateDNSSubdomain(a.ArgoCD.Application))
-	if a.ArgoCD.Namespace == "" {
-		r.addf("argocd.namespace", "is required")
-	} else if !isDNSLabel(a.ArgoCD.Namespace) {
-		r.addf("argocd.namespace", "%q must be a DNS label", a.ArgoCD.Namespace)
-	}
-	if a.ArgoCD.SyncTimeout != nil && *a.ArgoCD.SyncTimeout <= 0 {
-		r.addf("argocd.sync_timeout", "must be positive")
+	if a.CheckSynced() {
+		validateCheckSync(r, a)
+	} else {
+		r.check("argocd.application", validateDNSSubdomain(a.ArgoCD.Application))
+		if a.ArgoCD.Namespace == "" {
+			r.addf("argocd.namespace", "is required")
+		} else if !isDNSLabel(a.ArgoCD.Namespace) {
+			r.addf("argocd.namespace", "%q must be a DNS label", a.ArgoCD.Namespace)
+		}
+		if a.ArgoCD.SyncTimeout != nil && *a.ArgoCD.SyncTimeout <= 0 {
+			r.addf("argocd.sync_timeout", "must be positive")
+		}
 	}
 
 	validateGates(r, a.Gates, servers)
@@ -387,6 +391,46 @@ func validatePromote(r reporter, a App) {
 			continue
 		}
 		seen[p] = i
+	}
+}
+
+func validateCheckSync(r reporter, a App) {
+	sync := a.Promote.Sync
+	switch {
+	case strings.TrimSpace(sync.Check) == "":
+		r.addf("promote.sync.check", "is required: the full name of the apply job's check run, such as %q", "converge / apply")
+	case strings.ContainsFunc(sync.Check, unicode.IsControl):
+		r.addf("promote.sync.check", "must not contain control characters")
+	case strings.TrimSpace(sync.Check) != sync.Check:
+		r.addf("promote.sync.check", "%q must not start or end with spaces", sync.Check)
+	}
+	if sync.Timeout != nil && *sync.Timeout <= 0 {
+		r.addf("promote.sync.timeout", "must be positive")
+	}
+	const noApplication = "not allowed with promote.sync; the app is synced by a check run and has no Argo CD Application"
+	for _, f := range []field{{"argocd.application", a.ArgoCD.Application}, {"argocd.namespace", a.ArgoCD.Namespace}} {
+		if f.value != "" {
+			r.addf(f.name, noApplication)
+		}
+	}
+	if a.ArgoCD.SyncTimeout != nil {
+		r.addf("argocd.sync_timeout", "not allowed with promote.sync; set promote.sync.timeout")
+	}
+	if a.Staging.Enabled {
+		r.addf("staging.enabled", noApplication+" to stage")
+	}
+	if a.Retry != nil {
+		r.addf("retry", "not allowed with promote.sync; a sync by a check run is never retried")
+	}
+	for _, phase := range []struct {
+		phase GatePhase
+		gates []Gate
+	}{{PhaseBefore, a.Gates.Before}, {PhaseStaging, a.Gates.Staging}, {PhaseAfter, a.Gates.After}} {
+		for i, gate := range phase.gates {
+			if slices.Contains([]GateType{GateHealth, GateSoak, GateJob}, gate.Type) {
+				r.addf(fmt.Sprintf("gates.%s[%d].type", phase.phase, i), "%s gates read an Argo CD Application or Kubernetes objects, which an app synced by promote.sync.check does not have; use prometheus or external gates", gate.Type)
+			}
+		}
 	}
 }
 

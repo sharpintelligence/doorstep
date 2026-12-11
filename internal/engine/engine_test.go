@@ -702,6 +702,22 @@ func TestHandleSyncFailures(t *testing.T) {
 			wantSync:   core.SyncReasonNotFound,
 		},
 		{
+			name:       "apply check run failed",
+			err:        fmt.Errorf("checksync: %w: check run concluded failure", core.ErrSyncFailed),
+			failure:    &core.SyncFailure{Reason: core.SyncReasonCheckRunFailed, Class: core.FailureVersion, Message: `check run "converge / apply" concluded failure`},
+			wantClass:  core.FailureVersion,
+			wantReason: []string{`the apply check run failed (check_run_failed): check run "converge / apply" concluded failure`},
+			wantSync:   core.SyncReasonCheckRunFailed,
+		},
+		{
+			name:       "no apply check run by the deadline",
+			err:        fmt.Errorf("%w: deadline", core.ErrSyncTimeout),
+			failure:    &core.SyncFailure{Reason: core.SyncReasonNoCheckRun, Class: core.FailureTransient, Message: `no check run "converge / apply" by GitHub Actions`},
+			wantClass:  core.FailureTransient,
+			wantReason: []string{`no apply check run completed within 10m0s (no_check_run): no check run "converge / apply" by GitHub Actions`},
+			wantSync:   core.SyncReasonNoCheckRun,
+		},
+		{
 			name:       "forbidden",
 			err:        fmt.Errorf("argocd: %w", core.ErrSyncForbidden),
 			failure:    &core.SyncFailure{Reason: core.SyncReasonForbidden, Class: core.FailureConfiguration, Message: "rbac"},
@@ -792,6 +808,25 @@ func TestHandleSyncResumesWithRemainingTime(t *testing.T) {
 	}
 }
 
+func TestHandleSyncWaitsForWhatStartedAfterPinning(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness()
+	d := h.store.add(in(core.StateSyncing, deploy()))
+	pinned := h.clock.Now()
+	h.clock.Advance(time.Hour)
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	waits := h.sync.waitCalls()
+	if len(waits) != 1 || !waits[0].since.Equal(pinned) {
+		t.Fatalf("WaitSynced calls = %+v, want one counting from the move to pinning at %s", waits, pinned)
+	}
+	if got := h.store.deployment(d.ID); got.State != core.StateVerifying && got.State != core.StateSucceeded {
+		t.Errorf("state = %s, want a sync that completed during an outage longer than the deadline to count", got.State)
+	}
+}
+
 func TestHandleSyncOwnDeadlineChecksOnceMore(t *testing.T) {
 	t.Parallel()
 
@@ -814,6 +849,15 @@ func TestHandleSyncOwnDeadlineChecksOnceMore(t *testing.T) {
 			},
 			wantState:  core.StateFailed,
 			wantReason: "within 10m0s (degraded): crashloop",
+		},
+		{
+			name: "the last read finds a failed apply check run",
+			check: func(string) (core.SyncStatus, error) {
+				return core.SyncStatus{Failure: &core.SyncFailure{Reason: core.SyncReasonCheckRunFailed, Class: core.FailureVersion, Message: "concluded failure"}},
+					fmt.Errorf("checksync: %w", core.ErrSyncFailed)
+			},
+			wantState:  core.StateFailed,
+			wantReason: "the apply check run failed (check_run_failed): concluded failure",
 		},
 		{
 			name:       "the last read fails",

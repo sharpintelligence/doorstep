@@ -47,7 +47,7 @@ func (s *Service) Onboard(ctx context.Context) error {
 
 func (s *Service) onboard(ctx context.Context, app App) error {
 	log := s.logger.With(slog.String("app", app.Target.App), slog.String("branch", app.Branch.Name()))
-	sources, err := s.applications.Sources(ctx, app.Target)
+	sources, err := s.sources(ctx, app)
 	if err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func (s *Service) onboard(ctx context.Context, app App) error {
 	if err := s.restore(ctx, app); err != nil {
 		return err
 	}
-	if tracksBranch(app, sources) {
+	if ready(app, sources) {
 		return s.handOff(ctx, app)
 	}
 	synced := syncedRevision(app, sources)

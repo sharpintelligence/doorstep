@@ -43,6 +43,14 @@ func (g GitHub) Checks(ctx context.Context, repository, sha string, names []stri
 	return s, nil
 }
 
+func (g GitHub) CheckRuns(ctx context.Context, repository, sha, check string) ([]github.CheckRun, error) {
+	client, owner, name, err := g.client(ctx, repository)
+	if err != nil {
+		return nil, fmt.Errorf("read check runs %q of %s@%s: %w", check, repository, sha, err)
+	}
+	return client.ListAllCheckRunsNamed(ctx, owner, name, sha, check)
+}
+
 func (g GitHub) BranchHead(ctx context.Context, repository, branch string) (string, error) {
 	client, owner, name, err := g.client(ctx, repository)
 	if err != nil {
