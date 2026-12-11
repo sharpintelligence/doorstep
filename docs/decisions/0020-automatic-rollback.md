@@ -1,7 +1,7 @@
 # 0020: Automatic rollback
 
 - Status: Accepted
-- Date: 2026-12-06
+- Date: 2026-12-10
 
 ## Context
 
@@ -10,7 +10,7 @@
 ## Decision
 
 1. Automatic rollback is opt-in per app with `auto_rollback: true`, off by default, with no other knobs.
-2. It triggers on exactly the failures whose event has `rollback_eligible: true`: a deploy that failed in `syncing` or `verifying` with a pin, with decision `version_caused` or `retries_exhausted`, or an after-gate failure of class `version`. Rollbacks are never eligible, which is the loop guard.
+2. It triggers on exactly the failures whose event has `rollback_eligible: true`: a deploy that failed in `syncing` or `verifying` with a pin, with decision `version_caused` or `retries_exhausted`, or an after-gate failure of class `version`. A promotion commit counts as a pin. For a promoted app synced by a check run, a failed apply run is version-caused and a sync deadline without a completed apply run is not eligible ([ADR 0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md)), so a CI outage does not trigger rollbacks that would need CI too. Rollbacks are never eligible, which is the loop guard.
 3. The decision lives in the engine, not the failure policy. `retry.Policy` stays pure judgement; there is no new `FailureAction`. In `failFinal`, an eligible failure of an app the optional `AutoRollbacker` port reports as enabled goes to `FailAndRollBack` instead of a plain transition.
 4. Failing the deploy, queuing the rollback, cancelling queued deploys of the blocked commit, creating the block and auditing are one transaction. `(*rollback.Service).Automatic` runs it under the app's row lock and calls back into the engine (`Fail func(RollbackPlan) (Transition, error)`) to build the failed transition once the outcome and rollback id are known, so the event schema stays in `engine` and the locked decision in `rollback`. A compare-and-set failure on the deploy undoes everything.
 5. The target is `LastSuccessfulDeployment` (newest succeeded, unblocked, with a digest; for a promoted app, the newest succeeded promotion whose `main` commit is not blocked, [ADR 0026](0026-promoted-app-versions-and-blocks.md); image deployments are never a promoted app's target). Outcomes when nothing is rolled back: `no_target` (no target); `same_version` (target digest equals the failing digest, and with `gitops.pin_source_ref` also its commit, or for a promoted app the target's version equals the failing version, so the premise that the new version caused the failure is false; nothing is blocked); `rollback_in_progress` (a rollback is already queued or running). Unlike a manual rollback, which skips the current version to reach the previous distinct one, the automatic path passes no exclusion, so it never blocks the last version known to work without a person deciding.
