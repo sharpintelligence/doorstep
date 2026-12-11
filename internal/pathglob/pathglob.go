@@ -44,12 +44,20 @@ func Validate(pattern string) error {
 func Match(pattern, name string) bool {
 	patternSegments := strings.Split(pattern, "/")
 	nameSegments := strings.Split(name, "/")
+	if !namesDirectory(patternSegments) {
+		return matchSegments(patternSegments, nameSegments)
+	}
 	for n := 1; n <= len(nameSegments); n++ {
 		if matchSegments(patternSegments, nameSegments[:n]) {
 			return true
 		}
 	}
 	return false
+}
+
+func namesDirectory(pattern []string) bool {
+	last := pattern[len(pattern)-1]
+	return last != anySegments && !strings.ContainsAny(last, `*?[\`)
 }
 
 func MatchAny(patterns []string, name string) bool {

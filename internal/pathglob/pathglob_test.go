@@ -40,8 +40,9 @@ func TestMatch(t *testing.T) {
 		{"stacks/db", "stacks/db", true},
 		{"stacks/db", "stacks/db2/compose.yaml", false},
 		{"stacks/db", "other/stacks/db/compose.yaml", false},
-		{"stacks/*", "stacks/db/nested/compose.yaml", true},
-		{"stacks/*", "stacks", false},
+		{"stacks/*", "stacks/db/nested/compose.yaml", false},
+		{".*", ".github/workflows/ci.yml", false},
+		{"*", "stacks/db/compose.yaml", false},
 		{"a/**/b", "a/x/b/c", true},
 		{"LICENSE", "LICENSE/extra", true},
 	}

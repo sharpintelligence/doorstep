@@ -29,6 +29,7 @@ func TestCheckNeverSkipsAChangeToMigrationPaths(t *testing.T) {
 		{name: "ignored file beside a migration path", files: []github.ChangedFile{{Path: "docs/a.md"}, {Path: "db/notes.md"}}, migration: []string{"db/**"}},
 		{name: "rename out of a migration path", files: []github.ChangedFile{{Path: "docs/old.md", PreviousPath: "db/old.md"}}, migration: []string{"db/**"}},
 		{name: "rename out of a migration path into a deployable path", files: []github.ChangedFile{{Path: "main.go", PreviousPath: "db/old.md"}}, migration: []string{"db/**"}},
+		{name: "migration path naming a directory", files: []github.ChangedFile{{Path: "db/notes.md"}}, migration: []string{"db"}},
 		{name: "no migration paths", files: []github.ChangedFile{{Path: "db/notes.md"}}, want: true},
 	}
 	for _, tt := range tests {
