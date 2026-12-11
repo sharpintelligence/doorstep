@@ -26,6 +26,7 @@ type CheckRun struct {
 	Name        string `json:"name"`
 	Status      string `json:"status"`
 	Conclusion  string `json:"conclusion"`
+	StartedAt   string `json:"started_at"`
 	CompletedAt string `json:"completed_at"`
 	HTMLURL     string `json:"html_url"`
 	App         AppRef `json:"app"`
@@ -74,12 +75,20 @@ func (c *Client) ListCheckRuns(ctx context.Context, owner, repo, sha string) ([]
 }
 
 func (c *Client) ListCheckRunsNamed(ctx context.Context, owner, repo, sha, name string) ([]CheckRun, error) {
+	return c.listCheckRunsNamed(ctx, owner, repo, sha, name, "latest")
+}
+
+func (c *Client) ListAllCheckRunsNamed(ctx context.Context, owner, repo, sha, name string) ([]CheckRun, error) {
+	return c.listCheckRunsNamed(ctx, owner, repo, sha, name, "all")
+}
+
+func (c *Client) listCheckRunsNamed(ctx context.Context, owner, repo, sha, name, filter string) ([]CheckRun, error) {
 	if strings.TrimSpace(name) == "" {
 		return nil, fmt.Errorf("list check runs for %s/%s@%s: check name must not be empty", owner, repo, sha)
 	}
 	r := commitResource{
 		owner: owner, repo: repo, sha: sha, resource: "check-runs",
-		query: "check_name=" + url.QueryEscape(name) + "&filter=latest&", what: "check runs named " + strconv.Quote(name),
+		query: "check_name=" + url.QueryEscape(name) + "&filter=" + filter + "&", what: "check runs named " + strconv.Quote(name),
 	}
 	return collectPages(ctx, c, r, func(p checkRunsPage) (int, []CheckRun) { return p.TotalCount, p.CheckRuns })
 }

@@ -92,9 +92,16 @@ type PinWriter interface {
 	SourceRef(ctx context.Context, d core.Deployment, revision string) (string, bool, error)
 }
 
+type SyncRequest struct {
+	Target   core.Target
+	Revision string
+	Digest   core.Digest
+	Since    time.Time
+}
+
 type SyncWatcher interface {
-	WaitSynced(ctx context.Context, t core.Target, revision string, digest core.Digest, observe func(core.SyncStatus)) (core.SyncStatus, error)
-	Check(ctx context.Context, t core.Target, revision string) (core.SyncStatus, error)
+	WaitSynced(ctx context.Context, req SyncRequest, observe func(core.SyncStatus)) (core.SyncStatus, error)
+	Check(ctx context.Context, req SyncRequest) (core.SyncStatus, error)
 	Health(ctx context.Context, t core.Target) (core.Health, error)
 }
 

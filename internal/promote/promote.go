@@ -24,6 +24,7 @@ type App struct {
 	Paths       []string
 	IgnorePaths []string
 	Statuses    bool
+	CheckSynced bool
 }
 
 func (a App) Covers(path string) bool {
@@ -189,11 +190,22 @@ func (s *Service) Baseline(ctx context.Context, t core.Target) (Baseline, error)
 	if err != nil {
 		return Baseline{}, err
 	}
-	sources, err := s.applications.Sources(ctx, t)
+	sources, err := s.sources(ctx, app)
 	if err != nil {
 		return Baseline{}, err
 	}
-	return Baseline{Head: head, Ready: tracksBranch(app, sources)}, nil
+	return Baseline{Head: head, Ready: ready(app, sources)}, nil
+}
+
+func (s *Service) sources(ctx context.Context, app App) ([]argocd.Source, error) {
+	if app.CheckSynced {
+		return nil, nil
+	}
+	return s.applications.Sources(ctx, app.Target)
+}
+
+func ready(app App, sources []argocd.Source) bool {
+	return app.CheckSynced || tracksBranch(app, sources)
 }
 
 type Change struct {

@@ -120,7 +120,9 @@ func (p *Policy) Decide(ctx context.Context, f engine.Failure) (engine.Decision,
 
 func (p *Policy) diagnose(ctx context.Context, logger *slog.Logger, f engine.Failure) Diagnosis {
 	in := Input{Failure: f}
-	in.Pods, in.PodsInspected = p.pods(ctx, logger, f.Deployment)
+	if f.Sync.Reason.Reobservable() {
+		in.Pods, in.PodsInspected = p.pods(ctx, logger, f.Deployment)
+	}
 	in.Earlier, in.Recent = p.diagnoses(ctx, logger, f.Deployment.ID)
 	return Classify(in)
 }
@@ -137,7 +139,7 @@ func (p *Policy) decisionReason(ctx context.Context, logger *slog.Logger, f engi
 	switch {
 	case verdict == core.FailureVersion:
 		return engine.DecisionVersionCaused
-	case verdict == core.FailureConfiguration:
+	case verdict == core.FailureConfiguration, !f.Sync.Reason.Reobservable():
 		return engine.DecisionNotRetryable
 	case !settings.Enabled:
 		return engine.DecisionRetriesDisabled

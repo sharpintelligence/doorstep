@@ -112,6 +112,8 @@ func (d Diagnosis) judged(verdict core.FailureClass, detail string) Diagnosis {
 
 func syncVerdict(sync core.SyncFailure) (core.FailureClass, string, bool) {
 	switch {
+	case !sync.Reason.Reobservable():
+		return sync.Reason.Class(true), cut(sync.Message), true
 	case sync.Reason == core.SyncReasonRepoUnreachable:
 		return core.FailureTransient, cut(sync.Message), true
 	case configurationReason(sync):

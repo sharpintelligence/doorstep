@@ -49,6 +49,7 @@ func (w appWiring) promote() promote.App {
 		Paths:       w.app.Promote.Paths,
 		IgnorePaths: w.app.Source.IgnorePatterns(),
 		Statuses:    w.app.Source.StatusesEnabled(),
+		CheckSynced: w.app.CheckSynced(),
 	}
 }
 
@@ -105,7 +106,7 @@ func (w appWiring) argocd() argocd.Application {
 }
 
 func (w appWiring) syncTimeout() time.Duration {
-	return w.app.ArgoCD.Timeout()
+	return w.app.SyncTimeout()
 }
 
 func (w appWiring) retry() retry.Settings {
@@ -138,12 +139,12 @@ func (c catalogApps) MaxBatch(app string) int {
 
 func (c catalogApps) SharedApplication(app string) (string, []string) {
 	a, ok := c[app]
-	if !ok {
+	if !ok || a.app.CheckSynced() {
 		return "", nil
 	}
 	var peers []string
 	for name, other := range c {
-		if name != app && other.app.ArgoCD.Namespace == a.app.ArgoCD.Namespace && other.app.ArgoCD.Application == a.app.ArgoCD.Application {
+		if name != app && !other.app.CheckSynced() && other.app.ArgoCD.Namespace == a.app.ArgoCD.Namespace && other.app.ArgoCD.Application == a.app.ArgoCD.Application {
 			peers = append(peers, name)
 		}
 	}
@@ -222,6 +223,9 @@ func promotedApps(catalog config.Catalog) []promote.App {
 func syncApplications(catalog config.Catalog) map[core.Target]argocd.Application {
 	apps := make(map[core.Target]argocd.Application, len(catalog.Apps))
 	for _, a := range catalog.Apps {
+		if a.CheckSynced() {
+			continue
+		}
 		w := appWiring{app: a}
 		apps[w.target()] = w.argocd()
 	}

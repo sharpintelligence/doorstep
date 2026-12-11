@@ -117,11 +117,35 @@ const (
 )
 
 type Promote struct {
-	Paths []string `yaml:"paths"`
+	Paths []string     `yaml:"paths"`
+	Sync  *PromoteSync `yaml:"sync"`
+}
+
+type PromoteSync struct {
+	Check   string    `yaml:"check"`
+	Timeout *Duration `yaml:"timeout"`
+}
+
+func (s PromoteSync) TimeoutOrDefault() time.Duration {
+	if s.Timeout == nil {
+		return core.DefaultSyncTimeout
+	}
+	return s.Timeout.Std()
 }
 
 func (a App) Promoted() bool {
 	return a.Promote != nil
+}
+
+func (a App) CheckSynced() bool {
+	return a.Promote != nil && a.Promote.Sync != nil
+}
+
+func (a App) SyncTimeout() time.Duration {
+	if a.CheckSynced() {
+		return a.Promote.Sync.TimeoutOrDefault()
+	}
+	return a.ArgoCD.Timeout()
 }
 
 func (a App) GitOpsRepo() RepoName {
@@ -597,7 +621,13 @@ func (a App) withDefaults() App {
 		for i, p := range a.Promote.Paths {
 			paths[i] = cleanRelative(p)
 		}
-		a.Promote = &Promote{Paths: paths}
+		promote := Promote{Paths: paths}
+		if a.Promote.Sync != nil {
+			sync := *a.Promote.Sync
+			sync.Timeout = new(Duration(sync.TimeoutOrDefault()))
+			promote.Sync = &sync
+		}
+		a.Promote = &promote
 	} else {
 		a.GitOps.Branch = orDefault(a.GitOps.Branch, DefaultBranch)
 		a.GitOps.Path = cleanRelative(a.GitOps.Path)
@@ -606,10 +636,12 @@ func (a App) withDefaults() App {
 	}
 	maxBatch := a.Deploy.BatchLimit()
 	a.Deploy.MaxBatch = &maxBatch
-	a.ArgoCD.Application = orDefault(a.ArgoCD.Application, a.Name)
-	a.ArgoCD.Namespace = orDefault(a.ArgoCD.Namespace, DefaultArgoCDNamespace)
-	a.ArgoCD.SyncTimeout = new(Duration(a.ArgoCD.Timeout()))
-	a.Gates = a.Gates.withDefaults(a.Staging.Enabled)
+	if !a.CheckSynced() {
+		a.ArgoCD.Application = orDefault(a.ArgoCD.Application, a.Name)
+		a.ArgoCD.Namespace = orDefault(a.ArgoCD.Namespace, DefaultArgoCDNamespace)
+		a.ArgoCD.SyncTimeout = new(Duration(a.ArgoCD.Timeout()))
+	}
+	a.Gates = a.Gates.withDefaults(a.Staging.Enabled, a.CheckSynced())
 	a.Staging = a.Staging.withDefaults(a.Promoted())
 	a.Notify = slices.Clone(a.Notify)
 	if a.Migrations != nil {
@@ -669,16 +701,20 @@ func (s Staging) withDefaults(promoted bool) Staging {
 	return s
 }
 
-func (g Gates) withDefaults(staging bool) Gates {
+func (g Gates) withDefaults(staging, checkSynced bool) Gates {
 	specs := gateSpecs()
 	var stagingFallback []Gate
 	if staging {
 		stagingFallback = []Gate{{Type: GateHealth, Name: StagingHealthGate}}
 	}
+	afterFallback := []Gate{{Type: GateHealth}}
+	if checkSynced {
+		afterFallback = nil
+	}
 	return Gates{
 		Before:  gatesWithDefaults(g.Before, []Gate{{Type: GateChecks}}, PhaseBefore, specs),
 		Staging: gatesWithDefaults(g.Staging, stagingFallback, PhaseStaging, specs),
-		After:   gatesWithDefaults(g.After, []Gate{{Type: GateHealth}}, PhaseAfter, specs),
+		After:   gatesWithDefaults(g.After, afterFallback, PhaseAfter, specs),
 	}
 }
 

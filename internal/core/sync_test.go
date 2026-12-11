@@ -109,6 +109,8 @@ func TestSyncFailureReasonClass(t *testing.T) {
 		{SyncReasonUnavailable, FailureTransient, FailureTransient},
 		{SyncReasonUntracked, FailureConfiguration, FailureConfiguration},
 		{SyncReasonRepoUnreachable, FailureTransient, FailureTransient},
+		{SyncReasonCheckRunFailed, FailureVersion, FailureVersion},
+		{SyncReasonNoCheckRun, FailureTransient, FailureTransient},
 		{"something_new", FailureUnknown, FailureUnknown},
 	}
 	for _, tt := range tests {
@@ -121,5 +123,20 @@ func TestSyncFailureReasonClass(t *testing.T) {
 				t.Errorf("Class(manual) = %s, want %s", got, tt.manual)
 			}
 		})
+	}
+}
+
+func TestSyncFailureReasonReobservable(t *testing.T) {
+	t.Parallel()
+
+	for _, reason := range []SyncFailureReason{SyncReasonNotObserved, SyncReasonDegraded, SyncReasonUnavailable, SyncReasonRepoUnreachable} {
+		if !reason.Reobservable() {
+			t.Errorf("%s.Reobservable() = false, want true", reason)
+		}
+	}
+	for _, reason := range []SyncFailureReason{SyncReasonCheckRunFailed, SyncReasonNoCheckRun} {
+		if reason.Reobservable() {
+			t.Errorf("%s.Reobservable() = true, want false", reason)
+		}
 	}
 }

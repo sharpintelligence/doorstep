@@ -125,6 +125,8 @@ const (
 	SyncReasonUnavailable     SyncFailureReason = "unavailable"
 	SyncReasonUntracked       SyncFailureReason = "untracked_revision"
 	SyncReasonRepoUnreachable SyncFailureReason = "repository_unreachable"
+	SyncReasonCheckRunFailed  SyncFailureReason = "check_run_failed"
+	SyncReasonNoCheckRun      SyncFailureReason = "no_check_run"
 )
 
 type FailureClass string
@@ -138,9 +140,9 @@ const (
 
 func (r SyncFailureReason) Class(automatedSync bool) FailureClass {
 	switch r {
-	case SyncReasonNotObserved, SyncReasonError, SyncReasonUnavailable, SyncReasonRepoUnreachable:
+	case SyncReasonNotObserved, SyncReasonError, SyncReasonUnavailable, SyncReasonRepoUnreachable, SyncReasonNoCheckRun:
 		return FailureTransient
-	case SyncReasonDegraded, SyncReasonStayedDegraded, SyncReasonCrashLooping:
+	case SyncReasonDegraded, SyncReasonStayedDegraded, SyncReasonCrashLooping, SyncReasonCheckRunFailed:
 		return FailureVersion
 	case SyncReasonNotFound, SyncReasonForbidden, SyncReasonUntracked:
 		return FailureConfiguration
@@ -154,6 +156,10 @@ func (r SyncFailureReason) Class(automatedSync bool) FailureClass {
 	default:
 		return FailureUnknown
 	}
+}
+
+func (r SyncFailureReason) Reobservable() bool {
+	return r != SyncReasonCheckRunFailed && r != SyncReasonNoCheckRun
 }
 
 type SyncFailure struct {

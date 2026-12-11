@@ -4,7 +4,7 @@ A promoted app is software that exists only in your GitOps repository: a Helm ch
 
 ## How it works
 
-Each promoted app has its own branch, `deploy/<app>`, in the GitOps repository, and its Argo CD Application tracks that branch instead of `main`. When a merge to `main` changes the app's content, doorstep queues it, runs the gates, then adds a commit to `deploy/<app>` carrying that merge's files and waits for Argo CD to sync exactly that commit. Argo CD still applies everything; doorstep never syncs or touches the cluster. Apps doorstep does not manage keep tracking `main`.
+Each promoted app has its own branch, `deploy/<app>`, in the GitOps repository, and its Argo CD Application tracks that branch instead of `main` (software outside the cluster can be [synced by a check run](#apps-synced-by-a-check-run) instead). When a merge to `main` changes the app's content, doorstep queues it, runs the gates, then adds a commit to `deploy/<app>` carrying that merge's files and waits for Argo CD to sync exactly that commit. Argo CD still applies everything; doorstep never syncs or touches the cluster. Apps doorstep does not manage keep tracking `main`.
 
 ## Examples
 
@@ -166,6 +166,70 @@ apps:
 ```
 
 Labels need the App's *Pull requests: read* permission on the repository.
+
+## Apps synced by a check run
+
+Software that does not run in the cluster, such as a Docker Compose stack on a host outside it, has no Argo CD Application. Such an app can still be a promoted app: the GitOps repository's own CI applies each push to `deploy/<app>`, and doorstep waits for that workflow's apply check run instead of an Argo CD sync. doorstep never runs anything on the host and holds no credential for it; it writes the same promotion commits as for any promoted app. The design is [ADR 0028](decisions/0028-promoted-compose-stacks-converge-from-their-deploy-branch.md).
+
+```yaml
+apps:
+  - name: datastore
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [compose/datastore]
+      sync:
+        check: converge / apply
+        timeout: 20m
+    migrations:
+      paths: ["compose/datastore/**"]
+    gates:
+      before:
+        - type: checks
+        - type: schedule
+          timezone: UTC
+          windows:
+            - {effect: allow, name: maintenance, cron: "0 2 * * 6", duration: 3h}
+      after:
+        - type: prometheus
+          name: datastore-up
+          query: min(probe_success{job="datastore"})
+          condition: "== 1"
+          no_data: fail
+          initial_delay: 2m
+          success_threshold: 3
+```
+
+### What the GitOps repository runs
+
+A workflow on every `deploy/<app>` push applies the commit. Keep the file on the branch a thin trigger that calls a reusable workflow on `main`, because promotions carry `.github/workflows` forward unchanged from the branch's earlier head. The reusable workflow should:
+
+- apply nothing unless the pushed commit is still the head of `deploy/<app>`, carries a `Doorstep-App-Commit` trailer (the onboarding commit has none), has the tree of that `main` commit outside `.github/workflows`, and the files under the app's paths were last changed on `main` by a merged pull request that doorstep did not author;
+- run the apply in one job whose check run is the name in `promote.sync.check`. GitHub names a called job's check run `<caller job> / <called job>`, and that full name is what doorstep matches;
+- fail that job only when the apply itself fails, and cancel the run when it applies nothing (the head moved, a lock wait ran out, the host could not be reached), so a fault a rollback would hit too never starts one;
+- end before `promote.sync.timeout`, and run only on runners that do not also run pull request jobs.
+
+Add the trigger file to `main` before the app's configuration: `deploy/<app>` starts with the workflow files of the commit it is created at.
+
+### How a promotion is judged
+
+doorstep reads the check runs on exactly the promotion commit, through the *Checks* permission it already uses for `required_checks`. It counts only runs created by GitHub Actions, named exactly `promote.sync.check`, and started no earlier than a minute before the deployment moved to `pinning`. The newest of them decides:
+
+| Newest run | Result |
+| --- | --- |
+| `success` | Synced; the after gates run. |
+| `failure` or `timed_out` | The deploy fails as `check_run_failed`, class `version`. It is eligible for `auto_rollback` unless it is a [flagged upgrade](#upgrades-that-cannot-be-rolled-back-safely). |
+| `cancelled`, `skipped`, `neutral`, `stale` or `action_required`, or still running | Not a result: doorstep keeps waiting for a newer run. |
+| none completed by `promote.sync.timeout` | The deploy fails as `no_check_run`, class `transient`, and is never rolled back: a trigger that did not fire, a misspelt check name or a CI outage does not turn into a rollback that would need CI too. |
+
+A sync by a check run is never retried. Re-running the apply job from GitHub before the deadline makes a newer run on the same commit, which counts. A rollback always writes a new commit, even when the earlier tree equals what the branch holds, so it gets a fresh apply and a fresh check run. doorstep polls the check runs every few seconds at first and every 15 seconds after that. If doorstep itself is down while the apply runs, for example because the stack being promoted holds doorstep's database, the deployment resumes in `syncing` and reads the check runs once before applying the deadline, so a run that finished during the outage still decides.
+
+### Onboarding and gates
+
+There is no tracking window. When the app is configured and `deploy/<app>` does not exist, doorstep creates it at the head of `main`, and from then on queues every merge that changes the app's paths, including one that the converge from `main` already applied. The first version is installed ungated. To stop managing the app, remove it from the configuration and hand it back to the converge from `main`.
+
+What runs is visible to doorstep only through the check run and through metrics, so there is no default after gate, and `argocd`, `retry`, `staging` and the `health`, `soak` and `job` gates are refused. Pod diagnostics never read such an app. Watch a stack after it starts with a `prometheus` after gate, using `initial_delay` and `success_threshold` with probes of its endpoints or its own metrics, or with an `external` gate. `backup`, `lock`, `schedule` and `external` work as before gates. `doorstep argocd status` refuses the app.
 
 ## Limits
 

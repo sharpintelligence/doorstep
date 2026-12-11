@@ -83,6 +83,7 @@ type PromoteRequest struct {
 	Unblocks         []core.Commit
 	Since            time.Time
 	BuildOnForeign   bool
+	AlwaysCommit     bool
 }
 
 type PromoteResult struct {
@@ -210,7 +211,7 @@ func (w *Writer) Promote(ctx context.Context, req PromoteRequest) (PromoteResult
 		if err != nil {
 			return err
 		}
-		if req.Kind == core.KindRollback && tree == head.Tree {
+		if req.Kind == core.KindRollback && tree == head.Tree && !req.AlwaysCommit {
 			result = PromoteResult{Commit: core.Commit{Repository: repo.FullName(), SHA: head.SHA}, Previous: head.Carries}
 			return nil
 		}

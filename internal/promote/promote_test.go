@@ -363,3 +363,64 @@ func TestOnboardHandsTheHeadInOnceSwitched(t *testing.T) {
 		t.Errorf("handed %v, want %v", handed, want)
 	}
 }
+
+func TestCheckSyncedAppNeedsNoApplication(t *testing.T) {
+	t.Parallel()
+
+	datastore := App{
+		Target:      core.AppTarget("datastore"),
+		Branch:      gitops.DeployBranch{App: "datastore", Repository: homelab, Main: "main"},
+		Paths:       []string{"compose/datastore"},
+		CheckSynced: true,
+	}
+	branches := &fakeBranches{heads: map[string]gitops.DeployHead{}, created: map[string]string{}}
+	compare := &fakeCompare{files: map[[2]string][]github.ChangedFile{{shaC, shaB}: {{Path: "compose/datastore/compose.yml"}}}}
+	s, err := New(Options{
+		Apps:         []App{datastore},
+		Branches:     branches,
+		Applications: fakeApplications{err: errors.New("no Argo CD Application datastore")},
+		Git:          fakeGit{main: shaC},
+		Compare:      compare.compare,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	var handed []string
+	s.HandHeadsTo(func(_ context.Context, repository, branch, sha string) error {
+		handed = append(handed, repository+" "+branch+" "+sha)
+		return nil
+	})
+
+	if err := s.Onboard(t.Context()); err != nil {
+		t.Fatalf("Onboard: %v", err)
+	}
+	if got := branches.created["deploy/datastore"]; got != shaC {
+		t.Fatalf("created deploy/datastore at %q, want the head of main %s", got, shaC)
+	}
+	if len(handed) != 0 {
+		t.Errorf("handed %v while creating the branch, want nothing", handed)
+	}
+
+	branches.heads["deploy/datastore"] = gitops.DeployHead{SHA: shaC, Carries: core.Commit{Repository: homelab, SHA: shaC}}
+	if err := s.Onboard(t.Context()); err != nil {
+		t.Fatalf("Onboard: %v", err)
+	}
+	if want := []string{homelab + " main " + shaC}; !slices.Equal(handed, want) {
+		t.Errorf("handed %v, want %v: a check-synced app queues from the start", handed, want)
+	}
+	if len(branches.tracked) != 0 {
+		t.Errorf("tracked %v, want nothing: there is no tracking window", branches.tracked)
+	}
+
+	baseline, err := s.Baseline(t.Context(), datastore.Target)
+	if err != nil || !baseline.Ready {
+		t.Errorf("Baseline = %+v, %v; want ready", baseline, err)
+	}
+	candidate, err := s.Candidate(t.Context(), datastore.Target, shaB)
+	if err != nil || !candidate {
+		t.Errorf("Candidate = %t, %v; want a candidate", candidate, err)
+	}
+	if err := s.CheckApplication(t.Context(), datastore.Target); err != nil {
+		t.Errorf("CheckApplication = %v, want nil", err)
+	}
+}

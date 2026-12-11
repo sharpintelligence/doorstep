@@ -387,6 +387,58 @@ func TestPolicyDecide(t *testing.T) {
 	}
 }
 
+func TestPolicyNeverRetriesCheckRunFailures(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		failure     engine.Failure
+		wantReason  engine.DecisionReason
+		wantClass   core.FailureClass
+		wantSummary string
+	}{
+		{
+			name:        "a failed apply run is the version",
+			failure:     syncFailure(core.SyncReasonCheckRunFailed, core.FailureVersion, `check run "converge / apply" concluded failure`),
+			wantReason:  engine.DecisionVersionCaused,
+			wantClass:   core.FailureVersion,
+			wantSummary: `version: check run "converge / apply" concluded failure`,
+		},
+		{
+			name:        "no completed apply run is transient and final",
+			failure:     syncFailure(core.SyncReasonNoCheckRun, core.FailureTransient, `no check run "converge / apply" by GitHub Actions`),
+			wantReason:  engine.DecisionNotRetryable,
+			wantClass:   core.FailureTransient,
+			wantSummary: `transient: no check run "converge / apply" by GitHub Actions`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			diagnostics := &fakeDiagnostics{}
+			queue := &fakeQueue{}
+			p, err := retry.New(retry.Options{
+				Settings:    func(core.Target) (retry.Settings, bool) { return defaultSettings(), true },
+				Diagnostics: diagnostics,
+				Queue:       queue,
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			got, err := p.Decide(t.Context(), tt.failure)
+			if err != nil {
+				t.Fatalf("Decide: %v", err)
+			}
+			if got.Action != engine.FailureActionFail || got.Reason != tt.wantReason || got.Class != tt.wantClass || got.Summary != tt.wantSummary {
+				t.Errorf("Decide = %s %s %s %q, want fail %s %s %q", got.Action, got.Reason, got.Class, got.Summary, tt.wantReason, tt.wantClass, tt.wantSummary)
+			}
+			if diagnostics.calls != 0 || len(queue.asked) != 0 {
+				t.Errorf("pod reads = %d, queue reads = %d, want none", diagnostics.calls, len(queue.asked))
+			}
+		})
+	}
+}
+
 func unreachable() engine.Failure {
 	return syncFailure(core.SyncReasonRepoUnreachable, core.FailureTransient, "Argo CD cannot reach the repository: ComparisonError: failed to list refs: dial tcp 10.0.0.1:22: connect: connection timed out")
 }

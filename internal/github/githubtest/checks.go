@@ -17,6 +17,7 @@ type CheckRun struct {
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion,omitempty"`
+	StartedAt  string `json:"started_at,omitempty"`
 	HTMLURL    string `json:"html_url,omitempty"`
 	AppSlug    string `json:"-"`
 }
@@ -92,7 +93,7 @@ func (s *Server) handleCheckRuns(w http.ResponseWriter, r *http.Request) {
 	for _, run := range runs {
 		items = append(items, map[string]any{
 			"id": run.ID, "name": run.Name, "status": run.Status, "conclusion": nullable(run.Conclusion),
-			"html_url": run.HTMLURL, "app": map[string]string{"slug": run.AppSlug},
+			"started_at": nullable(run.StartedAt), "html_url": run.HTMLURL, "app": map[string]string{"slug": run.AppSlug},
 		})
 	}
 	page, ok := paginate(w, r, items)
