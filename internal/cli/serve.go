@@ -165,7 +165,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 
 	d.store = st
 	d.apps = newCatalogApps(catalog)
-	d.queue = queue.New(queue.Options{Store: st, MaxBatch: d.apps.MaxBatch, Shared: d.apps.SharedApplication, Logger: logger})
+	d.queue = queue.New(queue.Options{Store: st, MaxBatch: d.apps.MaxBatch, Shared: d.apps.SharedApplication, After: d.apps.PromoteAfter, Logger: logger})
 	build := buildinfo.Read()
 	m := metrics.New(metrics.Options{Logger: logger, Build: build, QueueDepth: d.queue.Depth, GitHubRateLimits: githubRateLimits(d.githubApp)})
 	d.recorder = m.Recorder()

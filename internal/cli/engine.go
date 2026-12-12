@@ -113,6 +113,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 		Promoter:  enginePromoter(in.writer, in.promotions),
 		Sync:      sync,
 		Shared:    sharedApplications{apps: in.apps, failures: in.store},
+		Order:     in.queue,
 		Gates:     evaluator,
 		Blocks:    in.blocks,
 		Rollbacks: autoRollbacks{apps: in.apps, rollbacks: in.rollbacks},

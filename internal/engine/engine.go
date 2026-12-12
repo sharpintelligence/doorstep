@@ -20,6 +20,7 @@ const (
 	DefaultVerifyTimeout        = time.Hour
 	DefaultSyncGrace            = 10 * time.Second
 	DefaultCleanupTimeout       = 15 * time.Second
+	DefaultOrderPollInterval    = 5 * time.Second
 )
 
 type Options struct {
@@ -29,6 +30,7 @@ type Options struct {
 	Promoter    Promoter
 	Sync        SyncWatcher
 	Shared      SharedApplications
+	Order       PromotionOrder
 	Gates       GateEvaluator
 	Blocks      BlockList
 	Rollbacks   AutoRollbacker
@@ -60,6 +62,7 @@ type Engine struct {
 	promoter    Promoter
 	sync        SyncWatcher
 	shared      SharedApplications
+	order       PromotionOrder
 	gates       GateEvaluator
 	blocks      BlockList
 	rollbacks   AutoRollbacker
@@ -118,6 +121,7 @@ func New(opts Options) (*Engine, error) {
 		promoter:       opts.Promoter,
 		sync:           opts.Sync,
 		shared:         opts.Shared,
+		order:          opts.Order,
 		gates:          opts.Gates,
 		blocks:         opts.Blocks,
 		rollbacks:      opts.Rollbacks,

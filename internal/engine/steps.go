@@ -18,6 +18,18 @@ func (e *Engine) admit(ctx context.Context, d core.Deployment) (core.Deployment,
 	if _, ok := e.syncTimeout(d.Target); !ok {
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "app " + d.Target.App + " is not configured"})
 	}
+	if e.order != nil && d.Kind == core.KindDeploy {
+		order, err := e.order.PromotionOrder(ctx, d)
+		switch {
+		case err != nil:
+			return d, Result{}, fmt.Errorf("check promote.after: %w", err)
+		case order.Refusal != "":
+			return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: order.Refusal})
+		case order.Wait != nil:
+			e.logFor(d).DebugContext(ctx, "waiting for another app's promotion", slog.String("wait", order.Wait.String()))
+			return d, Result{RequeueAfter: DefaultOrderPollInterval}, nil
+		}
+	}
 	outcome, err := e.gates.Evaluate(ctx, d, core.GatePhaseBefore, e.leaseHolder)
 	if err != nil {
 		return d, Result{}, fmt.Errorf("evaluate before gates: %w", err)

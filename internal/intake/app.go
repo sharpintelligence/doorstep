@@ -21,6 +21,7 @@ type App struct {
 	IgnorePaths     []string
 	Promoted        bool
 	PromotePaths    []string
+	After           []string
 }
 
 func (a App) Validate() error {

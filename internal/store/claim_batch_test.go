@@ -23,6 +23,7 @@ type batchEnv struct {
 	apps  map[string]string
 	limit int
 	peers store.Shared
+	after store.After
 }
 
 func newBatchEnv(t *testing.T, limit int) *batchEnv {
@@ -86,10 +87,14 @@ func (e *batchEnv) exec(sql, name string) {
 	mustExec(e.t, e.st, sql, e.ids[name])
 }
 
+func (e *batchEnv) holds() store.Holds {
+	return store.Holds{Shared: e.peers, After: e.after}
+}
+
 func (e *batchEnv) claim(want string, wantSuperseded ...string) {
 	e.t.Helper()
 	before := dbNow(e.t, e.st)
-	got, ok, err := e.st.ClaimBatch(e.t.Context(), "w1", testLease, func(core.Target) int { return e.limit }, e.peers)
+	got, ok, err := e.st.ClaimBatch(e.t.Context(), "w1", testLease, func(core.Target) int { return e.limit }, e.holds())
 	if err != nil {
 		e.t.Fatalf("ClaimBatch: %v", err)
 	}
@@ -575,7 +580,7 @@ func TestClaimBatchSerialisesAppsSharingAnApplication(t *testing.T) {
 				e.exec(stageEntry, "p1")
 				e.holdStaging("p1")
 				e.deploy("g1", "grafana", normal)
-				got, ok, err := e.st.ClaimBatch(e.t.Context(), "w2", testLease, nil, e.peers)
+				got, ok, err := e.st.ClaimBatch(e.t.Context(), "w2", testLease, nil, store.Holds{Shared: e.peers})
 				if err != nil || !ok || got.Deployment.ID != e.ids["g1"] {
 					e.t.Fatalf("ClaimBatch = %d, %v, %v; want g1 beside the leased, held p1", got.Deployment.ID, ok, err)
 				}
@@ -610,7 +615,7 @@ func (e *batchEnv) waits() map[string]string {
 	if err != nil {
 		e.t.Fatalf("QueueEntries: %v", err)
 	}
-	if err := e.st.FillWaits(e.t.Context(), entries, e.peers); err != nil {
+	if err := e.st.FillWaits(e.t.Context(), entries, e.holds()); err != nil {
 		e.t.Fatalf("FillWaits: %v", err)
 	}
 	waits := map[string]string{}
@@ -641,6 +646,19 @@ func (e *batchEnv) waits() map[string]string {
 				e.t.Errorf("wait of %s = %+v, want a retry at %s with the gate message", name, *w, entry.AvailableAt)
 			}
 			waits[name] = string(w.Reason) + ":" + w.Gate
+		case core.WaitPromoteAfter:
+			if w.DeploymentNumber == 0 {
+				if w.TimeoutAt == nil || w.CommitSHA == "" {
+					e.t.Errorf("wait of %s = %+v, want a commit and a timeout", name, *w)
+				}
+				waits[name] = string(w.Reason) + ":" + w.App
+				continue
+			}
+			holder := e.names[w.DeploymentID]
+			if w.App != e.apps[holder] || w.CommitSHA != e.shas[holder] {
+				e.t.Errorf("wait of %s = %+v, want %s of %s", name, *w, holder, e.apps[holder])
+			}
+			waits[name] = holder
 		default:
 			e.t.Errorf("wait of %s has reason %q", name, w.Reason)
 		}
@@ -886,12 +904,12 @@ func TestClaimBatchWaitsForAClaimOfAnAppSharingTheApplication(t *testing.T) {
 			}
 			second := make(chan claimed, 1)
 			err := st.InTx(t.Context(), func(tx *store.Store) error {
-				got, ok, err := tx.ClaimBatch(t.Context(), "w1", testLease, nil, tt.first)
+				got, ok, err := tx.ClaimBatch(t.Context(), "w1", testLease, nil, store.Holds{Shared: tt.first})
 				if err != nil || !ok || got.Deployment.ID != prometheus.ID {
 					t.Fatalf("ClaimBatch = %d, %v, %v; want deployment %d", got.Deployment.ID, ok, err, prometheus.ID)
 				}
 				go func() {
-					_, ok, err := st.ClaimBatch(t.Context(), "w2", testLease, nil, tt.second)
+					_, ok, err := st.ClaimBatch(t.Context(), "w2", testLease, nil, store.Holds{Shared: tt.second})
 					second <- claimed{ok: ok, err: err}
 				}()
 				deadline := time.Now().Add(10 * time.Second)
@@ -936,7 +954,7 @@ func TestClaimBatchUsesTheTargetLimit(t *testing.T) {
 	}
 	want := map[string]core.DeploymentID{"web": web[1], "api": api[2]}
 	for range 2 {
-		got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, limit, nil)
+		got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, limit, store.Holds{})
 		if err != nil || !ok {
 			t.Fatalf("ClaimBatch = %v, %v", ok, err)
 		}
@@ -963,11 +981,11 @@ func TestClaimBatchRejectsInvalidArguments(t *testing.T) {
 		{name: "zero lease", worker: "w1", lease: 0},
 	}
 	for _, tt := range tests {
-		if _, ok, err := st.ClaimBatch(t.Context(), tt.worker, tt.lease, nil, nil); err == nil || ok {
+		if _, ok, err := st.ClaimBatch(t.Context(), tt.worker, tt.lease, nil, store.Holds{}); err == nil || ok {
 			t.Errorf("%s: ClaimBatch = %v, %v; want error", tt.name, ok, err)
 		}
 	}
-	got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, nil, nil)
+	got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, nil, store.Holds{})
 	if err != nil || !ok || len(got.Superseded) != 0 {
 		t.Errorf("ClaimBatch with nil limit = %+v, %v, %v", got, ok, err)
 	}
@@ -995,7 +1013,7 @@ func TestClaimBatchConcurrent(t *testing.T) {
 	for w := range workers {
 		wg.Go(func() {
 			<-start
-			got, ok, err := st.ClaimBatch(t.Context(), fmt.Sprintf("worker-%d", w), testLease, func(core.Target) int { return 10 }, nil)
+			got, ok, err := st.ClaimBatch(t.Context(), fmt.Sprintf("worker-%d", w), testLease, func(core.Target) int { return 10 }, store.Holds{})
 			if err != nil {
 				t.Errorf("ClaimBatch: %v", err)
 				return
@@ -1051,7 +1069,7 @@ func TestClaimBatchSupersedingRacesAReport(t *testing.T) {
 			_, _, reportErr = e.st.SaveGateReport(t.Context(), gateReport(c1.ID, core.GatePassed), reportAudit(c1, core.GatePassed))
 		})
 		wg.Go(func() {
-			claimed, _, claimErr = e.st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 1 }, nil)
+			claimed, _, claimErr = e.st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 1 }, store.Holds{})
 		})
 		wg.Wait()
 
@@ -1089,7 +1107,7 @@ func TestClaimBatchSupersedingRacesATransitionUnderAnExpiredLease(t *testing.T) 
 			})
 		})
 		wg.Go(func() {
-			claimed, found, claimErr = e.st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 1 }, nil)
+			claimed, found, claimErr = e.st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 1 }, store.Holds{})
 		})
 		wg.Wait()
 

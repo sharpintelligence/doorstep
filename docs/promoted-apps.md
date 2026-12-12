@@ -88,6 +88,47 @@ apps:
 
 The staging overlay composes the app's paths with relative references, such as `../../apps/ntfy`, and adds the [safety profile](staging.md#safety-profile). Promoted files carry no image, so they need an ApplicationSet of their own; the template is in [staging.md](staging.md#promoted-apps). Staging cannot cover cluster-scoped components: a second CRD, operator or controller in the same cluster would fight the first, and the staging AppProject refuses cluster-scoped resources other than `Namespace`. Keep staging off for those apps.
 
+## Promote in order
+
+Some apps must take a merge one after the other. A controller that refuses resources of another minor version has to run the new version before the resources it manages are promoted. `promote.after` names the apps whose promotion of the same merge must succeed first:
+
+```yaml
+apps:
+  - name: controller
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [kubernetes/apps/controller]
+  - name: workers
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [kubernetes/apps/workers]
+      after: [controller]
+```
+
+A merge that changes both is queued for both as usual. The `workers` deployment of that commit then waits in the queue, before its before gates and staging, until the `controller` deployment of the same commit has ended:
+
+| The `controller` deployment | The `workers` deployment |
+| --- | --- |
+| succeeded, or `skipped` because the controller already runs that content | goes ahead |
+| failed, whether or not it was then rolled back, or was cancelled | ends `failed` without writing to `deploy/workers`, with a reason such as `controller deployment #12 of 0123456789ab failed, so this promotion did not start (promote.after)`, class `configuration`, and is never rolled back |
+| none: the merge changes nothing the controller runs | goes ahead at once |
+
+After a failure, fix and promote the controller, then `doorstep deploy workers <sha>`, or merge a fix that changes both apps so they promote in order again.
+
+- **Superseded.** If a newer merge supersedes the controller's deployment, `workers` waits for the deployment that replaced it, which carries the same change.
+- **Earlier merges.** A merge's deployment of `workers` also waits while a promotion of the controller from an earlier merge is queued or running, or not yet queued (for up to `promote.after_timeout`), since the newer `workers` commit carries every earlier change. Only the controller's promotion of the same merge decides whether `workers` goes ahead.
+- **Not queued yet.** While the controller's promotion of the merge is not queued, because its required checks are still running or failing or a block holds it, `workers` waits at most `promote.after_timeout` (default `1h`) from when it was queued, then fails the same way. Once the controller's deployment is queued, `workers` waits for it however long that takes, including while a freeze or a `schedule` gate holds it.
+- **What waits.** Only the dependent's own queue waits: other apps, and the controller, go on. Rollbacks never wait, and a freeze of `workers` holds it as usual. With [staging](#staging), `workers` stages only after the controller's promotion to production has succeeded.
+- **Manual and urgent deploys.** A merge's deployment waits even when it is made urgent. A deploy requested with `doorstep deploy`, urgent or not, waits only for a promotion of that same commit by a named app that is queued, running, or ended after the request; an outcome from before the request does not count, so an older commit can be redeployed whatever the named app did with it then.
+- **Watching it.** While it waits, the app page, the deployment page, `doorstep queue workers` and `GET /api/v1/apps/workers/queue` show `waiting for controller deployment #12 to finish first (promote.after)`, reason `promote_after` ([api.md](api.md#queue-entries)). Its GitHub deployment stays `queued` and ends `failure` with the reason if it does not start.
+- **Restarts.** The wait is worked out from the deployments in Postgres every time the queue is read, so a restart or another replica carries on where it was.
+
+The named apps must be promoted apps with the same `source.repo` and `source.branch`. An unknown or non-promoted app, the app itself, more than 10 names, or apps that wait for each other in a cycle are refused when the configuration loads. The design is in [ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md#promotion-order-across-apps).
+
 ## Watch a promotion
 
 - The app page, `doorstep deployments <app>` and `doorstep queue <app>` show promotions like any app's deploys; the deployment page shows gates and sync attempts, and links the pull request merged into `main` that made the deployment's commit. Gate results are posted as commit statuses on the merged `main` commit, so the Renovate pull request shows how its promotion went.

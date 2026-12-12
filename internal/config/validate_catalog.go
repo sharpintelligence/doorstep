@@ -145,6 +145,7 @@ func (c Catalog) Validate() error {
 
 	validateStagingBranches(&errs, c.Apps)
 	validatePromotedApplications(&errs, c.Apps)
+	validatePromoteOrder(&errs, c.Apps)
 	errs = append(errs, c.Auth.validate()...)
 	return errors.Join(errs...)
 }
@@ -379,6 +380,7 @@ func validatePromote(r reporter, a App) {
 	case len(paths) > MaxPromotePaths:
 		r.addf("promote.paths", "has %d paths, more than the limit of %d", len(paths), MaxPromotePaths)
 	}
+	validatePromoteAfter(r, a)
 	seen := make(map[string]int, len(paths))
 	for i, p := range paths {
 		field := fmt.Sprintf("promote.paths[%d]", i)
@@ -392,6 +394,89 @@ func validatePromote(r reporter, a App) {
 		}
 		seen[p] = i
 	}
+}
+
+func validatePromoteAfter(r reporter, a App) {
+	after := a.Promote.After
+	if len(after) > MaxPromoteAfter {
+		r.addf("promote.after", "names %d apps, more than the limit of %d", len(after), MaxPromoteAfter)
+	}
+	seen := make(map[string]int, len(after))
+	for i, name := range after {
+		field := fmt.Sprintf("promote.after[%d]", i)
+		if first, dup := seen[name]; dup {
+			r.addf(field, "duplicate of promote.after[%d]", first)
+			continue
+		}
+		seen[name] = i
+		if name == a.Name {
+			r.addf(field, "names the app itself")
+		}
+	}
+	switch {
+	case a.Promote.AfterTimeout == nil:
+	case len(after) == 0:
+		r.addf("promote.after_timeout", "only applies with promote.after")
+	case *a.Promote.AfterTimeout <= 0:
+		r.addf("promote.after_timeout", "must be positive")
+	}
+}
+
+func validatePromoteOrder(errs *[]error, apps []App) {
+	index := make(map[string]int, len(apps))
+	for i, a := range apps {
+		if _, dup := index[a.Name]; !dup {
+			index[a.Name] = i
+		}
+	}
+	for i, a := range apps {
+		if !a.Promoted() {
+			continue
+		}
+		r := newReporter(errs, "apps", i, a.Name)
+		for k, name := range a.Promote.After {
+			field := fmt.Sprintf("promote.after[%d]", k)
+			j, ok := index[name]
+			switch {
+			case name == a.Name:
+			case !ok:
+				r.addf(field, "names no app: %q", name)
+			case !apps[j].Promoted():
+				r.addf(field, "apps[%d] (%s) is not a promoted app", j, name)
+			case !strings.EqualFold(string(apps[j].Source.Repo), string(a.Source.Repo)) || apps[j].Source.Branch != a.Source.Branch:
+				r.addf(field, "apps[%d] (%s) promotes merges to %s branch %s, not %s branch %s", j, name, apps[j].Source.Repo, apps[j].Source.Branch, a.Source.Repo, a.Source.Branch)
+			}
+		}
+		if cycle := promoteCycle(apps, index, i); cycle != nil {
+			r.addf("promote.after", "waits for itself: %s", strings.Join(cycle, " -> "))
+		}
+	}
+}
+
+func promoteCycle(apps []App, index map[string]int, start int) []string {
+	visited := map[int]bool{}
+	var walk func(i int, path []string) []string
+	walk = func(i int, path []string) []string {
+		path = append(path, apps[i].Name)
+		if !apps[i].Promoted() {
+			return nil
+		}
+		for _, name := range apps[i].Promote.After {
+			j, ok := index[name]
+			switch {
+			case !ok || name == apps[i].Name:
+			case j == start:
+				return append(slices.Clone(path), name)
+			case !visited[j]:
+				visited[j] = true
+				if cycle := walk(j, path); cycle != nil {
+					return cycle
+				}
+			}
+		}
+		return nil
+	}
+	return walk(start, nil)
 }
 
 func validateCheckSync(r reporter, a App) {

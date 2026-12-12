@@ -32,3 +32,7 @@ func ValidateCommitSHA(sha string) error {
 	}
 	return nil
 }
+
+func ShortSHA(sha string) string {
+	return sha[:min(len(sha), 12)]
+}

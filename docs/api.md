@@ -45,6 +45,7 @@ A block has `id`, `digest` and/or `commit`, `reason`, `created_by`, the `deploym
 | `global_freeze` | a global freeze | `owner`, `lock_reason`, `expires_at` |
 | `gate_pending` | a pending `before` [gate](gates.md), checked again at `retry_at` | `gate`, `gate_message`, `retry_at` |
 | `shared_argocd_application` | another app's deployment sharing its [Argo CD Application](configuration.md#apps-that-share-an-application) | `app`, `deployment_id`, `deployment_number`, `argocd_application` |
+| `promote_after` | a promotion of the same merge by an app named in [`promote.after`](promoted-apps.md#promote-in-order): its deployment, or, while it is not queued yet, the app and `commit_sha` with the `timeout_at` when the wait gives up | `app`, `deployment_id`, `deployment_number`, `commit_sha`, `timeout_at` |
 
 When an app freeze and a global freeze both hold it, the one that lasts longer is named: one without an expiry, otherwise the later `expires_at`. Rollbacks are never frozen. Empty fields are omitted.
 
@@ -52,6 +53,7 @@ When an app freeze and a global freeze both hold it, the one that lasts longer i
 {"reason": "shared_argocd_application", "app": "grafana", "deployment_id": 41, "deployment_number": 6, "argocd_application": "argocd/monitoring", "message": "waiting for grafana deployment #6, which shares Argo CD Application argocd/monitoring"}
 {"reason": "app_locked", "app": "blog", "owner": "user:alice", "lock_reason": "database maintenance", "expires_at": "2026-12-05T14:00:00Z", "message": "waiting for the lock on blog held by user:alice: database maintenance, until 2026-12-05T14:00:00Z"}
 {"reason": "gate_pending", "gate": "window", "gate_message": "outside the deploy window", "retry_at": "2026-12-05T12:01:00Z", "message": "waiting for before gate window: outside the deploy window, retried at 2026-12-05T12:01:00Z"}
+{"reason": "promote_after", "app": "controller", "deployment_id": 57, "deployment_number": 12, "commit_sha": "...", "message": "waiting for controller deployment #12 to finish first (promote.after)"}
 ```
 
 The deployment of that queued entry has the same `waiting_for` next to `deployment`. If doorstep cannot work out the reason, the queue and the deployment are returned without it.

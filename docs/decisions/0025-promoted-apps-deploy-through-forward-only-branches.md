@@ -54,6 +54,17 @@ A rollback is another forward commit whose tree is the rollback target's promote
 
 A promoted app's deployments use the existing kinds and states ([ADR 0002](0002-rollback-is-a-new-deployment.md)). `resolving` reads the candidate `main` commit and its tree and applies the block check ([ADR 0026](0026-promoted-app-versions-and-blocks.md)); `pinning` writes the promotion commit; `syncing` and `verifying` are unchanged. With staging enabled, a deploy goes `resolving → staging → pinning`: the staging candidate is the merged `main` commit, rendered from the GitOps repository at that commit into a temporary namespace, and the promotion commit is written only after staging passes ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md), decision 1). Staging stays opt-in, and cluster-scoped promoted apps leave it off. Queueing, batching (the newest candidate wins), urgent deploys, freeze locks, before gates, after gates, retries ([ADR 0017](0017-retry-before-rollback.md)) and automatic rollback ([ADR 0020](0020-automatic-rollback.md)) apply as for image apps, except that a check-synced app is never retried and its rollback eligibility follows [ADR 0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md). So does flagging a release that cannot be rolled back safely (`migrations`, [ADR 0015](0015-migration-aware-releases.md)), for upgrades that change CRDs or migrate an operator's or Argo CD's state: the paths and the commits whose trailer or label counts are limited to those that change the app's paths, and a flagged promotion needs a confirmed rollback, is never rolled back automatically, and runs a `when: migration` backup gate. A manual deploy names a commit on `main`.
 
+### Promotion order across apps
+
+Each promoted app moves on its own, but some must take a merge in order: a controller that deletes or refuses resources of another minor version has to run the new version before the resources it manages are promoted, or their promotion fails and needs redeploying by hand. `promote.after` lists other promoted apps of the same `source.repo` and `source.branch` (at most 10); configuration validation refuses an unknown or non-promoted app, the app itself, and cycles. For a deploy of commit `C` of such an app (the dependent), the named apps' promotions of `C` are found from Postgres alone: each named app's tracked commit and deploy-kind deployments of `C`, followed through supersession (a superseded tracked commit to the one that replaced it, an enqueued one to its deployment, a superseded deployment to its `superseded_by_id`), because a superseding promotion carries the superseded change.
+
+- While any of them is queued or in flight, the dependent is held in `queued`. A dependent's merge deploy is also held, without that promotion deciding its outcome, while a named app has a promotion of an earlier merge queued or in flight, or tracked but not yet queued (within the timeout below): the dependent's commit carries every earlier change of its own app, so it must not overtake a named promotion it may depend on, even when intake did not make its commit a candidate for the named app. The hold is a claim rule, like apps that share an Application ([ADR 0003](0003-queue-batching-and-urgent.md), decision 7): the claim transaction evaluates it for the deployment that would run after batching and, if held, rolls back and skips the app, so a held dependent costs no worker, holds no other app and starts as soon as the named promotion ends and its queue entry is deleted.
+- While a named app's tracked commit of `C` is open (checks pending or failing, or a block holding it), the dependent is held at most `promote.after_timeout` (default one hour) from its own creation. A queued or running named promotion is waited for without a limit: it always ends, and what holds it (a freeze, a `schedule` gate) is visible on it.
+- Once nothing is held, the newest finished named promotion decides: `succeeded` or `skipped` lets the dependent start; `failed` (with or without an automatic rollback) or `cancelled` fails it. The engine re-evaluates the same rule when it admits the deployment, before its before gates, and a refusal or the timeout moves it `queued → failed` with class `configuration` and a reason naming the named app's deployment. Nothing was written, so it is never rolled back. A commit that changes nothing a named app runs has no tracked commit or deployment for it, and the dependent does not wait.
+- Intake makes "nothing queued" safe to read: it tracks a push for the named apps before their dependents, and leaves a dependent untracked for that push when a named app's candidacy or tracking fails, so the poller hands the head in again. A dependent's deployment therefore never exists before a named app's tracked commit of the same commit would.
+- Only `deploy` deployments wait; rollbacks never do. A merge's deployment waits even when it is made urgent. A deploy requested through the API ([ADR 0019](0019-manual-deploys-and-cancellation.md)) waits only for a named promotion of exactly the same commit, not followed to a newer one, that is queued, in flight, open at intake or ended after the request; an outcome from before the request does not count, so an older commit can be redeployed whatever its named apps did with it then.
+- The queue, the deployment and the API show the hold as the wait reason `promote_after`, naming the app and its deployment, or the app, the commit and when the wait gives up. The GitHub deployment of the dependent stays `queued` while it waits.
+
 ### Which changes promote
 
 The version of a promoted app is the content of its paths without the files that match its ignore paths ([ADR 0024](0024-skip-commits-that-change-nothing-deployable.md), [ADR 0026](0026-promoted-app-versions-and-blocks.md)). Candidacy is decided against what `deploy/<app>` carries, not against the push's `before`: a `main` commit is a candidate for the app when its version differs from the version of the `main` commit `deploy/<app>` carries (the head's `Doorstep-App-Commit`, or the onboarding commit). doorstep reads the difference with one compare between those two `main` commits, filtered to the app's paths and memoised per pair. A commit whose version equals the carried one creates no tracked commit and no deployment for the app, not even a skipped one, so merges elsewhere in the repository and documentation-only changes inside the paths leave no rows; such changes ship with the app's next promotion. The exception is a commit that lands while the app has an open tracked commit or an unfinished deployment: it is a candidate whatever its version, so a revert on `main` supersedes the change it reverts, or queues behind its deployment, and the claim-time check ends it as `skipped` or promotes the revert. An incomplete file list (GitHub returns at most 300 files) or a compare error makes the commit a candidate.
@@ -112,7 +123,7 @@ Every failure in the table ended without a broken version left running: the bad 
 Pros:
 
 - Merging to `main` stays the only approval, and Renovate's pull request is the whole change: doorstep edits no files, so Renovate keeps reading versions it wrote, in any format.
-- Each app moves independently, so one app's freeze, failure or rollback does not hold others.
+- Each app moves independently, so one app's freeze, failure or rollback does not hold others, unless it opts into waiting for them with `promote.after`.
 - One branch per app, written only by doorstep in normal operation, so writes never contend with merges to `main`.
 - Argo CD supports a branch as `targetRevision` natively, with no plugin or generator.
 
@@ -377,6 +388,72 @@ Cons:
 - A path change followed by an unrelated merge before it settles is superseded by a commit that creates no row, and nothing is tracked; with the poller off the change is never promoted.
 - A late webhook for the path change is dropped because it is no longer the head.
 
+### Ordering promotions across apps
+
+#### A claim-time hold with a verdict at admission (chosen)
+
+Pros:
+
+- The order is derived from deployment and tracked-commit rows on every claim, so it survives restarts, lease takeovers and several replicas with no extra state.
+- A held dependent occupies no worker and blocks no other app; the named app never waits for its dependent, so ordering cannot deadlock once cycles are refused.
+- The existing wait reasons carry it to the UI, CLI and API.
+
+Cons:
+
+- One recursive query per claim pass while a dependent is at the head of its queue.
+- Replicas running different configurations during a rolling update can order differently until the rollout ends.
+
+#### Requeueing from the admit step alone
+
+Pros:
+
+- No change to the claim.
+
+Cons:
+
+- Every wait is a claim, a release and a lease every few seconds, each counted as an attempt, and the dependent starts only at its next poll after the named app ends.
+- The queue cannot show why the deployment waits without the same query.
+
+#### Promoting several apps as one deployment
+
+Pros:
+
+- One deployment, one set of gates, and an all-or-nothing outcome.
+
+Cons:
+
+- Breaks one Application and one deploy branch per deployment, which the watcher, rollback, blocks and the branch log rely on; rolling back one app would roll back the group.
+
+#### Ordering by separate merges
+
+Pros:
+
+- Nothing to build: merge the controller first, the resources after its promotion succeeds.
+
+Cons:
+
+- A dependency bot proposes one pull request for both, and a person has to watch the first promotion before merging the second.
+
+#### Failing the dependent at once when a named app's promotion is not queued
+
+Pros:
+
+- No timeout to configure.
+
+Cons:
+
+- A named app's required checks often finish after the dependent's, so the dependent would fail on most merges.
+
+#### A class of its own for the refusal
+
+Pros:
+
+- Separates "another app failed" from configuration errors in metrics and notifications.
+
+Cons:
+
+- A new class everywhere classes are listed, for a failure that behaves exactly like `configuration`: never retried, never rolled back, fixed by a person and redeployed.
+
 ### The branch log after losing Postgres
 
 #### Rebuild promoted apps' blocks from the log (chosen)
@@ -491,6 +568,7 @@ Cons:
 - Commits doorstep writes with its installation token trigger GitHub Actions. Every promotion runs any `on: push` workflow in the GitOps repository that does not filter branches, using the workflow definitions frozen on `deploy/<app>`; GitOps repository workflows filter on `main`. GitHub deployments in the GitOps repository likewise trigger its `on: deployment` workflows unless `source.deployments` is `false`.
 - Anyone with write access to the GitOps repository can move or rewrite `deploy/<app>`, and the repository cannot stop it. Its administrators and the installed Apps are accepted as the only writers; a foreign head stops automatic promotions until an operator acts, and a force-push can erase the branch's history.
 - After losing Postgres, promoted apps keep their blocks but lose their history and rollback targets until they promote again.
+- With `promote.after`, a merge that fails for a named app also fails its dependents without changing them, and they are redeployed by hand or by the next merge that changes them. A named app frozen or held by a gate holds its dependents too, with no time limit.
 - A broken Argo CD cannot apply the rollback of its own upgrade, since every rollback is a git write Argo CD must sync.
 - Argo CD managing its own install is an ordinary promoted app, with no refusal, flag or extra window. doorstep reads the Application through the Kubernetes API, so a restarting controller shows as a revision not yet reached, bounded by `argocd.sync_timeout` and `retry`, and the `after` gates run once it is reached. A soak catches a broken version only while the controller is alive enough to update the Application's status; a crash-looping controller leaves it `Healthy`, so only an external gate (Prometheus on the controller's metrics) catches that. Automatic rollback stays allowed unless the upgrade is flagged ([ADR 0015](0015-migration-aware-releases.md)): when Argo CD cannot sync, the rollback write only returns `deploy/argocd` to the last good content, and the failure surfaces as `deploy.failed` followed by a failed rollback. Repair is then manual: under a global freeze, `doorstep rollback argocd` (rollbacks are never frozen) writes the last good content to `deploy/argocd` where none was written, and when Argo CD cannot apply it the previous pin is rendered and applied directly. A revert on `main` is not used, since the freeze holds its promotion. Staging cannot cover Argo CD, which is cluster-scoped.
 - The escape hatch when doorstep is down is a forward commit to `deploy/<app>` restoring an earlier tree, or switching the Application back to `main`. A commit to the branch lasts only until doorstep's next promotion unless the same change lands on `main`.

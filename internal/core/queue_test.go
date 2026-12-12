@@ -86,6 +86,14 @@ func TestQueueWaitString(t *testing.T) {
 			"waiting for before gate window: outside the window, retried at 2026-12-05T14:00:00Z",
 		},
 		{QueueWait{Reason: WaitGatePending, Gate: "approval"}, "waiting for before gate approval"},
+		{
+			QueueWait{Reason: WaitPromoteAfter, App: "controller", DeploymentID: 41, DeploymentNumber: 7, CommitSHA: "0123456789abcdef0123456789abcdef01234567"},
+			"waiting for controller deployment #7 to finish first (promote.after)",
+		},
+		{
+			QueueWait{Reason: WaitPromoteAfter, App: "controller", CommitSHA: "0123456789abcdef0123456789abcdef01234567", TimeoutAt: &expires},
+			"waiting for controller to queue its promotion of 0123456789ab (promote.after), until 2026-12-05T14:00:00Z",
+		},
 	}
 	for _, tt := range tests {
 		if got := tt.wait.String(); got != tt.want {

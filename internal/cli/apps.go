@@ -34,6 +34,7 @@ func (w appWiring) intake() intake.App {
 	}
 	if w.app.Promoted() {
 		app.PromotePaths = w.app.Promote.Paths
+		app.After = w.app.Promote.After
 	}
 	return app
 }
@@ -150,6 +151,14 @@ func (c catalogApps) SharedApplication(app string) (string, []string) {
 	}
 	slices.Sort(peers)
 	return a.app.ArgoCD.Namespace + "/" + a.app.ArgoCD.Application, peers
+}
+
+func (c catalogApps) PromoteAfter(app string) ([]string, time.Duration) {
+	a, ok := c[app]
+	if !ok || !a.app.Promoted() || len(a.app.Promote.After) == 0 {
+		return nil, 0
+	}
+	return a.app.Promote.After, a.app.Promote.AfterTimeoutOrDefault()
 }
 
 func (c catalogApps) byTarget(t core.Target) (appWiring, bool) {

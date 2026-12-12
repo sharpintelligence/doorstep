@@ -253,8 +253,10 @@ func sampleWaits() map[string]*core.QueueWait {
 		"app lock": {Reason: core.WaitAppLocked, App: "web", Lock: core.Lock{
 			Target: core.Target{App: "web", Environment: "prod"}, Kind: core.LockFreeze, Owner: "alice", Reason: "release", ExpiresAt: &expires,
 		}},
-		"global freeze": {Reason: core.WaitGlobalFreeze, Lock: core.Lock{Global: true, Kind: core.LockFreeze, Owner: "bob"}},
-		"gate":          {Reason: core.WaitGatePending, Gate: "window", GateMessage: "outside the deploy window", RetryAt: &retry},
+		"global freeze":          {Reason: core.WaitGlobalFreeze, Lock: core.Lock{Global: true, Kind: core.LockFreeze, Owner: "bob"}},
+		"gate":                   {Reason: core.WaitGatePending, Gate: "window", GateMessage: "outside the deploy window", RetryAt: &retry},
+		"promote after":          {Reason: core.WaitPromoteAfter, App: "controller", DeploymentID: 41, DeploymentNumber: 6, CommitSHA: "0123456789abcdef0123456789abcdef01234567"},
+		"promote after unqueued": {Reason: core.WaitPromoteAfter, App: "controller", CommitSHA: "0123456789abcdef0123456789abcdef01234567", TimeoutAt: &expires},
 	}
 }
 
@@ -269,6 +271,10 @@ func TestGetQueueWaitingFor(t *testing.T) {
 		"global freeze": `{"reason":"global_freeze","owner":"bob","message":"waiting for the global freeze held by bob"}`,
 		"gate": `{"reason":"gate_pending","gate":"window","gate_message":"outside the deploy window","retry_at":"2026-11-01T20:00:00Z",` +
 			`"message":"waiting for before gate window: outside the deploy window, retried at 2026-11-01T20:00:00Z"}`,
+		"promote after": `{"reason":"promote_after","app":"controller","deployment_id":41,"deployment_number":6,"commit_sha":"0123456789abcdef0123456789abcdef01234567",` +
+			`"message":"waiting for controller deployment #6 to finish first (promote.after)"}`,
+		"promote after unqueued": `{"reason":"promote_after","app":"controller","commit_sha":"0123456789abcdef0123456789abcdef01234567","timeout_at":"2026-11-01T21:00:00Z",` +
+			`"message":"waiting for controller to queue its promotion of 0123456789ab (promote.after), until 2026-11-01T21:00:00Z"}`,
 	}
 	for name, wantWait := range tests {
 		t.Run(name, func(t *testing.T) {

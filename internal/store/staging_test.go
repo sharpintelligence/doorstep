@@ -302,7 +302,7 @@ func TestReleaseStagingAndAPeerClaimTakeTheApplicationInTurn(t *testing.T) {
 				t.Fatalf("ReleaseStaging() = %+v, %v; want released", released, err)
 			}
 			go func() {
-				_, ok, err := st.ClaimBatch(t.Context(), "w2", testLease, nil, shared)
+				_, ok, err := st.ClaimBatch(t.Context(), "w2", testLease, nil, store.Holds{Shared: shared})
 				second <- claimed{ok: ok, err: err}
 			}()
 			waitForWaiter(t, st)
@@ -333,7 +333,7 @@ func TestReleaseStagingAndAPeerClaimTakeTheApplicationInTurn(t *testing.T) {
 		}
 		second := make(chan releasedResult, 1)
 		err := st.InTx(t.Context(), func(tx *store.Store) error {
-			got, ok, err := tx.ClaimBatch(t.Context(), "w2", testLease, nil, shared)
+			got, ok, err := tx.ClaimBatch(t.Context(), "w2", testLease, nil, store.Holds{Shared: shared})
 			if err != nil || !ok || got.Deployment.ID != peer.ID {
 				t.Fatalf("ClaimBatch = %d, %v, %v; want the peer", got.Deployment.ID, ok, err)
 			}
