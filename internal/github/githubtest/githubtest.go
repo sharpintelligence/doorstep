@@ -60,6 +60,7 @@ type Server struct {
 	tokenTTL      time.Duration
 	now           func() time.Time
 	mints         []Mint
+	meters        map[int64]*meter
 
 	rejectRepositoryNames bool
 
@@ -208,7 +209,7 @@ func (s *Server) requireInstallationToken(h http.Handler) http.Handler {
 			WriteError(w, status, message)
 			return
 		}
-		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), installationKey{}, g.installationID)))
+		s.metered(w, r.WithContext(context.WithValue(r.Context(), installationKey{}, g.installationID)), g.installationID, h)
 	})
 }
 

@@ -215,6 +215,21 @@ func TestDeployBranchHead(t *testing.T) {
 	}
 }
 
+func TestDeployBranchHeadMissingFromTheListIsReadAlone(t *testing.T) {
+	t.Parallel()
+
+	f := newPromoteFixture(t)
+	f.repo.CreateBranch("deploy/api", "main")
+	f.repo.LimitMatchingRefs(1)
+	head, err := f.writer.Head(t.Context(), ntfyBranch)
+	if err != nil || head.Carries.SHA != f.onboarded {
+		t.Errorf("Head() of a branch the listing left out = %+v, %v, want the onboarding commit", head, err)
+	}
+	if _, err := f.writer.Head(t.Context(), DeployBranch{App: "grafana", Repository: "acme/gitops", Main: "main"}); !errors.Is(err, ErrNoDeployBranch) {
+		t.Errorf("Head(missing) error = %v, want ErrNoDeployBranch", err)
+	}
+}
+
 func TestTrackKeepsTheBranchLevel(t *testing.T) {
 	t.Parallel()
 

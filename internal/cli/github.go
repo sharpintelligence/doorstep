@@ -7,6 +7,7 @@ import (
 
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/metrics"
 )
 
 func newGitHubApp(cfg config.GitHub, readFile func(string) ([]byte, error), logger *slog.Logger) (*github.App, error) {
@@ -43,4 +44,17 @@ func logGitHubApp(ctx context.Context, logger *slog.Logger, cfg config.GitHub, a
 		slog.String("app_id", cfg.AppID),
 		slog.String("api_url", cfg.APIURL),
 	)
+}
+
+func githubRateLimits(app *github.App) metrics.GitHubRateLimitsFunc {
+	if app == nil {
+		return nil
+	}
+	return func() []metrics.GitHubRateLimit {
+		var out []metrics.GitHubRateLimit
+		for _, l := range app.RateLimits() {
+			out = append(out, metrics.GitHubRateLimit(l))
+		}
+		return out
+	}
 }

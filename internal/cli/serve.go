@@ -167,7 +167,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	d.apps = newCatalogApps(catalog)
 	d.queue = queue.New(queue.Options{Store: st, MaxBatch: d.apps.MaxBatch, Shared: d.apps.SharedApplication, Logger: logger})
 	build := buildinfo.Read()
-	m := metrics.New(metrics.Options{Logger: logger, Build: build, QueueDepth: d.queue.Depth})
+	m := metrics.New(metrics.Options{Logger: logger, Build: build, QueueDepth: d.queue.Depth, GitHubRateLimits: githubRateLimits(d.githubApp)})
 	d.recorder = m.Recorder()
 	d.notifier, d.deployments, err = newNotifier(catalog, cfg, in.lookupEnv, d.githubApp, st, logger, d.recorder)
 	if err != nil {

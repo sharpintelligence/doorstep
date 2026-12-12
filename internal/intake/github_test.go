@@ -1,9 +1,11 @@
 package intake_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
@@ -204,5 +206,40 @@ func assertGitHubError(t *testing.T, err error, wantIs error, wantStatus int) {
 		if !errors.As(err, &apiErr) || apiErr.StatusCode != wantStatus {
 			t.Errorf("error = %v, want API status %d", err, wantStatus)
 		}
+	}
+}
+
+func TestPollerSharesGitHubReadsWithinACycle(t *testing.T) {
+	t.Parallel()
+
+	srv, gh := newGitHub(t)
+	srv.Install("example-user", "blog", 7)
+	srv.SetBranch("example-user", "blog", "main", shaA)
+	fake := &fakeIntake{}
+	fake.onTracksHead = func(ctx context.Context) {
+		if head, err := gh.BranchHead(ctx, "Example-User/blog", "main"); err != nil || head != shaA {
+			t.Errorf("BranchHead in the cycle = %q, %v, want %s", head, err, shaA)
+		}
+	}
+	poller, err := intake.NewPoller(intake.PollerOptions{
+		Apps:     []intake.App{blogApp("staging"), blogApp("prod")},
+		Intake:   fake,
+		Branches: gh,
+		Claims:   &fakeClaims{},
+		Interval: time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("NewPoller: %v", err)
+	}
+	for range 2 {
+		if err := poller.RunOnce(t.Context()); err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	}
+	if got := srv.BranchCalls(); got != 2 {
+		t.Errorf("branch reads = %d, want one per cycle, shared by the poller and what it hands the head to", got)
+	}
+	if got := srv.Usage(7); got.Charged != 1 || got.NotModified != 1 {
+		t.Errorf("usage = %+v, want the second cycle's read answered 304", got)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github"
 )
 
 const (
@@ -137,7 +138,7 @@ func (p *Poller) RunOnce(ctx context.Context) error {
 		return nil
 	}
 	started := p.now()
-	cycleCtx, cancel := context.WithTimeout(ctx, p.timeout)
+	cycleCtx, cancel := context.WithTimeout(github.ShareReads(ctx), p.timeout)
 	err = p.cycle(cycleCtx)
 	cancel()
 	if finishErr := p.finish(ctx, leasedUntil); finishErr != nil {

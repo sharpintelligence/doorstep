@@ -9,6 +9,7 @@ import (
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
 )
 
@@ -18,11 +19,12 @@ func (s *Service) Run(ctx context.Context) error {
 	var lastMarkErr string
 	var lastMarkWarn time.Time
 	for {
-		if err := s.Onboard(ctx); err != nil && ctx.Err() == nil {
-			s.logger.WarnContext(ctx, "onboarding promoted apps failed", slog.String("error", err.Error()))
+		onboardErr, markErr := s.round(ctx)
+		if onboardErr != nil && ctx.Err() == nil {
+			s.logger.WarnContext(ctx, "onboarding promoted apps failed", slog.String("error", onboardErr.Error()))
 		}
-		if err := s.MarkPullRequests(ctx); err != nil && ctx.Err() == nil {
-			if msg := err.Error(); msg != lastMarkErr || s.now().Sub(lastMarkWarn) >= markWarnInterval {
+		if markErr != nil && ctx.Err() == nil {
+			if msg := markErr.Error(); msg != lastMarkErr || s.now().Sub(lastMarkWarn) >= markWarnInterval {
 				s.logger.WarnContext(ctx, "marking pull requests that carry a blocked change failed", slog.String("error", msg))
 				lastMarkErr, lastMarkWarn = msg, s.now()
 			}
@@ -33,6 +35,11 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+func (s *Service) round(ctx context.Context) (onboard, mark error) {
+	shared := github.ShareReads(ctx)
+	return s.Onboard(shared), s.MarkPullRequests(shared)
 }
 
 func (s *Service) Onboard(ctx context.Context) error {

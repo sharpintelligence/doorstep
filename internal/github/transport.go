@@ -28,6 +28,18 @@ func (t *installationTransport) RoundTrip(req *http.Request) (*http.Response, er
 	if err := checkOrigin(req, t.app.baseURL); err != nil {
 		return nil, err
 	}
+	if req.Method == http.MethodGet {
+		return t.read(req)
+	}
+	defer t.app.writes.bump(t.scope.repo())
+	return t.send(req, "")
+}
+
+func (t *installationTransport) send(req *http.Request, etag string) (*http.Response, error) {
+	if err := t.app.limits.held(t.scope.installationID, t.app.now()); err != nil {
+		closeRequestBody(req)
+		return nil, err
+	}
 	token, err := t.app.installationToken(req.Context(), t.scope)
 	if err != nil {
 		closeRequestBody(req)
@@ -35,6 +47,9 @@ func (t *installationTransport) RoundTrip(req *http.Request) (*http.Response, er
 	}
 	authed := req.Clone(req.Context())
 	t.app.setHeaders(authed, token)
+	if etag != "" {
+		authed.Header.Set("If-None-Match", etag)
+	}
 	resp, err := t.base.RoundTrip(authed)
 	if err != nil {
 		return nil, err
@@ -42,6 +57,7 @@ func (t *installationTransport) RoundTrip(req *http.Request) (*http.Response, er
 	if resp.StatusCode == http.StatusUnauthorized {
 		t.app.invalidateToken(t.scope, token)
 	}
+	t.app.observeRateLimit(req.Context(), t.scope.installationID, resp)
 	return resp, nil
 }
 

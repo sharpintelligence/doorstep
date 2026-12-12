@@ -4,7 +4,30 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 )
+
+func (r *Repo) BranchHeads(ctx context.Context, prefix string) (map[string]string, error) {
+	if err := validateRef(strings.TrimSuffix(prefix, "/")); err != nil {
+		return nil, err
+	}
+	var out []struct {
+		Ref    string `json:"ref"`
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := r.do(ctx, http.MethodGet, r.endpoint("git/matching-refs/heads", prefix), nil, nil, &out); err != nil {
+		return nil, fmt.Errorf("list branches %s* in %s: %w", prefix, r.FullName(), err)
+	}
+	heads := make(map[string]string, len(out))
+	for _, ref := range out {
+		if name, ok := strings.CutPrefix(ref.Ref, "refs/heads/"); ok && ref.Object.SHA != "" {
+			heads[name] = ref.Object.SHA
+		}
+	}
+	return heads, nil
+}
 
 func (r *Repo) BranchSHA(ctx context.Context, branch string) (string, error) {
 	if err := validateRef(branch); err != nil {

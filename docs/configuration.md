@@ -22,7 +22,7 @@ Settings come from, highest first: command-line flags, `DOORSTEP_*` environment 
 | `DOORSTEP_GITHUB_WEBHOOK_SECRET_FILE` | | `github.webhook_secret_file` | none | Enables `POST /webhooks/github`. Without it, polling only. |
 | `DOORSTEP_GITHUB_WEBHOOK_SECRET` | | | none | The secret inline. |
 | `DOORSTEP_GITHUB_API_URL` | | `github.api_url` | `https://api.github.com` | GitHub Enterprise Server: `https://<host>/api/v3`. |
-| `DOORSTEP_POLL_INTERVAL` | | `intake.poll_interval` | `1m` | GitHub polling across all replicas; `0s` disables, otherwise at least `10s`. |
+| `DOORSTEP_POLL_INTERVAL` | | `intake.poll_interval` | `1m` | GitHub polling across all replicas; `0s` disables, otherwise at least `10s`. Each poll reads each repository once, however many apps it has, with conditional requests ([GitHub rate limit](operating.md#github-rate-limit)). |
 | `DOORSTEP_ENGINE_CONCURRENCY` | | `engine.concurrency` | `4` | Deployments (of different apps) one replica runs at once, 1 to 256. |
 | `DOORSTEP_REGISTRY_CREDENTIALS_FILE` | `--registry-credentials-file` | `registry.credentials_file` | none | Docker `config.json` for private registries ([below](#registry-credentials)). |
 | `DOORSTEP_KUBECONFIG` | `--kubeconfig` | `kubernetes.kubeconfig` | in-cluster | Kubeconfig for reading Argo CD. `$KUBECONFIG` and `~/.kube/config` are never used. |
