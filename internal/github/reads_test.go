@@ -242,3 +242,22 @@ func TestRateLimitsReportTheLastHeaders(t *testing.T) {
 		t.Errorf("RateLimits() = %+v, want %+v: 304s do not count", got, want)
 	}
 }
+
+func TestFreshReadsBypassASharedReadCycle(t *testing.T) {
+	t.Parallel()
+
+	f := newReadsFixture(t)
+	reader := f.open(t, ReadRepository)
+	cycle := ShareReads(t.Context())
+	before, err := reader.BranchSHA(cycle, "main")
+	if err != nil {
+		t.Fatalf("BranchSHA: %v", err)
+	}
+	moved := f.repo.Commit("main", "move", map[string]string{"a": "b"})
+	if got, _ := reader.BranchSHA(cycle, "main"); got != before {
+		t.Fatalf("shared read = %s, want the cycle's first read %s", got, before)
+	}
+	if got, err := reader.BranchSHA(FreshReads(cycle), "main"); err != nil || got != moved {
+		t.Errorf("fresh read = %s, %v, want %s", got, err, moved)
+	}
+}

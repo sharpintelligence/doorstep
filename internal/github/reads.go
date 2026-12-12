@@ -165,6 +165,10 @@ func ShareReads(ctx context.Context) context.Context {
 	return context.WithValue(ctx, sharedReadsKey{}, &sharedReads{entries: map[readKey]sharedRead{}})
 }
 
+func FreshReads(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sharedReadsKey{}, (*sharedReads)(nil))
+}
+
 func sharedReadsFrom(ctx context.Context) *sharedReads {
 	shared, _ := ctx.Value(sharedReadsKey{}).(*sharedReads)
 	return shared
