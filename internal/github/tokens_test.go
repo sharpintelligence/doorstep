@@ -34,12 +34,12 @@ func TestInstallationTokenLifetime(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.srv.Install("acme", "app", 7)
-			first, err := f.app.installationToken(t.Context(), 7)
+			first, err := f.app.installationToken(t.Context(), testScope(7, "app"))
 			if err != nil {
 				t.Fatalf("first token: %v", err)
 			}
 			f.clock.Advance(tt.advance)
-			second, err := f.app.installationToken(t.Context(), 7)
+			second, err := f.app.installationToken(t.Context(), testScope(7, "app"))
 			if err != nil {
 				t.Fatalf("second token: %v", err)
 			}
@@ -59,11 +59,11 @@ func TestInstallationTokenSeparatePerInstallation(t *testing.T) {
 	f := newFixture(t)
 	f.srv.Install("acme", "app", 1)
 	f.srv.Install("alice", "dotfiles", 2)
-	acme, err := f.app.installationToken(t.Context(), 1)
+	acme, err := f.app.installationToken(t.Context(), testScope(1, "app"))
 	if err != nil {
 		t.Fatalf("token 1: %v", err)
 	}
-	alice, err := f.app.installationToken(t.Context(), 2)
+	alice, err := f.app.installationToken(t.Context(), testScope(2, "dotfiles"))
 	if err != nil {
 		t.Fatalf("token 2: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestInstallationTokenConcurrentCallersMintOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range callers {
 		wg.Go(func() {
-			tokens[i], errs[i] = f.app.installationToken(t.Context(), 7)
+			tokens[i], errs[i] = f.app.installationToken(t.Context(), testScope(7, "app"))
 		})
 	}
 	wg.Wait()
@@ -122,7 +122,7 @@ func TestInstallationTokenWaiterHonoursContext(t *testing.T) {
 
 	minted := make(chan error, 1)
 	go func() {
-		_, err := app.installationToken(context.Background(), 7)
+		_, err := app.installationToken(context.Background(), testScope(7, "app"))
 		minted <- err
 	}()
 	<-entered
@@ -130,7 +130,7 @@ func TestInstallationTokenWaiterHonoursContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	waited := make(chan error, 1)
 	go func() {
-		_, err := app.installationToken(ctx, 7)
+		_, err := app.installationToken(ctx, testScope(7, "app"))
 		waited <- err
 	}()
 	cancel()
@@ -147,7 +147,7 @@ func TestInstallationTokenWaiterHonoursContext(t *testing.T) {
 	if err := <-minted; err != nil {
 		t.Fatalf("minting caller: %v", err)
 	}
-	token, err := app.installationToken(t.Context(), 7)
+	token, err := app.installationToken(t.Context(), testScope(7, "app"))
 	if err != nil || token != "ghs_slow" {
 		t.Errorf("cached token = %q, %v", token, err)
 	}
@@ -166,13 +166,13 @@ func TestInstallationTokenMintNotFoundEvictsLookups(t *testing.T) {
 	f.srv.Uninstall(7)
 	f.srv.Install("acme", "app", 9)
 
-	if _, err := f.app.installationToken(t.Context(), 7); !errors.Is(err, ErrNotInstalled) {
+	if _, err := f.app.installationToken(t.Context(), testScope(7, "app")); !errors.Is(err, ErrNotInstalled) {
 		t.Fatalf("token error = %v, want ErrNotInstalled", err)
 	}
 	f.app.mu.Lock()
 	remaining := len(f.app.installations)
-	_, hasToken := f.app.tokens[7]
 	f.app.mu.Unlock()
+	hasToken := f.app.cachedTokens(7) > 0
 	if remaining != 1 || hasToken {
 		t.Errorf("after eviction: %d cached lookups (want 1), token entry present %t", remaining, hasToken)
 	}
@@ -218,7 +218,7 @@ func TestInstallationTokenMintFailures(t *testing.T) {
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
-			_, err = app.installationToken(t.Context(), 7)
+			_, err = app.installationToken(t.Context(), testScope(7, "app"))
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
 			}
@@ -229,10 +229,7 @@ func TestInstallationTokenMintFailures(t *testing.T) {
 			if got := errors.Is(err, ErrInstallationSuspended); got != tt.wantSuspended {
 				t.Errorf("errors.Is(%v, ErrInstallationSuspended) = %t, want %t", err, got, tt.wantSuspended)
 			}
-			app.mu.Lock()
-			_, cached := app.tokens[7]
-			app.mu.Unlock()
-			if cached {
+			if app.cachedTokens(7) > 0 {
 				t.Error("failed mint cached a token")
 			}
 		})
@@ -264,7 +261,7 @@ func TestInstallationSuspendedAfterLookup(t *testing.T) {
 	if remaining != 1 {
 		t.Errorf("cached lookups = %d, want 1", remaining)
 	}
-	if _, err := f.app.RepoClient(t.Context(), "acme", "app"); !errors.Is(err, ErrInstallationSuspended) {
+	if _, err := f.app.RepoClient(t.Context(), "acme", "app", ReadRepository); !errors.Is(err, ErrInstallationSuspended) {
 		t.Errorf("RepoClient after suspension = %v, want ErrInstallationSuspended", err)
 	}
 	if got := f.srv.LookupCalls(); got != 4 {
@@ -277,17 +274,17 @@ func TestInvalidateToken(t *testing.T) {
 
 	f := newFixture(t)
 	f.srv.Install("acme", "app", 7)
-	token, err := f.app.installationToken(t.Context(), 7)
+	token, err := f.app.installationToken(t.Context(), testScope(7, "app"))
 	if err != nil {
 		t.Fatalf("token: %v", err)
 	}
-	f.app.invalidateToken(7, "ghs_stale")
-	if again, _ := f.app.installationToken(t.Context(), 7); again != token {
+	f.app.invalidateToken(testScope(7, "app"), "ghs_stale")
+	if again, _ := f.app.installationToken(t.Context(), testScope(7, "app")); again != token {
 		t.Error("invalidating a different value dropped the cached token")
 	}
-	f.app.invalidateToken(7, token)
-	f.app.invalidateToken(99, token)
-	if again, _ := f.app.installationToken(t.Context(), 7); again == token {
+	f.app.invalidateToken(testScope(7, "app"), token)
+	f.app.invalidateToken(testScope(99, "app"), token)
+	if again, _ := f.app.installationToken(t.Context(), testScope(7, "app")); again == token {
 		t.Error("invalidated token was reused")
 	}
 	if got := f.srv.TokenCalls(); got != 2 {

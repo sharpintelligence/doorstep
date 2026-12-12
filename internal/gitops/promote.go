@@ -398,7 +398,7 @@ func (w *Writer) deployRepo(ctx context.Context, b DeployBranch) (*github.Repo, 
 		return nil, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 	owner, name := b.owner()
-	return w.repos.Repo(ctx, owner, name)
+	return w.repos.Repo(ctx, owner, name, github.WriteGitOps)
 }
 
 const (

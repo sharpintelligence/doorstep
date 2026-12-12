@@ -29,7 +29,7 @@ const (
 var errNoGitHubDeployment = errors.New("no github deployment to update")
 
 type RepoClients interface {
-	RepoClient(ctx context.Context, owner, repo string) (*github.Client, error)
+	RepoClient(ctx context.Context, owner, repo string, permissions github.Permissions) (*github.Client, error)
 }
 
 type GitHubReports interface {
@@ -291,7 +291,7 @@ func (g *GitHub) locate(ctx context.Context, n core.Notification) (located, erro
 	if !ok {
 		return located{}, permanent(fmt.Errorf("%w: %q", github.ErrInvalidRepository, repository))
 	}
-	client, err := g.repos.RepoClient(ctx, owner, repo)
+	client, err := g.repos.RepoClient(ctx, owner, repo, github.WriteDeployments)
 	if err != nil {
 		return located{}, g.warnings.classify(ctx, repository, err)
 	}

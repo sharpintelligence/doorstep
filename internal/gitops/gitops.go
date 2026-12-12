@@ -25,7 +25,7 @@ const (
 )
 
 type RepoOpener interface {
-	Repo(ctx context.Context, owner, name string) (*github.Repo, error)
+	Repo(ctx context.Context, owner, name string, permissions github.Permissions) (*github.Repo, error)
 }
 
 type Options struct {
@@ -69,7 +69,7 @@ func (w *Writer) Pin(ctx context.Context, req Request) (Result, error) {
 	if err := req.Validate(); err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
-	repo, err := w.repos.Repo(ctx, req.Target.Owner, req.Target.Repo)
+	repo, err := w.repos.Repo(ctx, req.Target.Owner, req.Target.Repo, github.WriteGitOps)
 	if err != nil {
 		return Result{}, err
 	}
@@ -96,7 +96,7 @@ func (w *Writer) Current(ctx context.Context, t Target) (Pinned, error) {
 	if err := t.Validate(); err != nil {
 		return Pinned{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
-	repo, err := w.repos.Repo(ctx, t.Owner, t.Repo)
+	repo, err := w.repos.Repo(ctx, t.Owner, t.Repo, github.WriteGitOps)
 	if err != nil {
 		return Pinned{}, err
 	}
@@ -116,7 +116,7 @@ func (w *Writer) SourceRef(ctx context.Context, t Target, revision string) (stri
 	if t.SourceRef == nil {
 		return "", fmt.Errorf("%w: %s does not pin the source ref", ErrInvalidRequest, t.App)
 	}
-	repo, err := w.repos.Repo(ctx, t.Owner, t.Repo)
+	repo, err := w.repos.Repo(ctx, t.Owner, t.Repo, github.WriteGitOps)
 	if err != nil {
 		return "", err
 	}

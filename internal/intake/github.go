@@ -9,7 +9,7 @@ import (
 )
 
 type RepoClients interface {
-	RepoClient(ctx context.Context, owner, repo string) (*github.Client, error)
+	RepoClient(ctx context.Context, owner, repo string, permissions github.Permissions) (*github.Client, error)
 }
 
 type GitHub struct {
@@ -17,7 +17,7 @@ type GitHub struct {
 }
 
 func (g GitHub) Checks(ctx context.Context, repository, sha string, names []string) (Snapshot, error) {
-	client, owner, name, err := g.client(ctx, repository)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("read checks for %s@%s: %w", repository, sha, err)
 	}
@@ -44,7 +44,7 @@ func (g GitHub) Checks(ctx context.Context, repository, sha string, names []stri
 }
 
 func (g GitHub) CheckRuns(ctx context.Context, repository, sha, check string) ([]github.CheckRun, error) {
-	client, owner, name, err := g.client(ctx, repository)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
 	if err != nil {
 		return nil, fmt.Errorf("read check runs %q of %s@%s: %w", check, repository, sha, err)
 	}
@@ -52,7 +52,7 @@ func (g GitHub) CheckRuns(ctx context.Context, repository, sha, check string) ([
 }
 
 func (g GitHub) BranchHead(ctx context.Context, repository, branch string) (string, error) {
-	client, owner, name, err := g.client(ctx, repository)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
 	if err != nil {
 		return "", fmt.Errorf("read head of %s branch %s: %w", repository, branch, err)
 	}
@@ -64,7 +64,7 @@ func (g GitHub) BranchHead(ctx context.Context, repository, branch string) (stri
 }
 
 func (g GitHub) Range(ctx context.Context, repository, base, head string, limit int) (github.CommitRange, error) {
-	client, owner, name, err := g.client(ctx, repository)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
 	if err != nil {
 		return github.CommitRange{}, fmt.Errorf("compare %s...%s in %s: %w", base, head, repository, err)
 	}
@@ -72,7 +72,7 @@ func (g GitHub) Range(ctx context.Context, repository, base, head string, limit 
 }
 
 func (g GitHub) CompareFiles(ctx context.Context, repository, base, head string) (github.FileComparison, error) {
-	client, owner, name, err := g.client(ctx, repository)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
 	if err != nil {
 		return github.FileComparison{}, fmt.Errorf("compare files %s...%s in %s: %w", base, head, repository, err)
 	}
@@ -80,7 +80,7 @@ func (g GitHub) CompareFiles(ctx context.Context, repository, base, head string)
 }
 
 func (g GitHub) Commit(ctx context.Context, repository, sha string) (github.CommitInfo, error) {
-	client, owner, name, err := g.client(ctx, repository)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
 	if err != nil {
 		return github.CommitInfo{}, fmt.Errorf("read commit %s in %s: %w", sha, repository, err)
 	}
@@ -88,7 +88,7 @@ func (g GitHub) Commit(ctx context.Context, repository, sha string) (github.Comm
 }
 
 func (g GitHub) CommitFiles(ctx context.Context, repository, sha string) (github.CommitChanges, error) {
-	client, owner, name, err := g.client(ctx, repository)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
 	if err != nil {
 		return github.CommitChanges{}, fmt.Errorf("read the files of %s in %s: %w", sha, repository, err)
 	}
@@ -96,7 +96,7 @@ func (g GitHub) CommitFiles(ctx context.Context, repository, sha string) (github
 }
 
 func (g GitHub) PathCommits(ctx context.Context, repository, ref, path string, limit int) ([]github.CommitInfo, error) {
-	client, owner, name, err := g.client(ctx, repository)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
 	if err != nil {
 		return nil, fmt.Errorf("list the commits that changed %s on %s in %s: %w", path, ref, repository, err)
 	}
@@ -104,7 +104,7 @@ func (g GitHub) PathCommits(ctx context.Context, repository, ref, path string, l
 }
 
 func (g GitHub) PullRequests(ctx context.Context, repository, sha string) ([]github.CommitPullRequest, error) {
-	client, owner, name, err := g.client(ctx, repository)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
 	if err != nil {
 		return nil, fmt.Errorf("read pull requests of %s in %s: %w", sha, repository, err)
 	}
@@ -112,7 +112,7 @@ func (g GitHub) PullRequests(ctx context.Context, repository, sha string) ([]git
 }
 
 func (g GitHub) OpenPullRequests(ctx context.Context, repository, base string, limit int) ([]github.PullRequest, error) {
-	client, owner, name, err := g.client(ctx, repository)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
 	if err != nil {
 		return nil, fmt.Errorf("list open pull requests into %s in %s: %w", base, repository, err)
 	}
@@ -120,19 +120,19 @@ func (g GitHub) OpenPullRequests(ctx context.Context, repository, base string, l
 }
 
 func (g GitHub) CreateCommitStatus(ctx context.Context, repository, sha string, req github.CommitStatusRequest) error {
-	client, owner, name, err := g.client(ctx, repository)
+	client, owner, name, err := g.client(ctx, repository, github.WriteStatuses)
 	if err != nil {
 		return fmt.Errorf("create commit status %s for %s@%s: %w", req.Context, repository, sha, err)
 	}
 	return client.CreateCommitStatus(ctx, owner, name, sha, req)
 }
 
-func (g GitHub) client(ctx context.Context, repository string) (*github.Client, string, string, error) {
+func (g GitHub) client(ctx context.Context, repository string, permissions github.Permissions) (*github.Client, string, string, error) {
 	owner, name, err := github.ParseRepository(repository)
 	if err != nil {
 		return nil, "", "", err
 	}
-	client, err := g.Clients.RepoClient(ctx, owner, name)
+	client, err := g.Clients.RepoClient(ctx, owner, name, permissions)
 	if err != nil {
 		return nil, "", "", err
 	}

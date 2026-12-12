@@ -226,6 +226,7 @@ func TestGitHubSinkLifecycle(t *testing.T) {
 	if sink.cacheLen() != 0 {
 		t.Errorf("cache holds %d entries after a terminal status", sink.cacheLen())
 	}
+	f.srv.CheckMints(t, githubtest.Mint{InstallationID: 1, Repositories: []string{"blog"}, Permissions: githubtest.Permissions{"deployments": "write", "metadata": "read"}})
 }
 
 func TestGitHubSinkFindsExistingDeploymentAfterRestart(t *testing.T) {

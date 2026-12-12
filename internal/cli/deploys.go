@@ -42,7 +42,7 @@ func (c branchCommits) OnBranch(ctx context.Context, repository, branch, sha str
 	if err != nil {
 		return false, err
 	}
-	repo, err := c.repos.Repo(ctx, owner, name)
+	repo, err := c.repos.Repo(ctx, owner, name, github.ReadRepository)
 	if err != nil {
 		return false, err
 	}

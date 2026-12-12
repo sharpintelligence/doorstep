@@ -150,7 +150,7 @@ func TestRepoClientRejectsInvalidNames(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := f.app.RepoClient(t.Context(), tt.owner, tt.repo); !errors.Is(err, ErrInvalidRepository) {
+			if _, err := f.app.RepoClient(t.Context(), tt.owner, tt.repo, ReadRepository); !errors.Is(err, ErrInvalidRepository) {
 				t.Errorf("RepoClient(%q, %q) error = %v, want ErrInvalidRepository", tt.owner, tt.repo, err)
 			}
 		})
@@ -196,19 +196,19 @@ func TestEvictInstallationCaches(t *testing.T) {
 			name:            "nothing evicted",
 			evict:           func(*testing.T, *App) {},
 			wantLookupCalls: 2,
-			wantTokenCalls:  1,
+			wantTokenCalls:  2,
 		},
 		{
 			name:            "installation drops its lookups and token",
 			evict:           func(_ *testing.T, a *App) { a.EvictInstallation(7) },
 			wantLookupCalls: 4,
-			wantTokenCalls:  2,
+			wantTokenCalls:  4,
 		},
 		{
 			name:            "other installation leaves the caches alone",
 			evict:           func(_ *testing.T, a *App) { a.EvictInstallation(8) },
 			wantLookupCalls: 2,
-			wantTokenCalls:  1,
+			wantTokenCalls:  2,
 		},
 		{
 			name: "repository drops only its own lookup",
@@ -219,7 +219,7 @@ func TestEvictInstallationCaches(t *testing.T) {
 				}
 			},
 			wantLookupCalls: 3,
-			wantTokenCalls:  1,
+			wantTokenCalls:  2,
 		},
 	}
 

@@ -43,12 +43,12 @@ type App struct {
 	logger     *slog.Logger
 	now        func() time.Time
 
-	lookupFlights flightGroup[string, int64]
-	tokenFlights  flightGroup[int64, string]
+	lookupFlights flightGroup[string, installationEntry]
+	tokenFlights  flightGroup[tokenScope, string]
 
 	mu            sync.Mutex
 	installations map[string]installationEntry
-	tokens        map[int64]tokenEntry
+	tokens        map[tokenScope]tokenEntry
 }
 
 func New(opts Options) (*App, error) {
@@ -76,10 +76,10 @@ func New(opts Options) (*App, error) {
 		userAgent:     opts.UserAgent,
 		logger:        opts.Logger,
 		now:           opts.Now,
-		lookupFlights: flightGroup[string, int64]{timeout: defaultTimeout},
-		tokenFlights:  flightGroup[int64, string]{timeout: defaultTimeout},
+		lookupFlights: flightGroup[string, installationEntry]{timeout: defaultTimeout},
+		tokenFlights:  flightGroup[tokenScope, string]{timeout: defaultTimeout},
 		installations: make(map[string]installationEntry),
-		tokens:        make(map[int64]tokenEntry),
+		tokens:        make(map[tokenScope]tokenEntry),
 	}
 	if app.httpClient == nil {
 		app.httpClient = &http.Client{Timeout: defaultTimeout}
@@ -97,17 +97,18 @@ func New(opts Options) (*App, error) {
 	return app, nil
 }
 
-func (a *App) RepoClient(ctx context.Context, owner, repo string) (*Client, error) {
+func (a *App) RepoClient(ctx context.Context, owner, repo string, permissions Permissions) (*Client, error) {
 	if err := validateRepository(owner, repo); err != nil {
 		return nil, err
 	}
-	id, err := a.installationID(ctx, owner, repo)
+	installation, err := a.installation(ctx, owner, repo)
 	if err != nil {
 		return nil, err
 	}
+	scope := tokenScope{installationID: installation.id, repository: repo, permissions: permissions.within(installation.permissions)}
 	return &Client{
 		baseURL: a.baseURL,
-		http:    a.pinnedClient(&installationTransport{app: a, installationID: id, base: a.baseTransport()}),
+		http:    a.pinnedClient(&installationTransport{app: a, scope: scope, base: a.baseTransport()}),
 	}, nil
 }
 
@@ -126,12 +127,12 @@ func (a *App) pinnedClient(transport http.RoundTripper) *http.Client {
 	}
 }
 
-func (a *App) appRequest(ctx context.Context, method, path string, out any) error {
+func (a *App) appRequest(ctx context.Context, method, path string, in, out any) error {
 	token, err := a.jwt()
 	if err != nil {
 		return err
 	}
-	req, err := newRequest(ctx, a.baseURL, method, path, nil)
+	req, err := newRequest(ctx, a.baseURL, method, path, in)
 	if err != nil {
 		return err
 	}

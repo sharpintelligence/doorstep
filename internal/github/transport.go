@@ -19,16 +19,16 @@ func (t *pinnedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 type installationTransport struct {
-	app            *App
-	installationID int64
-	base           http.RoundTripper
+	app   *App
+	scope tokenScope
+	base  http.RoundTripper
 }
 
 func (t *installationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := checkOrigin(req, t.app.baseURL); err != nil {
 		return nil, err
 	}
-	token, err := t.app.installationToken(req.Context(), t.installationID)
+	token, err := t.app.installationToken(req.Context(), t.scope)
 	if err != nil {
 		closeRequestBody(req)
 		return nil, err
@@ -40,7 +40,7 @@ func (t *installationTransport) RoundTrip(req *http.Request) (*http.Response, er
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		t.app.invalidateToken(t.installationID, token)
+		t.app.invalidateToken(t.scope, token)
 	}
 	return resp, nil
 }

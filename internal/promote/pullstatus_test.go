@@ -44,27 +44,37 @@ func (f *fakeContentBlocks) ActiveContentBlocks(context.Context, core.Target) ([
 }
 
 type repoGitHub struct {
-	client *github.Client
+	app *github.App
 }
 
-func (g repoGitHub) split(repository string) (string, string) {
+func (g repoGitHub) client(ctx context.Context, repository string, permissions github.Permissions) (*github.Client, string, string, error) {
 	owner, name, _ := strings.Cut(repository, "/")
-	return owner, name
+	client, err := g.app.RepoClient(ctx, owner, name, permissions)
+	return client, owner, name, err
 }
 
 func (g repoGitHub) CompareFiles(ctx context.Context, repository, base, head string) (github.FileComparison, error) {
-	owner, name := g.split(repository)
-	return g.client.CompareFiles(ctx, owner, name, base, head)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
+	if err != nil {
+		return github.FileComparison{}, err
+	}
+	return client.CompareFiles(ctx, owner, name, base, head)
 }
 
 func (g repoGitHub) OpenPullRequests(ctx context.Context, repository, base string, limit int) ([]github.PullRequest, error) {
-	owner, name := g.split(repository)
-	return g.client.OpenPullRequests(ctx, owner, name, base, limit)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
+	if err != nil {
+		return nil, err
+	}
+	return client.OpenPullRequests(ctx, owner, name, base, limit)
 }
 
 func (g repoGitHub) CreateCommitStatus(ctx context.Context, repository, sha string, req github.CommitStatusRequest) error {
-	owner, name := g.split(repository)
-	return g.client.CreateCommitStatus(ctx, owner, name, sha, req)
+	client, owner, name, err := g.client(ctx, repository, github.WriteStatuses)
+	if err != nil {
+		return err
+	}
+	return client.CreateCommitStatus(ctx, owner, name, sha, req)
 }
 
 type githubGit struct {
@@ -73,8 +83,11 @@ type githubGit struct {
 }
 
 func (g githubGit) BranchHead(ctx context.Context, repository, branch string) (string, error) {
-	owner, name := g.split(repository)
-	return g.client.BranchHead(ctx, owner, name, branch)
+	client, owner, name, err := g.client(ctx, repository, github.ReadRepository)
+	if err != nil {
+		return "", err
+	}
+	return client.BranchHead(ctx, owner, name, branch)
 }
 
 type pullCompare struct {
@@ -134,11 +147,7 @@ func newPullFixture(t *testing.T, apps ...App) *pullFixture {
 	repo := srv.AddRepo("example-user", "homelab", 1)
 	client := apptest.New(t, srv)
 	writer := gitops.New(client, gitops.Options{})
-	repoClient, err := client.RepoClient(context.Background(), "example-user", "homelab")
-	if err != nil {
-		t.Fatalf("RepoClient: %v", err)
-	}
-	gh := repoGitHub{client: repoClient}
+	gh := repoGitHub{app: client}
 	f := &pullFixture{
 		srv:     srv,
 		repo:    repo,
@@ -146,6 +155,7 @@ func newPullFixture(t *testing.T, apps ...App) *pullFixture {
 		compare: &pullCompare{compare: gh.CompareFiles, fail: map[string]bool{}, calls: map[string]int{}, rewrite: map[string]func(github.FileComparison) github.FileComparison{}},
 	}
 	f.clock = clocktest.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
+	var err error
 	f.svc, err = New(Options{
 		Apps:         apps,
 		Branches:     writer,

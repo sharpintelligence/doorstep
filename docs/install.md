@@ -41,7 +41,7 @@ Create one App (account or organization **Settings → Developer settings → Gi
   | Commit statuses | Read and write | CI results; gate statuses `doorstep/<app>/<phase>/<gate>`; `doorstep/<app>/blocked` on GitOps pull requests for promoted apps |
   | Deployments | Read and write | GitHub deployments per app |
 
-- **Install** it on each account with **Only select repositories**, selecting just the GitOps and app repositories. Permissions apply to every selected repository, so keep the selection tight.
+- **Install** it on each account with **Only select repositories**, selecting just the GitOps and app repositories. Permissions apply to every selected repository, so keep the selection tight. doorstep narrows each token it mints to one repository and to the permissions the call needs ([github-app.md](github-app.md#permissions-are-the-same-everywhere)).
 - **Generate a private key** and note the App ID or Client ID.
 
 On a protected GitOps branch, add the App to the bypass list, or use `deploy.mode: pull_request` with **Allow squash merging** enabled. For GitHub Enterprise Server set `github.api_url` to `https://<host>/api/v3`.

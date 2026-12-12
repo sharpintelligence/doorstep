@@ -134,7 +134,7 @@ type requestCounter struct {
 }
 
 func (f *fixture) mergeAsSomeoneElse(ctx context.Context, number int) error {
-	repo, err := f.app.Repo(ctx, "acme", "gitops")
+	repo, err := f.app.Repo(ctx, "acme", "gitops", github.WriteGitOps)
 	if err != nil {
 		return err
 	}

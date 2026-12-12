@@ -359,7 +359,7 @@ func (g *GateStatuses) markPosted(ctx context.Context, st gateStatus, outcome co
 }
 
 func (g *GateStatuses) send(ctx context.Context, st gateStatus) error {
-	client, err := g.repos.RepoClient(ctx, st.owner, st.repo)
+	client, err := g.repos.RepoClient(ctx, st.owner, st.repo, github.WriteStatuses)
 	if err != nil {
 		return g.warnings.classify(ctx, st.repository, err)
 	}
