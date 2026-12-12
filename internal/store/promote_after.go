@@ -29,7 +29,7 @@ const (
 
 const promotionOrderSQL = `
 WITH RECURSIVE subject AS (
-    SELECT commit_sha FROM deployments WHERE id = $1
+    SELECT commit_sha, created_at, source IN ('webhook', 'poll') AS automatic FROM deployments WHERE id = $1
 ),
 named AS (
     SELECT a.id, a.name
@@ -37,19 +37,31 @@ named AS (
     JOIN unnest($2::text[], $3::text[]) AS n (name, environment)
         ON a.name = n.name AND a.environment = n.environment
 ),
-node (app, kind, id) AS (
-    SELECT n.name, 'tracked'::text, t.id
+node (app, kind, id, decides) AS (
+    SELECT n.name, 'tracked'::text, t.id, true
     FROM tracked_commits t
     JOIN named n ON n.id = t.app_id
     JOIN subject s ON s.commit_sha = t.commit_sha
     UNION
-    SELECT n.name, 'deployment'::text, d.id
+    SELECT n.name, 'deployment'::text, d.id, true
     FROM deployments d
     JOIN named n ON n.id = d.app_id
     JOIN subject s ON s.commit_sha = d.commit_sha
     WHERE d.kind = 'deploy'
     UNION
-    SELECT node.app, next.kind, next.id
+    SELECT n.name, 'tracked'::text, t.id, false
+    FROM tracked_commits t
+    JOIN named n ON n.id = t.app_id
+    JOIN subject s ON s.automatic AND t.commit_sha <> s.commit_sha AND t.created_at < s.created_at
+    WHERE t.enqueued_at IS NULL AND t.superseded_by_id IS NULL AND t.skipped_at IS NULL
+    UNION
+    SELECT n.name, 'deployment'::text, d.id, false
+    FROM deployments d
+    JOIN named n ON n.id = d.app_id
+    JOIN subject s ON s.automatic AND d.commit_sha <> s.commit_sha AND d.created_at < s.created_at
+    WHERE d.kind = 'deploy' AND d.state = ANY($4::text[])
+    UNION
+    SELECT node.app, next.kind, next.id, true
     FROM node
     CROSS JOIN LATERAL (
         SELECT 'tracked'::text, t.superseded_by_id FROM tracked_commits t WHERE node.kind = 'tracked' AND t.id = node.id
@@ -58,9 +70,9 @@ node (app, kind, id) AS (
         UNION ALL
         SELECT 'deployment'::text, d.superseded_by_id FROM deployments d WHERE node.kind = 'deployment' AND d.id = node.id AND d.state = 'superseded'
     ) AS next (kind, id)
-    WHERE next.id IS NOT NULL
+    WHERE node.decides AND next.id IS NOT NULL
 )
-SELECT node.app, node.kind, node.id, coalesce(d.number, 0), coalesce(d.state, ''), d.finished_at,
+SELECT node.app, node.kind, node.id, node.decides, coalesce(d.number, 0), coalesce(d.state, ''), d.finished_at,
     coalesce(d.commit_sha, t.commit_sha),
     coalesce(t.enqueued_at IS NULL AND t.superseded_by_id IS NULL AND t.skipped_at IS NULL, false),
     now()
@@ -73,6 +85,7 @@ type orderNode struct {
 	app      string
 	kind     string
 	id       int64
+	decides  bool
 	number   core.DeploymentNumber
 	state    core.State
 	finished *time.Time
@@ -90,14 +103,14 @@ func (s *Store) PromotionOrder(ctx context.Context, d core.Deployment, after Pro
 		names = append(names, t.App)
 		environments = append(environments, t.Environment)
 	}
-	rows, err := s.db.Query(ctx, promotionOrderSQL, d.ID, names, environments)
+	rows, err := s.db.Query(ctx, promotionOrderSQL, d.ID, names, environments, core.ClaimableStates())
 	if err != nil {
 		return core.PromotionOrder{}, fmt.Errorf("read the promotions deployment %d waits for: %w", d.ID, err)
 	}
 	var now time.Time
 	nodes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (orderNode, error) {
 		var n orderNode
-		err := row.Scan(&n.app, &n.kind, &n.id, &n.number, &n.state, &n.finished, &n.commit, &n.open, &now)
+		err := row.Scan(&n.app, &n.kind, &n.id, &n.decides, &n.number, &n.state, &n.finished, &n.commit, &n.open, &now)
 		return n, err
 	})
 	if err != nil {
@@ -121,10 +134,13 @@ func (s *Store) PromotionOrder(ctx context.Context, d core.Deployment, after Pro
 }
 
 func orderAfter(d core.Deployment, app string, nodes []orderNode, timeout time.Duration, now time.Time) core.PromotionOrder {
+	deadline := d.CreatedAt.Add(timeout)
 	var running, pending, last *orderNode
 	for i := range nodes {
 		n := &nodes[i]
 		switch {
+		case requested(d) && n.commit != d.Commit.SHA:
+		case !n.decides && n.kind == nodeTracked && !now.Before(deadline):
 		case n.kind == nodeTracked:
 			if n.open && pending == nil {
 				pending = n
@@ -133,7 +149,7 @@ func orderAfter(d core.Deployment, app string, nodes []orderNode, timeout time.D
 			if running == nil {
 				running = n
 			}
-		case n.state == core.StateSuperseded || n.finished == nil:
+		case !n.decides || n.state == core.StateSuperseded || n.finished == nil:
 		case requested(d) && n.finished.Before(d.CreatedAt):
 		case last == nil || n.finished.After(*last.finished):
 			last = n
@@ -149,7 +165,6 @@ func orderAfter(d core.Deployment, app string, nodes []orderNode, timeout time.D
 			CommitSHA:        running.commit,
 		}}
 	case pending != nil:
-		deadline := d.CreatedAt.Add(timeout)
 		if !now.Before(deadline) {
 			return core.PromotionOrder{Refusal: fmt.Sprintf("%s did not queue its promotion of %s within %s (promote.after)", app, core.ShortSHA(pending.commit), timeout)}
 		}

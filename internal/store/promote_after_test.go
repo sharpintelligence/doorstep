@@ -331,6 +331,51 @@ func TestClaimHoldsPromotionsUntilTheNamedAppsFinish(t *testing.T) {
 			},
 		},
 		{
+			name: "a newer merge of the dependent waits for an earlier promotion of the named app",
+			run: func(e *batchEnv, sha string) {
+				e.deploy("c1", "controller", normal)
+				e.exec(startEntry, "c1")
+				e.enqueue("w1", "workers", sha, normal)
+				e.claim("c1")
+				e.claim("")
+				if got := e.waits(); got["w1"] != "c1" {
+					e.t.Errorf("waits = %v, want w1 waiting for c1", got)
+				}
+				e.end("c1", failDeployment)
+				e.claim("w1")
+				e.assertClear()
+			},
+		},
+		{
+			name: "a newer merge of the dependent waits for an earlier open tracked commit of the named app",
+			run: func(e *batchEnv, sha string) {
+				e.trackController(randomSHA(e.t))
+				e.enqueue("w1", "workers", sha, normal)
+				e.claim("")
+				mustExec(e.t, e.st, "UPDATE deployments SET created_at = now() - interval '2 hours' WHERE id = $1", e.ids["w1"])
+				mustExec(e.t, e.st, "UPDATE tracked_commits SET created_at = now() - interval '3 hours'")
+				e.claim("w1")
+				e.assertClear()
+			},
+		},
+		{
+			name: "a requested deploy of an older commit does not wait for a newer head of the named app",
+			run: func(e *batchEnv, sha string) {
+				e.trackController(sha)
+				e.trackController(randomSHA(e.t))
+				d := deploymentOf("workers", sha)
+				d.Source = core.SourceAPI
+				created, _, err := e.st.EnqueueDeployment(e.t.Context(), d, core.PriorityUrgent)
+				if err != nil {
+					e.t.Fatalf("EnqueueDeployment: %v", err)
+				}
+				e.record("w1", created)
+				e.apps["w1"], e.shas["w1"] = "workers", sha
+				e.claim("w1")
+				e.assertClear()
+			},
+		},
+		{
 			name: "a held dependent does not hold other apps",
 			run: func(e *batchEnv, sha string) {
 				e.enqueue("c1", "controller", sha, normal)
