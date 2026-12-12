@@ -103,7 +103,10 @@ func (g grant) allows(r *http.Request) (int, string, bool) {
 	}
 	name := requiredPermission(segments[2:])
 	if name == "" {
-		return 0, "", true
+		if placeholderRoute(segments[2]) {
+			return 0, "", true
+		}
+		return http.StatusForbidden, "githubtest: no permission is known for " + r.URL.Path, false
 	}
 	level := "write"
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
@@ -113,6 +116,14 @@ func (g grant) allows(r *http.Request) (int, string, bool) {
 		return http.StatusForbidden, "Resource not accessible by integration", false
 	}
 	return 0, "", true
+}
+
+func placeholderRoute(segment string) bool {
+	switch segment {
+	case "ping", "redirect", "slow", "thing", "whoami", "widgets":
+		return true
+	}
+	return false
 }
 
 func requiredPermission(segments []string) string {

@@ -21,9 +21,9 @@ doorstep's own tokens carry less. Each installation token it mints is narrowed t
 | Create GitHub deployments and their statuses | the deployed commit's repository | Deployments: write |
 | Write pins, pin pull requests, staging overlays and `deploy/<app>` branches, and read what they build on | the GitOps repository, and a [promoted app](promoted-apps.md)'s repository | Contents: write, Pull requests: write |
 
-Every token also carries Metadata: read, which every App has. A token for an app repository never carries Contents write, and none reaches another repository.
+Every token also carries Metadata: read, which every App has. Contents write goes only into tokens for the GitOps repository and for promoted apps' repositories, which hold their `deploy/<app>` branches; tokens for any other app repository are read-only apart from commit statuses and deployments.
 
-doorstep never requests more than the installation grants. A permission the installation lacks, for example a new one its owner has not accepted yet, is left out of the token, and the calls that need it fail as they would have with the full set. If GitHub refuses to narrow a token to the repository by name, doorstep logs `github refused a token for one repository` as a warning and mints the token for all of the installation's repositories instead, still with only that call's permissions.
+doorstep never requests more than the installation grants, as the installation lookup reports it. A permission the installation lacks, for example a new one its owner has not accepted yet, is left out of the token, and the calls that need it fail as they would have with the full set. If GitHub refuses to narrow a token to the repository by name, doorstep logs `github refused a token for one repository` as a warning and mints the token for all of the installation's repositories instead, still with only that call's permissions. That token can reach the installation's other repositories. If GitHub refuses that too, doorstep drops its cached installation and looks it up again on the next call.
 
 doorstep does not support a second, read-only App for app repositories. It would need an App chosen per repository in the configuration, a second key and webhook secret, and a second set of installation caches. That is a lot of machinery for a boundary that narrowed tokens and a few practices cover:
 

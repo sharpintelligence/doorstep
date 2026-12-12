@@ -69,6 +69,12 @@ func (a *App) installationID(ctx context.Context, owner, repo string) (int64, er
 	return entry.id, err
 }
 
+func (a *App) invalidateAll() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	clear(a.tokens)
+}
+
 func (a *App) cachedTokens(id int64) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()

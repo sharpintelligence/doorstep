@@ -111,6 +111,9 @@ func (a *App) mintToken(ctx context.Context, scope tokenScope) (string, time.Tim
 		)
 		req.Repositories = nil
 		token, expiresAt, err = a.requestToken(ctx, scope.installationID, req)
+		if hasStatus(err, http.StatusUnprocessableEntity) {
+			a.forgetInstallation(scope.installationID)
+		}
 	}
 	if err != nil {
 		return "", time.Time{}, err

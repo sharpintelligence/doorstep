@@ -140,6 +140,37 @@ func TestRepoClientFallsBackToTheInstallationsRepositories(t *testing.T) {
 	)
 }
 
+func TestRepoClientLooksUpAnInstallationWhosePermissionsShrank(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.srv.Install("acme", "app", 7)
+	f.srv.SetBranch("acme", "app", "main", checksSHA)
+	read := func() error {
+		client, err := f.app.RepoClient(t.Context(), "acme", "app", ReadRepository)
+		if err != nil {
+			return err
+		}
+		_, err = client.BranchHead(t.Context(), "acme", "app", "main")
+		return err
+	}
+	if err := read(); err != nil {
+		t.Fatalf("first read: %v", err)
+	}
+	f.srv.RevokeTokens(7)
+	f.srv.SetPermissions(7, githubtest.Permissions{"contents": "read", "metadata": "read"})
+	f.app.invalidateAll()
+	if err := read(); !HasStatus(err, http.StatusUnprocessableEntity) {
+		t.Fatalf("read with a stale grant = %v, want 422", err)
+	}
+	if err := read(); err != nil {
+		t.Fatalf("read after the lookup is refreshed: %v", err)
+	}
+	if got := f.srv.LookupCalls(); got != 2 {
+		t.Errorf("lookup calls = %d, want 2", got)
+	}
+}
+
 func TestNarrowTokenCannotReachPastItsPermissions(t *testing.T) {
 	t.Parallel()
 
