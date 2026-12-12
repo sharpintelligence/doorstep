@@ -1,7 +1,7 @@
 # 0025: Promoted apps deploy through forward-only deploy branches
 
 - Status: Accepted
-- Date: 2026-12-10
+- Date: 2026-12-11
 
 ## Context
 
@@ -85,6 +85,23 @@ When an Argo CD-synced promoted app is configured and `deploy/<app>` does not ex
 Until doorstep observes that the Application's sources track `deploy/<app>`, it queues no promotions for the app and keeps the branch level with what runs: whenever the Application syncs a newer `main` commit, doorstep writes a commit with subject `track(<app>): <owner/repo>@<12 hex>`, that commit's tree (with `.github/workflows` carried forward) and the `Doorstep-App` and `Doorstep-App-Commit` trailers. Merges to the app's paths in that window reach the cluster from `main` as before, and when the switch lands Argo CD finds the content it already runs. The newest commit written before the switch is the onboarding commit, the first baseline for candidacy. No deployment is recorded for any of it, so the app has no rollback target until its first promotion. A merge that lands between doorstep's last observation and the switch can be undone in the cluster by the switch; it is then a candidate and is promoted through the queue: the poller hands the head of `main` in once the switch is observed, and with polling disabled the onboarding pass hands it in.
 
 An existing `deploy/<app>` is adopted as it is. When an app is removed from the configuration doorstep stops writing to its branch and leaves it in place; switching the Application back to `main` and deleting the branch are done in the GitOps repository.
+
+### Acceptance
+
+Promoted apps are accepted, as the MVP was in [ADR 0021](0021-mvp-acceptance-evidence.md), on hermetic tests of each path through real Postgres and the GitHub and Argo CD fakes, and on real promotions in a production cluster: third-party infrastructure (an ingress controller, a certificate manager, the monitoring stack, a database operator, storage drivers, a GPU device plugin and Argo CD itself) and a Docker Compose stack synced by a check run, each merged to `main` and promoted through its `deploy/<app>`. The failure paths are proven by failures those promotions met in the course of operation, listed under Acceptance evidence, not by an update broken on purpose. Updates proposed by a dependency bot are not part of the evidence; that path is tracked separately.
+
+## Acceptance evidence
+
+| Path | Real promotion | Proving tests |
+| --- | --- | --- |
+| A merge to `main` is promoted through `deploy/<app>`, passes the after gates and succeeds | Promotions of each kind of app above, gated by health, soak, Prometheus and job gates, with the GitHub deployment on the merged `main` commit ending `success` | `TestEnginePromotesMergesThroughTheDeployBranch` in `internal/cli/promote_integration_test.go` |
+| A failed after gate rolls back with a forward commit and blocks the change | A GPU device plugin's new job gate failed on its first run because its check script misread the device environment. The PostSync hook failed the sync, doorstep rolled back automatically, and the running plugin was unchanged. A corrected check was merged, promoted and passed every gate. | `TestEngineRollsBackAPromotedAppAndBlocksTheChange` in `internal/cli/promote_rollback_integration_test.go` |
+| A change Argo CD does not sync cannot be judged by a job gate | An ingress controller's promotion whose only change was a PostSync hook got no sync operation, since Argo CD leaves hooks out of its diff. The job gate waited until its timeout, failed as the version and the deployment was rolled back automatically. Since then such a gate fails at once as `no_sync`, class `configuration`, with no rollback and no block ([ADR 0016](0016-validation-job-gate.md)). | `TestJobGateSyncedWithoutOperation` in `internal/gates/job_test.go` |
+| A check-synced app is judged by its apply check run ([ADR 0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md)) | A Compose stack's first promotion: the apply job hit a locking bug in the GitOps repository's workflow and cancelled itself having applied nothing, and the deployment ended `no_check_run`, class `transient`, not eligible for rollback. Once the workflow was fixed, a fresh promotion of the same change succeeded, with the apply check run and a Prometheus after gate passing. | `TestEnginePromotesACheckSyncedAppWithoutAnApplication` in `internal/cli/checksync_integration_test.go`, `TestPolicyNeverRetriesCheckRunFailures` in `internal/retry/policy_test.go` |
+| A broken candidate fails in staging and is never pinned ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)) | A live test on doorstep's own deploy: a commit whose staged copy exits at startup failed in staging, production was not pinned, and the revert deployed. The cluster-scoped promoted apps above run without staging. | `TestEngineFailsAPromotedAppInStagingWithoutPromoting` in `internal/cli/staging_integration_test.go` |
+| An outage between Argo CD and the repository is not a fault of the version ([ADR 0017](0017-retry-before-rollback.md)) | A loss of the cluster's route to GitHub during a deploy of doorstep itself made the sync waits fail; they were counted against the retry budget, and a healthy version was rolled back and blocked by a rollback that needed the same access. Since then such attempts end `repository_unreachable`, class `transient`, uncounted, and the gates wait the outage out. | `TestRepositoryUnreachable` in `internal/argocd/unreachable_test.go`, `TestHandleCountsAttemptsLostToAnUnreachableRepository` in `internal/engine/retry_test.go`, `TestAfterGatesWaitOutAnUnreachableRepository` in `internal/gates/outage_test.go` |
+
+Every failure in the table ended without a broken version left running: the bad gate and the hook-only change were rolled back to content that had passed, the cancelled apply changed nothing, and the staged failure never reached production. The outage and the hook-only change exposed two defects, both a rollback where none was due, and the behaviour described above replaced them.
 
 ## Options considered
 
@@ -440,6 +457,29 @@ Cons:
 
 - An extra step per app, and a branch created at the wrong commit silently deploys or hides changes.
 
+### Proving the failure paths
+
+#### Failures met in real promotions (chosen)
+
+Pros:
+
+- Each failure came from a real change against real Argo CD, GitHub and CI, including the two defects no staged failure was designed to find.
+- No change is merged only to break production.
+
+Cons:
+
+- The evidence covers the failures that happened. A path no real promotion has failed yet, such as a flagged upgrade's confirmed rollback, rests on its hermetic tests alone.
+
+#### A deliberately bad update per app
+
+Pros:
+
+- Every app's rollback and block is exercised on purpose, on a schedule.
+
+Cons:
+
+- Each one is a merged change built to break a production component, several of them cluster-scoped with no staging to stop it, and it repeats what the real failures already proved.
+
 ## Consequences
 
 - Third-party apps get queueing, freeze locks, gates, retries, rollback and blocks without doorstep editing their manifests, and Renovate keeps working on any pin format.
@@ -454,3 +494,4 @@ Cons:
 - A broken Argo CD cannot apply the rollback of its own upgrade, since every rollback is a git write Argo CD must sync.
 - Argo CD managing its own install is an ordinary promoted app, with no refusal, flag or extra window. doorstep reads the Application through the Kubernetes API, so a restarting controller shows as a revision not yet reached, bounded by `argocd.sync_timeout` and `retry`, and the `after` gates run once it is reached. A soak catches a broken version only while the controller is alive enough to update the Application's status; a crash-looping controller leaves it `Healthy`, so only an external gate (Prometheus on the controller's metrics) catches that. Automatic rollback stays allowed unless the upgrade is flagged ([ADR 0015](0015-migration-aware-releases.md)): when Argo CD cannot sync, the rollback write only returns `deploy/argocd` to the last good content, and the failure surfaces as `deploy.failed` followed by a failed rollback. Repair is then manual: under a global freeze, `doorstep rollback argocd` (rollbacks are never frozen) writes the last good content to `deploy/argocd` where none was written, and when Argo CD cannot apply it the previous pin is rendered and applied directly. A revert on `main` is not used, since the freeze holds its promotion. Staging cannot cover Argo CD, which is cluster-scoped.
 - The escape hatch when doorstep is down is a forward commit to `deploy/<app>` restoring an earlier tree, or switching the Application back to `main`. A commit to the branch lasts only until doorstep's next promotion unless the same change lands on `main`.
+- Acceptance rests on real promotions and the failures they met. A path no real promotion has exercised is proven only by its hermetic tests and the fakes behind them, until one does.

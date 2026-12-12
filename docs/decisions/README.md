@@ -30,7 +30,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0022](0022-self-hosting-follows-main.md) | Self-hosting follows main | Accepted | 2026-12-06 |
 | [0023](0023-one-release-schema-compatibility.md) | One-release schema compatibility | Accepted | 2026-11-24 |
 | [0024](0024-skip-commits-that-change-nothing-deployable.md) | Skip commits that change nothing deployable | Accepted | 2026-12-05 |
-| [0025](0025-promoted-apps-deploy-through-forward-only-branches.md) | Promoted apps deploy through forward-only deploy branches | Accepted | 2026-12-10 |
+| [0025](0025-promoted-apps-deploy-through-forward-only-branches.md) | Promoted apps deploy through forward-only deploy branches | Accepted | 2026-12-11 |
 | [0026](0026-promoted-app-versions-and-blocks.md) | A promoted app's version is the content of its paths | Accepted | 2026-12-06 |
 | [0027](0027-ephemeral-staging-before-the-prod-pin.md) | Ephemeral staging before the prod pin | Accepted | 2026-12-10 |
 | [0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md) | Promoted Compose stacks converge from their deploy branch | Accepted | 2026-12-11 |
