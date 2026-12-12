@@ -243,3 +243,41 @@ func TestPollerSharesGitHubReadsWithinACycle(t *testing.T) {
 		t.Errorf("usage = %+v, want the second cycle's read answered 304", got)
 	}
 }
+
+func TestPushIsCheckedAgainstTheBranchHeadEvenInsideASharedReadCycle(t *testing.T) {
+	t.Parallel()
+
+	srv, gh := newGitHub(t)
+	srv.Install("example-user", "blog", 7)
+	srv.SetBranch("example-user", "blog", "main", shaA)
+	commits := newFakeCommits()
+	svc, err := intake.New(intake.Options{
+		Apps:     []intake.App{blogApp("prod")},
+		Commits:  commits,
+		Checks:   newFakeChecks(),
+		Branches: gh,
+		Now:      newTickingClock().Now,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, err := gh.BranchHead(t.Context(), "example-user/blog", "main"); err != nil {
+		t.Fatalf("BranchHead: %v", err)
+	}
+	cycle := github.ShareReads(t.Context())
+	if head, err := gh.BranchHead(cycle, "Example-User/blog", "main"); err != nil || head != shaA {
+		t.Fatalf("BranchHead = %q, %v, want %q", head, err, shaA)
+	}
+	srv.SetBranch("example-user", "blog", "main", shaB)
+
+	results, err := svc.HandlePush(cycle, push(shaA))
+	if err != nil {
+		t.Fatalf("HandlePush: %v", err)
+	}
+	if len(results) != 0 {
+		t.Errorf("HandlePush of the superseded head = %+v, want it ignored as stale", results)
+	}
+	if rows, _ := commits.Tracked(t.Context(), "example-user/blog", shaA); len(rows) != 0 {
+		t.Errorf("tracked %+v, want nothing for the commit that is no longer the head", rows)
+	}
+}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/deployable"
+	"github.com/sharpintelligence/doorstep/internal/github"
 )
 
 var zeroSHA = strings.Repeat("0", 40)
@@ -348,7 +349,7 @@ func (s *Service) follows(c core.TrackedCommit) bool {
 
 func (s *Service) isHead(app App, sha string) HeadCheck {
 	return func(ctx context.Context) (bool, error) {
-		head, err := s.branches.BranchHead(ctx, app.Repository, app.Branch)
+		head, err := s.branches.BranchHead(github.FreshReads(ctx), app.Repository, app.Branch)
 		if err != nil {
 			return false, err
 		}
