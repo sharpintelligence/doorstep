@@ -127,7 +127,7 @@ func (w *Writer) Head(ctx context.Context, b DeployBranch) (DeployHead, error) {
 	}
 	sha, ok := heads[b.Name()]
 	if !ok {
-		return DeployHead{}, fmt.Errorf("%w: %s in %s", ErrNoDeployBranch, b.Name(), b.Repository)
+		return w.head(ctx, repo, b)
 	}
 	return w.headAt(ctx, repo, b, sha)
 }

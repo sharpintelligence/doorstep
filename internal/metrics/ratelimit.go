@@ -57,6 +57,8 @@ func (c *rateLimitCollector) Collect(ch chan<- prometheus.Metric) {
 		labels := []string{strconv.FormatInt(l.Installation, 10), l.Resource}
 		ch <- prometheus.MustNewConstMetric(c.remaining, prometheus.GaugeValue, float64(l.Remaining), labels...)
 		ch <- prometheus.MustNewConstMetric(c.limit, prometheus.GaugeValue, float64(l.Limit), labels...)
-		ch <- prometheus.MustNewConstMetric(c.reset, prometheus.GaugeValue, float64(l.Reset.Unix()), labels...)
+		if !l.Reset.IsZero() {
+			ch <- prometheus.MustNewConstMetric(c.reset, prometheus.GaugeValue, float64(l.Reset.Unix()), labels...)
+		}
 	}
 }

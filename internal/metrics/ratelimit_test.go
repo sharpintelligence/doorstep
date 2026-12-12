@@ -29,6 +29,11 @@ doorstep_github_rate_limit_reset_timestamp_seconds{installation="42",resource="c
 	if err := testutil.CollectAndCompare(collector, strings.NewReader(want)); err != nil {
 		t.Error(err)
 	}
+	if got := testutil.CollectAndCount(newRateLimitCollector(func() []GitHubRateLimit {
+		return []GitHubRateLimit{{Installation: 42, Resource: "core", Limit: 5000, Remaining: 5000}}
+	})); got != 2 {
+		t.Errorf("samples without a reset time = %d, want remaining and limit only", got)
+	}
 	if got := testutil.CollectAndCount(newRateLimitCollector(func() []GitHubRateLimit { return nil })); got != 0 {
 		t.Errorf("samples before any response = %d, want 0", got)
 	}

@@ -86,6 +86,7 @@ type Repo struct {
 	blockedMerges   int
 	mergeableState  string
 	requireUpToDate bool
+	matchingLimit   int
 }
 
 func (s *Server) AddRepo(owner, name string, installationID int64) *Repo {
@@ -247,6 +248,12 @@ func (r *Repo) SetMergeableState(state string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.mergeableState = state
+}
+
+func (r *Repo) LimitMatchingRefs(n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.matchingLimit = n
 }
 
 func (r *Repo) RequireUpToDate(required bool) {
@@ -550,6 +557,9 @@ func (r *Repo) handleMatchingRefs(w http.ResponseWriter, req *http.Request) {
 				})
 			}
 		}
+	}
+	if r.matchingLimit > 0 {
+		refs = refs[:min(len(refs), r.matchingLimit)]
 	}
 	WriteJSON(w, http.StatusOK, refs)
 }
