@@ -27,7 +27,7 @@ doorstep deploys `image.repository:<full commit sha>`. Have CI push that tag for
 
 ## 2. GitHub App
 
-Create one App (account or organization **Settings → Developer settings → GitHub Apps**); it serves every repository and account.
+Create one App (account or organization **Settings → Developer settings → GitHub Apps**); it serves every repository and account. To serve repositories in other accounts, see [github-app.md](github-app.md).
 
 - **Webhook:** active, URL `https://<doorstep host>/webhooks/github`, secret from `openssl rand -hex 32`. Leave it inactive if GitHub cannot reach doorstep; the poller then finds new commits within `intake.poll_interval`.
 - **Events:** Push, Check suite, Check run, Status.
