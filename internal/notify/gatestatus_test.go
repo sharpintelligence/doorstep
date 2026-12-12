@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sharpintelligence/doorstep/internal/clocktest"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
@@ -415,16 +416,19 @@ func TestGateStatusesRetry(t *testing.T) {
 		reply     githubtest.StatusReply
 		wantCalls int64
 		wantSent  int
+		wantWait  time.Duration
 	}{
 		{name: "server error", failures: 2, reply: githubtest.StatusReply{Code: http.StatusBadGateway, Message: "bad gateway"}, wantCalls: 3, wantSent: 1},
 		{name: "rate limited", failures: 1, reply: githubtest.StatusReply{Code: http.StatusTooManyRequests, Message: "slow down", Header: http.Header{"Retry-After": {"1"}}}, wantCalls: 2, wantSent: 1},
-		{name: "secondary rate limit", failures: 1, reply: githubtest.StatusReply{Code: http.StatusForbidden, Message: "You have exceeded a secondary rate limit"}, wantCalls: 2, wantSent: 1},
+		{name: "secondary rate limit waits a minute", failures: 1, reply: githubtest.StatusReply{Code: http.StatusForbidden, Message: "You have exceeded a secondary rate limit"}, wantCalls: 2, wantSent: 1, wantWait: time.Minute},
 		{name: "gives up after four attempts", failures: 10, reply: githubtest.StatusReply{Code: http.StatusServiceUnavailable, Message: "unavailable"}, wantCalls: 4},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			f := newStatusFixture(t)
+			clock := clocktest.New(time.Now())
+			f.app = apptest.NewAt(t, f.srv, clock.Now)
 			var calls atomic.Int32
 			f.srv.OnCreateStatus(func(*http.Request, githubtest.Status) *githubtest.StatusReply {
 				if int(calls.Add(1)) <= tt.failures {
@@ -439,6 +443,7 @@ func TestGateStatusesRetry(t *testing.T) {
 					mu.Lock()
 					slept = append(slept, d)
 					mu.Unlock()
+					clock.Advance(d)
 					return ctx.Err()
 				}
 			})
@@ -458,7 +463,14 @@ func TestGateStatusesRetry(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if int64(len(slept)) != tt.wantCalls-1 {
+			var waited time.Duration
+			for _, d := range slept {
+				waited += d
+			}
+			switch {
+			case tt.wantWait > 0 && waited != tt.wantWait:
+				t.Errorf("slept %v, want %s in all before the second call", slept, tt.wantWait)
+			case tt.wantWait == 0 && int64(len(slept)) != tt.wantCalls-1:
 				t.Errorf("slept %v, want %d sleeps", slept, tt.wantCalls-1)
 			}
 			if tt.reply.Header != nil && (len(slept) == 0 || slept[0] != time.Second) {

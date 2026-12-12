@@ -389,6 +389,7 @@ type fakeIntake struct {
 	tracksErr     error
 	ctxErrs       []error
 	openCalls     int
+	onTracksHead  func(ctx context.Context)
 }
 
 func fakeHeadKey(repository, branch string) string {
@@ -428,7 +429,10 @@ func (f *fakeIntake) Open(_ context.Context, limit int) ([]core.TrackedCommit, e
 	return slices.Clone(f.open[:min(limit, len(f.open))]), nil
 }
 
-func (f *fakeIntake) TracksHead(_ context.Context, repository, branch, sha string) (bool, error) {
+func (f *fakeIntake) TracksHead(ctx context.Context, repository, branch, sha string) (bool, error) {
+	if f.onTracksHead != nil {
+		f.onTracksHead(ctx)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.tracksErr != nil {

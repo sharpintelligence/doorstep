@@ -19,9 +19,10 @@ const (
 )
 
 type Options struct {
-	Logger     *slog.Logger
-	Build      buildinfo.Info
-	QueueDepth QueueDepthFunc
+	Logger           *slog.Logger
+	Build            buildinfo.Info
+	QueueDepth       QueueDepthFunc
+	GitHubRateLimits GitHubRateLimitsFunc
 }
 
 type Metrics struct {
@@ -48,6 +49,9 @@ func New(opts Options) *Metrics {
 	m.registry.MustRegister(m.recorder.collectors()...)
 	if opts.QueueDepth != nil {
 		m.registry.MustRegister(newQueueDepthCollector(opts.QueueDepth, logger))
+	}
+	if opts.GitHubRateLimits != nil {
+		m.registry.MustRegister(newRateLimitCollector(opts.GitHubRateLimits))
 	}
 	return m
 }

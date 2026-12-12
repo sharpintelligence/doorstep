@@ -223,6 +223,16 @@ A rollback blocks the failed upgrade ([Blocks](#blocks)): it holds until a merge
 
 Staging cannot cover this: Argo CD's install is cluster-scoped, so a staging copy of the app never exercises it. Read the upgrade notes and rely on the gates instead.
 
+## GitHub rate limit
+
+GitHub allows a GitHub App installation 5,000 requests an hour (more on GitHub Enterprise Cloud). doorstep reads GitHub per repository, not per app, so the cost of polling stays flat as apps are added:
+
+- Each poll (`intake.poll_interval`) reads the head of each followed branch once, and the `deploy/` branches of a GitOps repository in one request; every promoted app of that repository shares them. The once-a-minute onboarding round of promoted apps does the same, and lists the repository's open pull requests once.
+- Repeated reads are conditional: GitHub answers `304 Not Modified` when nothing changed, and those answers do not count against the limit. A quiet installation polling every minute uses almost none of it, whatever the number of apps; each merge, check run or pull request costs a few requests when it happens.
+- When GitHub answers with its rate limit (`403` or `429` with no requests left, or a `Retry-After`), doorstep stops sending requests to that installation until the limit resets, logs `github rate limit reached; holding requests to the installation until it resets` once, and every read or write in between fails at once as transient. Deployments retry until their stage's deadline, and polling resumes by itself after the reset. A secondary limit without a `Retry-After` pauses requests for a minute.
+
+Watch `doorstep_github_rate_limit_remaining` ([metrics.md](metrics.md)). If it runs low, configure the GitHub webhook so polling only backs it up, lengthen `intake.poll_interval`, or move apps to an App installation of their own.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
@@ -250,6 +260,7 @@ Staging cannot cover this: Argo CD's install is cluster-scoped, so a staging cop
 | `cannot mirror gates to github`, `cannot report deployments to github` | The App lacks *Commit statuses* or *Deployments* write, or the repository is not selected. Deploys continue; fix it or set `source.statuses` / `source.deployments` to `false`. Gate statuses refused before the fix are not posted again: a running deployment's gates are posted at their next change, and later deployments post as usual. |
 | A commit lacks a deployment's `doorstep/` gate statuses, or shows one as pending after the deployment ended | GitHub was unreachable when doorstep posted them. doorstep posts them within 5 minutes of GitHub answering again, for deployments that ended in the last 7 days ([gates.md](gates.md)); a status GitHub refused for lack of access, or of an older deployment, stays as it is. Read the deployment's gates and events with `doorstep deployment <app> <number>` (or `doorstep deployment --id <id>`) or on its page; they are authoritative. |
 | `403` from GitHub after adding a permission | Each installation owner must accept new App permissions under **Settings → GitHub Apps**. |
+| `github rate limit reached` in the logs, or errors wrapping `github rate limit reached` | The installation used up its GitHub rate limit; doorstep waits for the reset and then carries on ([GitHub rate limit](#github-rate-limit)). |
 | `github app is not installed for the repository`, `installation is suspended` | Install the App on that account or add the repository to its selection; unsuspend it. |
 | A monorepo commit never goes green | More than 1,000 check results is an error; list `required_checks` so only those are read. |
 | Webhook deliveries get `404` | No webhook secret is configured; set one or deactivate the webhook. |

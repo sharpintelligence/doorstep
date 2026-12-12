@@ -107,7 +107,7 @@ func TestClientDo(t *testing.T) {
 				if !errors.As(err, &apiErr) {
 					t.Fatalf("error %v is not an APIError", err)
 				}
-				want := APIError{StatusCode: http.StatusConflict, Message: "sha does not match", RequestID: "FAKE:409"}
+				want := APIError{StatusCode: http.StatusConflict, Message: "sha does not match", RequestID: "FAKE:409", RateLimitReset: newFakeClock().Now().Add(time.Hour)}
 				if *apiErr != want {
 					t.Errorf("APIError = %+v, want %+v", *apiErr, want)
 				}

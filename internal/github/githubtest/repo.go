@@ -319,6 +319,7 @@ func (s *Server) routeFakeRepos() {
 		"POST /repos/{owner}/{repo}/git/refs":                    (*Repo).handleCreateRef,
 		"DELETE /repos/{owner}/{repo}/git/refs/{ref...}":         (*Repo).handleDeleteRef,
 		"PATCH /repos/{owner}/{repo}/git/refs/{ref...}":          (*Repo).handleUpdateRef,
+		"GET /repos/{owner}/{repo}/git/matching-refs/{ref...}":   (*Repo).handleMatchingRefs,
 		"GET /repos/{owner}/{repo}/git/commits/{sha}":            (*Repo).handleGetGitCommit,
 		"POST /repos/{owner}/{repo}/git/commits":                 (*Repo).handleCreateGitCommit,
 		"GET /repos/{owner}/{repo}/git/trees/{ref...}":           (*Repo).handleGetTree,
@@ -533,6 +534,24 @@ func (r *Repo) handleGetRef(w http.ResponseWriter, req *http.Request) {
 		"ref":    "refs/heads/" + branch,
 		"object": map[string]string{"sha": sha, "type": "commit"},
 	})
+}
+
+func (r *Repo) handleMatchingRefs(w http.ResponseWriter, req *http.Request) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	prefix, ok := strings.CutPrefix(req.PathValue("ref"), "heads/")
+	refs := []map[string]any{}
+	if ok {
+		for _, branch := range slices.Sorted(maps.Keys(r.branches)) {
+			if strings.HasPrefix(branch, prefix) {
+				refs = append(refs, map[string]any{
+					"ref":    "refs/heads/" + branch,
+					"object": map[string]string{"sha": r.branches[branch], "type": "commit"},
+				})
+			}
+		}
+	}
+	WriteJSON(w, http.StatusOK, refs)
 }
 
 func (r *Repo) handleCreateRef(w http.ResponseWriter, req *http.Request) {

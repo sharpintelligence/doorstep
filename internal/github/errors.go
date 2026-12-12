@@ -34,6 +34,7 @@ var (
 	ErrRefNotFound           = errors.New("git ref not found")
 	ErrRefExists             = errors.New("git ref already exists")
 	ErrPullRequestExists     = errors.New("pull request already exists")
+	ErrRateLimited           = errors.New("github rate limit reached")
 )
 
 func HasStatus(err error, status int) bool {

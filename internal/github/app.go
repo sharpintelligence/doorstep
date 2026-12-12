@@ -45,6 +45,9 @@ type App struct {
 
 	lookupFlights flightGroup[string, installationEntry]
 	tokenFlights  flightGroup[tokenScope, string]
+	conditional   conditionalCache
+	writes        writeGenerations
+	limits        rateLimits
 
 	mu            sync.Mutex
 	installations map[string]installationEntry

@@ -121,7 +121,15 @@ func (w *Writer) Head(ctx context.Context, b DeployBranch) (DeployHead, error) {
 	if err != nil {
 		return DeployHead{}, err
 	}
-	return w.head(ctx, repo, b)
+	heads, err := repo.BranchHeads(ctx, DeployBranchPrefix)
+	if err != nil {
+		return DeployHead{}, err
+	}
+	sha, ok := heads[b.Name()]
+	if !ok {
+		return DeployHead{}, fmt.Errorf("%w: %s in %s", ErrNoDeployBranch, b.Name(), b.Repository)
+	}
+	return w.headAt(ctx, repo, b, sha)
 }
 
 func (w *Writer) head(ctx context.Context, repo *github.Repo, b DeployBranch) (DeployHead, error) {
@@ -132,6 +140,10 @@ func (w *Writer) head(ctx context.Context, repo *github.Repo, b DeployBranch) (D
 	if err != nil {
 		return DeployHead{}, err
 	}
+	return w.headAt(ctx, repo, b, sha)
+}
+
+func (w *Writer) headAt(ctx context.Context, repo *github.Repo, b DeployBranch, sha string) (DeployHead, error) {
 	commit, err := w.commits.get(ctx, repo, sha)
 	if err != nil {
 		return DeployHead{}, err
