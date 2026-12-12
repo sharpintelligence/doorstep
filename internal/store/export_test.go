@@ -74,7 +74,7 @@ func SharedApplicationWaiters(ctx context.Context, s *Store) (int, error) {
 	return n, err
 }
 
-const CountFailedSinceSQL = countFailedSinceSQL
+const CountFailedByTargetSinceSQL = countFailedByTargetSinceSQL
 
 const EndedWithUnpostedGatesSQL = endedWithUnpostedGatesSQL
 

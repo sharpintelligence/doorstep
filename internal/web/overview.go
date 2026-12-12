@@ -38,6 +38,7 @@ type appSummary struct {
 	Waiting     *waitReason
 	QueueDepth  int
 	InFlight    int
+	Failures    int
 	Lock        *core.Lock
 	failedSince time.Time
 }
@@ -101,8 +102,25 @@ type overviewTiles struct {
 type overviewView struct {
 	Apps      []appSummary
 	Tiles     overviewTiles
+	Filter    string
 	freeze    *core.Lock
 	lockCount int
+}
+
+func (v overviewView) VisibleApps() []appSummary {
+	if v.Filter == "" {
+		return v.Apps
+	}
+	var visible []appSummary
+	for _, a := range v.Apps {
+		if (v.Filter == "in-flight" && a.InFlight > 0) ||
+			(v.Filter == "queued" && a.QueueDepth > 0) ||
+			(v.Filter == "failed" && a.Failures > 0) ||
+			(v.Filter == "locked" && a.Lock != nil) {
+			visible = append(visible, a)
+		}
+	}
+	return visible
 }
 
 func (v overviewView) status(rel func(any) string) string {
@@ -169,10 +187,16 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, r, err)
 		return
 	}
+	live := "/"
+	switch filter := r.URL.Query().Get("status"); filter {
+	case "in-flight", "queued", "failed", "locked":
+		view.Filter = filter
+		live = "/?status=" + filter
+	}
 	p := h.newPage(r, "Apps", "apps", view)
 	p.Status = view.status(h.relTime)
 	p.setLocks(view.freeze, view.lockCount)
-	p.Live = "/"
+	p.Live = live
 	h.render(w, r, http.StatusOK, "overview", p)
 }
 
@@ -235,9 +259,13 @@ func (h *Handler) loadOverview(ctx context.Context) (overviewView, error) {
 	currentByTarget, latestByTarget, queues := byTarget(current), byTarget(latest), queuesByTarget(entries)
 	view := overviewView{Apps: make([]appSummary, 0, len(h.apps)), freeze: locks.global, lockCount: locks.count}
 	failedSince := h.now().Add(-failedWindow)
+	failures, err := h.history.CountFailedByTargetSince(ctx, failedSince)
+	if err != nil {
+		return overviewView{}, fmt.Errorf("failed deployments: %w", err)
+	}
 	var moving []core.DeploymentID
 	for _, app := range h.apps {
-		s := appSummary{App: app, Current: currentByTarget[app.Target], Activity: latestByTarget[app.Target], Lock: locks.apps[app.Name], failedSince: failedSince}
+		s := appSummary{App: app, Current: currentByTarget[app.Target], Activity: latestByTarget[app.Target], Lock: locks.apps[app.Name], Failures: failures[app.Target], failedSince: failedSince}
 		if q := queues[app.Target]; q != nil {
 			s.InFlight, s.QueueDepth = q.inFlightN, q.waitingN
 			switch {
@@ -251,6 +279,7 @@ func (h *Handler) loadOverview(ctx context.Context) (overviewView, error) {
 		}
 		view.Tiles.InFlight += s.InFlight
 		view.Tiles.Queued += s.QueueDepth
+		view.Tiles.Failed += s.Failures
 		if s.Lock != nil {
 			view.Tiles.Locked++
 		}
@@ -268,9 +297,6 @@ func (h *Handler) loadOverview(ctx context.Context) (overviewView, error) {
 	slices.SortStableFunc(view.Apps, func(a, b appSummary) int {
 		return cmp.Or(cmp.Compare(a.urgency(), b.urgency()), strings.Compare(a.App.Name, b.App.Name))
 	})
-	if view.Tiles.Failed, err = h.history.CountFailedSince(ctx, failedSince); err != nil {
-		return overviewView{}, fmt.Errorf("failed deployments: %w", err)
-	}
 	return view, nil
 }
 
