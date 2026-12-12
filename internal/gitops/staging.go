@@ -169,7 +169,7 @@ func (w *Writer) Stage(ctx context.Context, t StagingTarget, run core.StagingRun
 	if err := errors.Join(t.Validate(), run.Validate(), candidate.validateFor(t)); err != nil {
 		return Staged{}, fmt.Errorf("%w: %w", ErrInvalidStagingRequest, err)
 	}
-	repo, err := w.repos.Repo(ctx, t.Owner, t.Repo)
+	repo, err := w.repos.Repo(ctx, t.Owner, t.Repo, github.WriteGitOps)
 	if err != nil {
 		return Staged{}, err
 	}
@@ -333,7 +333,7 @@ func (w *Writer) Unstage(ctx context.Context, b StagingBranch, filePath string) 
 	if !isStagingPath(filePath) {
 		return false, fmt.Errorf("%w: %s is not a staging file", ErrInvalidStagingRequest, filePath)
 	}
-	repo, err := w.repos.Repo(ctx, b.Owner, b.Repo)
+	repo, err := w.repos.Repo(ctx, b.Owner, b.Repo, github.WriteGitOps)
 	if err != nil {
 		return false, err
 	}
@@ -389,7 +389,7 @@ func (w *Writer) StagingFiles(ctx context.Context, b StagingBranch) ([]StagedFil
 	if err := b.validate(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidStagingRequest, err)
 	}
-	repo, err := w.repos.Repo(ctx, b.Owner, b.Repo)
+	repo, err := w.repos.Repo(ctx, b.Owner, b.Repo, github.WriteGitOps)
 	if err != nil {
 		return nil, err
 	}

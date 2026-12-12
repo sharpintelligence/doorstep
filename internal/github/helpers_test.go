@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -43,9 +44,39 @@ func newApp(t *testing.T, srv *githubtest.Server, baseURL string, clock *clockte
 
 func (f *fixture) repoClient(t *testing.T, owner, repo string) *Client {
 	t.Helper()
-	client, err := f.app.RepoClient(t.Context(), owner, repo)
+	client, err := f.app.RepoClient(t.Context(), owner, repo, allPermissions)
 	if err != nil {
 		t.Fatalf("RepoClient(%s, %s): %v", owner, repo, err)
 	}
 	return client
+}
+
+var allPermissions = Permissions{
+	Checks:       AccessRead,
+	Contents:     AccessWrite,
+	Deployments:  AccessWrite,
+	Metadata:     AccessRead,
+	PullRequests: AccessWrite,
+	Statuses:     AccessWrite,
+}
+
+func testScope(id int64, repo string) tokenScope {
+	return tokenScope{installationID: id, repository: repo, permissions: ReadRepository}
+}
+
+func (a *App) installationID(ctx context.Context, owner, repo string) (int64, error) {
+	entry, err := a.installation(ctx, owner, repo)
+	return entry.id, err
+}
+
+func (a *App) cachedTokens(id int64) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for scope := range a.tokens {
+		if scope.installationID == id {
+			n++
+		}
+	}
+	return n
 }

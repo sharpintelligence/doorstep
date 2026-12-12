@@ -370,7 +370,7 @@ func (w *Writer) Abandon(ctx context.Context, req Request) error {
 	if req.Target.Mode != ModePullRequest {
 		return nil
 	}
-	repo, err := w.repos.Repo(ctx, req.Target.Owner, req.Target.Repo)
+	repo, err := w.repos.Repo(ctx, req.Target.Owner, req.Target.Repo, github.WriteGitOps)
 	if err != nil {
 		return err
 	}

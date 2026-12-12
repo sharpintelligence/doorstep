@@ -296,6 +296,7 @@ func TestGateStatusShape(t *testing.T) {
 			if f.observer.count(TypeGitHub, ResultSent) != 1 {
 				t.Errorf("observer = %+v, want one sent", f.observer.seen)
 			}
+			f.srv.CheckMints(t, githubtest.Mint{InstallationID: 1, Repositories: []string{"blog"}, Permissions: githubtest.Permissions{"metadata": "read", "statuses": "write"}})
 		})
 	}
 }

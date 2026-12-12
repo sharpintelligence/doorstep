@@ -105,6 +105,9 @@ func TestPinCommitFirstPin(t *testing.T) {
 		trailers.URL != "https://doorstep.example/apps/blog/deployments/7" {
 		t.Fatalf("trailers = %+v", trailers)
 	}
+	f.srv.CheckMints(t, githubtest.Mint{InstallationID: installationID, Repositories: []string{"gitops"}, Permissions: githubtest.Permissions{
+		"contents": "write", "metadata": "read", "pull_requests": "write",
+	}})
 }
 
 func TestPinCommitRepinReturnsPrevious(t *testing.T) {

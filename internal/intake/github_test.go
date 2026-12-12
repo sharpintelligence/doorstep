@@ -164,6 +164,33 @@ func TestGitHubBranchHead(t *testing.T) {
 	}
 }
 
+func TestGitHubReadsWithReadOnlyTokensAndWritesOnlyStatuses(t *testing.T) {
+	t.Parallel()
+
+	srv, gh := newGitHub(t)
+	srv.Install("example-user", "blog", 7)
+	srv.SetBranch("example-user", "blog", "main", shaA)
+	srv.SetCheckRuns("example-user", "blog", shaA, githubtest.CheckRun{ID: 1, Name: "build", Status: "completed", Conclusion: "success"})
+	if _, err := gh.BranchHead(t.Context(), "example-user/blog", "main"); err != nil {
+		t.Fatalf("BranchHead: %v", err)
+	}
+	if _, err := gh.Checks(t.Context(), "example-user/blog", shaA, nil); err != nil {
+		t.Fatalf("Checks: %v", err)
+	}
+	if _, err := gh.CheckRuns(t.Context(), "example-user/blog", shaA, "build"); err != nil {
+		t.Fatalf("CheckRuns: %v", err)
+	}
+	if err := gh.CreateCommitStatus(t.Context(), "example-user/blog", shaA, github.CommitStatusRequest{State: github.CommitStatusPending, Context: "doorstep/blog/blocked"}); err != nil {
+		t.Fatalf("CreateCommitStatus: %v", err)
+	}
+	srv.CheckMints(t,
+		githubtest.Mint{InstallationID: 7, Repositories: []string{"blog"}, Permissions: githubtest.Permissions{
+			"checks": "read", "contents": "read", "metadata": "read", "pull_requests": "read", "statuses": "read",
+		}},
+		githubtest.Mint{InstallationID: 7, Repositories: []string{"blog"}, Permissions: githubtest.Permissions{"metadata": "read", "statuses": "write"}},
+	)
+}
+
 func assertGitHubError(t *testing.T, err error, wantIs error, wantStatus int) {
 	t.Helper()
 	if err == nil {

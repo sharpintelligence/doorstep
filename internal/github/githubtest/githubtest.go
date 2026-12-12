@@ -30,13 +30,16 @@ const (
 type installationKey struct{}
 
 type installation struct {
-	account   string
-	suspended bool
+	account     string
+	suspended   bool
+	permissions Permissions
 }
 
 type grant struct {
 	installationID int64
 	expiresAt      time.Time
+	repositories   []string
+	permissions    Permissions
 }
 
 type Server struct {
@@ -56,6 +59,9 @@ type Server struct {
 	branches      map[string]string
 	tokenTTL      time.Duration
 	now           func() time.Time
+	mints         []Mint
+
+	rejectRepositoryNames bool
 
 	lookupCalls atomic.Int64
 	tokenCalls  atomic.Int64
@@ -109,7 +115,7 @@ func (s *Server) Install(owner, repo string, installationID int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.installations[installationID]; !ok {
-		s.installations[installationID] = &installation{account: owner}
+		s.installations[installationID] = &installation{account: owner, permissions: DefaultPermissions()}
 	}
 	s.repos[repoKey(owner, repo)] = installationID
 }
@@ -198,6 +204,10 @@ func (s *Server) requireInstallationToken(h http.Handler) http.Handler {
 			WriteError(w, http.StatusUnauthorized, "Bad credentials")
 			return
 		}
+		if status, message, ok := g.allows(r); !ok {
+			WriteError(w, status, message)
+			return
+		}
 		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), installationKey{}, g.installationID)))
 	})
 }
@@ -228,6 +238,7 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"id":           id,
 		"account":      map[string]string{"login": inst.account},
+		"permissions":  inst.permissions,
 		"suspended_at": suspendedAt,
 	})
 }
@@ -243,6 +254,11 @@ func (s *Server) handleMint(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusNotFound, "Not Found")
 		return
 	}
+	req, err := decodeMintRequest(r)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "Problems parsing JSON")
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	inst, ok := s.installations[id]
@@ -254,9 +270,18 @@ func (s *Server) handleMint(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, "This installation has been suspended")
 		return
 	}
+	s.mints = append(s.mints, Mint{InstallationID: id, Repositories: req.Repositories, Permissions: req.Permissions})
+	if message, ok := s.checkMintLocked(id, inst, req); !ok {
+		WriteError(w, http.StatusUnprocessableEntity, message)
+		return
+	}
+	permissions := req.Permissions
+	if len(permissions) == 0 {
+		permissions = inst.permissions
+	}
 	token := "ghs_" + rand.Text()
 	expiresAt := s.now().Add(s.tokenTTL).UTC().Truncate(time.Second)
-	s.tokens[token] = grant{installationID: id, expiresAt: expiresAt}
+	s.tokens[token] = grant{installationID: id, expiresAt: expiresAt, repositories: req.Repositories, permissions: permissions}
 	WriteJSON(w, http.StatusCreated, map[string]any{
 		"token":      token,
 		"expires_at": expiresAt.Format(time.RFC3339),

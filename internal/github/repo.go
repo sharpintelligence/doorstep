@@ -30,8 +30,8 @@ type Repo struct {
 	name   string
 }
 
-func (a *App) Repo(ctx context.Context, owner, name string) (*Repo, error) {
-	client, err := a.RepoClient(ctx, owner, name)
+func (a *App) Repo(ctx context.Context, owner, name string, permissions Permissions) (*Repo, error) {
+	client, err := a.RepoClient(ctx, owner, name, permissions)
 	if err != nil {
 		return nil, err
 	}

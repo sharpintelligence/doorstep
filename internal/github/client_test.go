@@ -228,7 +228,7 @@ func TestClientEnterpriseBasePath(t *testing.T) {
 	t.Cleanup(ghe.Close)
 
 	app := newApp(t, srv, ghe.URL+"/api/v3/", clock)
-	client, err := app.RepoClient(t.Context(), "acme", "app")
+	client, err := app.RepoClient(t.Context(), "acme", "app", allPermissions)
 	if err != nil {
 		t.Fatalf("RepoClient: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestClientUsesInjectedHTTPClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	client, err := app.RepoClient(t.Context(), "acme", "app")
+	client, err := app.RepoClient(t.Context(), "acme", "app", allPermissions)
 	if err != nil {
 		t.Fatalf("RepoClient: %v", err)
 	}

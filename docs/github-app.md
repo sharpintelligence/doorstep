@@ -10,12 +10,25 @@ A repository with no installation, or with a suspended one, fails its GitHub cal
 
 ## Permissions are the same everywhere
 
-GitHub applies one permission set to every installation of an App. doorstep needs **Contents: Read and write** only on the GitOps repository, to write pins, but another account that installs a public App grants Contents write on whatever repositories it selects. doorstep requests every installation token with the App's full permission set and does not narrow it per repository, so whoever holds the private key has Contents write on every repository the App is installed on.
+GitHub applies one permission set to every installation of an App. doorstep needs **Contents: Read and write** only on the GitOps repository, to write pins, but another account that installs a public App grants Contents write on whatever repositories it selects, so whoever holds the private key has Contents write on every repository the App is installed on.
 
-doorstep does not support a second, read-only App for app repositories. It would need an App chosen per repository in the configuration, a second key and webhook secret, and a second set of installation caches. That is a lot of machinery for a boundary that a few practices cover:
+doorstep's own tokens carry less. Each installation token it mints is narrowed to the one repository the call targets and to the permissions that kind of call needs:
+
+| Calls | Repository | Permissions |
+| --- | --- | --- |
+| Read branches, commits, comparisons, check runs, commit statuses and pull requests: CI results, change detection, migration labels, ancestry checks | each app repository and the GitOps repository | Checks, Contents, Pull requests, Commit statuses: read |
+| Post commit statuses: gate statuses and `doorstep/<app>/blocked` | the commit's repository | Commit statuses: write |
+| Create GitHub deployments and their statuses | the deployed commit's repository | Deployments: write |
+| Write pins, pin pull requests, staging overlays and `deploy/<app>` branches, and read what they build on | the GitOps repository, and a [promoted app](promoted-apps.md)'s repository | Contents: write, Pull requests: write |
+
+Every token also carries Metadata: read, which every App has. A token for an app repository never carries Contents write, and none reaches another repository.
+
+doorstep never requests more than the installation grants. A permission the installation lacks, for example a new one its owner has not accepted yet, is left out of the token, and the calls that need it fail as they would have with the full set. If GitHub refuses to narrow a token to the repository by name, doorstep logs `github refused a token for one repository` as a warning and mints the token for all of the installation's repositories instead, still with only that call's permissions.
+
+doorstep does not support a second, read-only App for app repositories. It would need an App chosen per repository in the configuration, a second key and webhook secret, and a second set of installation caches. That is a lot of machinery for a boundary that narrowed tokens and a few practices cover:
 
 - Ask other accounts to install the App with **Only select repositories**, never **All repositories**. The installer chooses, so you cannot enforce it, and the exposure falls on their repositories.
-- doorstep writes file contents only in the GitOps repository, under `gitops.path` (and to `deploy/<app>` branches for [promoted apps](promoted-apps.md)). In an app repository it reads commits and posts commit statuses and deployments, which need their own permissions, not Contents write. The extra Contents write on an app repository is a risk from a compromised key, not something doorstep uses.
+- doorstep writes file contents only in the GitOps repository, under `gitops.path` (and to `deploy/<app>` branches for [promoted apps](promoted-apps.md)). The Contents write the App holds on an app repository is a risk from a compromised private key, not from a leaked doorstep token.
 - Treat the private key like a credential for every installed repository: store it as a Secret, rotate it ([install.md](install.md#rotating-secrets)), and let other accounts see in their **Settings → GitHub Apps** what the App can do before they install it.
 - On a free plan, branch protection and rulesets are not available for private repositories, so nothing but `gitops.path` stops a pin write from touching other files in the GitOps repository. For a hard boundary, give doorstep-managed pins their own GitOps repository, or, where rulesets are available, restrict the paths other than `gitops.path` to everyone except an explicit bypass list that does not include the App.
 

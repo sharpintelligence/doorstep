@@ -66,6 +66,11 @@ func TestBranchCommits(t *testing.T) {
 	unmerged := fake.Commit("feature", "unmerged", map[string]string{"b.txt": "1\n"})
 	app := apptest.New(t, srv)
 	commits := branchCommits{repos: app}
+	t.Cleanup(func() {
+		srv.CheckMints(t, githubtest.Mint{InstallationID: 5, Repositories: []string{"blog"}, Permissions: githubtest.Permissions{
+			"checks": "read", "contents": "read", "metadata": "read", "pull_requests": "read", "statuses": "read",
+		}})
+	})
 
 	tests := []struct {
 		name       string

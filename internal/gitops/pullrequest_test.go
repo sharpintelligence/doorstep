@@ -490,7 +490,7 @@ func TestPinPullRequestAdoptsConcurrentPullRequest(t *testing.T) {
 	var once atomic.Bool
 	f.hook(func(method, path string) {
 		if method == http.MethodPost && path == "/repos/acme/gitops/pulls" && once.CompareAndSwap(false, true) {
-			repo, err := f.app.Repo(t.Context(), "acme", "gitops")
+			repo, err := f.app.Repo(t.Context(), "acme", "gitops", github.WriteGitOps)
 			if err == nil {
 				_, err = repo.CreatePullRequest(t.Context(), github.NewPullRequest{Title: "concurrent", Head: headBranch, Base: "main"})
 			}

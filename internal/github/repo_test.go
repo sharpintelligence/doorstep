@@ -18,7 +18,7 @@ import (
 func (f *fixture) repo(t *testing.T) *Repo {
 	t.Helper()
 	f.srv.Install("acme", "gitops", 9)
-	repo, err := f.app.Repo(t.Context(), "acme", "gitops")
+	repo, err := f.app.Repo(t.Context(), "acme", "gitops", WriteGitOps)
 	if err != nil {
 		t.Fatalf("Repo: %v", err)
 	}
@@ -33,10 +33,10 @@ func TestAppRepo(t *testing.T) {
 	if repo.Owner() != "acme" || repo.Name() != "gitops" || repo.FullName() != "acme/gitops" {
 		t.Fatalf("repo = %s (%s, %s)", repo.FullName(), repo.Owner(), repo.Name())
 	}
-	if _, err := f.app.Repo(t.Context(), "acme", "../x"); !errors.Is(err, ErrInvalidRepository) {
+	if _, err := f.app.Repo(t.Context(), "acme", "../x", WriteGitOps); !errors.Is(err, ErrInvalidRepository) {
 		t.Fatalf("Repo(../x) error = %v", err)
 	}
-	if _, err := f.app.Repo(t.Context(), "acme", "missing"); !errors.Is(err, ErrNotInstalled) {
+	if _, err := f.app.Repo(t.Context(), "acme", "missing", WriteGitOps); !errors.Is(err, ErrNotInstalled) {
 		t.Fatalf("Repo(missing) error = %v", err)
 	}
 }

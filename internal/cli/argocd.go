@@ -22,7 +22,7 @@ import (
 )
 
 type repoOpener interface {
-	Repo(ctx context.Context, owner, name string) (*github.Repo, error)
+	Repo(ctx context.Context, owner, name string, permissions github.Permissions) (*github.Repo, error)
 }
 
 type githubAncestry struct {
@@ -35,7 +35,7 @@ func (a githubAncestry) Contains(ctx context.Context, repository, ancestor, desc
 	if err != nil {
 		return false, fmt.Errorf("ancestry: %w", err)
 	}
-	repo, err := a.repos.Repo(ctx, owner, name)
+	repo, err := a.repos.Repo(ctx, owner, name, github.ReadRepository)
 	if err != nil {
 		return false, err
 	}

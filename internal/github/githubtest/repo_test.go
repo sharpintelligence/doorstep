@@ -18,7 +18,7 @@ func newRepo(t *testing.T) (*githubtest.Repo, *github.Repo) {
 	srv := githubtest.NewServer(t)
 	fake := srv.AddRepo("acme", "gitops", 3)
 	app := apptest.New(t, srv)
-	repo, err := app.Repo(t.Context(), "acme", "gitops")
+	repo, err := app.Repo(t.Context(), "acme", "gitops", github.WriteGitOps)
 	if err != nil {
 		t.Fatalf("Repo: %v", err)
 	}
@@ -285,7 +285,7 @@ func TestFakeRepoRequiresItsInstallation(t *testing.T) {
 	srv.AddRepo("acme", "gitops", 3)
 	srv.Install("acme", "other", 4)
 	app := apptest.New(t, srv)
-	other, err := app.Repo(t.Context(), "acme", "other")
+	other, err := app.Repo(t.Context(), "acme", "other", github.WriteGitOps)
 	if err != nil {
 		t.Fatalf("Repo: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestFakeRepoRequiresItsInstallation(t *testing.T) {
 		defer mu.Unlock()
 		seen = append(seen, method+" "+path)
 	})
-	hooks, err := app.Repo(t.Context(), "acme", "hooks")
+	hooks, err := app.Repo(t.Context(), "acme", "hooks", github.WriteGitOps)
 	if err != nil {
 		t.Fatalf("Repo: %v", err)
 	}

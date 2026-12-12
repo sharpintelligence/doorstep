@@ -175,7 +175,7 @@ func TestAppRequestsRefuseForeignRedirects(t *testing.T) {
 			name:  "token mint",
 			route: "POST /app/installations/7/access_tokens",
 			call: func(ctx context.Context, app *App) error {
-				_, err := app.installationToken(ctx, 7)
+				_, err := app.installationToken(ctx, testScope(7, "app"))
 				return err
 			},
 		},
