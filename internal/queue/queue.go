@@ -24,6 +24,7 @@ type Options struct {
 	Lease    time.Duration
 	MaxBatch func(app string) int
 	Shared   func(app string) (application string, peers []string)
+	After    func(app string) (apps []string, timeout time.Duration)
 	Logger   *slog.Logger
 }
 
@@ -32,6 +33,7 @@ type Queue struct {
 	lease    time.Duration
 	maxBatch func(app string) int
 	shared   func(app string) (application string, peers []string)
+	after    func(app string) (apps []string, timeout time.Duration)
 	logger   *slog.Logger
 
 	mu   sync.Mutex
@@ -68,6 +70,7 @@ func New(opts Options) *Queue {
 		lease:    opts.Lease,
 		maxBatch: opts.MaxBatch,
 		shared:   opts.Shared,
+		after:    opts.After,
 		logger:   opts.Logger,
 		held:     map[heldKey]time.Time{},
 	}
@@ -113,7 +116,7 @@ func (q *Queue) Expedite(ctx context.Context, id core.DeploymentID, actor string
 func (q *Queue) Claim(ctx context.Context, workerID string) (Claimed, bool, error) {
 	got, ok, err := q.store.ClaimBatch(ctx, workerID, q.lease, func(t core.Target) int {
 		return q.maxBatch(t.App)
-	}, q.sharedApplication)
+	}, q.holds())
 	if err != nil || !ok {
 		return Claimed{}, false, err
 	}
@@ -135,6 +138,33 @@ func (q *Queue) Claim(ctx context.Context, workerID string) (Claimed, bool, erro
 		Superseded:     got.Superseded,
 		LeaseHolder:    workerID,
 	}, true, nil
+}
+
+func (q *Queue) holds() store.Holds {
+	var holds store.Holds
+	if q.shared != nil {
+		holds.Shared = q.sharedApplication
+	}
+	if q.after != nil {
+		holds.After = q.promoteAfter
+	}
+	return holds
+}
+
+func (q *Queue) PromotionOrder(ctx context.Context, d core.Deployment) (core.PromotionOrder, error) {
+	if q.after == nil {
+		return core.PromotionOrder{}, nil
+	}
+	return q.store.PromotionOrder(ctx, d, q.promoteAfter(d.Target))
+}
+
+func (q *Queue) promoteAfter(t core.Target) store.PromoteAfter {
+	apps, timeout := q.after(t.App)
+	after := store.PromoteAfter{Timeout: timeout}
+	for _, app := range apps {
+		after.Apps = append(after.Apps, core.Target{App: app, Environment: t.Environment})
+	}
+	return after
 }
 
 func (q *Queue) sharedApplication(t core.Target) store.SharedApplication {
@@ -277,11 +307,7 @@ func (q *Queue) DeploymentWait(ctx context.Context, d core.Deployment) *core.Que
 }
 
 func (q *Queue) fillWaits(ctx context.Context, app string, entries []core.QueueEntry) {
-	var shared store.Shared
-	if q.shared != nil {
-		shared = q.sharedApplication
-	}
-	if err := q.store.FillWaits(ctx, entries, shared); err != nil {
+	if err := q.store.FillWaits(ctx, entries, q.holds()); err != nil {
 		q.logger.WarnContext(ctx, "queue shown without wait reasons", slog.String("app", app), slog.Any("error", err))
 		for i := range entries {
 			entries[i].WaitingFor = nil

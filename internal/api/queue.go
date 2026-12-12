@@ -56,6 +56,8 @@ type queueWait struct {
 	Gate              string                `json:"gate,omitempty"`
 	GateMessage       string                `json:"gate_message,omitempty"`
 	RetryAt           *time.Time            `json:"retry_at,omitempty"`
+	CommitSHA         string                `json:"commit_sha,omitempty"`
+	TimeoutAt         *time.Time            `json:"timeout_at,omitempty"`
 	Message           string                `json:"message"`
 }
 
@@ -72,6 +74,8 @@ func newQueueWait(w *core.QueueWait) *queueWait {
 		Gate:              w.Gate,
 		GateMessage:       w.GateMessage,
 		RetryAt:           utc(w.RetryAt),
+		CommitSHA:         w.CommitSHA,
+		TimeoutAt:         utc(w.TimeoutAt),
 		Message:           w.String(),
 	}
 	if w.Reason == core.WaitAppLocked || w.Reason == core.WaitGlobalFreeze {

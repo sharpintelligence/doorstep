@@ -109,6 +109,10 @@ type SharedApplications interface {
 	FailedPins(ctx context.Context, t core.Target) ([]core.Deployment, error)
 }
 
+type PromotionOrder interface {
+	PromotionOrder(ctx context.Context, d core.Deployment) (core.PromotionOrder, error)
+}
+
 type GateEvaluator interface {
 	Evaluate(ctx context.Context, d core.Deployment, phase core.GatePhase, leaseHolder string) (core.GateOutcome, error)
 	Reevaluate(ctx context.Context, d core.Deployment, phase core.GatePhase, leaseHolder string) (core.GateOutcome, error)

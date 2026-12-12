@@ -19,16 +19,20 @@ func testWaits() map[string]*core.QueueWait {
 		"app lock": {Reason: core.WaitAppLocked, App: "blog", Lock: core.Lock{
 			Target: core.Target{App: "blog", Environment: "prod"}, Owner: "alice", Reason: "<release>", CreatedAt: testNow.Add(-time.Hour), ExpiresAt: &expires,
 		}},
-		"global freeze": {Reason: core.WaitGlobalFreeze, Lock: core.Lock{Global: true, Owner: "bob", CreatedAt: testNow.Add(-time.Hour)}},
-		"gate":          {Reason: core.WaitGatePending, Gate: "window", GateMessage: "outside <window>", RetryAt: &retry},
+		"global freeze":          {Reason: core.WaitGlobalFreeze, Lock: core.Lock{Global: true, Owner: "bob", CreatedAt: testNow.Add(-time.Hour)}},
+		"gate":                   {Reason: core.WaitGatePending, Gate: "window", GateMessage: "outside <window>", RetryAt: &retry},
+		"promote after":          {Reason: core.WaitPromoteAfter, App: "controller", DeploymentID: 141, DeploymentNumber: 41, CommitSHA: "0123456789abcdef0123456789abcdef01234567"},
+		"promote after unqueued": {Reason: core.WaitPromoteAfter, App: "controller", CommitSHA: "0123456789abcdef0123456789abcdef01234567", TimeoutAt: &expires},
 	}
 }
 
 var wantWaitHTML = map[string]string{
-	"shared":        `waiting for grafana deployment <a href="/apps/grafana/deployments/41">#41</a>, which shares Argo CD Application <code>argocd/&lt;monitoring&gt;</code>`,
-	"app lock":      `waiting for the <a href="/locks">lock</a> on blog held by alice: &lt;release&gt;, since <time datetime="2026-11-24T11:00:00Z">1 hour ago <span class="abs">2026-11-24 11:00 UTC</span></time>, expires <time datetime="2026-11-24T14:00:00Z">in 2 hours <span class="abs">2026-11-24 14:00 UTC</span></time>`,
-	"global freeze": `waiting for the <a href="/locks">global freeze</a> held by bob, since <time datetime="2026-11-24T11:00:00Z">1 hour ago <span class="abs">2026-11-24 11:00 UTC</span></time>`,
-	"gate":          `waiting for before gate <code>window</code>: outside &lt;window&gt;, retried <time datetime="2026-11-24T12:10:00Z">in 10 minutes <span class="abs">2026-11-24 12:10 UTC</span></time>`,
+	"shared":                 `waiting for grafana deployment <a href="/apps/grafana/deployments/41">#41</a>, which shares Argo CD Application <code>argocd/&lt;monitoring&gt;</code>`,
+	"app lock":               `waiting for the <a href="/locks">lock</a> on blog held by alice: &lt;release&gt;, since <time datetime="2026-11-24T11:00:00Z">1 hour ago <span class="abs">2026-11-24 11:00 UTC</span></time>, expires <time datetime="2026-11-24T14:00:00Z">in 2 hours <span class="abs">2026-11-24 14:00 UTC</span></time>`,
+	"global freeze":          `waiting for the <a href="/locks">global freeze</a> held by bob, since <time datetime="2026-11-24T11:00:00Z">1 hour ago <span class="abs">2026-11-24 11:00 UTC</span></time>`,
+	"gate":                   `waiting for before gate <code>window</code>: outside &lt;window&gt;, retried <time datetime="2026-11-24T12:10:00Z">in 10 minutes <span class="abs">2026-11-24 12:10 UTC</span></time>`,
+	"promote after":          `waiting for controller deployment <a href="/apps/controller/deployments/41">#41</a> to finish first`,
+	"promote after unqueued": `waiting for controller to queue its promotion of <code>0123456</code>, until <time datetime="2026-11-24T14:00:00Z">in 2 hours <span class="abs">2026-11-24 14:00 UTC</span></time>`,
 }
 
 func TestAppQueueShowsWhatTheNextDeployWaitsFor(t *testing.T) {

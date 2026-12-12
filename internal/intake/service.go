@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -118,7 +119,34 @@ func New(opts Options) (*Service, error) {
 	if err := errors.Join(errs...); err != nil {
 		return nil, fmt.Errorf("intake: %w", err)
 	}
+	s.apps = namedFirst(s.apps)
 	return s, nil
+}
+
+func namedFirst(apps []App) []App {
+	byName := make(map[string]App, len(apps))
+	for _, app := range apps {
+		byName[app.Target.App] = app
+	}
+	ordered := make([]App, 0, len(apps))
+	placed := make(map[string]bool, len(apps))
+	var place func(app App)
+	place = func(app App) {
+		if placed[app.Target.App] {
+			return
+		}
+		placed[app.Target.App] = true
+		for _, name := range app.After {
+			if named, ok := byName[name]; ok {
+				place(named)
+			}
+		}
+		ordered = append(ordered, app)
+	}
+	for _, app := range apps {
+		place(app)
+	}
+	return ordered
 }
 
 func (opts Options) ownApp(app App) (App, error) {
@@ -141,6 +169,7 @@ func (opts Options) ownApp(app App) (App, error) {
 		app.IgnorePaths = append([]string(nil), app.IgnorePaths...)
 	}
 	app.RequiredChecks = append([]string(nil), app.RequiredChecks...)
+	app.After = append([]string(nil), app.After...)
 	return app, nil
 }
 
@@ -156,15 +185,22 @@ func (s *Service) HandlePush(ctx context.Context, p Push) ([]Result, error) {
 	}
 
 	var (
-		tracked []core.TrackedCommit
-		errs    []error
+		tracked   []core.TrackedCommit
+		errs      []error
+		untracked = map[string]bool{}
 	)
 	for _, app := range s.apps {
 		if !app.matches(p.Repository, p.Branch) {
 			continue
 		}
+		if i := slices.IndexFunc(app.After, func(name string) bool { return untracked[name] }); i >= 0 {
+			untracked[app.Target.App] = true
+			errs = append(errs, fmt.Errorf("%s: not tracking %s before %s has been (promote.after)", app.Target, p.SHA, app.After[i]))
+			continue
+		}
 		c, ok, err := s.trackPush(ctx, app, p)
 		if err != nil {
+			untracked[app.Target.App] = true
 			errs = append(errs, err)
 		}
 		if ok {

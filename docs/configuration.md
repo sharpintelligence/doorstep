@@ -267,6 +267,8 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `promote.paths` | | Makes this a promoted app ([below](#promoted-apps)): directories or files in `source.repo` whose content is the app's version. |
 | `promote.sync.check` | | Sync the promoted app by a GitHub check run instead of an Argo CD Application: the full name of the apply job's check run, as GitHub shows it (`converge / apply` for a job `apply` in a reusable workflow called by a job `converge`) ([promoted-apps.md](promoted-apps.md#apps-synced-by-a-check-run)). |
 | `promote.sync.timeout` | `10m` | With `promote.sync.check`, how long a promotion waits for a completed apply run. |
+| `promote.after` | | Up to 10 other promoted apps, with the same `source.repo` and `source.branch`, whose promotion of the same merge must succeed before this app's starts ([promoted-apps.md](promoted-apps.md#promote-in-order)). No cycles. |
+| `promote.after_timeout` | `1h` | With `promote.after`, how long a promotion waits for a named app to queue its promotion of the same commit before it fails. A named app's queued or running promotion is waited for however long it takes. |
 | `deploy.mode` | `commit` | `commit` pushes to `gitops.branch`; `pull_request` opens a pull request and squash-merges it once its checks pass. |
 | `deploy.max_batch` | `10` | Queued deploys collapsed into the newest, 1 to 100. |
 | `argocd.application` | app name | Application to wait for. Apps that share one deploy one at a time. Not allowed with `promote.sync`. |
@@ -333,6 +335,26 @@ apps:
       sync:
         check: converge / apply
         timeout: 20m
+```
+
+With `promote.after`, a promotion of a merge waits in the queue until each named app's promotion of the same merge has ended, and goes ahead only if it succeeded or was skipped; otherwise it fails as `configuration` before writing anything and is never rolled back. A merge that changes nothing a named app runs does not wait for that app ([promoted-apps.md](promoted-apps.md#promote-in-order)).
+
+```yaml
+apps:
+  - name: controller
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [kubernetes/apps/controller]
+  - name: workers
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [kubernetes/apps/workers]
+      after: [controller]
+      after_timeout: 30m
 ```
 
 #### Required checks

@@ -920,7 +920,7 @@ func TestClaimBatchReportsThePreviousHolderOfTheWinner(t *testing.T) {
 	newer.Commit.SHA = "1123456789abcdef0123456789abcdef01234567"
 	winner := mustCreate(t, st, newer, 0)
 	mustExec(t, st, "UPDATE queue_entries SET last_lease_owner = 'w0' WHERE deployment_id = $1", winner.ID)
-	got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 2 }, nil)
+	got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 2 }, store.Holds{})
 	if err != nil || !ok || got.Deployment.ID != winner.ID {
 		t.Fatalf("ClaimBatch = %d, %v, %v; want deployment %d", got.Deployment.ID, ok, err, winner.ID)
 	}
@@ -938,7 +938,7 @@ func TestClaimBatchReportsTheExpiredLeaseOfTheWinner(t *testing.T) {
 	newer.Commit.SHA = "1123456789abcdef0123456789abcdef01234567"
 	winner := mustCreate(t, st, newer, 0)
 	mustExec(t, st, "UPDATE queue_entries SET lease_owner = 'w0', lease_expires_at = now() - interval '1 minute' WHERE deployment_id = $1", winner.ID)
-	got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 2 }, nil)
+	got, ok, err := st.ClaimBatch(t.Context(), "w1", testLease, func(core.Target) int { return 2 }, store.Holds{})
 	if err != nil || !ok || got.Deployment.ID != winner.ID {
 		t.Fatalf("ClaimBatch = %d, %v, %v; want deployment %d", got.Deployment.ID, ok, err, winner.ID)
 	}

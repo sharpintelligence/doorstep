@@ -112,13 +112,24 @@ type App struct {
 }
 
 const (
-	MaxPromotePaths = 20
-	WorkflowsPath   = ".github/workflows"
+	MaxPromotePaths            = 20
+	MaxPromoteAfter            = 10
+	DefaultPromoteAfterTimeout = time.Hour
+	WorkflowsPath              = ".github/workflows"
 )
 
 type Promote struct {
-	Paths []string     `yaml:"paths"`
-	Sync  *PromoteSync `yaml:"sync"`
+	Paths        []string     `yaml:"paths"`
+	Sync         *PromoteSync `yaml:"sync"`
+	After        []string     `yaml:"after"`
+	AfterTimeout *Duration    `yaml:"after_timeout"`
+}
+
+func (p Promote) AfterTimeoutOrDefault() time.Duration {
+	if p.AfterTimeout == nil {
+		return DefaultPromoteAfterTimeout
+	}
+	return p.AfterTimeout.Std()
 }
 
 type PromoteSync struct {
@@ -621,7 +632,12 @@ func (a App) withDefaults() App {
 		for i, p := range a.Promote.Paths {
 			paths[i] = cleanRelative(p)
 		}
-		promote := Promote{Paths: paths}
+		promote := Promote{Paths: paths, After: slices.Clone(a.Promote.After)}
+		if len(promote.After) > 0 {
+			promote.AfterTimeout = new(Duration(a.Promote.AfterTimeoutOrDefault()))
+		} else if a.Promote.AfterTimeout != nil {
+			promote.AfterTimeout = new(*a.Promote.AfterTimeout)
+		}
 		if a.Promote.Sync != nil {
 			sync := *a.Promote.Sync
 			sync.Timeout = new(Duration(sync.TimeoutOrDefault()))

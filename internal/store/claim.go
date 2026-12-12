@@ -27,6 +27,7 @@ const (
 	SkipLeased SkipReason = "leased"
 	SkipFrozen SkipReason = "frozen"
 	SkipShared SkipReason = "shared"
+	SkipAfter  SkipReason = "promote_after"
 )
 
 type SharedApplication struct {
@@ -180,7 +181,7 @@ func (s *Store) Claim(ctx context.Context, workerID string, lease time.Duration)
 		return core.Deployment{}, Claim{}, false, fmt.Errorf("claim: %w", err)
 	}
 
-	r, err := s.claimRetrying(ctx, workerID, lease, nil, nil)
+	r, err := s.claimRetrying(ctx, workerID, lease, nil, Holds{})
 	return r.deployment, r.claim, r.found, err
 }
 
@@ -194,11 +195,11 @@ func validateClaimArgs(workerID string, lease time.Duration) error {
 	return nil
 }
 
-func (s *Store) claimRetrying(ctx context.Context, workerID string, lease time.Duration, limit BatchLimit, shared Shared) (claimResult, error) {
+func (s *Store) claimRetrying(ctx context.Context, workerID string, lease time.Duration, limit BatchLimit, holds Holds) (claimResult, error) {
 	excluded := []AppID{}
 	var skipped []SkippedTarget
 	for {
-		r, err := s.claimOnce(ctx, workerID, lease, excluded, limit, shared)
+		r, err := s.claimOnce(ctx, workerID, lease, excluded, limit, holds)
 		if rejected, ok := errors.AsType[*claimRejectedError](err); ok {
 			excluded = append(excluded, r.appID)
 			skipped = append(skipped, SkippedTarget{AppID: r.appID, Reason: rejected.reason})
@@ -209,7 +210,7 @@ func (s *Store) claimRetrying(ctx context.Context, workerID string, lease time.D
 	}
 }
 
-func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Duration, excluded []AppID, limit BatchLimit, shared Shared) (claimResult, error) {
+func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Duration, excluded []AppID, limit BatchLimit, holds Holds) (claimResult, error) {
 	var r claimResult
 	err := s.InTx(ctx, func(tx *Store) error {
 		if _, err := tx.db.Exec(ctx, lockGlobalFreezeSharedSQL); err != nil {
@@ -243,8 +244,8 @@ func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Durat
 		if err != nil {
 			return err
 		}
-		if shared != nil && r.deployment.State == core.StateQueued {
-			_, held, err := tx.lockSharedHolder(ctx, r.deployment.ID, r.claim.Priority, shared(r.deployment.Target))
+		if holds.Shared != nil && r.deployment.State == core.StateQueued {
+			_, held, err := tx.lockSharedHolder(ctx, r.deployment.ID, r.claim.Priority, holds.Shared(r.deployment.Target))
 			if err != nil {
 				return err
 			}
@@ -253,10 +254,12 @@ func (s *Store) claimOnce(ctx context.Context, workerID string, lease time.Durat
 			}
 		}
 		r.found = true
-		if limit == nil {
-			return nil
+		if limit != nil {
+			if err := tx.batch(ctx, &r, workerID, lease, limit); err != nil {
+				return err
+			}
 		}
-		return tx.batch(ctx, &r, workerID, lease, limit)
+		return tx.holdForPromotionOrder(ctx, r.deployment, holds.After)
 	})
 	if _, ok := errors.AsType[*claimRejectedError](err); ok {
 		return claimResult{appID: r.appID}, err
@@ -300,14 +303,14 @@ func (s *Store) sharedHolder(ctx context.Context, id core.DeploymentID, priority
 	return w, true, nil
 }
 
-func (s *Store) FillWaits(ctx context.Context, entries []core.QueueEntry, shared Shared) error {
+func (s *Store) FillWaits(ctx context.Context, entries []core.QueueEntry, holds Holds) error {
 	now := time.Now()
 	for i := range entries {
 		e := &entries[i]
 		if e.Position != 1 || e.InFlight() || e.Deployment.State != core.StateQueued {
 			continue
 		}
-		w, held, err := s.wait(ctx, *e, now, shared)
+		w, held, err := s.wait(ctx, *e, now, holds)
 		if err != nil {
 			return fmt.Errorf("wait of deployment %d: %w", e.Deployment.ID, err)
 		}
@@ -318,7 +321,7 @@ func (s *Store) FillWaits(ctx context.Context, entries []core.QueueEntry, shared
 	return nil
 }
 
-func (s *Store) wait(ctx context.Context, e core.QueueEntry, now time.Time, shared Shared) (core.QueueWait, bool, error) {
+func (s *Store) wait(ctx context.Context, e core.QueueEntry, now time.Time, holds Holds) (core.QueueWait, bool, error) {
 	d := e.Deployment
 	if d.Kind != core.KindRollback {
 		locks, err := s.BlockingFreezes(ctx, d.Target)
@@ -335,10 +338,20 @@ func (s *Store) wait(ctx context.Context, e core.QueueEntry, now time.Time, shar
 	if e.AvailableAt.After(now) {
 		return s.gateWait(ctx, e)
 	}
-	if shared == nil {
+	if holds.Shared != nil {
+		w, held, err := s.sharedHolder(ctx, d.ID, e.Priority, holds.Shared(d.Target))
+		if err != nil || held {
+			return w, held, err
+		}
+	}
+	if holds.After == nil {
 		return core.QueueWait{}, false, nil
 	}
-	return s.sharedHolder(ctx, d.ID, e.Priority, shared(d.Target))
+	order, err := s.PromotionOrder(ctx, d, holds.After(d.Target))
+	if err != nil || order.Wait == nil {
+		return core.QueueWait{}, false, err
+	}
+	return *order.Wait, true, nil
 }
 
 func (s *Store) gateWait(ctx context.Context, e core.QueueEntry) (core.QueueWait, bool, error) {
