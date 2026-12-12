@@ -41,6 +41,7 @@ DOORSTEP_DATABASE_URL='postgres://postgres:doorstep@127.0.0.1:5432/postgres?sslm
 
 - [Architecture](docs/architecture.md): how it works and where it sits
 - [Installing](docs/install.md): kustomize, GitHub App, Argo CD access, sign-in
+- [One GitHub App for several accounts](docs/github-app.md): permissions, what a public App shows, who can install it
 - [Configuration](docs/configuration.md): every setting
 - [Gates](docs/gates.md)
 - [Staging](docs/staging.md): each deploy in a temporary namespace before the pin
