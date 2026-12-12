@@ -835,15 +835,15 @@ func TestCountFailedByTargetSince(t *testing.T) {
 	staging.Target.Environment = "staging"
 	mustCreateIn(t, st, staging, core.StateFailed)
 	old := mustCreateIn(t, st, deploymentOf("shop", randomSHA(t)), core.StateFailed)
-	mustCreateIn(t, st, deploymentOf("wiki", randomSHA(t)), core.StateFailed)
+	wiki := mustCreateIn(t, st, deploymentOf("wiki", randomSHA(t)), core.StateFailed)
 	mustCreate(t, st, deploymentOf("mail", randomSHA(t)), 0)
 	now := dbNow(t, st)
 	mustExec(t, st, "UPDATE deployments SET finished_at = $2 WHERE id = $1", old.ID, now.Add(-25*time.Hour))
 
 	want := map[core.Target]int{
-		core.AppTarget("blog"): 2,
-		staging.Target:         1,
-		core.AppTarget("wiki"): 1,
+		blogProd:       2,
+		staging.Target: 1,
+		wiki.Target:    1,
 	}
 	got, err := st.CountFailedByTargetSince(t.Context(), now.Add(-24*time.Hour))
 	if err != nil || !maps.Equal(got, want) {
