@@ -56,7 +56,7 @@ type fakeHistory struct {
 	current   *core.Deployment
 	currents  []core.Deployment
 	latest    []core.Deployment
-	failed    int
+	failed    map[core.Target]int
 	gateReads int
 	since     []time.Time
 	filters   []store.DeploymentFilter
@@ -162,7 +162,7 @@ func (f *fakeHistory) ListGateResultsFor(_ context.Context, ids []core.Deploymen
 	return out, f.err
 }
 
-func (f *fakeHistory) CountFailedSince(_ context.Context, since time.Time) (int, error) {
+func (f *fakeHistory) CountFailedByTargetSince(_ context.Context, since time.Time) (map[core.Target]int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.since = append(f.since, since)

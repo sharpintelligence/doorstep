@@ -1256,31 +1256,43 @@ details.cancel summary {
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   padding: 14px var(--s-4);
+  color: var(--text);
+  text-decoration: none;
 }
 
-.tile dt {
+.tile:hover, .tile[aria-current="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.tile[aria-current="true"] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.tile-label {
+  display: block;
   font: var(--text-label);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-muted);
 }
 
-.tile dd {
-  margin: 0;
+.tile-count {
+  display: block;
   font-size: 1.625rem;
   line-height: 2.125rem;
   font-weight: 650;
 }
 
-.tile dd.tile-run {
+.tile-count.tile-run {
   color: var(--run-fg);
 }
 
-.tile dd.tile-fail {
+.tile-count.tile-fail {
   color: var(--fail-fg);
 }
 
-.tile dd.tile-lock {
+.tile-count.tile-lock {
   color: var(--lock-fg);
 }
 

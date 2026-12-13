@@ -57,7 +57,7 @@ func fleetFakes() (*fakes, []App) {
 		fleetDeployment("wiki", 406, core.StateSucceeded, 26*time.Hour),
 		fleetDeployment("miniflux", 410, core.StateSucceeded, 3*time.Hour),
 	}
-	f.history.failed = 2
+	f.history.failed = map[core.Target]int{core.AppTarget("paperless"): 1, core.AppTarget("wiki"): 1, core.AppTarget("removed"): 1}
 	soakStarted := testNow.Add(-4 * time.Minute)
 	f.history.histories[418] = store.DeploymentHistory{Deployment: verifying, Gates: []core.GateResult{
 		{DeploymentID: 418, Name: "ci", Phase: core.GatePhaseBefore, Status: core.GatePassed, StartedAt: soakStarted},
@@ -113,10 +113,10 @@ func TestOverviewTiles(t *testing.T) {
 	html, f := fleetPage(t)
 	live := liveRegion(html)
 	for _, want := range []string{
-		`<div class="tile"><dt>In flight</dt><dd class="tile-run">1</dd></div>`,
-		`<div class="tile"><dt>Queued</dt><dd>3</dd></div>`,
-		`<div class="tile"><dt>Failed, last 24 h</dt><dd class="tile-fail">2</dd></div>`,
-		`<div class="tile"><dt>Locked apps</dt><dd class="tile-lock">2</dd></div>`,
+		`href="/?status=in-flight"><span class="tile-label">In flight</span><span class="tile-count tile-run">1</span>`,
+		`href="/?status=queued"><span class="tile-label">Queued</span><span class="tile-count">3</span>`,
+		`href="/?status=failed"><span class="tile-label">Failed, last 24 h</span><span class="tile-count tile-fail">2</span>`,
+		`href="/?status=locked"><span class="tile-label">Locked apps</span><span class="tile-count tile-lock">2</span>`,
 	} {
 		if !strings.Contains(live, want) {
 			t.Errorf("live region does not contain %s", want)
@@ -127,12 +127,75 @@ func TestOverviewTiles(t *testing.T) {
 	}
 
 	quiet, _ := fleetFakes()
-	quiet.history.failed = 0
+	quiet.history.failed = nil
 	quiet.queue.entries, quiet.locks.locks = nil, nil
 	html = pageAs(t, quiet, "/", viewer)
 	for _, tile := range []string{"In flight", "Queued", "Failed, last 24 h", "Locked apps"} {
-		if want := `<dt>` + tile + `</dt><dd>0</dd>`; !strings.Contains(html, want) {
+		if want := `<span class="tile-label">` + tile + `</span><span class="tile-count">0</span>`; !strings.Contains(html, want) {
 			t.Errorf("idle page does not contain %s", want)
+		}
+	}
+}
+
+func TestOverviewFilters(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		status string
+		live   string
+		apps   []string
+	}{
+		{status: "in-flight", live: "/?status=in-flight", apps: []string{"blog"}},
+		{status: "queued", live: "/?status=queued", apps: []string{"blog", "home-assistant", "immich"}},
+		{status: "failed", live: "/?status=failed", apps: []string{"paperless", "wiki"}},
+		{status: "locked", live: "/?status=locked", apps: []string{"immich", "wiki"}},
+		{status: "unknown", live: "/", apps: []string{"paperless", "blog", "home-assistant", "immich", "wiki", "docs", "miniflux"}},
+	} {
+		t.Run(tt.status, func(t *testing.T) {
+			t.Parallel()
+
+			f, apps := fleetFakes()
+			opts := f.options(io.Discard)
+			opts.Apps = apps
+			path := "/?status=" + tt.status
+			rec := serve(t, newMux(t, opts), call{path: path, principal: &viewer})
+			html := rec.Body.String()
+			var got []string
+			for _, m := range rowAppPattern.FindAllStringSubmatch(html, -1) {
+				got = append(got, m[1])
+			}
+			if rec.Code != http.StatusOK || !slices.Equal(got, tt.apps) {
+				t.Errorf("GET %s = %d, apps %v, want %v", path, rec.Code, got, tt.apps)
+			}
+			if !strings.Contains(html, `hx-get="`+tt.live+`"`) {
+				t.Errorf("refresh URL is missing %s", tt.live)
+			}
+			selected := strings.Contains(html, `href="`+path+`" aria-current="true"`)
+			clear := strings.Contains(html, `href="/">Show all apps</a>`)
+			if active := tt.live != "/"; selected != active || clear != active {
+				t.Errorf("selected link = %v and clear link = %v, want both %v", selected, clear, active)
+			}
+			if !strings.Contains(html, "1 deploy in flight, 3 waiting.") {
+				t.Error("the global status changed when the app list was filtered")
+			}
+			if tt.status == "failed" && strings.Count(html, "1 failed in the last 24 h") != len(tt.apps) {
+				t.Error("failed app rows are missing their recent failure counts")
+			}
+		})
+	}
+}
+
+func TestOverviewFilterWithNoMatches(t *testing.T) {
+	t.Parallel()
+
+	f, apps := fleetFakes()
+	f.queue.entries = nil
+	opts := f.options(io.Discard)
+	opts.Apps = apps
+	html := serve(t, newMux(t, opts), call{path: "/?status=in-flight", principal: &viewer}).Body.String()
+	for _, want := range []string{"No apps match this filter.", `href="/">Show all apps</a>`, `hx-get="/?status=in-flight"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("empty filter page lacks %q", want)
 		}
 	}
 }

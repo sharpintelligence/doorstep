@@ -22,7 +22,7 @@ type History interface {
 	CurrentDeployments(ctx context.Context) ([]core.Deployment, error)
 	LatestDeployments(ctx context.Context) ([]core.Deployment, error)
 	ListGateResultsFor(ctx context.Context, ids []core.DeploymentID) (map[core.DeploymentID][]core.GateResult, error)
-	CountFailedSince(ctx context.Context, since time.Time) (int, error)
+	CountFailedByTargetSince(ctx context.Context, since time.Time) (map[core.Target]int, error)
 }
 
 type Queue interface {

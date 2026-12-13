@@ -162,7 +162,13 @@ CROSS JOIN LATERAL (
 ) d
 ORDER BY a.name, a.environment`
 
-const countFailedSinceSQL = `SELECT count(*) FROM deployments WHERE state = 'failed' AND finished_at >= $1`
+const countFailedByTargetSinceSQL = `SELECT a.name, a.environment, f.n
+FROM (
+    SELECT app_id, count(*) AS n FROM deployments
+    WHERE state = 'failed' AND finished_at >= $1
+    GROUP BY app_id
+) f
+JOIN apps a ON a.id = f.app_id`
 
 func (f DeploymentFilter) validate() error {
 	var errs []error
@@ -372,12 +378,26 @@ func (s *Store) LatestDeployments(ctx context.Context) ([]core.Deployment, error
 	return items, nil
 }
 
-func (s *Store) CountFailedSince(ctx context.Context, since time.Time) (int, error) {
-	var n int
-	if err := s.db.QueryRow(ctx, countFailedSinceSQL, since).Scan(&n); err != nil {
-		return 0, fmt.Errorf("count failed deployments: %w", err)
+func (s *Store) CountFailedByTargetSince(ctx context.Context, since time.Time) (map[core.Target]int, error) {
+	rows, err := s.db.Query(ctx, countFailedByTargetSinceSQL, since)
+	if err != nil {
+		return nil, fmt.Errorf("count failed deployments: %w", err)
 	}
-	return n, nil
+	defer rows.Close()
+
+	counts := make(map[core.Target]int)
+	for rows.Next() {
+		var target core.Target
+		var n int
+		if err := rows.Scan(&target.App, &target.Environment, &n); err != nil {
+			return nil, fmt.Errorf("scan failed deployment count: %w", err)
+		}
+		counts[target] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("count failed deployments: %w", err)
+	}
+	return counts, nil
 }
 
 func (s *Store) TimeInState(ctx context.Context, id core.DeploymentID, state core.State) (time.Duration, error) {
