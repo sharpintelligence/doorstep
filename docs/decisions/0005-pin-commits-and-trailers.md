@@ -1,7 +1,7 @@
 # 0005: Pin commits, byte-preserving edits and trailers
 
-- Status: Accepted
-- Date: 2026-12-08
+- Status: Proposed
+- Date: 2026-12-16
 
 ## Context
 
@@ -56,7 +56,11 @@ Commits on a staging branch ([ADR 0027](0027-ephemeral-staging-before-the-prod-p
 
 ### Pull requests are squash-merged by doorstep, and only when they hold nothing but its edit
 
-The head branch is `doorstep/<app>-<deployment id>`, so a flow is rediscovered from GitHub after a restart without storing a pull request number. doorstep merges with `merge_method=squash`, its own title and message, and the head `sha` it validated; `405` and `409` mean "not yet", because GitHub enforces branch protection and doorstep does not reimplement it. Before each attempt the pull request must come from the GitOps repository itself and change exactly one file, equal to doorstep's edit of the current base; otherwise doorstep rewrites the file (when only content differs) or refuses with `ErrPullRequestTampered`.
+The head branch is `doorstep/<app>-<deployment id>`, so a flow is rediscovered from GitHub after a restart. doorstep merges with `merge_method=squash`, its own title and message, and the head `sha` it validated; `405` and `409` mean "not yet", because GitHub enforces branch protection and doorstep does not reimplement it. Before each attempt the pull request must come from the GitOps repository itself, still merge into `gitops.branch`, and bring exactly one file to it, equal to doorstep's edit of the current base; otherwise doorstep rewrites the file (when only content differs) or refuses with `ErrPullRequestTampered`. It compares the head commit with `gitops.branch` itself, because the number of changed files GitHub reports can still belong to a base the pull request had a moment ago. The merge API cannot pin the base branch, so doorstep reads the pull request again right before the merge and reads back afterwards which branch received it. A pin that landed on another branch fails the deployment with `ErrPullRequestMisplaced`, naming the commit and the branch for a person to undo.
+
+Before it asks for a merge, doorstep records the pull request's number on the deployment. Every later attempt, and a cancellation, first reads that pull request by its number, so a lost answer or a restart cannot hide where the pin went. While it cannot be read, the pin may be live: doorstep tries again until the pin timeout and then fails the deployment with a reason that says so (`ErrMergeUnverified`). It does not close the pull request or roll back, and the queue moves on. A later deploy finds either state and works from what `gitops.branch` holds. When a deployment was cancelled after the merge was asked for, a misplaced pin or an unknown outcome is reported once.
+
+A pull request from the same head branch into another base can also belong to another installation that shares the GitOps repository, or to an earlier `gitops.branch`. One that doorstep cannot identify by number counts only when GitHub's own events show that its base was changed, which nobody with write access can fake or remove. It then fails the deployment with `ErrPullRequestRetargeted` and asks for a check, never for a revert.
 
 ## Options considered
 

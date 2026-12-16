@@ -149,6 +149,30 @@ func (s *fakeStore) recorded() []engine.Transition {
 	return append([]engine.Transition(nil), s.transitions...)
 }
 
+func (s *fakeStore) PinPullRequest(_ context.Context, id core.DeploymentID) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	number := 0
+	for _, note := range s.notes {
+		if note.id == id && note.data["step"] == string(core.NotePinMerge) {
+			number = int(note.data["pull_request"].(float64))
+		}
+	}
+	return number, nil
+}
+
+func (s *fakeStore) RecordStrayPin(_ context.Context, id core.DeploymentID, message string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, note := range s.notes {
+		if note.id == id && note.data["step"] == string(core.NotePinStray) {
+			return false, nil
+		}
+	}
+	s.notes = append(s.notes, recordedNote{id: id, message: message, data: map[string]any{"step": string(core.NotePinStray)}})
+	return true, nil
+}
+
 func (s *fakeStore) RecordNote(_ context.Context, id core.DeploymentID, leaseHolder, message string, data json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -419,12 +443,13 @@ func (r *fakeResolver) calls() int {
 }
 
 type fakePins struct {
-	mu       sync.Mutex
-	pins     []engine.PinRequest
-	abandons []engine.PinRequest
-	pinFn    func(ctx context.Context, n int, req engine.PinRequest) (engine.PinResult, error)
-	current  func(d core.Deployment) (core.Digest, error)
-	refs     func(d core.Deployment, revision string) (string, bool, error)
+	mu         sync.Mutex
+	pins       []engine.PinRequest
+	abandons   []engine.PinRequest
+	abandonErr error
+	pinFn      func(ctx context.Context, n int, req engine.PinRequest) (engine.PinResult, error)
+	current    func(d core.Deployment) (core.Digest, error)
+	refs       func(d core.Deployment, revision string) (string, bool, error)
 }
 
 func (p *fakePins) Pin(ctx context.Context, req engine.PinRequest) (engine.PinResult, error) {
@@ -443,7 +468,7 @@ func (p *fakePins) Abandon(_ context.Context, req engine.PinRequest) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.abandons = append(p.abandons, req)
-	return nil
+	return p.abandonErr
 }
 
 func (p *fakePins) Current(_ context.Context, d core.Deployment) (core.Digest, error) {

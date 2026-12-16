@@ -305,11 +305,17 @@ func TestClassifyPinError(t *testing.T) {
 	}
 	t.Run("tampered pull request", func(t *testing.T) {
 		t.Parallel()
-		err := classifyPinError(fmt.Errorf("pin: %w", gitops.ErrPullRequestTampered))
-		if !errors.Is(err, engine.ErrNeedsAttention) || errors.Is(err, engine.ErrPermanent) || !errors.Is(err, gitops.ErrPullRequestTampered) {
-			t.Errorf("classifyPinError() = %v, want ErrNeedsAttention wrapping ErrPullRequestTampered", err)
+		for _, sentinel := range []error{gitops.ErrPullRequestTampered, gitops.ErrPullRequestMisplaced, gitops.ErrPullRequestRetargeted} {
+			err := classifyPinError(fmt.Errorf("pin: %w", sentinel))
+			if !errors.Is(err, engine.ErrNeedsAttention) || errors.Is(err, engine.ErrPermanent) || !errors.Is(err, sentinel) {
+				t.Errorf("classifyPinError() = %v, want ErrNeedsAttention wrapping %v", err, sentinel)
+			}
 		}
 	})
+	if err := classifyPinError(gitops.ErrMergeUnverified); !errors.Is(err, engine.ErrPinUnverified) || !errors.Is(err, gitops.ErrMergeUnverified) {
+		t.Errorf("classifyPinError() = %v, want %v", err, engine.ErrPinUnverified)
+	}
+
 	transient := []error{gitops.ErrConflict, gitops.ErrMergeTimeout, github.ErrRefNotFound, &github.APIError{StatusCode: 502}, context.DeadlineExceeded}
 	for _, cause := range transient {
 		t.Run("transient "+cause.Error(), func(t *testing.T) {
@@ -706,5 +712,29 @@ func TestRunServeEngineRequirements(t *testing.T) {
 				t.Errorf("serve = %d %q, want an error containing %q", code, stderr, tt.wantErr)
 			}
 		})
+	}
+}
+
+type recordingPins struct {
+	gitopsWriter
+	req gitops.Request
+}
+
+func (p *recordingPins) Pin(_ context.Context, req gitops.Request) (gitops.Result, error) {
+	p.req = req
+	return gitops.Result{}, nil
+}
+
+func TestPinWriterPassesTheRequestedMerge(t *testing.T) {
+	t.Parallel()
+
+	errRecorded := errors.New("recorded")
+	target := core.AppTarget("blog")
+	pins := &recordingPins{}
+	_, err := pinWriter{writer: pins, targets: map[core.Target]gitops.Target{target: {}}}.Pin(t.Context(), engine.PinRequest{
+		Deployment: core.Deployment{Target: target}, PullRequest: 7, MergeRequested: func(context.Context, int) error { return errRecorded },
+	})
+	if err != nil || pins.req.PullRequest != 7 || pins.req.MergeRequested == nil || !errors.Is(pins.req.MergeRequested(t.Context(), 7), errRecorded) {
+		t.Errorf("request = %+v, %v, want the pull request and the callback", pins.req, err)
 	}
 }

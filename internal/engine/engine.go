@@ -270,9 +270,30 @@ func (e *Engine) abandon(ctx context.Context, d core.Deployment) {
 	if d.Digest == "" {
 		return
 	}
-	if err := e.pins.Abandon(ctx, PinRequest{Deployment: d, Digest: d.Digest}); err != nil {
+	requested, err := e.store.PinPullRequest(ctx, d.ID)
+	if err == nil {
+		err = e.pins.Abandon(ctx, PinRequest{Deployment: d, Digest: d.Digest, PullRequest: requested})
+	}
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrNeedsAttention), errors.Is(err, ErrPinUnverified):
+		e.reportStrayPin(ctx, d, cleanReason(err.Error()))
+	default:
 		e.logFor(d).WarnContext(ctx, "abandon pin", slog.String("error", err.Error()))
 	}
+}
+
+func (e *Engine) reportStrayPin(ctx context.Context, d core.Deployment, reason string) {
+	first, err := e.store.RecordStrayPin(ctx, d.ID, reason)
+	if err != nil {
+		e.logFor(d).ErrorContext(ctx, "stray pin was not recorded, so it can be reported again", slog.String("error", err.Error()))
+	}
+	if !first && err == nil {
+		return
+	}
+	e.logFor(d).ErrorContext(ctx, "the pin of a stopped deployment must be checked by a person", slog.String("reason", reason))
+	d.FailureReason = reason
+	e.notify(ctx, core.NotificationDeployFailed, d, "The deployment was "+string(d.State)+", but its pin must be checked.")
 }
 
 func (e *Engine) transition(ctx context.Context, d core.Deployment, to core.State, message string, lineage core.Lineage) (core.Deployment, error) {

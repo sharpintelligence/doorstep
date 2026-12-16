@@ -112,17 +112,26 @@ func (r *Repo) ListPullRequests(ctx context.Context, head, base string) ([]PullR
 	if err := validateRef(base); err != nil {
 		return nil, err
 	}
-	query := url.Values{
-		"state":     {"all"},
-		"head":      {r.owner + ":" + head},
-		"base":      {base},
-		"sort":      {"created"},
-		"direction": {"desc"},
-		"per_page":  {"100"},
+	return r.listPullRequests(ctx, head, url.Values{"base": {base}})
+}
+
+// ListPullRequestsFrom lists the pull requests from a branch into any base, newest first.
+func (r *Repo) ListPullRequestsFrom(ctx context.Context, head string) ([]PullRequest, error) {
+	if err := validateRef(head); err != nil {
+		return nil, err
 	}
+	return r.listPullRequests(ctx, head, url.Values{})
+}
+
+func (r *Repo) listPullRequests(ctx context.Context, head string, query url.Values) ([]PullRequest, error) {
+	query.Set("state", "all")
+	query.Set("head", r.owner+":"+head)
+	query.Set("sort", "created")
+	query.Set("direction", "desc")
+	query.Set("per_page", strconv.Itoa(maxPullsPerPage))
 	var out []pullResponse
 	if err := r.do(ctx, http.MethodGet, r.endpoint("pulls"), query, nil, &out); err != nil {
-		return nil, fmt.Errorf("list pull requests from %s to %s in %s: %w", head, base, r.FullName(), err)
+		return nil, fmt.Errorf("list pull requests from %s in %s: %w", head, r.FullName(), err)
 	}
 	pulls := make([]PullRequest, 0, len(out))
 	for _, p := range out {
