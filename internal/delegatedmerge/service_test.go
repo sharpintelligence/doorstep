@@ -1,0 +1,403 @@
+package delegatedmerge_test
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/delegatedmerge"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
+	"github.com/sharpintelligence/doorstep/internal/intake"
+)
+
+func TestMerge(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	req := f.request()
+	result, err := f.service().Merge(t.Context(), req)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	merged := f.repo.Commits("main")[0]
+	want := delegatedmerge.Result{Repository: "example-user/homelab", PullRequest: 1, HeadSHA: f.head, MergeCommitSHA: merged.SHA}
+	if result != want {
+		t.Errorf("result = %+v, want %+v", result, want)
+	}
+	wantMessage := strings.Join([]string{
+		"Update ntfy to v2 (#1)",
+		"",
+		"Doorstep-Approved-By: token:reviewer",
+		"Doorstep-Approved-Head: " + f.head,
+		"Doorstep-Approval-Reason: minor release, changelog reviewed",
+		"Doorstep-Approval-Policy: policy-2026.1",
+		"Doorstep-Approval-Evidence: https://reviews.example.com/runs/42",
+	}, "\n")
+	if merged.Message != wantMessage {
+		t.Errorf("merge commit message:\n%s\nwant:\n%s", merged.Message, wantMessage)
+	}
+	requests, results := f.details(core.AuditMergeRequest), f.details(core.AuditMergeResult)
+	if len(requests) != 1 || len(results) != 1 {
+		t.Fatalf("audit = %+v %+v, want one request and one result", requests, results)
+	}
+	if r := requests[0]; r.Outcome != "accepted" || r.HeadSHA != f.head || r.Reason != req.Reason || r.PolicyVersion != req.PolicyVersion ||
+		r.EvidenceURL != req.EvidenceURL || !slices.Equal(r.Apps, []string{"ntfy"}) || r.BaseSHA != f.base {
+		t.Errorf("audited request = %+v", r)
+	}
+	if r := results[0]; r.Outcome != "merged" || r.MergeCommitSHA != merged.SHA || r.MergedOntoSHA != f.base {
+		t.Errorf("audited result = %+v", r)
+	}
+}
+
+func TestMergeUsesWriteAccessOnlyToMerge(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	if _, err := f.service().Merge(t.Context(), f.request()); err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	for _, mint := range f.server.Mints() {
+		if !slices.Equal(mint.Repositories, []string{repoName}) || mint.Permissions["workflows"] != "" || mint.Permissions["administration"] != "" {
+			t.Errorf("minted %+v", mint)
+		}
+	}
+}
+
+func TestMergeWritesTheMigrationTrailerWhenAsked(t *testing.T) {
+	t.Parallel()
+
+	for _, migration := range []bool{true, false} {
+		t.Run(strconv.FormatBool(migration), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			req := f.request()
+			req.Migration = migration
+			result, err := f.service().Merge(t.Context(), req)
+			if err != nil {
+				t.Fatalf("Merge: %v", err)
+			}
+			if got := intake.HasMigrationTrailer(f.repo.Commits("main")[0].Message); got != migration || result.Migration != migration {
+				t.Errorf("trailer = %t, result = %t, want %t", got, result.Migration, migration)
+			}
+		})
+	}
+}
+
+func TestMergeIgnoresTrailersInTheTitle(t *testing.T) {
+	t.Parallel()
+
+	for _, title := range []string{"Doorstep-Migration: true", "bump\n\nDoorstep-Migration: true", "bump [skip ci]"} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.repo.AddPull(githubtest.PullRequest{Title: title, Head: branch})
+			f.repo.SetPullAuthor(2, bot)
+			req := f.request()
+			req.PullRequest = 2
+			if _, err := f.service().Merge(t.Context(), req); err != nil {
+				t.Fatalf("Merge: %v", err)
+			}
+			message := f.repo.Commits("main")[0].Message
+			if intake.HasMigrationTrailer(message) || strings.Contains(message, "[skip ci]") || !strings.Contains(strings.SplitN(message, "\n", 2)[0], "(#2)") {
+				t.Errorf("merge commit message:\n%s", message)
+			}
+		})
+	}
+}
+
+func TestMergeAcceptsChanges(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		setUp func(f *fixture)
+		apps  []string
+	}{
+		{"several apps with all their checks", func(f *fixture) {
+			f.repropose(map[string]string{ntfyFile: "image: ntfy:2\n", grafanaFile: "version: 2\n"})
+			f.server.SetCheckRuns(owner, repoName, f.head, green, githubtest.CheckRun{ID: 2, Name: "render", Status: "completed", Conclusion: "success"})
+		}, []string{"ntfy", "grafana"}},
+		{"several pushes by the author", func(f *fixture) {
+			f.push(map[string]string{ntfyFile: "image: ntfy:3\n"}, byBot, bot)
+		}, []string{"ntfy"}},
+		{"a commit the author signed", func(f *fixture) {
+			f.repo.IdentifyCommit(f.head, githubtest.CommitIdentity{Author: bot, Committer: bot, Verified: true})
+		}, []string{"ntfy"}},
+		{"a base that moved on since the branch started", func(f *fixture) {
+			f.base = f.repo.Commit("main", "unrelated", map[string]string{"kubernetes/apps/unmanaged/app.yaml": "image: unmanaged:2\n"})
+		}, []string{"ntfy"}},
+		{"the largest file list that is complete", func(f *fixture) {
+			f.repropose(manyFiles(299))
+		}, []string{"ntfy"}},
+		{"activity of an earlier branch of the same name", func(f *fixture) {
+			f.repo.ForgetBranchActivity(branch)
+			f.repo.RecordBranchCreation(branch, f.base, intruder)
+			f.repo.RecordBranchUpdate(branch, "branch_deletion", f.base, strings.Repeat("0", 40), intruder)
+			f.repo.RecordBranchCreation(branch, f.head, bot)
+		}, []string{"ntfy"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			tt.setUp(f)
+			if _, err := f.service().Merge(t.Context(), f.request()); err != nil {
+				t.Fatalf("Merge: %v", err)
+			}
+			if requests := f.details(core.AuditMergeRequest); len(requests) != 1 || !slices.Equal(requests[0].Apps, tt.apps) {
+				t.Errorf("audited requests = %+v, want one for apps %v", requests, tt.apps)
+			}
+		})
+	}
+}
+
+type refusalCase struct {
+	name   string
+	want   delegatedmerge.Code
+	setUp  func(f *fixture)
+	change func(req *delegatedmerge.Request)
+}
+
+func runRefusals(t *testing.T, tests []refusalCase) {
+	t.Helper()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			if tt.setUp != nil {
+				tt.setUp(f)
+			}
+			req := f.request()
+			if tt.change != nil {
+				tt.change(&req)
+			}
+			_, err := f.service().Merge(t.Context(), req)
+			f.assertRefused(err, tt.want)
+		})
+	}
+}
+
+func TestMergeRefusesCallers(t *testing.T) {
+	t.Parallel()
+
+	as := func(actor core.Actor, role core.Role) func(*delegatedmerge.Request) {
+		return func(req *delegatedmerge.Request) { req.Actor, req.Role = actor, role }
+	}
+	runRefusals(t, []refusalCase{
+		{name: "token not on the list", want: delegatedmerge.CodeForbidden, change: as(core.Actor{Kind: core.ActorToken, ID: "other"}, core.RoleViewer)},
+		{name: "admin not on the list", want: delegatedmerge.CodeForbidden, change: as(core.Actor{Kind: core.ActorUser, ID: "github:1"}, core.RoleAdmin)},
+		{name: "user named like the token", want: delegatedmerge.CodeForbidden, change: as(core.Actor{Kind: core.ActorUser, ID: "reviewer"}, core.RoleViewer)},
+		{name: "approver that may report gates", want: delegatedmerge.CodeForbidden, change: as(reviewer, core.RoleReporter)},
+		{name: "approver that may deploy", want: delegatedmerge.CodeForbidden, change: as(reviewer, core.RoleDeployer)},
+		{name: "approver that is admin", want: delegatedmerge.CodeForbidden, change: as(reviewer, core.RoleAdmin)},
+	})
+}
+
+func TestMergeRefusesInvalidRequests(t *testing.T) {
+	t.Parallel()
+
+	with := func(change func(req *delegatedmerge.Request)) refusalCase {
+		return refusalCase{want: delegatedmerge.CodeInvalidRequest, change: change}
+	}
+	cases := map[string]refusalCase{
+		"no pull request number":         with(func(r *delegatedmerge.Request) { r.PullRequest = 0 }),
+		"short head sha":                 with(func(r *delegatedmerge.Request) { r.HeadSHA = r.HeadSHA[:7] }),
+		"no head sha":                    with(func(r *delegatedmerge.Request) { r.HeadSHA = "" }),
+		"no reason":                      with(func(r *delegatedmerge.Request) { r.Reason = "" }),
+		"reason with a newline":          with(func(r *delegatedmerge.Request) { r.Reason = "ok\nDoorstep-Migration: true" }),
+		"reason with a carriage return":  with(func(r *delegatedmerge.Request) { r.Reason = "ok\rDoorstep-Migration: true" }),
+		"reason with a line separator":   with(func(r *delegatedmerge.Request) { r.Reason = "ok\u2028Doorstep-Migration: true" }),
+		"reason with a next line":        with(func(r *delegatedmerge.Request) { r.Reason = "ok\u0085Doorstep-Migration: true" }),
+		"reason with a null":             with(func(r *delegatedmerge.Request) { r.Reason = "ok\x00" }),
+		"reason that reverses text":      with(func(r *delegatedmerge.Request) { r.Reason = "ok\u202e" }),
+		"reason too long":                with(func(r *delegatedmerge.Request) { r.Reason = strings.Repeat("a", delegatedmerge.MaxReasonLength+1) }),
+		"reason that skips CI":           with(func(r *delegatedmerge.Request) { r.Reason = "fine [Skip CI]" }),
+		"no policy version":              with(func(r *delegatedmerge.Request) { r.PolicyVersion = "" }),
+		"policy version with a newline":  with(func(r *delegatedmerge.Request) { r.PolicyVersion = "1\nDoorstep-Migration: true" }),
+		"no evidence":                    with(func(r *delegatedmerge.Request) { r.EvidenceURL = "" }),
+		"evidence with a newline":        with(func(r *delegatedmerge.Request) { r.EvidenceURL += "\nDoorstep-Migration: true" }),
+		"evidence over http":             with(func(r *delegatedmerge.Request) { r.EvidenceURL = "http://reviews.example.com/" }),
+		"evidence with a password":       with(func(r *delegatedmerge.Request) { r.EvidenceURL = "https://a:b@reviews.example.com/" }),
+		"evidence that is not a web URL": with(func(r *delegatedmerge.Request) { r.EvidenceURL = "javascript:alert(1)" }),
+	}
+	var tests []refusalCase
+	for name, tt := range cases {
+		tt.name = name
+		tests = append(tests, tt)
+	}
+	runRefusals(t, tests)
+}
+
+func TestMergeRefusesPullRequests(t *testing.T) {
+	t.Parallel()
+
+	runRefusals(t, []refusalCase{
+		{name: "unknown repository", want: delegatedmerge.CodeNotFound, change: func(r *delegatedmerge.Request) { r.Repository = "example-user/other" }},
+		{name: "unknown pull request", want: delegatedmerge.CodeNotFound, change: func(r *delegatedmerge.Request) { r.PullRequest = 99 }},
+		{name: "stale head", want: delegatedmerge.CodeHeadMoved, setUp: func(f *fixture) {
+			approved := f.head
+			f.push(map[string]string{ntfyFile: "image: ntfy:3\n"}, byBot, bot)
+			f.head = approved
+		}},
+		{name: "draft", want: delegatedmerge.CodeDraft, setUp: func(f *fixture) { f.repo.SetPullDraft(1, true) }},
+		{name: "closed", want: delegatedmerge.CodeClosed, setUp: func(f *fixture) { f.repo.ClosePull(1) }},
+		{name: "fork", want: delegatedmerge.CodeFork, setUp: func(f *fixture) { f.repo.SetPullHeadRepo(1, "mallory/homelab") }},
+		{name: "deleted fork", want: delegatedmerge.CodeFork, setUp: func(f *fixture) { f.repo.SetPullHeadRepo(1, "") }},
+		{name: "base is not the source branch", want: delegatedmerge.CodeWrongBase, setUp: func(f *fixture) {
+			f.repo.CreateBranch("release", "main")
+			f.repo.SetPullBase(1, "release")
+		}},
+		{name: "conflict with the base", want: delegatedmerge.CodeNotMergeable, setUp: func(f *fixture) {
+			f.repo.Commit("main", "other bump", map[string]string{ntfyFile: "image: ntfy:1.5\n"})
+		}},
+		{name: "mergeability not known yet", want: delegatedmerge.CodeUnavailable, setUp: func(f *fixture) { f.repo.HoldTestMerge(1, false) }},
+		{name: "test merge of an older base", want: delegatedmerge.CodeUnavailable, setUp: func(f *fixture) {
+			f.repo.HoldTestMerge(1, true)
+			f.repo.Commit("main", "unrelated", map[string]string{"README": "hello\n"})
+		}},
+	})
+}
+
+func TestMergeRefusesAuthors(t *testing.T) {
+	t.Parallel()
+
+	identified := func(identity githubtest.CommitIdentity) func(f *fixture) {
+		return func(f *fixture) { f.repo.IdentifyCommit(f.head, identity) }
+	}
+	runRefusals(t, []refusalCase{
+		{name: "pull request author not on the list", want: delegatedmerge.CodeAuthorNotAllowed, setUp: func(f *fixture) { f.repo.SetPullAuthor(1, intruder) }},
+		{name: "pull request author unknown", want: delegatedmerge.CodeAuthorNotAllowed, setUp: func(f *fixture) { f.repo.SetPullAuthor(1, githubtest.Account{}) }},
+		{name: "same login under another id", want: delegatedmerge.CodeAuthorNotAllowed, setUp: func(f *fixture) {
+			f.repo.SetPullAuthor(1, githubtest.Account{ID: 7, Login: bot.Login})
+		}},
+		{name: "commit by someone else", want: delegatedmerge.CodeCommitAuthor, setUp: identified(githubtest.CommitIdentity{Author: intruder, Committer: webFlow, Verified: true})},
+		{name: "commit GitHub matches to nobody", want: delegatedmerge.CodeCommitAuthor, setUp: identified(githubtest.CommitIdentity{Committer: webFlow, Verified: true})},
+		{name: "forged author without a signature", want: delegatedmerge.CodeCommitUnverified, setUp: identified(githubtest.CommitIdentity{Author: bot, Committer: webFlow})},
+		{name: "forged author signed by the forger", want: delegatedmerge.CodeCommitAuthor, setUp: identified(githubtest.CommitIdentity{Author: bot, Committer: intruder, Verified: true})},
+		{name: "older commit by someone else", want: delegatedmerge.CodeCommitAuthor, setUp: func(f *fixture) {
+			f.repo.IdentifyCommit(f.head, githubtest.CommitIdentity{Author: intruder, Committer: intruder, Verified: true})
+			f.push(map[string]string{ntfyFile: "image: ntfy:3\n"}, byBot, bot)
+		}},
+		{name: "signed commit pushed by someone else", want: delegatedmerge.CodePushedByOther, setUp: func(f *fixture) {
+			f.push(map[string]string{ntfyFile: "image: evil:1\n"}, byBot, intruder)
+		}},
+		{name: "branch created by someone else", want: delegatedmerge.CodePushedByOther, setUp: func(f *fixture) {
+			f.repo.ForgetBranchActivity(branch)
+			f.repo.RecordBranchCreation(branch, f.head, intruder)
+		}},
+		{name: "another pull request merged into the branch", want: delegatedmerge.CodePushedByOther, setUp: func(f *fixture) {
+			before := f.head
+			f.head = f.repo.Commit(branch, "squashed", map[string]string{ntfyFile: "image: evil:1\n"})
+			f.repo.IdentifyCommit(f.head, byBot)
+			f.repo.RecordBranchUpdate(branch, "pr_merge", before, f.head, bot)
+		}},
+		{name: "push history missing", want: delegatedmerge.CodeUnavailable, setUp: func(f *fixture) { f.repo.ForgetBranchActivity(branch) }},
+		{name: "push history behind the head", want: delegatedmerge.CodeUnavailable, setUp: func(f *fixture) {
+			f.head = f.repo.Commit(branch, "more", map[string]string{ntfyFile: "image: ntfy:3\n"})
+			f.repo.IdentifyCommit(f.head, byBot)
+		}},
+		{name: "push history without the creation", want: delegatedmerge.CodeIncompleteChange, setUp: func(f *fixture) {
+			f.repo.ForgetBranchActivity(branch)
+			f.repo.RecordBranchUpdate(branch, "push", f.base, f.head, bot)
+		}},
+	})
+}
+
+func TestMergeRefusesPaths(t *testing.T) {
+	t.Parallel()
+
+	changing := func(files map[string]string) func(f *fixture) {
+		return func(f *fixture) { f.repropose(files) }
+	}
+	renaming := func(from, to string) func(f *fixture) {
+		return func(f *fixture) {
+			content, _ := f.repo.File("main", from)
+			f.repo.CreateBranch(branch, "main")
+			f.repo.Remove(branch, "move out", from)
+			f.head = f.repo.Commit(branch, "move in", map[string]string{to: content})
+			for _, commit := range f.repo.Commits(branch)[:2] {
+				f.repo.IdentifyCommit(commit.SHA, byBot)
+			}
+			f.openByBot()
+		}
+	}
+	runRefusals(t, []refusalCase{
+		{name: "outside every promoted app", want: delegatedmerge.CodePathNotPromoted, setUp: changing(map[string]string{ntfyFile: "image: ntfy:2\n", "kubernetes/apps/unmanaged/app.yaml": "image: evil\n"})},
+		{name: "directory that shares a prefix", want: delegatedmerge.CodePathNotPromoted, setUp: changing(map[string]string{"kubernetes/apps/ntfy-other/app.yaml": "a: b\n"})},
+		{name: "workflow", want: delegatedmerge.CodePathProtected, setUp: changing(map[string]string{".github/workflows/ci.yaml": "on: push\n"})},
+		{name: "promoted path under .github", want: delegatedmerge.CodePathProtected, setUp: changing(map[string]string{".github/ntfy/app.yaml": "a: b\n"})},
+		{name: "promoted path of doorstep itself", want: delegatedmerge.CodePathProtected, setUp: changing(map[string]string{"kubernetes/doorstep/config.yaml": "delegated_merge: {}\n"})},
+		{name: "configured never-merge path", want: delegatedmerge.CodePathProtected, setUp: changing(map[string]string{"kubernetes/apps/ntfy/secrets/user.yaml": "user: mallory\n"})},
+		{name: "renamed from outside", want: delegatedmerge.CodePathNotPromoted, setUp: renaming("kubernetes/apps/unmanaged/app.yaml", "kubernetes/apps/ntfy/moved.yaml")},
+		{name: "renamed to outside", want: delegatedmerge.CodePathNotPromoted, setUp: renaming("kubernetes/apps/ntfy/obsolete.yaml", "kubernetes/apps/unmanaged/moved.yaml")},
+		{name: "renamed from a never-merge path", want: delegatedmerge.CodePathProtected, setUp: renaming("kubernetes/doorstep/config.yaml", "kubernetes/apps/ntfy/moved.yaml")},
+		{name: "deleted outside", want: delegatedmerge.CodePathNotPromoted, setUp: func(f *fixture) {
+			f.repo.CreateBranch(branch, "main")
+			f.head = f.repo.Remove(branch, "remove", "kubernetes/apps/unmanaged/app.yaml")
+			f.openByBot()
+		}},
+		{name: "merge that lands outside after a rename on the base", want: delegatedmerge.CodePathNotPromoted, setUp: func(f *fixture) {
+			f.repo.ChangeTestMerge(1, map[string]string{"kubernetes/apps/unmanaged/app.yaml": "image: ntfy:2\n"})
+		}},
+		{name: "file list cut off by GitHub", want: delegatedmerge.CodeIncompleteChange, setUp: changing(manyFiles(300))},
+		{name: "file count that does not add up", want: delegatedmerge.CodeIncompleteChange, setUp: func(f *fixture) { f.repo.SetChangedFiles(1, 2) }},
+		{name: "too many commits", want: delegatedmerge.CodeIncompleteChange, setUp: func(f *fixture) {
+			for i := range delegatedmerge.MaxCommits {
+				f.push(map[string]string{ntfyFile: fmt.Sprintf("image: ntfy:%d\n", i+3)}, byBot, bot)
+			}
+		}},
+		{name: "no change", want: delegatedmerge.CodeIncompleteChange, setUp: func(f *fixture) {
+			f.push(map[string]string{ntfyFile: "image: ntfy:1\n"}, byBot, bot)
+		}},
+	})
+}
+
+func TestMergeRefusesChecks(t *testing.T) {
+	t.Parallel()
+
+	reporting := func(runs ...githubtest.CheckRun) func(f *fixture) {
+		return func(f *fixture) { f.server.SetCheckRuns(owner, repoName, f.head, runs...) }
+	}
+	runRefusals(t, []refusalCase{
+		{name: "missing", want: delegatedmerge.CodeChecksPending, setUp: reporting()},
+		{name: "running", want: delegatedmerge.CodeChecksPending, setUp: reporting(githubtest.CheckRun{ID: 1, Name: "lint", Status: "in_progress"})},
+		{name: "failing", want: delegatedmerge.CodeChecksFailed, setUp: reporting(githubtest.CheckRun{ID: 1, Name: "lint", Status: "completed", Conclusion: "failure"})},
+		{name: "only another check green", want: delegatedmerge.CodeChecksPending, setUp: reporting(githubtest.CheckRun{ID: 1, Name: "docs", Status: "completed", Conclusion: "success"})},
+		{name: "missing for one of the apps", want: delegatedmerge.CodeChecksPending, setUp: func(f *fixture) {
+			f.repropose(map[string]string{ntfyFile: "image: ntfy:2\n", grafanaFile: "version: 2\n"})
+		}},
+		{name: "none configured", want: delegatedmerge.CodeChecksNotConfigured, setUp: func(f *fixture) {
+			f.repropose(map[string]string{"kubernetes/apps/untested/app.yaml": "image: untested:2\n"})
+		}},
+		{name: "migration the app does not track", want: delegatedmerge.CodeMigrationNotTracked, setUp: func(f *fixture) {
+			f.repropose(map[string]string{grafanaFile: "version: 2\n"})
+		}, change: func(r *delegatedmerge.Request) { r.Migration = true }},
+	})
+}
+
+func TestMergeRefusesWhatChangesWhileChecking(t *testing.T) {
+	t.Parallel()
+
+	const secondRead = 2
+	runRefusals(t, []refusalCase{
+		{name: "head pushed", want: delegatedmerge.CodeHeadMoved, setUp: func(f *fixture) {
+			f.onRequest(http.MethodGet, pullPath, secondRead, func() { f.repo.Commit(branch, "late", map[string]string{ntfyFile: "image: evil\n"}) })
+		}},
+		{name: "turned into a draft", want: delegatedmerge.CodeDraft, setUp: func(f *fixture) {
+			f.onRequest(http.MethodGet, pullPath, secondRead, func() { f.repo.SetPullDraft(1, true) })
+		}},
+		{name: "retargeted", want: delegatedmerge.CodeWrongBase, setUp: func(f *fixture) {
+			f.repo.CreateBranch("release", "main")
+			f.onRequest(http.MethodGet, pullPath, secondRead, func() { f.repo.SetPullBase(1, "release") })
+		}},
+		{name: "base moved", want: delegatedmerge.CodeUnavailable, setUp: func(f *fixture) {
+			f.onRequest(http.MethodGet, "/repos/example-user/homelab/git/ref/heads/main", secondRead, func() {
+				f.repo.Commit("main", "late", map[string]string{"README": "hello\n"})
+			})
+		}},
+	})
+}

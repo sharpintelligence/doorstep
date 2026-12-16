@@ -20,8 +20,9 @@ JSON under `/api/v1` on the main listener, authenticated with `Authorization: Be
 | `DELETE /apps/{app}/lock`, `DELETE /lock` | `deployer` | release a freeze |
 | `POST /apps/{app}/commits/{sha}/gates/{gate}` | `reporter` | report an [external gate](gates.md#external) by commit |
 | `POST /deployments/{id}/gates/{gate}` | `reporter` | report an external gate by deployment |
+| `POST /repos/{owner}/{repo}/pulls/{number}/merge` | an [approver](#delegated-merge) | merge a pull request into a promoted app's source branch |
 
-Behaviour behind each action is in [operating.md](operating.md). A manual deploy must name a commit reachable from the app's branch; merging stays the approval. Repeating a deploy of a commit already queued returns that deployment with `"created": false`. A created deploy or rollback answers with `Location` set to its `/apps/{app}/deployments/{number}` path. A rollback answers with the new `deployment`, the `rolled_back` one, the `to` deployment whose version it restores, `block`, `cancelled` and `cancelled_numbers`, and `migrations`.
+Behaviour behind each action is in [operating.md](operating.md). A manual deploy must name a commit reachable from the app's branch; merging stays the approval, by a person or an [approver](#delegated-merge). Repeating a deploy of a commit already queued returns that deployment with `"created": false`. A created deploy or rollback answers with `Location` set to its `/apps/{app}/deployments/{number}` path. A rollback answers with the new `deployment`, the `rolled_back` one, the `to` deployment whose version it restores, `block`, `cancelled` and `cancelled_numbers`, and `migrations`.
 
 ## Deployment numbers
 
@@ -70,6 +71,54 @@ The deployment of that queued entry has the same `waiting_for` next to `deployme
 
 A promoted app's deployment has `pull_request` (`number`, `url`) next to `deployment`: the pull request merged into `main` that made its commit. It is omitted when the commit came from a direct push, or when GitHub cannot be read.
 
+## Delegated merge
+
+`POST /repos/{owner}/{repo}/pulls/{number}/merge` squash-merges a pull request into the `source.branch` of a [promoted app](promoted-apps.md#merge-through-an-approver) at exactly one head commit. It answers `404` unless [`delegated_merge`](configuration.md#delegated_merge) is configured. The caller is an API token in `delegated_merge.approvers` with the role `viewer`; any other caller or role is `403`.
+
+```json
+{"head_sha": "0123456789abcdef0123456789abcdef01234567", "reason": "patch release, changelog reviewed", "policy_version": "2026.1", "evidence_url": "https://reviews.example.com/runs/42", "migration": false}
+```
+
+| Field | Required | Rule |
+| --- | --- | --- |
+| `head_sha` | yes | the commit that was reviewed, 40 lowercase hex characters |
+| `reason` | yes | one line of printable text, up to 500 characters, without a `[skip ci]` directive |
+| `policy_version` | yes | the approver's own policy version, up to 100 letters, digits and `._:@/+-` |
+| `evidence_url` | yes | an `https` link, up to 500 characters, without user information |
+| `migration` | no | `true` adds `Doorstep-Migration: true` to the merge commit |
+
+`200` means the pull request is merged at `head_sha`:
+
+```json
+{"repository": "example-user/homelab", "pull_request": 42, "head_sha": "0123456789abcdef0123456789abcdef01234567", "merge_commit_sha": "...", "already_merged": false, "migration": false}
+```
+
+Sending the same request again is safe: a pull request already merged at `head_sha`, by anyone, is `200` with `"already_merged": true`. `migration` says whether the merge commit carries the migration trailer, so after a person's merge it can be `false` although the request asked for it.
+
+A refusal has one of these codes. Nothing was merged, except that a `503` whose message says GitHub did not answer the merge leaves it open; the same request settles it.
+
+| Status | Code | Why |
+| --- | --- | --- |
+| 400 | `invalid_request` | a field is missing or breaks its rule |
+| 403 | `forbidden` | the caller is not an approver, has a role other than `viewer`, or was revoked during the request |
+| 404 | `not_found` | no promoted app has this source repository, or it has no such pull request |
+| 409 | `pull_request_closed`, `pull_request_draft`, `pull_request_from_fork` | the pull request's state |
+| 409 | `wrong_base` | it does not merge into the `source.branch` of a promoted app |
+| 409 | `head_moved` | its head is not `head_sha`; review the new head |
+| 409 | `author_not_allowed` | its author is not in `delegated_merge.authors` |
+| 409 | `commit_author_mismatch`, `commit_not_verified` | a commit is not by the author, or has no signature GitHub verified |
+| 409 | `pushed_by_other` | someone other than the author updated its branch |
+| 409 | `path_not_promoted`, `path_protected` | a changed file, or a renamed file's old name, is outside every `promote.paths` or matches a never-merge path |
+| 409 | `incomplete_change` | the change cannot be read in full: 300 or more files, more than 100 commits, no change, or no complete push history |
+| 409 | `checks_pending`, `checks_failed` | a required check is missing or running, or failed, on `head_sha` |
+| 409 | `checks_not_configured` | an app it changes has no `source.required_checks` |
+| 409 | `migration_not_tracked` | `migration` is `true` and an app it changes does not read the trailer (`migrations`) |
+| 409 | `not_mergeable` | it conflicts with the base branch |
+| 409 | `merge_rejected` | GitHub refused the merge, for example because of branch protection |
+| 503 | `unavailable` | GitHub could not be read, is still computing the merge, or the base branch moved; retry after `Retry-After` |
+
+Every request with a valid token is in the audit log as `merge.request`, refusals included, and a merge that was attempted also as `merge.result`.
+
 ## Errors
 
 ```json
@@ -79,10 +128,10 @@ A promoted app's deployment has `pull_request` (`number`, `url`) next to `deploy
 | Status | Codes |
 | --- | --- |
 | 400 | `invalid_request` |
-| 401, 403 | `unauthorized`, `forbidden` (role too low, or not in a gate's `reporters`) |
+| 401, 403 | `unauthorized`, `forbidden` (role too low, not in a gate's `reporters`, or not an [approver](#delegated-merge)) |
 | 404 | `not_found` |
 | 405 | `method_not_allowed` (the `Allow` header lists the methods the path takes) |
-| 409 | `locked`, `blocked`, `no_rollback_target`, `rollback_in_progress`, `migration_confirmation_required`, `commit_not_on_branch`, `not_cancellable`, `deployment_finished`, `gate_not_external`, `gate_not_applicable`, `gate_not_ready`, `gate_decided` |
+| 409 | `locked`, `blocked`, `no_rollback_target`, `rollback_in_progress`, `migration_confirmation_required`, `commit_not_on_branch`, `not_cancellable`, `deployment_finished`, `gate_not_external`, `gate_not_applicable`, `gate_not_ready`, `gate_decided`, and the codes of a [delegated merge](#delegated-merge) |
 | 413 | `invalid_request` (the request body is too large) |
 | 415 | `unsupported_media_type` (send `Content-Type: application/json`) |
 | 500 | `internal` |

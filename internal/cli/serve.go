@@ -447,6 +447,11 @@ func (d *serveDeps) buildHTTP(in httpInput) (httpRoutes, error) {
 		return httpRoutes{}, err
 	}
 
+	merges, err := d.buildDelegatedMerges()
+	if err != nil {
+		return httpRoutes{}, err
+	}
+
 	var promotionViews api.Promotions
 	if in.promotions != nil {
 		promotionViews = in.promotions
@@ -463,6 +468,7 @@ func (d *serveDeps) buildHTTP(in httpInput) (httpRoutes, error) {
 		Deploys:       in.deploys,
 		GateReports:   gateReports,
 		Promotions:    promotionViews,
+		Merges:        merges,
 		KnownApp:      knownApp(d.catalog),
 		Authenticator: principalAuthenticator{},
 		Middleware:    authenticator.RequireRole(core.RoleViewer),

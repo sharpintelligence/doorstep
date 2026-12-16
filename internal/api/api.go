@@ -74,6 +74,7 @@ type Options struct {
 	Deploys       DeployService
 	GateReports   GateReporter
 	Promotions    Promotions
+	Merges        DelegatedMerges
 	KnownApp      KnownApp
 	Authenticator Authenticator
 	Middleware    func(http.Handler) http.Handler
@@ -90,6 +91,7 @@ type api struct {
 	deploys    DeployService
 	reports    GateReporter
 	promotions Promotions
+	merges     DelegatedMerges
 	known      KnownApp
 	auth       Authenticator
 }
@@ -106,6 +108,7 @@ func New(opts Options) http.Handler {
 		deploys:    opts.Deploys,
 		reports:    opts.GateReports,
 		promotions: opts.Promotions,
+		merges:     opts.Merges,
 		known:      opts.KnownApp,
 		auth:       opts.Authenticator,
 	}
@@ -137,6 +140,9 @@ func New(opts Options) http.Handler {
 	}
 	if a.promotions != nil {
 		a.registerPromotions(mux)
+	}
+	if a.merges != nil && a.auth != nil {
+		a.registerDelegatedMerges(mux)
 	}
 	mux.HandleFunc(Prefix, func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, codeNotFound, "no such API endpoint")

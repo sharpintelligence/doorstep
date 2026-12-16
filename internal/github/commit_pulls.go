@@ -70,15 +70,32 @@ func changedFiles(in []fileResponse) ([]ChangedFile, bool, error) {
 	return out, len(in) >= MaxCompareFiles, nil
 }
 
+type accountResponse struct {
+	ID    int64  `json:"id"`
+	Login string `json:"login"`
+}
+
 type commitResponse struct {
 	SHA    string `json:"sha"`
 	Commit struct {
-		Message string `json:"message"`
+		Message      string `json:"message"`
+		Verification struct {
+			Verified bool `json:"verified"`
+		} `json:"verification"`
 	} `json:"commit"`
+	Author    accountResponse `json:"author"`
+	Committer accountResponse `json:"committer"`
 }
 
 func (c commitResponse) info() CommitInfo {
-	return CommitInfo{SHA: c.SHA, Message: c.Commit.Message}
+	return CommitInfo{
+		SHA:            c.SHA,
+		Message:        c.Commit.Message,
+		AuthorID:       c.Author.ID,
+		CommitterID:    c.Committer.ID,
+		CommitterLogin: c.Committer.Login,
+		Verified:       c.Commit.Verification.Verified,
+	}
 }
 
 func (c *Client) CommitRange(ctx context.Context, owner, repo, base, head string, limit int) (CommitRange, error) {

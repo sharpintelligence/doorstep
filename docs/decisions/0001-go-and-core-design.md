@@ -1,7 +1,7 @@
 # 0001: Go, and doorstep's core design
 
-- Status: Accepted
-- Date: 2026-12-10
+- Status: Proposed
+- Date: 2026-12-16
 
 ## Context
 
@@ -9,7 +9,7 @@ Argo CD keeps the cluster matching git. It does not decide which build goes into
 
 ### Principles
 
-- Merge is the approval. A change merged to the app's main branch that passes its checks is deployed; there is no separate approval step.
+- Merge is the approval. A change merged to the app's main branch that passes its checks is deployed; there is no separate approval step. A person merges, or, for a promoted app where it is configured, doorstep merges on the word of an allowlisted approver after checking the change itself ([ADR 0029](0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md)).
 - Small footprint: one Go binary plus Postgres, for amd64 and arm64.
 - One instance serves several GitHub users and organizations.
 - Every check is a recorded gate, mirrored to GitHub commit statuses.
@@ -35,7 +35,7 @@ Trade-off: less compile-time safety than Rust and more error-handling boilerplat
 
 A hard invariant: git is the source of truth for what runs. Deployment state is which images run with which manifests and Argo CD sync state, or for a promoted Compose stack on a host outside the cluster what that host runs; doorstep changes it only through git. It never applies manifests, never changes workloads and never triggers or patches Argo CD syncs. A push to a check-synced app's `deploy/<app>` starts the GitOps repository's own CI apply, which converges only reviewed, merged content and only the branch's head, so that repository's workflows are part of the trust boundary ([ADR 0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md)); doorstep holds no credential for the host and starts no workflow by any other means. Its Kubernetes access is read-only (get, list and watch on Argo CD Applications, plus the opt-in reads recorded in [ADR 0016](0016-validation-job-gate.md) for Jobs and [ADR 0017](0017-retry-before-rollback.md) for pods) except for one opt-in write ([ADR 0015](0015-migration-aware-releases.md)): before a migration release it may instantiate a backup whose spec is already in git, a Job from a named CronJob's job template or a CloudNativePG Backup of a declared cluster. doorstep never writes a spec of its own and never modifies existing objects. The one delete is of CloudNativePG Backup records doorstep itself created, labelled as its own, for the same cluster and app, completed, beyond the newest few; never another object, and never backup data, since deleting a Backup leaves its data in the object store. RBAC cannot restrict `create` to named objects, nor `list` or `delete` to labelled ones, so these rules are enforced by doorstep's code, and binding the role trusts doorstep with running pods in that namespace. Its only write targets are:
 
-- the GitOps repository (a commit, or a pull request doorstep merges itself; for promoted apps, creating `deploy/<app>` branches and commits on them through the Git Data API, never changing a workflow file, [ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md); for apps with staging, creating a dedicated orphan staging branch through the Git Data API and committing and deleting per-run parameter files on it directly, which a user-owned ApplicationSet renders into staging environments, [ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)),
+- the GitOps repository (a commit, or a pull request doorstep merges itself; where delegated merge is configured, the squash merge of a listed author's pull request into a promoted app's source branch, [ADR 0029](0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md); for promoted apps, creating `deploy/<app>` branches and commits on them through the Git Data API, never changing a workflow file, [ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md); for apps with staging, creating a dedicated orphan staging branch through the Git Data API and committing and deleting per-run parameter files on it directly, which a user-owned ApplicationSet renders into staging environments, [ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)),
 - GitHub commit statuses and deployments,
 - its own Postgres database,
 - notification endpoints,
@@ -55,7 +55,7 @@ The desired version is the image digest pinned in the GitOps repository at the A
 
 Rollback targets and blocks live in Postgres. Blocks are mirrored to git as `Doorstep-Block` and `Doorstep-Unblock` trailers on pin and promotion commits, an audit record that git history alone can show ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)); doorstep does not rebuild state from them, with one exception: when Postgres has no deployment of a promoted app, its blocks are rebuilt from the `deploy/<app>` log, because its deploy branch differs from `main` on purpose after a rollback and would otherwise promote the rolled-back change again ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)).
 
-Merge is the approval, so doorstep has no approval UI and no role model for what ships. Review of the merge, with GitHub branch protection where the repository's plan offers it, is the access control. A GitOps repository without protection cannot restrict any ref to doorstep; its administrators and installed GitHub Apps are accepted as its only writers ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)).
+Merge is the approval, so doorstep has no approval UI and no role model for what ships. Review of the merge, with GitHub branch protection where the repository's plan offers it, is the access control. Delegated merge ([ADR 0029](0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md)) keeps that rule and changes only who can decide to merge: an approver on an allowlist, for pull requests into a promoted app's source branch that doorstep has verified. It is off by default, and no role grants it. A GitOps repository without protection cannot restrict any ref to doorstep; its administrators and installed GitHub Apps are accepted as its only writers ([ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)).
 
 Trade-off: two stores must stay consistent, and git wins when they disagree.
 

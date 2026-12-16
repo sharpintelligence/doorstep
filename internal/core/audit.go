@@ -25,6 +25,8 @@ const (
 	AuditBlockCreate     AuditAction = "block.create"
 	AuditBlockClear      AuditAction = "block.clear"
 	AuditGateReport      AuditAction = "gate.report"
+	AuditMergeRequest    AuditAction = "merge.request"
+	AuditMergeResult     AuditAction = "merge.result"
 )
 
 func AuditActions() []AuditAction {
@@ -42,6 +44,8 @@ func AuditActions() []AuditAction {
 		AuditBlockCreate,
 		AuditBlockClear,
 		AuditGateReport,
+		AuditMergeRequest,
+		AuditMergeResult,
 	}
 }
 

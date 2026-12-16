@@ -1,7 +1,7 @@
 # 0007: Authentication and roles
 
-- Status: Accepted
-- Date: 2026-11-30
+- Status: Proposed
+- Date: 2026-12-16
 
 ## Context
 
@@ -11,7 +11,7 @@ The audience is homelab operators and small teams. Many run an OpenID Connect pr
 
 ## Decision
 
-1. **Roles gate operating doorstep, not what ships.** Ordered roles `viewer < reporter < deployer < admin` (`core.Role`), checked with one comparison (`Role.Allows`). A viewer reads; a reporter may also post external gate reports ([ADR 0014](0014-external-gates-and-commit-status-mirror.md)); a deployer may also request a manual deploy or rollback, cancel a deployment and take or release a freeze; an admin may also administer API tokens. A webhook-triggered deploy of a merged commit needs no role, and no role can make doorstep deploy an unmerged commit.
+1. **Roles gate operating doorstep, not what ships.** Ordered roles `viewer < reporter < deployer < admin` (`core.Role`), checked with one comparison (`Role.Allows`). A viewer reads; a reporter may also post external gate reports ([ADR 0014](0014-external-gates-and-commit-status-mirror.md)); a deployer may also request a manual deploy or rollback, cancel a deployment and take or release a freeze; an admin may also administer API tokens. A webhook-triggered deploy of a merged commit needs no role, and no role can make doorstep deploy an unmerged commit or merge one. Merging is open only to the API tokens in `delegated_merge.approvers`, which must have the role `viewer` so that they can do nothing else, and only for pull requests doorstep has verified ([ADR 0029](0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md)). An approver decides what is merged, not when it deploys.
 2. **One sign-in provider per instance**: generic OIDC or GitHub, in the `auth` section, behind one `auth.IdentityProvider`. Configuring both is an error. With neither, only API tokens authenticate. Authentication cannot be turned off.
 3. **Deny by default.** Roles are mapped from groups and users in `auth.roles`, highest match wins, and `auth.default_role` is empty unless set, so signing in grants nothing on its own.
 4. **API tokens are random, hashed and administered from the CLI.** A token is `dsp_` plus 32 random bytes in base64url; only its SHA-256 is stored. `doorstep token create|list|revoke` uses the database directly, so there is no bootstrap credential.
@@ -51,6 +51,6 @@ Adapters may not import each other, so locks or the engine calling into `auth` w
 - `core.Actor.String()` (`user:oidc:<sub>`, `user:github:<id>`, `token:ci`, `cli:alice`, `system`) fills the `requested_by`, `owner` and `actor` columns without a schema change. A user's actor ID is `provider:subject`, never a username or login, which can change or be reused; the username is only a display name. GitHub role bindings name users by numeric ID (`id:583231`) for the same reason.
 - A role or group change takes effect at the next sign-in; the session lifetime bounds staleness. `doorstep session revoke` ends sessions early and records a `session.revoke` audit row.
 - GitHub team rules with GitHub App credentials need the App's *Members: read* permission; an OAuth App avoids widening the deploying App.
-- Every action that changes state records its audit row inside the action's transaction and is wrapped in `RequireRole`.
+- Every action that changes state records its audit row inside the action's transaction and is wrapped in `RequireRole`. A delegated merge changes state at GitHub, so it records one row before the merge, without which it does not merge, and one after it ([ADR 0029](0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md)).
 - Audit rows are kept forever; retention would be a deliberate migration.
 - An identity provider outage stops sign-in, not deploys or token access.

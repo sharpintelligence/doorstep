@@ -1,6 +1,6 @@
 # Promoted apps
 
-A promoted app is software that exists only in your GitOps repository: a Helm chart bumped by Renovate, digests in chart values, or `image:tag@sha256:...` in raw manifests. There is no image for doorstep to pin, so it deploys the repository's own content. Merging to `main` is the approval, and doorstep decides when that merge reaches the cluster, through the app's queue, gates, retries and locks. The settings and their rules are in [configuration.md](configuration.md#promoted-apps); the design is [ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md).
+A promoted app is software that exists only in your GitOps repository: a Helm chart bumped by Renovate, digests in chart values, or `image:tag@sha256:...` in raw manifests. There is no image for doorstep to pin, so it deploys the repository's own content. Merging to `main` is the approval, by a person or by an [approver you configure](#merge-through-an-approver), and doorstep decides when that merge reaches the cluster, through the app's queue, gates, retries and locks. The settings and their rules are in [configuration.md](configuration.md#promoted-apps); the design is [ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md).
 
 ## How it works
 
@@ -153,7 +153,7 @@ If someone else writes to `deploy/<app>`, automatic promotions stop and fail wit
 
 ## Renovate
 
-The owner's merge of a Renovate pull request is the approval, so keep automerge off and let new releases age first:
+The merge of a Renovate pull request is the approval, so keep automerge off, merge each one yourself or [through an approver](#merge-through-an-approver), and let new releases age first:
 
 ```json
 {
@@ -170,6 +170,33 @@ The owner's merge of a Renovate pull request is the approval, so keep automerge 
 
 Group updates that must move together, so one merge is one promotion. doorstep edits no files, so it works with whatever format Renovate writes.
 
+## Merge through an approver
+
+An external reviewer, such as a service that reviews dependency updates, can approve pull requests into `source.branch` without access to the repository: it asks doorstep to merge, and doorstep checks the pull request itself before it does. This is off until you configure it:
+
+```yaml
+delegated_merge:
+  approvers: ["token:update-reviewer"]
+  authors: ["id:29139614"]
+  never_merge_paths: [kubernetes/apps/ntfy/secrets/**]
+```
+
+1. Find the numeric ID of the account that opens the pull requests, for example with `gh api 'users/renovate[bot]' --jq .id`. List only accounts that nobody else can act as; `github-actions[bot]` is any workflow in the repository.
+2. Create the approver's token with the role `viewer`: `doorstep token create --name update-reviewer --role viewer`. With a higher role it is refused.
+3. Give every app it may merge for a `source.required_checks`, and a `migrations` block if the approver will flag migrations.
+4. If doorstep's own configuration is in this repository under a path that does not contain `doorstep`, add it to `never_merge_paths`.
+
+The approver then calls the [API](api.md#delegated-merge) with the pull request, the exact head commit it reviewed, its reason, its policy version and a link to its evidence. doorstep merges only when:
+
+- the pull request is open, not a draft, from the same repository, into `source.branch`, and still at that commit;
+- a listed author opened it, made and signed every commit, and nobody else has pushed to its branch;
+- every file it changes is under some promoted app's `promote.paths`, outside `.github`, outside paths that name doorstep and outside `never_merge_paths`;
+- the `required_checks` of every app it changes are green on that commit.
+
+Anything else is refused and left for a person to merge. A branch you pushed a fix to is one example; merge it yourself. The merge commit carries who approved, why, the policy version and the evidence link as `Doorstep-Approv*` trailers, and the audit log has every request, refusals included.
+
+The approver can do nothing else: it cannot deploy, roll back, freeze or report a gate, and the merge goes through the app's queue, gates and freezes like any other. `doorstep token revoke update-reviewer` stops it at once; removing it from the configuration works from the next restart. The design is [ADR 0029](decisions/0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md).
+
 ## Upgrades that cannot be rolled back safely
 
 Some upgrades change things a rollback does not undo: new or changed CRDs, or state that an operator or Argo CD migrates on start. Flag them with a `migrations` block, as for an app with a database: a flagged promotion runs a `when: migration` [backup gate](gates.md#backup), rolling back across it needs `--confirm-migration-rollback`, and it is never rolled back automatically ([operating.md](operating.md#releases-that-cannot-be-rolled-back-safely)).
@@ -179,7 +206,7 @@ The repository is shared, so only the app's own changes count. `migrations.paths
 A pattern such as `**/crds/**` only matches CRDs committed to the repository. With a wrapper chart, only `Chart.yaml` and `Chart.lock` change and the upstream chart is fetched when Argo CD renders, so no committed file shows a CRD change. Use one of:
 
 - a label on the pull request, added by the reviewer or by Renovate for major updates;
-- the trailer in the squash message;
+- the trailer in the squash message, which an [approver](#merge-through-an-approver) asks for with `"migration": true`;
 - `paths: [<app path>/Chart.lock]` for a CRD-heavy app, which flags every chart update of it.
 
 ```yaml

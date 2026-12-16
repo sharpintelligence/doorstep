@@ -1,0 +1,222 @@
+package delegatedmerge_test
+
+import (
+	"errors"
+	"net/http"
+	"testing"
+
+	"github.com/sharpintelligence/doorstep/internal/config"
+	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/delegatedmerge"
+)
+
+func (f *fixture) assertStopped(err error, want delegatedmerge.Code, outcome string) {
+	f.t.Helper()
+	refusal, ok := errors.AsType[*delegatedmerge.Refusal](err)
+	if !ok || refusal.Code != want {
+		f.t.Fatalf("error = %v, want a refusal with code %s", err, want)
+	}
+	f.assertNotMerged()
+	requests, results := f.details(core.AuditMergeRequest), f.details(core.AuditMergeResult)
+	if len(requests) != 1 || requests[0].Outcome != "accepted" || len(results) != 1 || results[0].Outcome != outcome || results[0].Code != string(want) {
+		f.t.Errorf("audit = %+v %+v, want an accepted request and the result %s", requests, results, outcome)
+	}
+}
+
+func TestMergeIsIdempotent(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	service := f.service()
+	req := f.request()
+	req.Migration = true
+	first, err := service.Merge(t.Context(), req)
+	if err != nil {
+		t.Fatalf("first Merge: %v", err)
+	}
+	second, err := service.Merge(t.Context(), req)
+	if err != nil {
+		t.Fatalf("second Merge: %v", err)
+	}
+	want := first
+	want.AlreadyMerged = true
+	if second != want {
+		t.Errorf("second result = %+v, want %+v", second, want)
+	}
+	requests := f.details(core.AuditMergeRequest)
+	if len(requests) != 2 || requests[1].Outcome != "already_merged" || requests[1].MergeCommitSHA != first.MergeCommitSHA {
+		t.Errorf("audited requests = %+v, want the second to be already_merged", requests)
+	}
+	if commits := f.repo.Commits("main"); len(commits) != 2 {
+		t.Errorf("main has %d commits, want 2", len(commits))
+	}
+}
+
+func TestMergeReportsAMergeWithoutTheMigrationTrailer(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	service := f.service()
+	req := f.request()
+	if _, err := service.Merge(t.Context(), req); err != nil {
+		t.Fatalf("first Merge: %v", err)
+	}
+	req.Migration = true
+	result, err := service.Merge(t.Context(), req)
+	if err != nil || !result.AlreadyMerged || result.Migration {
+		t.Errorf("result = %+v, %v, want already merged without the migration trailer", result, err)
+	}
+}
+
+func TestMergeRefusesAMergedPullRequestAtAnotherHead(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	service := f.service()
+	req := f.request()
+	if _, err := service.Merge(t.Context(), req); err != nil {
+		t.Fatalf("first Merge: %v", err)
+	}
+	req.HeadSHA = f.base
+	_, err := service.Merge(t.Context(), req)
+	if refusal, ok := errors.AsType[*delegatedmerge.Refusal](err); !ok || refusal.Code != delegatedmerge.CodeHeadMoved {
+		t.Errorf("error = %v, want %s", err, delegatedmerge.CodeHeadMoved)
+	}
+}
+
+func TestMergeStopsWhenTheHeadMovesDuringTheMerge(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.onRequest(http.MethodPut, mergePath, 1, func() { f.repo.Commit(branch, "late", map[string]string{ntfyFile: "image: evil\n"}) })
+	_, err := f.service().Merge(t.Context(), f.request())
+	f.assertStopped(err, delegatedmerge.CodeHeadMoved, "not_merged")
+}
+
+func TestMergeRecordsABaseThatMovedDuringTheMerge(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	late := ""
+	f.onRequest(http.MethodPut, mergePath, 1, func() { late = f.repo.Commit("main", "late", map[string]string{"README": "hello\n"}) })
+	if _, err := f.service().Merge(t.Context(), f.request()); err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if results := f.details(core.AuditMergeResult); len(results) != 1 || results[0].BaseSHA != f.base || results[0].MergedOntoSHA != late {
+		t.Errorf("audited results = %+v, want checked base %s and merged onto %s", results, f.base, late)
+	}
+}
+
+func TestMergeStopsWhenGitHubRefuses(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.repo.BlockMerges(1)
+	_, err := f.service().Merge(t.Context(), f.request())
+	f.assertStopped(err, delegatedmerge.CodeMergeRejected, "not_merged")
+}
+
+func TestMergeStopsWhenTheApproverIsRevokedWhileChecking(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		tokens tokenRoles
+		want   delegatedmerge.Code
+	}{
+		{"revoked", tokenRoles{err: core.ErrNotFound}, delegatedmerge.CodeForbidden},
+		{"database down", tokenRoles{err: errors.New("connection refused")}, delegatedmerge.CodeUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.tokens = &tt.tokens
+			_, err := f.service().Merge(t.Context(), f.request())
+			f.assertStopped(err, tt.want, "not_merged")
+		})
+	}
+}
+
+func TestMergeNeedsTheAuditRecordFirst(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.audit.fail = true
+	if _, err := f.service().Merge(t.Context(), f.request()); err == nil {
+		t.Error("Merge succeeded without an audit record")
+	}
+	f.assertNotMerged()
+}
+
+func TestMergeSettlesAnUnknownOutcome(t *testing.T) {
+	t.Parallel()
+
+	for _, reached := range []bool{true, false} {
+		name := "merge lost on the way"
+		if reached {
+			name = "answer lost on the way"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			service := f.serviceVia(failOnce(http.MethodPut, mergePath, http.StatusBadGateway, reached))
+			result, err := service.Merge(t.Context(), f.request())
+			if reached {
+				if err != nil || result.MergeCommitSHA != f.repo.Commits("main")[0].SHA {
+					t.Errorf("result = %+v, %v, want the merge that happened", result, err)
+				}
+				return
+			}
+			f.assertStopped(err, delegatedmerge.CodeUnavailable, "unknown")
+		})
+	}
+}
+
+func TestMergeRefusesWhatItCannotRead(t *testing.T) {
+	t.Parallel()
+
+	const repository = "/repos/example-user/homelab/"
+	paths := func(f *fixture) map[string]string {
+		return map[string]string{
+			"pull request": pullPath,
+			"base branch":  repository + "git/ref/heads/main",
+			"commits":      repository + "compare/" + f.base + "..." + f.head,
+			"push history": repository + "activity",
+			"check runs":   repository + "commits/" + f.head + "/check-runs",
+			"statuses":     repository + "commits/" + f.head + "/status",
+		}
+	}
+	for name := range paths(newFixture(t)) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			service := f.serviceVia(failOnce(http.MethodGet, paths(f)[name], http.StatusInternalServerError, false))
+			_, err := service.Merge(t.Context(), f.request())
+			f.assertRefused(err, delegatedmerge.CodeUnavailable)
+		})
+	}
+}
+
+func TestRejectRecordsUnreadableRequests(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	req := f.request()
+	req.Reason = "bad\x00\nreason"
+	f.assertRefused(f.service().Reject(t.Context(), req, "malformed JSON"), delegatedmerge.CodeInvalidRequest)
+	if got := f.details(core.AuditMergeRequest)[0].Reason; got != "bad reason" {
+		t.Errorf("audited reason = %q, want it cleaned", got)
+	}
+}
+
+func TestNewNeedsItsDependencies(t *testing.T) {
+	t.Parallel()
+
+	if _, err := delegatedmerge.New(delegatedmerge.Options{}); err == nil {
+		t.Error("New accepted a catalog without delegated_merge")
+	}
+	if _, err := delegatedmerge.New(delegatedmerge.Options{Catalog: config.Catalog{DelegatedMerge: &config.DelegatedMerge{}}}); err == nil {
+		t.Error("New accepted missing dependencies")
+	}
+}

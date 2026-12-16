@@ -128,7 +128,7 @@ func placeholderRoute(segment string) bool {
 
 func requiredPermission(segments []string) string {
 	switch segments[0] {
-	case "contents", "git", "branches", "compare", "merges":
+	case "activity", "contents", "git", "branches", "compare", "merges":
 		return "contents"
 	case "commits":
 		if len(segments) < 3 {
