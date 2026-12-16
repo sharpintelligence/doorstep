@@ -15,7 +15,7 @@ doorstep reports to Slack, signed webhooks (including ntfy) and GitHub deploymen
 | `deploy.cancelled`, `deploy.superseded` | cancelled, or replaced by a newer deploy | no |
 | `deploy.skipped` | not deployed because the commit changes nothing deployable, with the reason | no |
 | `lock.changed`, `lock.reminder` | a freeze was taken, released or expired; still held | yes |
-| `merge.misplaced` | a [delegated merge](promoted-apps.md#a-merge-into-the-wrong-branch) landed on the wrong branch and needs a person; sent once to each target of the repository's promoted apps | yes |
+| `merge.misplaced` | a [delegated merge](promoted-apps.md#a-merge-into-the-wrong-branch) landed on the wrong branch, or could not be confirmed for 15 minutes, and needs a person; sent once to each target of the repository's promoted apps | yes |
 
 Set `server.public_url` so messages link to the deployment. Releases before `deploy.skipped` or `merge.misplaced` existed reject them in `events`, so naming one rules out rolling doorstep back to such a release without removing it first. A target that lists `events` gets `merge.misplaced` only if the list names it.
 
@@ -47,7 +47,7 @@ A `POST` with headers `X-Doorstep-Event`, `X-Doorstep-Delivery` (the same on ret
 }
 ```
 
-`number` is the deployment's number in its app, shown as `#7` in messages; `id` is unique across apps ([api.md](api.md#deployment-numbers)). A rollback also has `rollback_of_id` and `rollback_of_number`. Lock events carry `lock` (`owner`, `reason`, `change`, `expires_at`) instead of `deployment`, and `merge.misplaced` carries `merge` (`pull_request`, `commit`, `expected_branch`, `actual_branch`). New fields may appear within version 1. Verify the signature over the raw body before parsing; the scheme matches GitHub's, so tools that verify GitHub webhooks verify these. Answer `2xx`. Each delivery gets up to 4 attempts; `4xx` other than `408` and `429` are not retried.
+`number` is the deployment's number in its app, shown as `#7` in messages; `id` is unique across apps ([api.md](api.md#deployment-numbers)). A rollback also has `rollback_of_id` and `rollback_of_number`. Lock events carry `lock` (`owner`, `reason`, `change`, `expires_at`) instead of `deployment`, and `merge.misplaced` carries `merge` (`pull_request`, `commit`, `expected_branch`, and `actual_branch` unless it is not known). New fields may appear within version 1. Verify the signature over the raw body before parsing; the scheme matches GitHub's, so tools that verify GitHub webhooks verify these. Answer `2xx`. Each delivery gets up to 4 attempts; `4xx` other than `408` and `429` are not retried.
 
 ```python
 import hashlib, hmac

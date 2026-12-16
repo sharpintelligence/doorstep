@@ -114,11 +114,11 @@ A refusal has one of these codes. Nothing was merged, with two exceptions: `merg
 | 409 | `checks_not_configured` | an app it changes has no `source.required_checks` |
 | 409 | `migration_not_tracked` | the change is flagged as a migration, by the request or the pull request, and an app it changes does not read the trailer (`migrations`) |
 | 409 | `not_mergeable` | it conflicts with the base branch |
-| 409 | `merge_rejected` | GitHub refused the merge, for example because of branch protection |
+| 409 | `merge_rejected` | GitHub refused the merge for a reason that repeating does not change, for example branch protection or squash merging turned off |
 | 409 | `merged_into_wrong_base` | **merged, but into another branch**: the pull request was retargeted during the merge. Do not retry; a person has to [undo it](promoted-apps.md#a-merge-into-the-wrong-branch) |
-| 503 | `unavailable` | GitHub could not be read, is still computing the merge, or the pull request or its base branch changed meanwhile; retry after `Retry-After` |
+| 503 | `unavailable` | GitHub could not be read, is still computing the merge, or did not merge for a reason that may pass, such as a base branch that has just changed; retry after `Retry-After` |
 
-Every request with a valid token is in the audit log as `merge.request`, refusals included, and a merge that was attempted also as `merge.result`.
+Every request with a valid token is in the audit log as `merge.request`, refusals included, and a merge that was attempted also as `merge.result`. If the answer was a `503` after the merge was sent, doorstep finds out what happened by itself within a few minutes, records it and [alerts](promoted-apps.md#a-merge-into-the-wrong-branch) if needed; a repeated request only gets you the answer.
 
 ## Errors
 

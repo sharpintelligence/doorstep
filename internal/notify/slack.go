@@ -206,12 +206,15 @@ func slackCommit(c core.Commit, links Links) string {
 }
 
 func slackMergeFields(n core.Notification, links Links) []slackText {
-	return []slackText{
-		slackField("Commit", slackCommit(n.Merge.Commit, links)),
-		slackField("Merged into", slackEscape(n.Merge.ActualBranch)),
+	var fields []slackText
+	if n.Merge.Commit.SHA != "" {
+		fields = append(fields, slackField("Commit", slackCommit(n.Merge.Commit, links)))
+	}
+	return append(fields,
+		slackField("Merged into", slackEscape(firstNonEmpty(n.Merge.ActualBranch, "not known"))),
 		slackField("Checked for", slackEscape(n.Merge.ExpectedBranch)),
 		slackField("Requested by", slackEscape(n.Actor)),
-	}
+	)
 }
 
 func slackLockFields(n core.Notification) []slackText {

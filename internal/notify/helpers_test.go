@@ -149,6 +149,10 @@ func samples() []sample {
 		PullRequest: 7, Commit: core.Commit{Repository: "example-user/homelab", SHA: testPinSHA}, ExpectedBranch: "main", ActualBranch: "deploy/ntfy",
 	}
 
+	unconfirmed := n(core.NotificationMergeMisplaced)
+	unconfirmed.Actor = "token:reviewer"
+	unconfirmed.Merge = &core.MisplacedMerge{PullRequest: 7, Commit: core.Commit{Repository: "example-user/homelab"}, ExpectedBranch: "main"}
+
 	return []sample{
 		{"deploy-queued", withDeployment(core.NotificationDeployQueued, queued, nil)},
 		{"deploy-started", withDeployment(core.NotificationDeployStarted, baseDeployment(42, core.StateResolving), nil)},
@@ -167,6 +171,7 @@ func samples() []sample {
 		{"lock-released", withLock(core.NotificationLockChanged, core.LockReleased, "carol")},
 		{"lock-reminder", withLock(core.NotificationLockReminder, "", "")},
 		{"merge-misplaced", misplaced},
+		{"merge-unconfirmed", unconfirmed},
 	}
 }
 

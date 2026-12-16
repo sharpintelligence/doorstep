@@ -1,0 +1,162 @@
+package delegatedmerge_test
+
+import (
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/delegatedmerge"
+)
+
+func (f *fixture) lastOutcome() string {
+	f.t.Helper()
+	results := f.details(core.AuditMergeResult)
+	if len(results) == 0 {
+		return ""
+	}
+	return results[len(results)-1].Outcome
+}
+
+func TestSettlePendingVerifiesAMergeNobodyAsksAboutAgain(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, base, outcome string
+		alerts              int
+	}{
+		{"source branch", "main", "merged", 0},
+		{"wrong branch", "deploy/ntfy", "merged_into_wrong_base", 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.repo.CreateBranch("deploy/ntfy", "main")
+			f.onRequest(http.MethodPut, mergePath, 1, func() {
+				f.repo.SetPullBase(1, tt.base)
+				f.repo.FailPullReads(true)
+			})
+			if _, err := f.service().Merge(t.Context(), f.request()); err == nil {
+				t.Fatal("Merge reported a merge it could not verify")
+			}
+			restarted := f.service()
+			restarted.SettlePending(t.Context())
+			if got := f.lastOutcome(); got != "merged_unverified" {
+				t.Errorf("outcome while GitHub cannot be read = %q", got)
+			}
+			f.repo.FailPullReads(false)
+			for range 2 {
+				restarted.SettlePending(t.Context())
+			}
+			if got := f.lastOutcome(); got != tt.outcome || len(f.alerts.merges) != tt.alerts || len(f.details(core.AuditMergeResult)) != 2 {
+				t.Errorf("outcome = %q, alerts = %+v, results = %+v", got, f.alerts.merges, f.details(core.AuditMergeResult))
+			}
+		})
+	}
+}
+
+func TestSettlePendingFinishesAfterACrash(t *testing.T) {
+	t.Parallel()
+
+	for _, merged := range []bool{true, false} {
+		f := newFixture(t)
+		want := "merged"
+		if !merged {
+			want = "not_merged"
+			f.repo.BlockMerges(1)
+		}
+		f.onRequest(http.MethodPut, mergePath, 1, func() { f.audit.setFail(true) })
+		result, err := f.service().Merge(t.Context(), f.request())
+		if merged != (err == nil) || merged != (result.MergeCommitSHA != "") {
+			t.Fatalf("Merge = %+v, %v", result, err)
+		}
+		f.audit.setFail(false)
+		f.service().SettlePending(t.Context())
+		if got := f.lastOutcome(); got != want {
+			t.Errorf("outcome = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestSettlePendingAlertsOnceWhenItCannotVerify(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.onRequest(http.MethodPut, mergePath, 1, func() { f.repo.FailPullReads(true) })
+	if _, err := f.service().Merge(t.Context(), f.request()); err == nil {
+		t.Fatal("Merge reported a merge it could not verify")
+	}
+	f.age = 5 * time.Minute
+	f.service().SettlePending(t.Context())
+	if len(f.alerts.merges) != 0 {
+		t.Fatalf("alerts after a short outage = %+v", f.alerts.merges)
+	}
+	f.age = 20 * time.Minute
+	for range 3 {
+		f.service().SettlePending(t.Context())
+	}
+	want := core.MisplacedMerge{PullRequest: 1, Commit: core.Commit{Repository: "example-user/homelab"}, ExpectedBranch: "main"}
+	if len(f.alerts.merges) != 1 || f.alerts.merges[0] != want {
+		t.Errorf("alerts = %+v, want one %+v", f.alerts.merges, want)
+	}
+	f.repo.FailPullReads(false)
+	f.service().SettlePending(t.Context())
+	if got := f.lastOutcome(); got != "merged" {
+		t.Errorf("outcome = %q, want merged", got)
+	}
+}
+
+func TestMergeTellsTheCallerWhatWasMergedWithoutTheAuditLog(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.repo.CreateBranch("deploy/ntfy", "main")
+	f.onRequest(http.MethodPut, mergePath, 1, func() {
+		f.repo.SetPullBase(1, "deploy/ntfy")
+		f.audit.setFail(true)
+	})
+	service := f.service()
+	for range 2 {
+		_, err := service.Merge(t.Context(), f.request())
+		f.assertMisplaced(err, "deploy/ntfy")
+	}
+
+	f = newFixture(t)
+	f.onRequest(http.MethodPut, mergePath, 1, func() {
+		f.repo.FailPullReads(true)
+		f.audit.setFail(true)
+	})
+	_, err := f.service().Merge(t.Context(), f.request())
+	if refusal, ok := errors.AsType[*delegatedmerge.Refusal](err); !ok || refusal.Code != delegatedmerge.CodeUnavailable {
+		t.Errorf("error = %v, want %s", err, delegatedmerge.CodeUnavailable)
+	}
+}
+
+func TestMergeSortsGitHubsRefusals(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		status  int
+		message string
+		want    delegatedmerge.Code
+	}{
+		{"base moved", http.StatusMethodNotAllowed, "Base branch was modified. Review and try the merge again.", delegatedmerge.CodeUnavailable},
+		{"unfamiliar", http.StatusMethodNotAllowed, "Pull Request is not mergeable", delegatedmerge.CodeUnavailable},
+		{"unfamiliar conflict", http.StatusConflict, "Merge already in progress", delegatedmerge.CodeUnavailable},
+		{"unprocessable", http.StatusUnprocessableEntity, "Validation Failed", delegatedmerge.CodeUnavailable},
+		{"head moved", http.StatusConflict, "Head branch was modified. Review and try the merge again.", delegatedmerge.CodeHeadMoved},
+		{"squash merging off", http.StatusMethodNotAllowed, "Squash merges are not allowed on this repository.", delegatedmerge.CodeMergeRejected},
+		{"review missing", http.StatusMethodNotAllowed, "At least 1 approving review is required by reviewers with write access.", delegatedmerge.CodeMergeRejected},
+		{"ruleset", http.StatusMethodNotAllowed, "Repository rule violations found", delegatedmerge.CodeMergeRejected},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			_, err := f.serviceVia(answerMerge(tt.status, tt.message)).Merge(t.Context(), f.request())
+			f.assertStopped(err, tt.want, "not_merged")
+		})
+	}
+}

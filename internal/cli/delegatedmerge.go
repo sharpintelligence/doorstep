@@ -8,15 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sharpintelligence/doorstep/internal/api"
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/delegatedmerge"
 	"github.com/sharpintelligence/doorstep/internal/intake"
-	"github.com/sharpintelligence/doorstep/internal/notify"
 )
 
-func (d *serveDeps) buildDelegatedMerges(ctx context.Context) (api.DelegatedMerges, error) {
+func (d *serveDeps) buildDelegatedMerges(ctx context.Context) (*delegatedmerge.Service, error) {
 	if d.catalog.DelegatedMerge == nil || d.githubApp == nil {
 		return nil, nil
 	}
@@ -35,28 +33,50 @@ func (d *serveDeps) buildDelegatedMerges(ctx context.Context) (api.DelegatedMerg
 	})
 }
 
+type targetNotifier interface {
+	NotifyTargets(ctx context.Context, n core.Notification, names []string)
+}
+
 type mergeAlerter struct {
-	notifier notify.Notifier
+	notifier targetNotifier
 	apps     []config.App
 	now      func() time.Time
 }
 
-func (a mergeAlerter) WrongBase(ctx context.Context, merge core.MisplacedMerge, actor core.Actor) {
+func (a mergeAlerter) MergeMisplaced(ctx context.Context, merge core.MisplacedMerge, actor core.Actor) {
 	covered := map[string]bool{}
 	for _, app := range a.apps {
-		if !app.Promoted() || !strings.EqualFold(string(app.Source.Repo), merge.Commit.Repository) || !addsSinks(covered, app.Notify) {
+		if !app.Promoted() || !strings.EqualFold(string(app.Source.Repo), merge.Commit.Repository) {
 			continue
 		}
-		a.notifier.Notify(ctx, core.Notification{
+		var targets []string
+		for _, name := range app.Notify {
+			if !covered[name] {
+				covered[name] = true
+				targets = append(targets, name)
+			}
+		}
+		if len(targets) == 0 {
+			continue
+		}
+		a.notifier.NotifyTargets(ctx, core.Notification{
 			Kind:       core.NotificationMergeMisplaced,
 			Target:     core.AppTarget(app.Name),
 			Merge:      &merge,
 			Actor:      actor.String(),
 			OccurredAt: a.now(),
-			Message: fmt.Sprintf("Pull request #%d was retargeted during a delegated merge. Commit %s is on %s instead of %s, where it passed no queue or gate. Undo it on %s.",
-				merge.PullRequest, merge.Commit.SHA, merge.ActualBranch, merge.ExpectedBranch, merge.ActualBranch),
-		})
+			Message:    misplacedMessage(merge),
+		}, targets)
 	}
+}
+
+func misplacedMessage(merge core.MisplacedMerge) string {
+	if merge.ActualBranch == "" {
+		return fmt.Sprintf("doorstep asked GitHub to merge pull request #%d into %s and has not been able to confirm the result. Check whether it was merged, and into which branch.",
+			merge.PullRequest, merge.ExpectedBranch)
+	}
+	return fmt.Sprintf("Pull request #%d was retargeted during a delegated merge. Commit %s is on %s instead of %s, where it passed no queue or gate. Undo it on %s.",
+		merge.PullRequest, merge.Commit.SHA, merge.ActualBranch, merge.ExpectedBranch, merge.ActualBranch)
 }
 
 func repositoriesWithoutMergeAlerts(catalog config.Catalog) []string {

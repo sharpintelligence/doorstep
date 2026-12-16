@@ -23,6 +23,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/buildinfo"
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/delegatedmerge"
 	"github.com/sharpintelligence/doorstep/internal/gates"
 	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/gitops"
@@ -210,7 +211,12 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	if err != nil {
 		return err
 	}
-	routes, err := d.buildHTTP(ctx, httpInput{
+	merges, err := d.buildDelegatedMerges(ctx)
+	if err != nil {
+		return err
+	}
+	routes, err := d.buildHTTP(httpInput{
+		merges:      merges,
 		locks:       locksService,
 		rollbacks:   rollbacks,
 		rollbackAPI: eng.rollbacks,
@@ -229,6 +235,9 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 		return err
 	}
 
+	if merges != nil {
+		incoming.runs = append(incoming.runs, sweepEvery(delegatedmerge.PendingInterval, merges.SettlePending))
+	}
 	if err := runServers(ctx, append(d.collectRuns(reminder, incoming.runs, promotions, eng.runs), servers...)...); err != nil {
 		return err
 	}
@@ -425,6 +434,7 @@ func (d *serveDeps) connectIntake(ctx context.Context, commits announcer, promot
 }
 
 type httpInput struct {
+	merges      *delegatedmerge.Service
 	locks       *locks.Service
 	rollbacks   *rollback.Service
 	rollbackAPI api.RollbackService
@@ -441,17 +451,16 @@ type httpRoutes struct {
 	metrics map[string]http.Handler
 }
 
-func (d *serveDeps) buildHTTP(ctx context.Context, in httpInput) (httpRoutes, error) {
+func (d *serveDeps) buildHTTP(in httpInput) (httpRoutes, error) {
 	gateReports, err := gates.NewReporter(d.store, d.catalog)
 	if err != nil {
 		return httpRoutes{}, err
 	}
 
-	merges, err := d.buildDelegatedMerges(ctx)
-	if err != nil {
-		return httpRoutes{}, err
+	var delegatedMerges api.DelegatedMerges
+	if in.merges != nil {
+		delegatedMerges = in.merges
 	}
-
 	var promotionViews api.Promotions
 	if in.promotions != nil {
 		promotionViews = in.promotions
@@ -468,7 +477,7 @@ func (d *serveDeps) buildHTTP(ctx context.Context, in httpInput) (httpRoutes, er
 		Deploys:       in.deploys,
 		GateReports:   gateReports,
 		Promotions:    promotionViews,
-		Merges:        merges,
+		Merges:        delegatedMerges,
 		KnownApp:      knownApp(d.catalog),
 		Authenticator: principalAuthenticator{},
 		Middleware:    authenticator.RequireRole(core.RoleViewer),

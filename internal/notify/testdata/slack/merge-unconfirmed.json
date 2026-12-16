@@ -1,0 +1,35 @@
+{
+  "text": "blog (prod): pull request #7 may have been merged into the wrong branch, check it",
+  "attachments": [
+    {
+      "color": "#8B0000",
+      "fallback": "blog (prod): pull request #7 may have been merged into the wrong branch, check it",
+      "blocks": [
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "*blog (prod)*: pull request #7 may have been merged into the wrong branch, check it"
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Merged into*\nnot known"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Checked for*\nmain"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Requested by*\ntoken:reviewer"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

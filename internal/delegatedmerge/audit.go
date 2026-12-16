@@ -21,7 +21,12 @@ const (
 	outcomeWrongBase     outcome = "merged_into_wrong_base"
 )
 
+func finalOutcomes() []string {
+	return []string{string(outcomeMerged), string(outcomeAlreadyMerged), string(outcomeNotMerged), string(outcomeWrongBase)}
+}
+
 type auditDetail struct {
+	Attempt        string   `json:"attempt,omitempty"`
 	Repository     string   `json:"repository"`
 	PullRequest    int      `json:"pull_request"`
 	HeadSHA        string   `json:"head_sha"`
@@ -50,6 +55,20 @@ func (r Request) auditDetail(result outcome) auditDetail {
 		PolicyVersion: r.PolicyVersion,
 		EvidenceURL:   r.EvidenceURL,
 		Migration:     r.Migration,
+	}
+}
+
+func (d auditDetail) request(entry core.AuditEntry) Request {
+	return Request{
+		Repository:    d.Repository,
+		PullRequest:   d.PullRequest,
+		HeadSHA:       d.HeadSHA,
+		Reason:        d.Reason,
+		PolicyVersion: d.PolicyVersion,
+		EvidenceURL:   d.EvidenceURL,
+		Migration:     d.Migration,
+		Actor:         entry.Actor,
+		Role:          entry.Role,
 	}
 }
 

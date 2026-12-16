@@ -1,13 +1,29 @@
 package cli
 
 import (
+	"context"
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
+
+type recordingTargets struct {
+	sent    []core.Notification
+	targets map[string][]string
+}
+
+func (r *recordingTargets) NotifyTargets(_ context.Context, n core.Notification, names []string) {
+	if r.targets == nil {
+		r.targets = map[string][]string{}
+	}
+	r.sent = append(r.sent, n)
+	r.targets[n.Target.App] = names
+}
 
 func promotedWith(name, repository string, notify ...string) config.App {
 	return config.App{Name: name, Source: config.Source{Repo: config.RepoName(repository)}, Promote: &config.Promote{}, Notify: notify}
@@ -16,7 +32,7 @@ func promotedWith(name, repository string, notify ...string) config.App {
 func TestMergeAlerterReachesEveryTargetOfTheRepositoryOnce(t *testing.T) {
 	t.Parallel()
 
-	notifier := &recordingNotifier{}
+	notifier := &recordingTargets{}
 	alerter := mergeAlerter{notifier: notifier, now: time.Now, apps: []config.App{
 		promotedWith("ntfy", "Example-User/homelab", "ops"),
 		promotedWith("grafana", "example-user/homelab", "ops"),
@@ -25,17 +41,25 @@ func TestMergeAlerterReachesEveryTargetOfTheRepositoryOnce(t *testing.T) {
 		{Name: "blog", Source: config.Source{Repo: "example-user/homelab"}, Notify: []string{"hooks"}},
 	}}
 	merge := core.MisplacedMerge{PullRequest: 7, Commit: core.Commit{Repository: "example-user/homelab", SHA: "abc"}, ExpectedBranch: "main", ActualBranch: "deploy/ntfy"}
-	alerter.WrongBase(t.Context(), merge, core.Actor{Kind: core.ActorToken, ID: "reviewer"})
+	alerter.MergeMisplaced(t.Context(), merge, core.Actor{Kind: core.ActorToken, ID: "reviewer"})
 
-	var apps []string
+	want := map[string][]string{"ntfy": {"ops"}, "traefik": {"phone"}}
+	if !maps.EqualFunc(notifier.targets, want, slices.Equal) {
+		t.Errorf("notified %v, want %v", notifier.targets, want)
+	}
 	for _, n := range notifier.sent {
-		apps = append(apps, n.Target.App)
 		if err := n.Validate(); err != nil || *n.Merge != merge || n.Actor != "token:reviewer" || n.OccurredAt.IsZero() {
 			t.Errorf("notification = %+v, %v", n, err)
 		}
 	}
-	if want := []string{"ntfy", "traefik"}; !slices.Equal(apps, want) {
-		t.Errorf("notified %v, want %v", apps, want)
+}
+
+func TestMisplacedMessageSaysWhenTheBranchIsNotKnown(t *testing.T) {
+	t.Parallel()
+
+	message := misplacedMessage(core.MisplacedMerge{PullRequest: 7, ExpectedBranch: "main"})
+	if !strings.Contains(message, "has not been able to confirm") || strings.Contains(message, "Undo") {
+		t.Errorf("message = %q", message)
 	}
 }
 

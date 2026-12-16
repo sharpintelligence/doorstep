@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -52,6 +53,58 @@ func (s *Store) RecordAudit(ctx context.Context, e core.AuditEntry) error {
 		return fmt.Errorf("record audit %s: %w", e.Action, err)
 	}
 	return nil
+}
+
+const lockAuditOnceSQL = `SELECT pg_advisory_xact_lock(hashtext('doorstep:audit-once:' || current_schema()), hashtext($1))`
+
+const auditRecordedSQL = `SELECT EXISTS (SELECT 1 FROM audit_log WHERE action = $1 AND detail @> $2::jsonb)`
+
+// RecordAuditOnce records the entry unless one with the same action already has every field of match in its detail, and
+// reports whether it was recorded.
+func (s *Store) RecordAuditOnce(ctx context.Context, e core.AuditEntry, match json.RawMessage) (bool, error) {
+	recorded := false
+	err := s.InTx(ctx, func(tx *Store) error {
+		if _, err := tx.db.Exec(ctx, lockAuditOnceSQL, string(e.Action)+string(match)); err != nil {
+			return fmt.Errorf("lock audit %s: %w", e.Action, err)
+		}
+		var exists bool
+		if err := tx.db.QueryRow(ctx, auditRecordedSQL, e.Action, string(match)).Scan(&exists); err != nil {
+			return fmt.Errorf("find audit %s: %w", e.Action, err)
+		}
+		if exists {
+			return nil
+		}
+		recorded = true
+		return tx.RecordAudit(ctx, e)
+	})
+	return recorded && err == nil, err
+}
+
+const pendingMergesSQL = selectAuditSQL + `
+WHERE action = $1
+  AND detail->>'outcome' = 'accepted'
+  AND occurred_at < now() - $3::bigint * interval '1 microsecond'
+  AND occurred_at > now() - $4::bigint * interval '1 microsecond'
+  AND NOT EXISTS (
+    SELECT 1 FROM audit_log result
+    WHERE result.action = $2
+      AND result.occurred_at >= audit_log.occurred_at
+      AND result.detail->>'attempt' = audit_log.detail->>'attempt'
+      AND result.detail->>'outcome' = ANY($5::text[]))
+ORDER BY id DESC
+LIMIT $6`
+
+func (s *Store) PendingMerges(ctx context.Context, f core.PendingMergeFilter) ([]core.AuditEntry, error) {
+	rows, err := s.db.Query(ctx, pendingMergesSQL,
+		core.AuditMergeRequest, core.AuditMergeResult, f.MinAge.Microseconds(), f.MaxAge.Microseconds(), f.FinalOutcomes, f.Limit)
+	if err != nil {
+		return nil, fmt.Errorf("list pending merges: %w", err)
+	}
+	entries, err := pgx.CollectRows(rows, scanAuditEntry)
+	if err != nil {
+		return nil, fmt.Errorf("list pending merges: %w", err)
+	}
+	return entries, nil
 }
 
 func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]core.AuditEntry, error) {

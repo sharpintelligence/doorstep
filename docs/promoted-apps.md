@@ -200,7 +200,9 @@ The approver can do nothing else: it cannot deploy, roll back, freeze or report 
 
 ### A merge into the wrong branch
 
-GitHub cannot tie a merge to a base branch. If someone changes the pull request's base in the moment between doorstep's last check and the merge, the change lands on that other branch. doorstep then answers `merged_into_wrong_base`, records it in the audit log and sends `merge.misplaced`, naming the commit and the branch. Act on it at once:
+GitHub cannot tie a merge to a base branch. If someone changes the pull request's base in the moment between doorstep's last check and the merge, the change lands on that other branch. doorstep then answers `merged_into_wrong_base`, records it in the audit log and sends `merge.misplaced`, naming the commit and the branch, once. If GitHub cannot be read right after the merge, doorstep keeps checking every minute, also after a restart, and alerts as soon as it knows. After 15 minutes without an answer it sends `merge.misplaced` saying that the merge could not be confirmed: look at the pull request to see whether it was merged, and into which branch.
+
+Act on a misplaced merge at once:
 
 1. If the branch is `deploy/<app>`, Argo CD is already running the commit, without gates. Run `doorstep deploy <app> <sha>` with the `main` commit that should run; it builds on top of the misplaced one. Automatic promotions of the app stay stopped until you do. `--urgent` puts it ahead of the queue.
 2. On any other branch, revert the commit.

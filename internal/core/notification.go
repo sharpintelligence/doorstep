@@ -95,7 +95,8 @@ func (c LockChange) Valid() bool {
 	return slices.Contains(LockChanges(), c)
 }
 
-// MisplacedMerge is a delegated merge that landed on another branch than the one it was checked for.
+// MisplacedMerge is a delegated merge that landed on another branch than the one it was checked for. Without an
+// ActualBranch it is not known whether the pull request was merged, or where.
 type MisplacedMerge struct {
 	PullRequest    int
 	Commit         Commit

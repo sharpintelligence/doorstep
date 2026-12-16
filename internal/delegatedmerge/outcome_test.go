@@ -148,6 +148,10 @@ func TestMergeReportsAMergeIntoTheWrongBranch(t *testing.T) {
 
 				_, err = service.Merge(t.Context(), f.request())
 				f.assertMisplaced(err, target)
+				service.SettlePending(t.Context())
+				if len(f.alerts.merges) != 1 {
+					t.Errorf("alerts = %+v, want one", f.alerts.merges)
+				}
 			})
 		}
 	}

@@ -67,7 +67,9 @@ Both are needed. A signature alone does not show who assembled the branch: squas
 Two things can happen in that moment:
 
 - **The base branch moves.** The change lands on a newer commit of the same branch. The merge counts as successful, the commit it was merged onto is recorded beside the one that was checked, and the difference is logged. The queue and gates still decide whether it deploys.
-- **The pull request is retargeted.** The change lands on another branch. When that is an app's `deploy/<app>`, Argo CD runs it without the queue, gates or freezes, together with whatever else the pull request's branch holds that the deploy branch does not, which can include merges still waiting to be promoted. doorstep answers `merged_into_wrong_base`, never success, writes a `merge.result` row with that outcome and the branch, logs an error and sends the `merge.misplaced` notification. The `Doorstep-Approved-Base` trailer names the branch that was checked, so a repeated request reports the same.
+- **The pull request is retargeted.** The change lands on another branch. When that is an app's `deploy/<app>`, Argo CD runs it without the queue, gates or freezes, together with whatever else the pull request's branch holds that the deploy branch does not, which can include merges still waiting to be promoted. doorstep answers `merged_into_wrong_base`, never success, writes a `merge.result` row with that outcome and the branch, logs an error and sends the `merge.misplaced` notification, once per merge commit. The `Doorstep-Approved-Base` trailer names the branch that was checked, so a repeated request reports the same.
+
+A merge whose result is not established, because GitHub cannot be read back or doorstep stops in between, is settled without the caller. The accepted `merge.request` row is the record of it: every minute doorstep looks for accepted requests older than three minutes without a final `merge.result`, reads the pull request and the merge commit, records the result and alerts if the branch is wrong. This works across restarts and replicas. A merge that still cannot be verified after 15 minutes raises one `merge.misplaced` alert that says so, and doorstep keeps trying for seven days.
 
 doorstep does not undo a misplaced merge, because it cannot know what else has used that branch since. An operator has to: on `deploy/<app>`, request a deploy of the commit that should run, which builds on top of the misplaced commit, or revert the commit on the branch; on any other branch, revert it. The change is still missing from the source branch, so it needs a new pull request. Whoever retargeted the pull request had write access and is named in its timeline.
 
@@ -77,11 +79,11 @@ Retargeting needs write access to the repository. Without branch protection that
 
 doorstep writes the whole squash message. The subject names the apps and the pull request's number, such as `Update ntfy (#42)`, and the body is trailers: `Doorstep-Approved-By`, `Doorstep-Approved-Head`, `Doorstep-Approved-Base`, `Doorstep-Approval-Reason`, `Doorstep-Approval-Policy`, `Doorstep-Approval-Evidence` and, when asked for, `Doorstep-Migration: true`. The pull request's title and description are left out, because anyone who can edit them could write trailers, skip CI on the source branch or close issues. The approver's values are refused rather than cleaned when they are not one line of printable text, contain square brackets, which every directive that skips CI needs, or name an issue together with a word GitHub reads as closing it.
 
-Every authenticated request writes a `merge.request` audit row with its outcome, refusals and unreadable requests included. The row for an accepted request is written before the merge, and without it nothing is merged; a `merge.result` row follows with what happened. The reason, policy version and evidence are the approver's claims and are recorded as such.
+Every authenticated request writes a `merge.request` audit row with its outcome, refusals and unreadable requests included. The row for an accepted request is written before the merge, and without it nothing is merged; a `merge.result` row follows with what happened. Once a merge was attempted, a failing audit log no longer changes the answer, so the caller always learns that something was merged. Alerts are recorded as `merge.alert`, which is what keeps them from repeating. The reason, policy version and evidence are the approver's claims and are recorded as such.
 
 ### 7. A repeated request succeeds
 
-A pull request already merged into the source branch at the approved commit is a success, whoever merged it, and the answer says so and whether the merge commit carries the migration trailer. When someone else merges while a request is being handled, the trailers on the merge commit show that it was not doorstep, and the audit log records `already_merged` instead of crediting the approver. When GitHub's answer to the merge is lost, doorstep reads the pull request until it knows; if it still does not, or cannot read which branch received the merge, it answers `503` and the same request can be sent again.
+A pull request already merged into the source branch at the approved commit is a success, whoever merged it, and the answer says so and whether the merge commit carries the migration trailer. When someone else merges while a request is being handled, the trailers on the merge commit show that it was not doorstep, and the audit log records `already_merged` instead of crediting the approver. When GitHub's answer to the merge is lost, doorstep reads the pull request until it knows; if it still does not, or cannot read which branch received the merge, it answers `503` and the same request can be sent again. GitHub refuses a merge with the same status for lasting reasons and for passing ones, such as a base branch that has just moved, and documents no way to tell them apart. Only messages known to be lasting are answered with `merge_rejected`; everything else is `503`, and a repeated request goes through every check again.
 
 ## Options considered
 
@@ -143,6 +145,32 @@ Pros:
 Cons:
 
 - Filters for directives and keywords miss spellings GitHub accepts, such as nested brackets, repeated spaces and zero-width characters.
+
+### A merge that could not be read back
+
+#### Settled in the background from the audit log (chosen)
+
+Pros:
+
+- Covers a lost answer, an unreadable GitHub and a crash alike, without the caller.
+- The audit row written before the merge already holds what is needed, so there is no new table.
+- Most short outages end in a recorded result and no alert.
+
+Cons:
+
+- A misplaced merge is reported up to a few minutes late in this case.
+- One more periodic query, and several replicas can record the same result twice. The alert is still sent once.
+
+#### An alert at once that the merge is not verified
+
+Pros:
+
+- Less code.
+
+Cons:
+
+- Silent after a crash between the merge and the alert, and when the notification is lost.
+- Every short GitHub outage asks a person to check a merge that is nearly always right.
 
 ### Who performs the merge
 
@@ -262,4 +290,5 @@ The allowlist, doorstep as the merging party and the combined proof of authorshi
 - Never-merge paths cover doorstep's configuration only where its path names doorstep. An install that keeps it elsewhere lists that path.
 - A misplaced merge needs a person at once. Without a notification target that receives `merge.misplaced` it is only logged and audited, which doorstep warns about when it starts.
 - Requests that are refused also write audit rows, which are kept forever, so any token with the role `viewer` can add to the audit log.
-- The merge at GitHub and its audit rows cannot share a transaction. A crash between them leaves an accepted `merge.request` without a `merge.result`, and the trailers on the merge commit show what happened.
+- The merge at GitHub and its audit rows cannot share a transaction. A crash between them leaves an accepted `merge.request` without a `merge.result` until doorstep runs again and settles it.
+- Notifications are best effort ([ADR 0006](0006-notifications-are-best-effort.md)), so one can be lost although its `merge.alert` row exists. The audit log and the error log still have the misplaced merge.

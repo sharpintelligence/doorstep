@@ -4,6 +4,8 @@ package delegatedmerge
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -41,15 +43,17 @@ type Checks interface {
 
 type Audit interface {
 	RecordAudit(ctx context.Context, entry core.AuditEntry) error
+	RecordAuditOnce(ctx context.Context, entry core.AuditEntry, match json.RawMessage) (bool, error)
+	PendingMerges(ctx context.Context, f core.PendingMergeFilter) ([]core.AuditEntry, error)
 }
 
 type Tokens interface {
 	APITokenRole(ctx context.Context, name string) (core.Role, error)
 }
 
-// Alerts tells people about a merge that landed on a branch it was not checked for.
+// Alerts tells people about a merge that landed on a branch it was not checked for, or may have.
 type Alerts interface {
-	WrongBase(ctx context.Context, merge core.MisplacedMerge, actor core.Actor)
+	MergeMisplaced(ctx context.Context, merge core.MisplacedMerge, actor core.Actor)
 }
 
 type Options struct {
@@ -60,6 +64,7 @@ type Options struct {
 	Tokens  Tokens
 	Alerts  Alerts
 	Wait    func(ctx context.Context, d time.Duration) error
+	Now     func() time.Time
 	Logger  *slog.Logger
 }
 
@@ -71,6 +76,7 @@ type Service struct {
 	tokens Tokens
 	alerts Alerts
 	wait   func(ctx context.Context, d time.Duration) error
+	now    func() time.Time
 	logger *slog.Logger
 }
 
@@ -99,10 +105,14 @@ func New(opts Options) (*Service, error) {
 		tokens: opts.Tokens,
 		alerts: opts.Alerts,
 		wait:   opts.Wait,
+		now:    opts.Now,
 		logger: opts.Logger,
 	}
 	if s.wait == nil {
 		s.wait = sleep
+	}
+	if s.now == nil {
+		s.now = time.Now
 	}
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
@@ -187,7 +197,10 @@ func (s *Service) refused(ctx context.Context, req Request, err error) error {
 		slog.String("actor", req.Actor.String()), slog.String("code", string(refusal.Code)), slog.String("error", refusal.Error()))
 	cleaned := req.cleaned()
 	if auditErr := s.record(ctx, core.AuditMergeRequest, req, cleaned.auditDetail(outcomeRefused).refusedWith(refusal)); auditErr != nil {
-		return fmt.Errorf("record refused merge: %w", auditErr)
+		if refusal.Code != CodeMergedWrongBase {
+			return fmt.Errorf("record refused merge: %w", auditErr)
+		}
+		s.logger.ErrorContext(ctx, "misplaced merge was not recorded", slog.Int("pull_request", req.PullRequest), slog.Any("error", auditErr))
 	}
 	return refusal
 }
@@ -228,6 +241,7 @@ func (s *Service) merge(ctx context.Context, v verification, approved approval) 
 		return Result{}, s.refused(ctx, req, unreadable("the repository", err))
 	}
 	accepted := req.auditDetail(outcomeAccepted)
+	accepted.Attempt = rand.Text()
 	accepted.Apps, accepted.BaseSHA, accepted.BaseBranch = approved.appNames(), approved.baseSHA, baseBranch
 	if err := s.record(ctx, core.AuditMergeRequest, req, accepted); err != nil {
 		return Result{}, fmt.Errorf("record accepted merge, so nothing was merged: %w", err)
@@ -256,7 +270,7 @@ func (s *Service) merge(ctx context.Context, v verification, approved approval) 
 		}
 		sha = mergedSHA
 	}
-	return s.merged(ctx, v, approved, accepted, landing{commitSHA: sha, ours: ours})
+	return s.merged(ctx, v, accepted, landing{commitSHA: sha, ours: ours})
 }
 
 var errSettled = errors.New("the outcome is known")
@@ -311,17 +325,22 @@ func (v verification) readLanding(ctx context.Context, l landing, baseBranch str
 	return l, nil
 }
 
-func (s *Service) merged(ctx context.Context, v verification, approved approval, detail auditDetail, l landing) (Result, error) {
-	req, baseBranch := v.request, approved.pull.BaseRef
+func (s *Service) merged(ctx context.Context, v verification, detail auditDetail, l landing) (Result, error) {
 	detail.MergeCommitSHA = l.commitSHA
-	l, err := s.land(ctx, v, l, baseBranch)
+	l, err := s.land(ctx, v, l, detail.BaseBranch)
 	if err != nil {
-		return Result{}, s.finish(ctx, req, detail, outcomeUnverified, &Refusal{
+		return Result{}, s.finish(ctx, v.request, detail, outcomeUnverified, &Refusal{
 			Code:    CodeUnavailable,
 			Message: "the pull request was merged as " + l.commitSHA + ", but which branch received it could not be verified; send the same request again",
 			Cause:   err,
 		})
 	}
+	return s.conclude(ctx, v, detail, l)
+}
+
+func (s *Service) conclude(ctx context.Context, v verification, detail auditDetail, l landing) (Result, error) {
+	req, baseBranch := v.request, detail.BaseBranch
+	detail.MergeCommitSHA = l.commitSHA
 	detail.MergedOntoSHA, detail.MergedInto = l.parentSHA, l.branch
 	switch {
 	case l.branch != baseBranch && l.ours:
@@ -333,9 +352,9 @@ func (s *Service) merged(ctx context.Context, v verification, approved approval,
 	default:
 		detail.Outcome = outcomeAlreadyMerged
 	}
-	if l.parentSHA != approved.baseSHA {
+	if l.parentSHA != detail.BaseSHA {
 		s.logger.WarnContext(ctx, "the base branch moved between the checks and the merge",
-			slog.Int("pull_request", req.PullRequest), slog.String("checked", approved.baseSHA), slog.String("merged_onto", l.parentSHA))
+			slog.Int("pull_request", req.PullRequest), slog.String("checked", detail.BaseSHA), slog.String("merged_onto", l.parentSHA))
 	}
 	if err := s.record(ctx, core.AuditMergeResult, req, detail); err != nil {
 		s.logger.ErrorContext(ctx, "pull request merged but the result was not recorded",
@@ -353,12 +372,12 @@ func (s *Service) misplaced(ctx context.Context, v verification, expectedBranch 
 	s.logger.ErrorContext(ctx, "delegated merge landed on the wrong branch; undo it there",
 		slog.String("repository", v.request.Repository), slog.Int("pull_request", v.request.PullRequest),
 		slog.String("merge_commit", l.commitSHA), slog.String("expected_branch", expectedBranch), slog.String("actual_branch", l.branch))
-	s.alerts.WrongBase(context.WithoutCancel(ctx), core.MisplacedMerge{
+	s.alertOnce(ctx, v.request, alertKey{MergeCommitSHA: l.commitSHA}, core.MisplacedMerge{
 		PullRequest:    v.request.PullRequest,
 		Commit:         core.Commit{Repository: v.repository.repo.FullName(), SHA: l.commitSHA},
 		ExpectedBranch: expectedBranch,
 		ActualBranch:   l.branch,
-	}, v.request.Actor)
+	})
 	return refuse(CodeMergedWrongBase, "the pull request was retargeted during the merge, so %s was merged into %q instead of %q; it must be undone there", l.commitSHA, l.branch, expectedBranch)
 }
 
@@ -369,7 +388,8 @@ func (s *Service) finish(ctx context.Context, req Request, detail auditDetail, r
 		slog.String("code", string(refusal.Code)), slog.String("error", refusal.Error()))
 	detail.Outcome = result
 	if auditErr := s.record(ctx, core.AuditMergeResult, req, detail.refusedWith(refusal)); auditErr != nil {
-		return fmt.Errorf("record merge result: %w", auditErr)
+		s.logger.ErrorContext(ctx, "merge result was not recorded; it is settled again later",
+			slog.Int("pull_request", req.PullRequest), slog.String("merge_commit", detail.MergeCommitSHA), slog.Any("error", auditErr))
 	}
 	return refusal
 }
@@ -396,12 +416,28 @@ func mergeRefusal(err error) error {
 	switch {
 	case mergeOutcome(err) == outcomeUnknown:
 		return &Refusal{Code: CodeUnavailable, Message: "GitHub did not say whether the pull request was merged; send the same request again", Cause: err}
-	case github.HasStatus(err, http.StatusConflict):
-		return &Refusal{Code: CodeHeadMoved, Message: "the pull request's head or base changed during the merge", Cause: err}
-	case github.HasStatus(err, http.StatusMethodNotAllowed), github.HasStatus(err, http.StatusUnprocessableEntity):
+	case github.HasMessage(err, http.StatusConflict, "head branch was modified"):
+		return &Refusal{Code: CodeHeadMoved, Message: "the pull request's head changed during the merge", Cause: err}
+	case refusedForGood(err):
 		return &Refusal{Code: CodeMergeRejected, Message: "GitHub refused the merge, for example because of branch protection or a disabled squash merge", Cause: err}
 	}
-	return &Refusal{Code: CodeUnavailable, Message: "GitHub refused the merge request", Cause: err}
+	return &Refusal{Code: CodeUnavailable, Message: "GitHub did not merge the pull request, for example because its base branch changed; send the same request again", Cause: err}
+}
+
+// refusedForGood recognises the refusals that repeating the request cannot change. GitHub documents only the status, and
+// uses it for passing conditions too, so anything unfamiliar counts as worth another try.
+func refusedForGood(err error) bool {
+	for _, status := range []int{http.StatusMethodNotAllowed, http.StatusUnprocessableEntity} {
+		if github.HasMessage(err, status, "try the merge again") {
+			return false
+		}
+		for _, phrase := range []string{"not allowed on this repository", "required status check", "approving review", "rule violations", "protected branch"} {
+			if github.HasMessage(err, status, phrase) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type approval struct {

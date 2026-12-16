@@ -178,7 +178,7 @@ type webhookMerge struct {
 	PullRequest    int           `json:"pull_request"`
 	Commit         webhookCommit `json:"commit"`
 	ExpectedBranch string        `json:"expected_branch"`
-	ActualBranch   string        `json:"actual_branch"`
+	ActualBranch   string        `json:"actual_branch,omitempty"`
 }
 
 type webhookLock struct {

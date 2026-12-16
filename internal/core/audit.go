@@ -27,6 +27,7 @@ const (
 	AuditGateReport      AuditAction = "gate.report"
 	AuditMergeRequest    AuditAction = "merge.request"
 	AuditMergeResult     AuditAction = "merge.result"
+	AuditMergeAlert      AuditAction = "merge.alert"
 )
 
 func AuditActions() []AuditAction {
@@ -46,6 +47,7 @@ func AuditActions() []AuditAction {
 		AuditGateReport,
 		AuditMergeRequest,
 		AuditMergeResult,
+		AuditMergeAlert,
 	}
 }
 
@@ -64,6 +66,14 @@ func (a AuditAction) Valid() bool {
 
 func isNotActionRune(r rune) bool {
 	return (r < 'a' || r > 'z') && r != '_'
+}
+
+// PendingMergeFilter selects accepted delegated merges by age. One is pending until a result has a final outcome.
+type PendingMergeFilter struct {
+	MinAge        time.Duration
+	MaxAge        time.Duration
+	FinalOutcomes []string
+	Limit         int
 }
 
 type AuditEntry struct {

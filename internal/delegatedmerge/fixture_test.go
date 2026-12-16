@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -63,6 +65,8 @@ var (
 	reviewer = core.Actor{Kind: core.ActorToken, ID: "reviewer", Name: "reviewer"}
 	green    = githubtest.CheckRun{ID: 1, Name: "lint", Status: "completed", Conclusion: "success"}
 	lintOnly = []githubtest.CheckRun{green}
+
+	acceptedAt = time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 )
 
 type recordedAudit struct {
@@ -84,7 +88,62 @@ func (a *recordedAudit) RecordAudit(_ context.Context, entry core.AuditEntry) er
 	return nil
 }
 
+func (a *recordedAudit) RecordAuditOnce(ctx context.Context, entry core.AuditEntry, match json.RawMessage) (bool, error) {
+	var want map[string]any
+	if err := json.Unmarshal(match, &want); err != nil {
+		return false, err
+	}
+	a.mu.Lock()
+	for _, existing := range a.entries {
+		var have map[string]any
+		if json.Unmarshal(existing.Detail, &have) == nil && existing.Action == entry.Action && contains(have, want) {
+			a.mu.Unlock()
+			return false, nil
+		}
+	}
+	a.mu.Unlock()
+	err := a.RecordAudit(ctx, entry)
+	return err == nil, err
+}
+
+func contains(have, want map[string]any) bool {
+	for key, value := range want {
+		if have[key] != value {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *recordedAudit) PendingMerges(_ context.Context, f core.PendingMergeFilter) ([]core.AuditEntry, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	settled := map[string]bool{}
+	var pending []core.AuditEntry
+	for _, entry := range slices.Backward(a.entries) {
+		var d detail
+		if err := json.Unmarshal(entry.Detail, &d); err != nil {
+			return nil, err
+		}
+		switch {
+		case entry.Action == core.AuditMergeResult && slices.Contains(f.FinalOutcomes, d.Outcome):
+			settled[d.Attempt] = true
+		case entry.Action == core.AuditMergeRequest && d.Outcome == "accepted" && !settled[d.Attempt]:
+			entry.OccurredAt = acceptedAt
+			pending = append(pending, entry)
+		}
+	}
+	return pending, nil
+}
+
+func (a *recordedAudit) setFail(fail bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.fail = fail
+}
+
 type detail struct {
+	Attempt        string   `json:"attempt"`
 	Repository     string   `json:"repository"`
 	PullRequest    int      `json:"pull_request"`
 	HeadSHA        string   `json:"head_sha"`
@@ -105,7 +164,7 @@ type recordedAlerts struct {
 	merges []core.MisplacedMerge
 }
 
-func (a *recordedAlerts) WrongBase(_ context.Context, merge core.MisplacedMerge, _ core.Actor) {
+func (a *recordedAlerts) MergeMisplaced(_ context.Context, merge core.MisplacedMerge, _ core.Actor) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.merges = append(a.merges, merge)
@@ -127,6 +186,7 @@ type fixture struct {
 	audit  *recordedAudit
 	tokens *tokenRoles
 	alerts *recordedAlerts
+	age    time.Duration
 	base   string
 	head   string
 }
@@ -201,6 +261,7 @@ func (f *fixture) serviceVia(transport http.RoundTripper) *delegatedmerge.Servic
 		Tokens:  f.tokens,
 		Alerts:  f.alerts,
 		Wait:    func(context.Context, time.Duration) error { return nil },
+		Now:     func() time.Time { return acceptedAt.Add(f.age) },
 	})
 	if err != nil {
 		f.t.Fatalf("New: %v", err)
@@ -313,4 +374,14 @@ type roundTripper func(*http.Request) (*http.Response, error)
 
 func (f roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+func answerMerge(status int, message string) http.RoundTripper {
+	return roundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodPut || req.URL.Path != mergePath {
+			return http.DefaultTransport.RoundTrip(req)
+		}
+		body := io.NopCloser(strings.NewReader(`{"message":"` + message + `"}`))
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: body, Request: req}, nil
+	})
 }
