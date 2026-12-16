@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/sharpintelligence/doorstep/internal/config"
@@ -173,6 +174,25 @@ func TestMergeDoesNotClaimAMergeItCannotVerify(t *testing.T) {
 	f.repo.FailPullReads(false)
 	if result, err := service.Merge(t.Context(), f.request()); err != nil || !result.AlreadyMerged {
 		t.Errorf("repeated request = %+v, %v, want already merged", result, err)
+	}
+}
+
+func TestMergeDoesNotAlertOnTrailersAlone(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.repo.CreateBranch("release", "main")
+	f.repo.SetPullBase(1, "release")
+	f.repo.MergePull(1, "by hand\n\nDoorstep-Approved-Head: "+f.head+"\nDoorstep-Approved-Base: main")
+	service := f.service()
+	_, err := service.Merge(t.Context(), f.request())
+	refusal, ok := errors.AsType[*delegatedmerge.Refusal](err)
+	if !ok || refusal.Code != delegatedmerge.CodeMergedWrongBase || strings.Contains(refusal.Message, "undone") {
+		t.Errorf("error = %v, want %s without asking anyone to undo it", err, delegatedmerge.CodeMergedWrongBase)
+	}
+	service.SettlePending(t.Context())
+	if len(f.alerts.merges) != 0 {
+		t.Errorf("alerts = %+v, want none", f.alerts.merges)
 	}
 }
 

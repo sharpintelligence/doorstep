@@ -16,6 +16,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/delegatedmerge"
+	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
 	"github.com/sharpintelligence/doorstep/internal/intake"
@@ -240,6 +241,28 @@ func (f *fixture) push(files map[string]string, identity githubtest.CommitIdenti
 func (f *fixture) service() *delegatedmerge.Service {
 	f.t.Helper()
 	return f.serviceVia(nil)
+}
+
+func (f *fixture) updateFromAnotherBase(identity githubtest.CommitIdentity) {
+	f.t.Helper()
+	const otherBase = "other"
+	f.repo.CreateBranch(otherBase, "main")
+	other := f.repo.Commit(otherBase, "more", map[string]string{"kubernetes/apps/ntfy/more.yaml": "a: 1\n"})
+	f.repo.SetPullBase(1, otherBase)
+	repo, err := apptest.New(f.t, f.server).Repo(f.t.Context(), owner, repoName, github.WriteGitOps)
+	if err == nil {
+		err = repo.UpdatePullRequestBranch(f.t.Context(), 1, f.head)
+	}
+	if err != nil {
+		f.t.Fatalf("update branch: %v", err)
+	}
+	before := f.head
+	f.head, _ = f.repo.BranchSHA(branch)
+	f.repo.IdentifyCommit(other, identity)
+	f.repo.IdentifyCommit(f.head, identity)
+	f.repo.RecordBranchUpdate(branch, "push", before, f.head, intruder)
+	f.server.SetCheckRuns(owner, repoName, f.head, lintOnly...)
+	f.repo.SetPullBase(1, "main")
 }
 
 func (f *fixture) serviceVia(transport http.RoundTripper) *delegatedmerge.Service {

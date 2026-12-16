@@ -327,6 +327,12 @@ func TestMergeRefusesAuthors(t *testing.T) {
 		{name: "signed commit pushed by someone else", want: delegatedmerge.CodePushedByOther, setUp: func(f *fixture) {
 			f.push(map[string]string{ntfyFile: "image: evil:1\n"}, byBot, intruder)
 		}},
+		{name: "branch updated from another base by someone else", want: delegatedmerge.CodeCommitAuthor, setUp: func(f *fixture) {
+			f.updateFromAnotherBase(githubtest.CommitIdentity{Author: intruder, Committer: intruder, Verified: true})
+		}},
+		{name: "branch updated from another base whose commits look like the author's", want: delegatedmerge.CodePushedByOther, setUp: func(f *fixture) {
+			f.updateFromAnotherBase(byBot)
+		}},
 		{name: "branch created by someone else", want: delegatedmerge.CodePushedByOther, setUp: func(f *fixture) {
 			f.repo.ForgetBranchActivity(branch)
 			f.repo.RecordBranchCreation(branch, f.head, intruder)
@@ -386,7 +392,7 @@ func TestMergeRefusesPaths(t *testing.T) {
 			f.repo.ChangeTestMerge(1, map[string]string{"kubernetes/apps/unmanaged/app.yaml": "image: ntfy:2\n"})
 		}},
 		{name: "file list cut off by GitHub", want: delegatedmerge.CodeIncompleteChange, setUp: changing(manyFiles(300))},
-		{name: "file count that does not add up", want: delegatedmerge.CodeIncompleteChange, setUp: func(f *fixture) { f.repo.SetChangedFiles(1, 2) }},
+		{name: "file count that does not add up yet", want: delegatedmerge.CodeUnavailable, setUp: func(f *fixture) { f.repo.SetChangedFiles(1, 2) }},
 		{name: "too many commits", want: delegatedmerge.CodeIncompleteChange, setUp: func(f *fixture) {
 			for i := range delegatedmerge.MaxCommits {
 				f.push(map[string]string{ntfyFile: fmt.Sprintf("image: ntfy:%d\n", i+3)}, byBot, bot)

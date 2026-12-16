@@ -214,7 +214,7 @@ func (s *Service) alreadyMerged(ctx context.Context, v verification, approved ap
 		return Result{}, s.refused(ctx, req, unreadable("the merge commit", err))
 	}
 	if base, ok := approvedBase(commit.Message, pr.HeadSHA); ok && base != pr.BaseRef {
-		return Result{}, s.refused(ctx, req, s.misplaced(ctx, v, base, landing{commitSHA: commit.SHA, branch: pr.BaseRef}))
+		return Result{}, s.refused(ctx, req, refuse(CodeMergedWrongBase, "the pull request was merged into %q as %s, not into %q", pr.BaseRef, commit.SHA, base))
 	}
 	if len(approved.following) == 0 {
 		return Result{}, s.refused(ctx, req, wrongBase(pr.BaseRef))
@@ -574,7 +574,7 @@ func (v verification) change(ctx context.Context, pr github.PullRequest, baseSHA
 		return nil, nil, err
 	}
 	if len(own.Files) != pr.ChangedFiles {
-		return nil, nil, refuse(CodeIncompleteChange, "GitHub listed %d changed files where the pull request has %d", len(own.Files), pr.ChangedFiles)
+		return nil, nil, unavailable("GitHub listed %d changed files where the pull request still shows %d", len(own.Files), pr.ChangedFiles)
 	}
 	effective, err := v.effectOnBase(ctx, pr, baseSHA)
 	if err != nil {
