@@ -3,6 +3,7 @@ package delegatedmerge
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -16,9 +17,11 @@ const (
 	MaxReasonLength        = 500
 	MaxPolicyVersionLength = 100
 	MaxEvidenceURLLength   = 500
+	maxTitleApps           = 3
 
 	ApprovedByTrailer       = "Doorstep-Approved-By"
 	ApprovedHeadTrailer     = "Doorstep-Approved-Head"
+	ApprovedBaseTrailer     = "Doorstep-Approved-Base"
 	ApprovalReasonTrailer   = "Doorstep-Approval-Reason"
 	ApprovalPolicyTrailer   = "Doorstep-Approval-Policy"
 	ApprovalEvidenceTrailer = "Doorstep-Approval-Evidence"
@@ -26,7 +29,9 @@ const (
 
 var (
 	policyVersionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@/+-]*$`)
-	skipCIPattern        = regexp.MustCompile(`(?i)\[(skip ci|ci skip|no ci|skip actions|actions skip)\]`)
+	closingWordPattern   = regexp.MustCompile(`(?i)close|fix|resolve`)
+	issueNumberPattern   = regexp.MustCompile(`(?i)#[0-9]|gh-[0-9]`)
+	issueLinkPattern     = regexp.MustCompile(`(?i)://|/issues/|/pull/`)
 )
 
 // Request asks for one pull request to be merged at exactly HeadSHA.
@@ -52,13 +57,23 @@ func (r Request) validate() error {
 	if err := validateLine("reason", r.Reason, MaxReasonLength); err != nil {
 		return err
 	}
-	if skipCIPattern.MatchString(r.Reason) {
-		return refuse(CodeInvalidRequest, "reason must not contain a directive that skips CI")
+	if strings.ContainsAny(r.Reason, "[]") {
+		return refuse(CodeInvalidRequest, "reason must not contain square brackets, which GitHub reads as directives such as skipping CI")
+	}
+	if closesIssue(r.Reason) || closingWordPattern.MatchString(r.Reason) && issueLinkPattern.MatchString(r.Reason) {
+		return refuse(CodeInvalidRequest, "reason must not name an issue or a link together with close, fix or resolve, which GitHub may read as closing it")
 	}
 	if len(r.PolicyVersion) > MaxPolicyVersionLength || !policyVersionPattern.MatchString(r.PolicyVersion) {
 		return refuse(CodeInvalidRequest, "policy_version must be 1 to %d letters, digits or ._:@/+- and start with a letter or digit", MaxPolicyVersionLength)
 	}
+	if closesIssue(r.PolicyVersion) {
+		return refuse(CodeInvalidRequest, "policy_version must not name an issue together with close, fix or resolve")
+	}
 	return validateEvidenceURL(r.EvidenceURL)
+}
+
+func closesIssue(text string) bool {
+	return closingWordPattern.MatchString(text) && issueNumberPattern.MatchString(text)
 }
 
 func validateLine(field, value string, limit int) error {
@@ -85,6 +100,9 @@ func validateEvidenceURL(raw string) error {
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.ContainsFunc(raw, unicode.IsSpace) {
 		return refuse(CodeInvalidRequest, "evidence_url must be an absolute https URL without user information or spaces")
 	}
+	if strings.ContainsAny(raw, "[]") || closesIssue(raw) {
+		return refuse(CodeInvalidRequest, "evidence_url must not contain square brackets, or an issue number together with close, fix or resolve")
+	}
 	return nil
 }
 
@@ -97,19 +115,19 @@ func (r Request) cleaned() Request {
 	return r
 }
 
-func (r Request) squashTitle(pullRequestTitle string) string {
-	suffix := "(#" + strconv.Itoa(r.PullRequest) + ")"
-	title := core.CleanChangeText(skipCIPattern.ReplaceAllString(pullRequestTitle, ""))
-	if title == "" {
-		title = "Merge pull request"
+func (r Request) squashTitle(apps []string) string {
+	named := apps
+	if len(apps) > maxTitleApps {
+		named = append(slices.Clone(apps[:maxTitleApps]), strconv.Itoa(len(apps)-maxTitleApps)+" more")
 	}
-	return title + " " + suffix
+	return "Update " + strings.Join(named, ", ") + " (#" + strconv.Itoa(r.PullRequest) + ")"
 }
 
-func (r Request) squashMessage() string {
+func (r Request) squashMessage(baseBranch string) string {
 	trailers := []string{
 		ApprovedByTrailer + ": " + r.Actor.String(),
 		ApprovedHeadTrailer + ": " + r.HeadSHA,
+		ApprovedBaseTrailer + ": " + baseBranch,
 		ApprovalReasonTrailer + ": " + r.Reason,
 		ApprovalPolicyTrailer + ": " + r.PolicyVersion,
 		ApprovalEvidenceTrailer + ": " + r.EvidenceURL,
@@ -118,4 +136,27 @@ func (r Request) squashMessage() string {
 		trailers = append(trailers, config.MigrationTrailer+": true")
 	}
 	return strings.Join(trailers, "\n")
+}
+
+func (r Request) wrote(message, baseBranch string) bool {
+	lines := strings.Split(message, "\n")
+	for trailer := range strings.SplitSeq(r.squashMessage(baseBranch), "\n") {
+		if !slices.Contains(lines, trailer) {
+			return false
+		}
+	}
+	return true
+}
+
+func approvedBase(message, headSHA string) (string, bool) {
+	lines := strings.Split(message, "\n")
+	if !slices.Contains(lines, ApprovedHeadTrailer+": "+headSHA) {
+		return "", false
+	}
+	for _, line := range lines {
+		if branch, ok := strings.CutPrefix(line, ApprovedBaseTrailer+": "); ok {
+			return branch, true
+		}
+	}
+	return "", false
 }

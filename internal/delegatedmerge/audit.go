@@ -17,6 +17,8 @@ const (
 	outcomeMerged        outcome = "merged"
 	outcomeNotMerged     outcome = "not_merged"
 	outcomeUnknown       outcome = "unknown"
+	outcomeUnverified    outcome = "merged_unverified"
+	outcomeWrongBase     outcome = "merged_into_wrong_base"
 )
 
 type auditDetail struct {
@@ -32,7 +34,9 @@ type auditDetail struct {
 	Migration      bool     `json:"migration,omitempty"`
 	Apps           []string `json:"apps,omitempty"`
 	BaseSHA        string   `json:"base_sha,omitempty"`
+	BaseBranch     string   `json:"base_branch,omitempty"`
 	MergedOntoSHA  string   `json:"merged_onto_sha,omitempty"`
+	MergedInto     string   `json:"merged_into,omitempty"`
 	MergeCommitSHA string   `json:"merge_commit_sha,omitempty"`
 }
 

@@ -174,14 +174,13 @@ func slackFields(n core.Notification, links Links) []slackText {
 	if n.Lock != nil {
 		return slackLockFields(n)
 	}
+	if n.Merge != nil {
+		return slackMergeFields(n, links)
+	}
 	d := n.Deployment
 	var fields []slackText
 	if d.Commit.SHA != "" {
-		commit := slackEscape(d.Commit.Repository + "@" + shortSHA(d.Commit.SHA))
-		if url := links.commit(d.Commit); url != "" {
-			commit = slackLink(url, d.Commit.Repository+"@"+shortSHA(d.Commit.SHA))
-		}
-		fields = append(fields, slackField("Commit", commit))
+		fields = append(fields, slackField("Commit", slackCommit(d.Commit, links)))
 	}
 	if d.Digest != "" {
 		fields = append(fields, slackField("Image", "`"+slackEscape(shortDigest(d.Digest))+"`"))
@@ -196,6 +195,23 @@ func slackFields(n core.Notification, links Links) []slackText {
 		fields = append(fields, slackField("Reason", slackEscape(truncateText(d.FailureReason, maxReasonRunes))))
 	}
 	return fields
+}
+
+func slackCommit(c core.Commit, links Links) string {
+	text := c.Repository + "@" + shortSHA(c.SHA)
+	if url := links.commit(c); url != "" {
+		return slackLink(url, text)
+	}
+	return slackEscape(text)
+}
+
+func slackMergeFields(n core.Notification, links Links) []slackText {
+	return []slackText{
+		slackField("Commit", slackCommit(n.Merge.Commit, links)),
+		slackField("Merged into", slackEscape(n.Merge.ActualBranch)),
+		slackField("Checked for", slackEscape(n.Merge.ExpectedBranch)),
+		slackField("Requested by", slackEscape(n.Actor)),
+	}
 }
 
 func slackLockFields(n core.Notification) []slackText {
@@ -239,6 +255,8 @@ func slackColor(n core.Notification) string {
 		return colorLock
 	case core.NotificationLockReminder:
 		return colorLock
+	case core.NotificationMergeMisplaced:
+		return colorCritical
 	}
 	return colorNeutral
 }

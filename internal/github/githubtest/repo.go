@@ -95,6 +95,7 @@ type Repo struct {
 	matchingLimit   int
 	activity        map[string][]branchUpdate
 	testMerges      map[string]string
+	failPullReads   bool
 }
 
 func (s *Server) AddRepo(owner, name string, installationID int64) *Repo {
@@ -879,6 +880,10 @@ func (r *Repo) handleCreatePull(w http.ResponseWriter, req *http.Request) {
 func (r *Repo) handleGetPull(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.failPullReads {
+		WriteError(w, http.StatusBadGateway, "Bad Gateway")
+		return
+	}
 	p := r.pullFromRequestLocked(req)
 	if p == nil {
 		WriteError(w, http.StatusNotFound, "Not Found")
@@ -970,11 +975,7 @@ func (r *Repo) handleMergePull(w http.ResponseWriter, req *http.Request) {
 		message += "\n\n" + body.CommitMessage
 	}
 	c := r.newCommitLocked(message, []string{base}, tree)
-	r.branches[p.base] = c.sha
-	p.headSHA = head
-	p.state = "closed"
-	p.merged = true
-	p.mergeCommit = c.sha
+	r.finishMergeLocked(p, head, c)
 	WriteJSON(w, http.StatusOK, map[string]any{"sha": c.sha, "merged": true, "message": "Pull Request successfully merged"})
 }
 

@@ -210,7 +210,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	if err != nil {
 		return err
 	}
-	routes, err := d.buildHTTP(httpInput{
+	routes, err := d.buildHTTP(ctx, httpInput{
 		locks:       locksService,
 		rollbacks:   rollbacks,
 		rollbackAPI: eng.rollbacks,
@@ -441,13 +441,13 @@ type httpRoutes struct {
 	metrics map[string]http.Handler
 }
 
-func (d *serveDeps) buildHTTP(in httpInput) (httpRoutes, error) {
+func (d *serveDeps) buildHTTP(ctx context.Context, in httpInput) (httpRoutes, error) {
 	gateReports, err := gates.NewReporter(d.store, d.catalog)
 	if err != nil {
 		return httpRoutes{}, err
 	}
 
-	merges, err := d.buildDelegatedMerges()
+	merges, err := d.buildDelegatedMerges(ctx)
 	if err != nil {
 		return httpRoutes{}, err
 	}

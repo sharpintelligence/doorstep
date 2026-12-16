@@ -3,6 +3,7 @@ package delegatedmerge_test
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/sharpintelligence/doorstep/internal/config"
@@ -104,6 +105,104 @@ func TestMergeRecordsABaseThatMovedDuringTheMerge(t *testing.T) {
 	}
 	if results := f.details(core.AuditMergeResult); len(results) != 1 || results[0].BaseSHA != f.base || results[0].MergedOntoSHA != late {
 		t.Errorf("audited results = %+v, want checked base %s and merged onto %s", results, f.base, late)
+	}
+}
+
+func (f *fixture) assertMisplaced(err error, branch string) {
+	f.t.Helper()
+	refusal, ok := errors.AsType[*delegatedmerge.Refusal](err)
+	if !ok || refusal.Code != delegatedmerge.CodeMergedWrongBase {
+		f.t.Fatalf("error = %v, want %s", err, delegatedmerge.CodeMergedWrongBase)
+	}
+	sha, _ := f.repo.BranchSHA(branch)
+	want := core.MisplacedMerge{PullRequest: 1, Commit: core.Commit{Repository: "example-user/homelab", SHA: sha}, ExpectedBranch: "main", ActualBranch: branch}
+	if len(f.alerts.merges) == 0 || f.alerts.merges[len(f.alerts.merges)-1] != want {
+		f.t.Errorf("alerts = %+v, want %+v", f.alerts.merges, want)
+	}
+	if head, _ := f.repo.BranchSHA("main"); head != f.base {
+		f.t.Errorf("main moved to %s", head)
+	}
+}
+
+func TestMergeReportsAMergeIntoTheWrongBranch(t *testing.T) {
+	t.Parallel()
+
+	for _, target := range []string{"deploy/ntfy", "release"} {
+		for _, lost := range []bool{false, true} {
+			t.Run(target+" answer lost "+strconv.FormatBool(lost), func(t *testing.T) {
+				t.Parallel()
+				f := newFixture(t)
+				f.repo.CreateBranch(target, "main")
+				f.onRequest(http.MethodPut, mergePath, 1, func() { f.repo.SetPullBase(1, target) })
+				var transport http.RoundTripper
+				if lost {
+					transport = failOnce(http.MethodPut, mergePath, http.StatusBadGateway, true)
+				}
+				service := f.serviceVia(transport)
+				_, err := service.Merge(t.Context(), f.request())
+				f.assertMisplaced(err, target)
+				results := f.details(core.AuditMergeResult)
+				if len(results) != 1 || results[0].Outcome != "merged_into_wrong_base" || results[0].MergedInto != target {
+					t.Errorf("audited results = %+v", results)
+				}
+
+				_, err = service.Merge(t.Context(), f.request())
+				f.assertMisplaced(err, target)
+			})
+		}
+	}
+}
+
+func TestMergeDoesNotClaimAMergeItCannotVerify(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.onRequest(http.MethodPut, mergePath, 1, func() { f.repo.FailPullReads(true) })
+	service := f.service()
+	_, err := service.Merge(t.Context(), f.request())
+	if refusal, ok := errors.AsType[*delegatedmerge.Refusal](err); !ok || refusal.Code != delegatedmerge.CodeUnavailable {
+		t.Fatalf("error = %v, want %s", err, delegatedmerge.CodeUnavailable)
+	}
+	if results := f.details(core.AuditMergeResult); len(results) != 1 || results[0].Outcome != "merged_unverified" || results[0].MergeCommitSHA == "" {
+		t.Errorf("audited results = %+v", results)
+	}
+	f.repo.FailPullReads(false)
+	if result, err := service.Merge(t.Context(), f.request()); err != nil || !result.AlreadyMerged {
+		t.Errorf("repeated request = %+v, %v, want already merged", result, err)
+	}
+}
+
+func TestMergeDoesNotCreditTheApproverForSomeoneElsesMerge(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, base, outcome string
+		want                delegatedmerge.Code
+	}{
+		{name: "into the source branch", base: "main", outcome: "already_merged"},
+		{name: "into another branch", base: "release", outcome: "not_merged", want: delegatedmerge.CodeWrongBase},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.repo.CreateBranch("release", "main")
+			f.onRequest(http.MethodPut, mergePath, 1, func() {
+				f.repo.SetPullBase(1, tt.base)
+				f.repo.MergePull(1, "merged by hand")
+			})
+			result, err := f.service().Merge(t.Context(), f.request())
+			refusal, refused := errors.AsType[*delegatedmerge.Refusal](err)
+			if tt.want == "" && (err != nil || !result.AlreadyMerged) || tt.want != "" && (!refused || refusal.Code != tt.want) {
+				t.Errorf("result = %+v, %v, want code %q", result, err, tt.want)
+			}
+			if results := f.details(core.AuditMergeResult); len(results) != 1 || results[0].Outcome != tt.outcome {
+				t.Errorf("audited results = %+v, want %s", results, tt.outcome)
+			}
+			if len(f.alerts.merges) != 0 {
+				t.Errorf("alerts = %+v, want none", f.alerts.merges)
+			}
+		})
 	}
 }
 

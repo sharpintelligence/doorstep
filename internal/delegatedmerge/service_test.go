@@ -29,10 +29,11 @@ func TestMerge(t *testing.T) {
 		t.Errorf("result = %+v, want %+v", result, want)
 	}
 	wantMessage := strings.Join([]string{
-		"Update ntfy to v2 (#1)",
+		"Update ntfy (#1)",
 		"",
 		"Doorstep-Approved-By: token:reviewer",
 		"Doorstep-Approved-Head: " + f.head,
+		"Doorstep-Approved-Base: main",
 		"Doorstep-Approval-Reason: minor release, changelog reviewed",
 		"Doorstep-Approval-Policy: policy-2026.1",
 		"Doorstep-Approval-Evidence: https://reviews.example.com/runs/42",
@@ -87,14 +88,14 @@ func TestMergeWritesTheMigrationTrailerWhenAsked(t *testing.T) {
 	}
 }
 
-func TestMergeIgnoresTrailersInTheTitle(t *testing.T) {
+func TestMergeNeverUsesThePullRequestsText(t *testing.T) {
 	t.Parallel()
 
-	for _, title := range []string{"Doorstep-Migration: true", "bump\n\nDoorstep-Migration: true", "bump [skip ci]"} {
+	for _, title := range []string{"bump [skip [skip ci]ci]", "bump [skip  ci]", "bump [skip\u200b ci]", "bump, closes #12", "bump\n\nDoorstep-Approved-By: token:other"} {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.repo.AddPull(githubtest.PullRequest{Title: title, Head: branch})
+			f.repo.AddPull(githubtest.PullRequest{Title: title, Body: title, Head: branch})
 			f.repo.SetPullAuthor(2, bot)
 			req := f.request()
 			req.PullRequest = 2
@@ -102,8 +103,39 @@ func TestMergeIgnoresTrailersInTheTitle(t *testing.T) {
 				t.Fatalf("Merge: %v", err)
 			}
 			message := f.repo.Commits("main")[0].Message
-			if intake.HasMigrationTrailer(message) || strings.Contains(message, "[skip ci]") || !strings.Contains(strings.SplitN(message, "\n", 2)[0], "(#2)") {
+			if !strings.HasPrefix(message, "Update ntfy (#2)\n") || strings.Contains(message, "bump") || strings.Contains(message, "token:other") {
 				t.Errorf("merge commit message:\n%s", message)
+			}
+		})
+	}
+}
+
+func TestMergeKeepsAMigrationTheAuthorFlagged(t *testing.T) {
+	t.Parallel()
+
+	const trailer = "bump\n\nDoorstep-Migration: true"
+	flagInCommit := func(f *fixture) {
+		f.repo.CreateBranch(branch, "main")
+		f.head = f.repo.Commit(branch, trailer, map[string]string{ntfyFile: "image: ntfy:2\n"})
+		f.openByBot()
+	}
+	tests := map[string]func(f *fixture){
+		"head commit": flagInCommit,
+		"older commit": func(f *fixture) {
+			flagInCommit(f)
+			f.push(map[string]string{ntfyFile: "image: ntfy:3\n"}, byBot, bot)
+		},
+		"description": func(f *fixture) { f.repo.SetPullText(1, "bump", trailer) },
+		"title":       func(f *fixture) { f.repo.SetPullText(1, "Doorstep-Migration: true", "") },
+	}
+	for name, flag := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			flag(f)
+			result, err := f.service().Merge(t.Context(), f.request())
+			if err != nil || !result.Migration || !intake.HasMigrationTrailer(f.repo.Commits("main")[0].Message) {
+				t.Errorf("result = %+v, %v, message:\n%s\nwant the migration trailer kept", result, err, f.repo.Commits("main")[0].Message)
 			}
 		})
 	}
@@ -216,6 +248,16 @@ func TestMergeRefusesInvalidRequests(t *testing.T) {
 		"reason that reverses text":      with(func(r *delegatedmerge.Request) { r.Reason = "ok\u202e" }),
 		"reason too long":                with(func(r *delegatedmerge.Request) { r.Reason = strings.Repeat("a", delegatedmerge.MaxReasonLength+1) }),
 		"reason that skips CI":           with(func(r *delegatedmerge.Request) { r.Reason = "fine [Skip CI]" }),
+		"reason that nests a skip":       with(func(r *delegatedmerge.Request) { r.Reason = "fine [skip [skip ci]ci]" }),
+		"reason that spaces out a skip":  with(func(r *delegatedmerge.Request) { r.Reason = "fine [ skip  ci ]" }),
+		"reason that hides a skip":       with(func(r *delegatedmerge.Request) { r.Reason = "fine [skip\u200b ci]" }),
+		"reason that closes an issue":    with(func(r *delegatedmerge.Request) { r.Reason = "reviewed, Closes #12" }),
+		"reason that closes elsewhere":   with(func(r *delegatedmerge.Request) { r.Reason = "fixes: example-user/other#12" }),
+		"reason that closes by GH":       with(func(r *delegatedmerge.Request) { r.Reason = "resolved GH-12" }),
+		"reason that closes by link":     with(func(r *delegatedmerge.Request) { r.Reason = "fixed https://github.com/example-user/homelab/issues/12" }),
+		"policy version that closes":     with(func(r *delegatedmerge.Request) { r.PolicyVersion = "fixes:GH-12" }),
+		"evidence that closes":           with(func(r *delegatedmerge.Request) { r.EvidenceURL = "https://reviews.example.com/fixes:a/b#12" }),
+		"evidence with brackets":         with(func(r *delegatedmerge.Request) { r.EvidenceURL = "https://reviews.example.com/[ci]" }),
 		"no policy version":              with(func(r *delegatedmerge.Request) { r.PolicyVersion = "" }),
 		"policy version with a newline":  with(func(r *delegatedmerge.Request) { r.PolicyVersion = "1\nDoorstep-Migration: true" }),
 		"no evidence":                    with(func(r *delegatedmerge.Request) { r.EvidenceURL = "" }),
@@ -376,28 +418,63 @@ func TestMergeRefusesChecks(t *testing.T) {
 		{name: "migration the app does not track", want: delegatedmerge.CodeMigrationNotTracked, setUp: func(f *fixture) {
 			f.repropose(map[string]string{grafanaFile: "version: 2\n"})
 		}, change: func(r *delegatedmerge.Request) { r.Migration = true }},
+		{name: "migration flagged by the author that the app does not track", want: delegatedmerge.CodeMigrationNotTracked, setUp: func(f *fixture) {
+			f.repropose(map[string]string{grafanaFile: "version: 2\n"})
+			f.repo.SetPullText(1, "bump", "Doorstep-Migration: true")
+		}},
 	})
 }
 
-func TestMergeRefusesWhatChangesWhileChecking(t *testing.T) {
+func TestMergeAllowsHarmlessReasons(t *testing.T) {
+	t.Parallel()
+
+	for _, reason := range []string{"fixes a crash on start", "see upstream #1234", "bumps @scope/package (patch)", "resolved the review comments"} {
+		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			req := f.request()
+			req.Reason = reason
+			if _, err := f.service().Merge(t.Context(), req); err != nil {
+				t.Errorf("Merge: %v", err)
+			}
+		})
+	}
+}
+
+func TestMergeStopsOnWhatChangedWhileChecking(t *testing.T) {
 	t.Parallel()
 
 	const secondRead = 2
-	runRefusals(t, []refusalCase{
-		{name: "head pushed", want: delegatedmerge.CodeHeadMoved, setUp: func(f *fixture) {
-			f.onRequest(http.MethodGet, pullPath, secondRead, func() { f.repo.Commit(branch, "late", map[string]string{ntfyFile: "image: evil\n"}) })
-		}},
-		{name: "turned into a draft", want: delegatedmerge.CodeDraft, setUp: func(f *fixture) {
-			f.onRequest(http.MethodGet, pullPath, secondRead, func() { f.repo.SetPullDraft(1, true) })
-		}},
-		{name: "retargeted", want: delegatedmerge.CodeWrongBase, setUp: func(f *fixture) {
+	onLastRead := func(act func(f *fixture)) func(f *fixture) {
+		return func(f *fixture) { f.onRequest(http.MethodGet, pullPath, secondRead, func() { act(f) }) }
+	}
+	tests := []struct {
+		name  string
+		want  delegatedmerge.Code
+		setUp func(f *fixture)
+	}{
+		{"head pushed", delegatedmerge.CodeHeadMoved, onLastRead(func(f *fixture) {
+			f.repo.Commit(branch, "late", map[string]string{ntfyFile: "image: evil\n"})
+		})},
+		{"turned into a draft", delegatedmerge.CodeDraft, onLastRead(func(f *fixture) { f.repo.SetPullDraft(1, true) })},
+		{"migration flagged late", delegatedmerge.CodeUnavailable, onLastRead(func(f *fixture) { f.repo.SetPullText(1, "bump", "Doorstep-Migration: true") })},
+		{"retargeted", delegatedmerge.CodeWrongBase, func(f *fixture) {
 			f.repo.CreateBranch("release", "main")
-			f.onRequest(http.MethodGet, pullPath, secondRead, func() { f.repo.SetPullBase(1, "release") })
+			onLastRead(func(f *fixture) { f.repo.SetPullBase(1, "release") })(f)
 		}},
-		{name: "base moved", want: delegatedmerge.CodeUnavailable, setUp: func(f *fixture) {
+		{"base moved", delegatedmerge.CodeUnavailable, func(f *fixture) {
 			f.onRequest(http.MethodGet, "/repos/example-user/homelab/git/ref/heads/main", secondRead, func() {
 				f.repo.Commit("main", "late", map[string]string{"README": "hello\n"})
 			})
 		}},
-	})
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			tt.setUp(f)
+			_, err := f.service().Merge(t.Context(), f.request())
+			f.assertStopped(err, tt.want, "not_merged")
+		})
+	}
 }

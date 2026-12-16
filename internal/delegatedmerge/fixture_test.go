@@ -96,7 +96,19 @@ type detail struct {
 	Apps           []string `json:"apps"`
 	BaseSHA        string   `json:"base_sha"`
 	MergedOntoSHA  string   `json:"merged_onto_sha"`
+	MergedInto     string   `json:"merged_into"`
 	MergeCommitSHA string   `json:"merge_commit_sha"`
+}
+
+type recordedAlerts struct {
+	mu     sync.Mutex
+	merges []core.MisplacedMerge
+}
+
+func (a *recordedAlerts) WrongBase(_ context.Context, merge core.MisplacedMerge, _ core.Actor) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.merges = append(a.merges, merge)
 }
 
 type tokenRoles struct {
@@ -114,13 +126,14 @@ type fixture struct {
 	repo   *githubtest.Repo
 	audit  *recordedAudit
 	tokens *tokenRoles
+	alerts *recordedAlerts
 	base   string
 	head   string
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	f := &fixture{t: t, server: githubtest.NewServer(t), audit: &recordedAudit{}, tokens: &tokenRoles{role: core.RoleViewer}}
+	f := &fixture{t: t, server: githubtest.NewServer(t), audit: &recordedAudit{}, tokens: &tokenRoles{role: core.RoleViewer}, alerts: &recordedAlerts{}}
 	f.repo = f.server.AddRepo(owner, repoName, 1)
 	f.base = f.repo.Commit("main", "seed", map[string]string{
 		ntfyFile:                                 "image: ntfy:1\n",
@@ -142,7 +155,7 @@ func (f *fixture) propose(files map[string]string) {
 
 func (f *fixture) openByBot() {
 	if len(f.repo.Pulls()) == 0 {
-		f.repo.AddPull(githubtest.PullRequest{Title: "Update ntfy to v2", Body: "Doorstep-Migration: true", Head: branch})
+		f.repo.AddPull(githubtest.PullRequest{Title: "Update ntfy to v2", Body: "Release notes", Head: branch})
 		f.repo.SetPullAuthor(1, bot)
 	}
 	f.repo.IdentifyCommit(f.head, byBot)
@@ -186,6 +199,7 @@ func (f *fixture) serviceVia(transport http.RoundTripper) *delegatedmerge.Servic
 		Checks:  intake.LiveChecks{Source: intake.GitHub{Clients: app}},
 		Audit:   f.audit,
 		Tokens:  f.tokens,
+		Alerts:  f.alerts,
 		Wait:    func(context.Context, time.Duration) error { return nil },
 	})
 	if err != nil {

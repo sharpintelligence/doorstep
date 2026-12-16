@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -143,6 +144,8 @@ func outcome(n core.Notification) string {
 		return lockChange(n)
 	case core.NotificationLockReminder:
 		return "still " + lockVerb(n.Lock) + " by " + lockOwner(n.Lock)
+	case core.NotificationMergeMisplaced:
+		return "pull request #" + strconv.Itoa(n.Merge.PullRequest) + " was merged into the wrong branch, manual action needed"
 	}
 	return string(n.Kind)
 }

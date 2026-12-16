@@ -30,6 +30,7 @@ const (
 	CodeMigrationNotTracked Code = "migration_not_tracked"
 	CodeNotMergeable        Code = "not_mergeable"
 	CodeMergeRejected       Code = "merge_rejected"
+	CodeMergedWrongBase     Code = "merged_into_wrong_base"
 )
 
 // Refusal says why a pull request was not merged. A CodeUnavailable refusal may succeed when the same request is sent again.

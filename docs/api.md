@@ -82,20 +82,20 @@ A promoted app's deployment has `pull_request` (`number`, `url`) next to `deploy
 | Field | Required | Rule |
 | --- | --- | --- |
 | `head_sha` | yes | the commit that was reviewed, 40 lowercase hex characters |
-| `reason` | yes | one line of printable text, up to 500 characters, without a `[skip ci]` directive |
-| `policy_version` | yes | the approver's own policy version, up to 100 letters, digits and `._:@/+-` |
-| `evidence_url` | yes | an `https` link, up to 500 characters, without user information |
-| `migration` | no | `true` adds `Doorstep-Migration: true` to the merge commit |
+| `reason` | yes | one line of printable text, up to 500 characters, without square brackets, and without an issue number or link in the same text as a form of `close`, `fix` or `resolve` |
+| `policy_version` | yes | the approver's own policy version, up to 100 letters, digits and `._:@/+-`; not an issue number such as `GH-12` together with `close`, `fix` or `resolve` |
+| `evidence_url` | yes | an `https` link, up to 500 characters, without user information or square brackets, and without an issue number such as `#12` together with `close`, `fix` or `resolve` |
+| `migration` | no | `true` adds `Doorstep-Migration: true` to the merge commit; it is also added when the pull request's title, description or a commit carries it, and `false` does not remove it |
 
-`200` means the pull request is merged at `head_sha`:
+`200` means the pull request is merged at `head_sha` into the branch that was checked:
 
 ```json
 {"repository": "example-user/homelab", "pull_request": 42, "head_sha": "0123456789abcdef0123456789abcdef01234567", "merge_commit_sha": "...", "already_merged": false, "migration": false}
 ```
 
-Sending the same request again is safe: a pull request already merged at `head_sha`, by anyone, is `200` with `"already_merged": true`. `migration` says whether the merge commit carries the migration trailer, so after a person's merge it can be `false` although the request asked for it.
+Sending the same request again is safe: a pull request already merged at `head_sha`, by anyone, is `200` with `"already_merged": true`. `migration` says whether the merge commit carries the migration trailer, so it can be `true` although the request did not ask for it, and after a person's merge it can be `false` although the request asked for it.
 
-A refusal has one of these codes. Nothing was merged, except that a `503` whose message says GitHub did not answer the merge leaves it open; the same request settles it.
+A refusal has one of these codes. Nothing was merged, with two exceptions: `merged_into_wrong_base`, and a `503` whose message says that the merge was not answered or not verified, which the same request settles.
 
 | Status | Code | Why |
 | --- | --- | --- |
@@ -112,10 +112,11 @@ A refusal has one of these codes. Nothing was merged, except that a `503` whose 
 | 409 | `incomplete_change` | the change cannot be read in full: 300 or more files, more than 100 commits, no change, or no complete push history |
 | 409 | `checks_pending`, `checks_failed` | a required check is missing or running, or failed, on `head_sha` |
 | 409 | `checks_not_configured` | an app it changes has no `source.required_checks` |
-| 409 | `migration_not_tracked` | `migration` is `true` and an app it changes does not read the trailer (`migrations`) |
+| 409 | `migration_not_tracked` | the change is flagged as a migration, by the request or the pull request, and an app it changes does not read the trailer (`migrations`) |
 | 409 | `not_mergeable` | it conflicts with the base branch |
 | 409 | `merge_rejected` | GitHub refused the merge, for example because of branch protection |
-| 503 | `unavailable` | GitHub could not be read, is still computing the merge, or the base branch moved; retry after `Retry-After` |
+| 409 | `merged_into_wrong_base` | **merged, but into another branch**: the pull request was retargeted during the merge. Do not retry; a person has to [undo it](promoted-apps.md#a-merge-into-the-wrong-branch) |
+| 503 | `unavailable` | GitHub could not be read, is still computing the merge, or the pull request or its base branch changed meanwhile; retry after `Retry-After` |
 
 Every request with a valid token is in the audit log as `merge.request`, refusals included, and a merge that was attempted also as `merge.result`.
 

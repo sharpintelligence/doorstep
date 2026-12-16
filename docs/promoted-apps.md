@@ -184,7 +184,8 @@ delegated_merge:
 1. Find the numeric ID of the account that opens the pull requests, for example with `gh api 'users/renovate[bot]' --jq .id`. List only accounts that nobody else can act as; `github-actions[bot]` is any workflow in the repository.
 2. Create the approver's token with the role `viewer`: `doorstep token create --name update-reviewer --role viewer`. With a higher role it is refused.
 3. Give every app it may merge for a `source.required_checks`, and a `migrations` block if the approver will flag migrations.
-4. If doorstep's own configuration is in this repository under a path that does not contain `doorstep`, add it to `never_merge_paths`.
+4. Give at least one of the repository's promoted apps a [notification target](notifications.md) that receives `merge.misplaced`.
+5. If doorstep's own configuration is in this repository under a path that does not contain `doorstep`, add it to `never_merge_paths`.
 
 The approver then calls the [API](api.md#delegated-merge) with the pull request, the exact head commit it reviewed, its reason, its policy version and a link to its evidence. doorstep merges only when:
 
@@ -193,9 +194,20 @@ The approver then calls the [API](api.md#delegated-merge) with the pull request,
 - every file it changes is under some promoted app's `promote.paths`, outside `.github`, outside paths that name doorstep and outside `never_merge_paths`;
 - the `required_checks` of every app it changes are green on that commit.
 
-Anything else is refused and left for a person to merge. A branch you pushed a fix to is one example; merge it yourself. The merge commit carries who approved, why, the policy version and the evidence link as `Doorstep-Approv*` trailers, and the audit log has every request, refusals included.
+Anything else is refused and left for a person to merge. A branch you pushed a fix to is one example; merge it yourself. The merge commit carries who approved, why, the policy version and the evidence link as `Doorstep-Approv*` trailers under a subject doorstep writes, such as `Update ntfy (#42)`, and the audit log has every request, refusals included.
 
-The approver can do nothing else: it cannot deploy, roll back, freeze or report a gate, and the merge goes through the app's queue, gates and freezes like any other. `doorstep token revoke update-reviewer` stops it at once; removing it from the configuration works from the next restart. The design is [ADR 0029](decisions/0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md).
+The approver can do nothing else: it cannot deploy, roll back, freeze or report a gate, and the merge goes through the app's queue, gates and freezes like any other. `doorstep token revoke update-reviewer` stops it at once; removing it from the configuration works from the next restart.
+
+### A merge into the wrong branch
+
+GitHub cannot tie a merge to a base branch. If someone changes the pull request's base in the moment between doorstep's last check and the merge, the change lands on that other branch. doorstep then answers `merged_into_wrong_base`, records it in the audit log and sends `merge.misplaced`, naming the commit and the branch. Act on it at once:
+
+1. If the branch is `deploy/<app>`, Argo CD is already running the commit, without gates. Run `doorstep deploy <app> <sha>` with the `main` commit that should run; it builds on top of the misplaced one. Automatic promotions of the app stay stopped until you do. `--urgent` puts it ahead of the queue.
+2. On any other branch, revert the commit.
+3. Find who changed the base in the pull request's timeline.
+4. Open a new pull request for the change; `main` does not have it.
+
+The design is [ADR 0029](decisions/0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md).
 
 ## Upgrades that cannot be rolled back safely
 

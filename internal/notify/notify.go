@@ -257,6 +257,7 @@ func clone(n core.Notification) core.Notification {
 		l.ExpiresAt = clonePointer(l.ExpiresAt)
 		n.Lock = &l
 	}
+	n.Merge = clonePointer(n.Merge)
 	return n
 }
 

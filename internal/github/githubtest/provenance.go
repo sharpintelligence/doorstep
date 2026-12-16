@@ -72,6 +72,35 @@ func (r *Repo) SetPullBase(number int, base string) {
 	r.updatePull(number, func(p *fakePull) { p.base = base })
 }
 
+func (r *Repo) SetPullText(number int, title, body string) {
+	r.updatePull(number, func(p *fakePull) { p.title, p.body = title, body })
+}
+
+// MergePull squash-merges a pull request the way a person does on the website.
+func (r *Repo) MergePull(number int, message string) {
+	r.updatePull(number, func(p *fakePull) {
+		base, head := r.branches[p.base], r.headLocked(p)
+		if tree, ok := r.mergeLocked(base, head); ok {
+			r.finishMergeLocked(p, head, r.newCommitLocked(message, []string{base}, tree))
+		}
+	})
+}
+
+// FailPullReads makes reads of single pull requests fail.
+func (r *Repo) FailPullReads(fail bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.failPullReads = fail
+}
+
+func (r *Repo) finishMergeLocked(p *fakePull, head string, c *fakeCommit) {
+	r.branches[p.base] = c.sha
+	p.headSHA = head
+	p.state = "closed"
+	p.merged = true
+	p.mergeCommit = c.sha
+}
+
 // SetChangedFiles overrides the number of changed files the pull request reports.
 func (r *Repo) SetChangedFiles(number, changedFiles int) {
 	r.updatePull(number, func(p *fakePull) { p.changedFiles = &changedFiles })

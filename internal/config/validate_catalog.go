@@ -26,6 +26,7 @@ func NotificationEvents() []string {
 		"deploy.skipped",
 		"lock.changed",
 		"lock.reminder",
+		"merge.misplaced",
 	}
 }
 
@@ -38,6 +39,7 @@ func DefaultNotificationEvents() []string {
 		"deploy.rolled_back",
 		"lock.changed",
 		"lock.reminder",
+		"merge.misplaced",
 	}
 }
 
