@@ -1,7 +1,7 @@
 # 0001: Go, and doorstep's core design
 
-- Status: Proposed
-- Date: 2026-12-16
+- Status: Accepted
+- Date: 2026-12-17
 
 ## Context
 

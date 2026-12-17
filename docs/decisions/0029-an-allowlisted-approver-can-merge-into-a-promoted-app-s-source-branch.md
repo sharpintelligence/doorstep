@@ -1,6 +1,6 @@
 # 0029: An allowlisted approver can merge into a promoted app's source branch
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-17
 
 ## Context

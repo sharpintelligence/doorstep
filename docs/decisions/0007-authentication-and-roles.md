@@ -1,7 +1,7 @@
 # 0007: Authentication and roles
 
-- Status: Proposed
-- Date: 2026-12-16
+- Status: Accepted
+- Date: 2026-12-17
 
 ## Context
 
