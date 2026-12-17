@@ -95,17 +95,56 @@ func TestMergeStopsWhenTheHeadMovesDuringTheMerge(t *testing.T) {
 	f.assertStopped(err, delegatedmerge.CodeHeadMoved, "not_merged")
 }
 
-func TestMergeRecordsABaseThatMovedDuringTheMerge(t *testing.T) {
+func TestMergeReportsABaseThatMovedDuringTheMerge(t *testing.T) {
+	t.Parallel()
+
+	for _, lost := range []bool{false, true} {
+		t.Run("answer lost "+strconv.FormatBool(lost), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			late := ""
+			f.onRequest(http.MethodPut, mergePath, 1, func() { late = f.repo.Commit("main", "late", map[string]string{"README": "hello\n"}) })
+			var transport http.RoundTripper
+			if lost {
+				transport = failOnce(http.MethodPut, mergePath, http.StatusBadGateway, true)
+			}
+			service, req := f.serviceVia(transport), f.request()
+			for range 2 {
+				_, err := service.Merge(t.Context(), req)
+				refusal, ok := errors.AsType[*delegatedmerge.Refusal](err)
+				merged := f.repo.Commits("main")[0].SHA
+				if !ok || refusal.Code != delegatedmerge.CodeMergedMovedBase || !strings.Contains(refusal.Message, merged) || !strings.Contains(refusal.Message, late) {
+					t.Fatalf("error = %v, want %s with %s and %s", err, delegatedmerge.CodeMergedMovedBase, merged, late)
+				}
+			}
+			if results := f.details(core.AuditMergeResult); len(results) != 1 || results[0].Outcome != "merged_onto_moved_base" || results[0].BaseSHA != f.base || results[0].MergedOntoSHA != late {
+				t.Errorf("audited results = %+v, want checked base %s and merged onto %s", results, f.base, late)
+			}
+			if len(f.alerts.merges) != 0 {
+				t.Errorf("alerts = %+v, want none for the right branch", f.alerts.merges)
+			}
+			f.service().SettlePending(t.Context())
+			if results := f.details(core.AuditMergeResult); len(results) != 1 {
+				t.Errorf("settled again: %+v", results)
+			}
+			req.BaseSHA = late
+			if result, err := service.Merge(t.Context(), req); err != nil || !result.AlreadyMerged || result.MergedOntoSHA != late {
+				t.Errorf("after a review against the new base = %+v, %v", result, err)
+			}
+		})
+	}
+}
+
+func TestMergeLeavesABaseThatMovedToThePersonWhoMerged(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t)
-	late := ""
-	f.onRequest(http.MethodPut, mergePath, 1, func() { late = f.repo.Commit("main", "late", map[string]string{"README": "hello\n"}) })
-	if _, err := f.service().Merge(t.Context(), f.request()); err != nil {
-		t.Fatalf("Merge: %v", err)
-	}
-	if results := f.details(core.AuditMergeResult); len(results) != 1 || results[0].BaseSHA != f.base || results[0].MergedOntoSHA != late {
-		t.Errorf("audited results = %+v, want checked base %s and merged onto %s", results, f.base, late)
+	req := f.request()
+	late := f.repo.Commit("main", "late", map[string]string{"README": "hello\n"})
+	f.repo.MergePull(1, "merged by hand")
+	result, err := f.service().Merge(t.Context(), req)
+	if err != nil || !result.AlreadyMerged || result.MergedOntoSHA != late {
+		t.Errorf("result = %+v, %v, want already merged onto %s", result, err, late)
 	}
 }
 
@@ -163,8 +202,8 @@ func TestMergeDoesNotClaimAMergeItCannotVerify(t *testing.T) {
 
 	f := newFixture(t)
 	f.onRequest(http.MethodPut, mergePath, 1, func() { f.repo.FailPullReads(true) })
-	service := f.service()
-	_, err := service.Merge(t.Context(), f.request())
+	service, req := f.service(), f.request()
+	_, err := service.Merge(t.Context(), req)
 	if refusal, ok := errors.AsType[*delegatedmerge.Refusal](err); !ok || refusal.Code != delegatedmerge.CodeUnavailable {
 		t.Fatalf("error = %v, want %s", err, delegatedmerge.CodeUnavailable)
 	}
@@ -172,7 +211,7 @@ func TestMergeDoesNotClaimAMergeItCannotVerify(t *testing.T) {
 		t.Errorf("audited results = %+v", results)
 	}
 	f.repo.FailPullReads(false)
-	if result, err := service.Merge(t.Context(), f.request()); err != nil || !result.AlreadyMerged {
+	if result, err := service.Merge(t.Context(), req); err != nil || !result.AlreadyMerged {
 		t.Errorf("repeated request = %+v, %v, want already merged", result, err)
 	}
 }
@@ -201,9 +240,11 @@ func TestMergeDoesNotCreditTheApproverForSomeoneElsesMerge(t *testing.T) {
 
 	tests := []struct {
 		name, base, outcome string
+		late                bool
 		want                delegatedmerge.Code
 	}{
 		{name: "into the source branch", base: "main", outcome: "already_merged"},
+		{name: "onto a commit that came in between", base: "main", late: true, outcome: "already_merged"},
 		{name: "into another branch", base: "release", outcome: "not_merged", want: delegatedmerge.CodeWrongBase},
 	}
 	for _, tt := range tests {
@@ -213,6 +254,9 @@ func TestMergeDoesNotCreditTheApproverForSomeoneElsesMerge(t *testing.T) {
 			f.repo.CreateBranch("release", "main")
 			f.onRequest(http.MethodPut, mergePath, 1, func() {
 				f.repo.SetPullBase(1, tt.base)
+				if tt.late {
+					f.repo.Commit(tt.base, "late", map[string]string{"README": "hello\n"})
+				}
 				f.repo.MergePull(1, "merged by hand")
 			})
 			result, err := f.service().Merge(t.Context(), f.request())

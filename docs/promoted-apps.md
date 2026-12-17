@@ -187,9 +187,10 @@ delegated_merge:
 4. Give at least one of the repository's promoted apps a [notification target](notifications.md) that receives `merge.misplaced`.
 5. If doorstep's own configuration is in this repository under a path that does not contain `doorstep`, add it to `never_merge_paths`.
 
-The approver then calls the [API](api.md#delegated-merge) with the pull request, the exact head commit it reviewed, its reason, its policy version and a link to its evidence. doorstep merges only when:
+The approver then calls the [API](api.md#delegated-merge) with the pull request, the exact head commit it reviewed, the exact commit of `source.branch` it reviewed against, its reason, its policy version and a link to its evidence. doorstep merges only when:
 
 - the pull request is open, not a draft, from the same repository, into `source.branch`, and still at that commit;
+- `source.branch` is still at the commit the approver named. Every merge moves it, so approvals of other open pull requests have to be renewed against the new commit;
 - a listed author opened it, made and signed every commit, and nobody else has pushed to its branch;
 - every file it changes is under some promoted app's `promote.paths`, outside `.github`, outside paths that name doorstep and outside `never_merge_paths`;
 - the `required_checks` of every app it changes are green on that commit.
@@ -197,6 +198,12 @@ The approver then calls the [API](api.md#delegated-merge) with the pull request,
 Anything else is refused and left for a person to merge. A branch you pushed a fix to is one example; merge it yourself. The merge commit carries who approved, why, the policy version and the evidence link as `Doorstep-Approv*` trailers under a subject doorstep writes, such as `Update ntfy (#42)`, and the audit log has every request, refusals included.
 
 The approver can do nothing else: it cannot deploy, roll back, freeze or report a gate, and the merge goes through the app's queue, gates and freezes like any other. `doorstep token revoke update-reviewer` stops it at once; removing it from the configuration works from the next restart.
+
+### A base branch that moves during the merge
+
+GitHub refuses a merge if the head changed, but has no way to name the commit it should go onto. doorstep reads `source.branch` together with the pull request as the last thing before the merge, and compares the merge commit's parent afterwards. A push in the moment between, usually well under a second, ends up in the merge without a review. doorstep then answers `merged_onto_moved_base`, records it and logs a warning. It sends no notification: the change is on the right branch and goes through the app's queue and gates. Look at the commits between the two that the answer names.
+
+Branch protection can close this gap: with "Require branches to be up to date before merging", GitHub itself refuses a pull request that does not contain the newest commit of the branch. It works only if doorstep's App cannot bypass the rule, and every merge then makes all other open pull requests out of date. A merge queue does not close it, because it merges onto whatever is newest when its turn comes.
 
 ### A merge into the wrong branch
 

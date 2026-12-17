@@ -19,10 +19,11 @@ const (
 	outcomeUnknown       outcome = "unknown"
 	outcomeUnverified    outcome = "merged_unverified"
 	outcomeWrongBase     outcome = "merged_into_wrong_base"
+	outcomeMovedBase     outcome = "merged_onto_moved_base"
 )
 
 func finalOutcomes() []string {
-	return []string{string(outcomeMerged), string(outcomeAlreadyMerged), string(outcomeNotMerged), string(outcomeWrongBase)}
+	return []string{string(outcomeMerged), string(outcomeAlreadyMerged), string(outcomeNotMerged), string(outcomeWrongBase), string(outcomeMovedBase)}
 }
 
 type auditDetail struct {
@@ -50,6 +51,7 @@ func (r Request) auditDetail(result outcome) auditDetail {
 		Repository:    r.Repository,
 		PullRequest:   r.PullRequest,
 		HeadSHA:       r.HeadSHA,
+		BaseSHA:       r.BaseSHA,
 		Outcome:       result,
 		Reason:        r.Reason,
 		PolicyVersion: r.PolicyVersion,
@@ -63,6 +65,7 @@ func (d auditDetail) request(entry core.AuditEntry) Request {
 		Repository:    d.Repository,
 		PullRequest:   d.PullRequest,
 		HeadSHA:       d.HeadSHA,
+		BaseSHA:       d.BaseSHA,
 		Reason:        d.Reason,
 		PolicyVersion: d.PolicyVersion,
 		EvidenceURL:   d.EvidenceURL,

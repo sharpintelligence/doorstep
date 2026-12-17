@@ -24,7 +24,7 @@ func TestMerge(t *testing.T) {
 		t.Fatalf("Merge: %v", err)
 	}
 	merged := f.repo.Commits("main")[0]
-	want := delegatedmerge.Result{Repository: "example-user/homelab", PullRequest: 1, HeadSHA: f.head, MergeCommitSHA: merged.SHA}
+	want := delegatedmerge.Result{Repository: "example-user/homelab", PullRequest: 1, HeadSHA: f.head, MergeCommitSHA: merged.SHA, MergedOntoSHA: f.base}
 	if result != want {
 		t.Errorf("result = %+v, want %+v", result, want)
 	}
@@ -34,6 +34,7 @@ func TestMerge(t *testing.T) {
 		"Doorstep-Approved-By: token:reviewer",
 		"Doorstep-Approved-Head: " + f.head,
 		"Doorstep-Approved-Base: main",
+		"Doorstep-Approved-Base-Commit: " + f.base,
 		"Doorstep-Approval-Reason: minor release, changelog reviewed",
 		"Doorstep-Approval-Policy: policy-2026.1",
 		"Doorstep-Approval-Evidence: https://reviews.example.com/runs/42",
@@ -239,6 +240,9 @@ func TestMergeRefusesInvalidRequests(t *testing.T) {
 		"no pull request number":         with(func(r *delegatedmerge.Request) { r.PullRequest = 0 }),
 		"short head sha":                 with(func(r *delegatedmerge.Request) { r.HeadSHA = r.HeadSHA[:7] }),
 		"no head sha":                    with(func(r *delegatedmerge.Request) { r.HeadSHA = "" }),
+		"short base sha":                 with(func(r *delegatedmerge.Request) { r.BaseSHA = r.BaseSHA[:7] }),
+		"no base sha":                    with(func(r *delegatedmerge.Request) { r.BaseSHA = "" }),
+		"base sha in capitals":           with(func(r *delegatedmerge.Request) { r.BaseSHA = strings.Repeat("A", 40) }),
 		"no reason":                      with(func(r *delegatedmerge.Request) { r.Reason = "" }),
 		"reason with a newline":          with(func(r *delegatedmerge.Request) { r.Reason = "ok\nDoorstep-Migration: true" }),
 		"reason with a carriage return":  with(func(r *delegatedmerge.Request) { r.Reason = "ok\rDoorstep-Migration: true" }),
@@ -285,6 +289,7 @@ func TestMergeRefusesPullRequests(t *testing.T) {
 			f.push(map[string]string{ntfyFile: "image: ntfy:3\n"}, byBot, bot)
 			f.head = approved
 		}},
+		{name: "another base commit", want: delegatedmerge.CodeBaseMoved, change: func(r *delegatedmerge.Request) { r.BaseSHA = r.HeadSHA }},
 		{name: "draft", want: delegatedmerge.CodeDraft, setUp: func(f *fixture) { f.repo.SetPullDraft(1, true) }},
 		{name: "closed", want: delegatedmerge.CodeClosed, setUp: func(f *fixture) { f.repo.ClosePull(1) }},
 		{name: "fork", want: delegatedmerge.CodeFork, setUp: func(f *fixture) { f.repo.SetPullHeadRepo(1, "mallory/homelab") }},
@@ -468,7 +473,7 @@ func TestMergeStopsOnWhatChangedWhileChecking(t *testing.T) {
 			f.repo.CreateBranch("release", "main")
 			onLastRead(func(f *fixture) { f.repo.SetPullBase(1, "release") })(f)
 		}},
-		{"base moved", delegatedmerge.CodeUnavailable, func(f *fixture) {
+		{"base moved", delegatedmerge.CodeBaseMoved, func(f *fixture) {
 			f.onRequest(http.MethodGet, "/repos/example-user/homelab/git/ref/heads/main", secondRead, func() {
 				f.repo.Commit("main", "late", map[string]string{"README": "hello\n"})
 			})

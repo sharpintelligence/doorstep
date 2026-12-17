@@ -71,7 +71,7 @@ func TestDelegatedMergeIsPromotedAsAMigration(t *testing.T) {
 
 	head := openNtfyPull(f)
 	approver := s.token(core.RoleViewer)
-	body := `{"head_sha":"` + head + `","reason":"reviewed","policy_version":"v1","evidence_url":"https://reviews.example.com/1","migration":true}`
+	body := `{"head_sha":"` + head + `","base_sha":"` + onboarded + `","reason":"reviewed","policy_version":"v1","evidence_url":"https://reviews.example.com/1","migration":true}`
 	if status, answer := s.call(http.MethodPost, delegatedMergePath, s.token(core.RoleDeployer), body); status != http.StatusForbidden {
 		t.Fatalf("merge by a deployer = %d %s, want 403", status, answer)
 	}
@@ -133,7 +133,7 @@ func TestApproverCanDoNothingElseAndIsRevokedAtOnce(t *testing.T) {
 	if code := Run(t.Context(), []string{"token", "revoke", "engine-viewer"}, &out, &errOut, envFrom(s.env)); code != 0 {
 		t.Fatalf("token revoke = %d: %s", code, errOut.String())
 	}
-	body := `{"head_sha":"` + head + `","reason":"reviewed","policy_version":"v1","evidence_url":"https://reviews.example.com/1"}`
+	body := `{"head_sha":"` + head + `","base_sha":"` + onboarded + `","reason":"reviewed","policy_version":"v1","evidence_url":"https://reviews.example.com/1"}`
 	if status, answer := s.call(http.MethodPost, delegatedMergePath, approver, body); status != http.StatusUnauthorized {
 		t.Errorf("merge by a revoked approver = %d %s, want 401", status, answer)
 	}

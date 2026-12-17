@@ -73,29 +73,30 @@ A promoted app's deployment has `pull_request` (`number`, `url`) next to `deploy
 
 ## Delegated merge
 
-`POST /repos/{owner}/{repo}/pulls/{number}/merge` squash-merges a pull request into the `source.branch` of a [promoted app](promoted-apps.md#merge-through-an-approver) at exactly one head commit. It answers `404` unless [`delegated_merge`](configuration.md#delegated_merge) is configured. The caller is an API token in `delegated_merge.approvers` with the role `viewer`; any other caller or role is `403`.
+`POST /repos/{owner}/{repo}/pulls/{number}/merge` squash-merges a pull request into the `source.branch` of a [promoted app](promoted-apps.md#merge-through-an-approver) at exactly one head commit, onto exactly one commit of that branch. It answers `404` unless [`delegated_merge`](configuration.md#delegated_merge) is configured. The caller is an API token in `delegated_merge.approvers` with the role `viewer`; any other caller or role is `403`.
 
 ```json
-{"head_sha": "0123456789abcdef0123456789abcdef01234567", "reason": "patch release, changelog reviewed", "policy_version": "2026.1", "evidence_url": "https://reviews.example.com/runs/42", "migration": false}
+{"head_sha": "0123456789abcdef0123456789abcdef01234567", "base_sha": "89abcdef0123456789abcdef0123456789abcdef", "reason": "patch release, changelog reviewed", "policy_version": "2026.1", "evidence_url": "https://reviews.example.com/runs/42", "migration": false}
 ```
 
 | Field | Required | Rule |
 | --- | --- | --- |
 | `head_sha` | yes | the commit that was reviewed, 40 lowercase hex characters |
+| `base_sha` | yes | the commit of the base branch that the pull request was reviewed against, 40 lowercase hex characters: the branch's own head, not the merge base and not `base.sha` of GitHub's pull request, which can be out of date |
 | `reason` | yes | one line of printable text, up to 500 characters, without square brackets, and without an issue number or link in the same text as a form of `close`, `fix` or `resolve` |
 | `policy_version` | yes | the approver's own policy version, up to 100 letters, digits and `._:@/+-`; not an issue number such as `GH-12` together with `close`, `fix` or `resolve` |
 | `evidence_url` | yes | an `https` link, up to 500 characters, without user information or square brackets, and without an issue number such as `#12` together with `close`, `fix` or `resolve` |
 | `migration` | no | `true` adds `Doorstep-Migration: true` to the merge commit; it is also added when the pull request's title, description or a commit carries it, and `false` does not remove it |
 
-`200` means the pull request is merged at `head_sha` into the branch that was checked:
+`200` means the pull request is merged at `head_sha` into the branch that was checked, and onto `base_sha` unless someone else merged it:
 
 ```json
-{"repository": "example-user/homelab", "pull_request": 42, "head_sha": "0123456789abcdef0123456789abcdef01234567", "merge_commit_sha": "...", "already_merged": false, "migration": false}
+{"repository": "example-user/homelab", "pull_request": 42, "head_sha": "0123456789abcdef0123456789abcdef01234567", "merge_commit_sha": "...", "merged_onto_sha": "89abcdef0123456789abcdef0123456789abcdef", "already_merged": false, "migration": false}
 ```
 
-Sending the same request again is safe: a pull request already merged at `head_sha`, by anyone, is `200` with `"already_merged": true`. `migration` says whether the merge commit carries the migration trailer, so it can be `true` although the request did not ask for it, and after a person's merge it can be `false` although the request asked for it.
+Sending the same request again is safe: a pull request already merged at `head_sha` is `200` with `"already_merged": true`, also when someone else merged it. `merged_onto_sha` is the first parent of the merge commit; compare it with `base_sha` after someone else's merge, which can have gone onto another commit. `migration` says whether the merge commit carries the migration trailer, so it can be `true` although the request did not ask for it, and after a person's merge it can be `false` although the request asked for it.
 
-A refusal has one of these codes. Nothing was merged, with two exceptions: `merged_into_wrong_base`, and a `503` whose message says that the merge was not answered or not verified, which the same request settles.
+A refusal has one of these codes. Nothing was merged, with three exceptions: `merged_into_wrong_base`, `merged_onto_moved_base`, and a `503` whose message says that the merge was not answered or not verified, which the same request settles.
 
 | Status | Code | Why |
 | --- | --- | --- |
@@ -105,6 +106,7 @@ A refusal has one of these codes. Nothing was merged, with two exceptions: `merg
 | 409 | `pull_request_closed`, `pull_request_draft`, `pull_request_from_fork` | the pull request's state |
 | 409 | `wrong_base` | it does not merge into the `source.branch` of a promoted app |
 | 409 | `head_moved` | its head is not `head_sha`; review the new head |
+| 409 | `base_moved` | the base branch is not at `base_sha`; review the pull request against the new commit. Repeating the same request does not help |
 | 409 | `author_not_allowed` | its author is not in `delegated_merge.authors` |
 | 409 | `commit_author_mismatch`, `commit_not_verified` | a commit is not by the author, or has no signature GitHub verified |
 | 409 | `pushed_by_other` | someone other than the author updated its branch |
@@ -116,6 +118,7 @@ A refusal has one of these codes. Nothing was merged, with two exceptions: `merg
 | 409 | `not_mergeable` | it conflicts with the base branch |
 | 409 | `merge_rejected` | GitHub refused the merge for a reason that repeating does not change, for example branch protection or squash merging turned off |
 | 409 | `merged_into_wrong_base` | **merged, but into another branch**: the pull request was retargeted during the merge. Do not retry; a person has to [undo it](promoted-apps.md#a-merge-into-the-wrong-branch) |
+| 409 | `merged_onto_moved_base` | **merged, but onto another commit** of the right branch than `base_sha`, which moved [in the last moment](promoted-apps.md#a-base-branch-that-moves-during-the-merge). Do not retry; review what the branch gained in between |
 | 503 | `unavailable` | GitHub could not be read, is still computing the merge, or did not merge for a reason that may pass, such as a base branch that has just changed; retry after `Retry-After` |
 
 Every request with a valid token is in the audit log as `merge.request`, refusals included, and a merge that was attempted also as `merge.result`. If the answer was a `503` after the merge was sent, doorstep finds out what happened by itself within a few minutes, records it and [alerts](promoted-apps.md#a-merge-into-the-wrong-branch) if needed; a repeated request only gets you the answer.

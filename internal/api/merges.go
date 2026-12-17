@@ -19,6 +19,7 @@ type DelegatedMerges interface {
 
 type pullMergeRequest struct {
 	HeadSHA       string `json:"head_sha"`
+	BaseSHA       string `json:"base_sha"`
 	Reason        string `json:"reason"`
 	PolicyVersion string `json:"policy_version"`
 	EvidenceURL   string `json:"evidence_url"`
@@ -30,6 +31,7 @@ type pullMergeResponse struct {
 	PullRequest    int    `json:"pull_request"`
 	HeadSHA        string `json:"head_sha"`
 	MergeCommitSHA string `json:"merge_commit_sha"`
+	MergedOntoSHA  string `json:"merged_onto_sha"`
 	AlreadyMerged  bool   `json:"already_merged"`
 	Migration      bool   `json:"migration"`
 }
@@ -53,6 +55,7 @@ func (a *api) mergePullRequest(w http.ResponseWriter, r *http.Request, caller Ca
 	}
 	req.PullRequest = number
 	req.HeadSHA = body.HeadSHA
+	req.BaseSHA = body.BaseSHA
 	req.Reason = body.Reason
 	req.PolicyVersion = body.PolicyVersion
 	req.EvidenceURL = body.EvidenceURL
@@ -71,6 +74,7 @@ func (a *api) mergePullRequest(w http.ResponseWriter, r *http.Request, caller Ca
 		PullRequest:    result.PullRequest,
 		HeadSHA:        result.HeadSHA,
 		MergeCommitSHA: result.MergeCommitSHA,
+		MergedOntoSHA:  result.MergedOntoSHA,
 		AlreadyMerged:  result.AlreadyMerged,
 		Migration:      result.Migration,
 	})

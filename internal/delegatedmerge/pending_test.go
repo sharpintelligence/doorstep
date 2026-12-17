@@ -79,6 +79,28 @@ func TestSettlePendingFinishesAfterACrash(t *testing.T) {
 	}
 }
 
+func TestSettlePendingRecordsABaseThatMovedBeforeACrash(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	late := ""
+	f.onRequest(http.MethodPut, mergePath, 1, func() {
+		late = f.repo.Commit("main", "late", map[string]string{"README": "hello\n"})
+		f.audit.setFail(true)
+	})
+	if _, err := f.service().Merge(t.Context(), f.request()); err == nil {
+		t.Fatal("Merge reported success")
+	}
+	f.audit.setFail(false)
+	for range 2 {
+		f.service().SettlePending(t.Context())
+	}
+	results := f.details(core.AuditMergeResult)
+	if len(results) != 1 || results[0].Outcome != "merged_onto_moved_base" || results[0].BaseSHA != f.base || results[0].MergedOntoSHA != late {
+		t.Errorf("audited results = %+v", results)
+	}
+}
+
 func TestSettlePendingAlertsOnceWhenItCannotVerify(t *testing.T) {
 	t.Parallel()
 
@@ -120,6 +142,19 @@ func TestMergeTellsTheCallerWhatWasMergedWithoutTheAuditLog(t *testing.T) {
 	for range 2 {
 		_, err := service.Merge(t.Context(), f.request())
 		f.assertMisplaced(err, "deploy/ntfy")
+	}
+
+	f = newFixture(t)
+	f.onRequest(http.MethodPut, mergePath, 1, func() {
+		f.repo.Commit("main", "late", map[string]string{"README": "hello\n"})
+		f.audit.setFail(true)
+	})
+	service, req := f.service(), f.request()
+	for range 2 {
+		_, err := service.Merge(t.Context(), req)
+		if refusal, ok := errors.AsType[*delegatedmerge.Refusal](err); !ok || refusal.Code != delegatedmerge.CodeMergedMovedBase {
+			t.Errorf("error = %v, want %s", err, delegatedmerge.CodeMergedMovedBase)
+		}
 	}
 
 	f = newFixture(t)

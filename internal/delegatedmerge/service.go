@@ -3,6 +3,7 @@
 package delegatedmerge
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/config"
@@ -86,6 +88,7 @@ type Result struct {
 	PullRequest    int
 	HeadSHA        string
 	MergeCommitSHA string
+	MergedOntoSHA  string
 	AlreadyMerged  bool
 	Migration      bool
 }
@@ -197,10 +200,10 @@ func (s *Service) refused(ctx context.Context, req Request, err error) error {
 		slog.String("actor", req.Actor.String()), slog.String("code", string(refusal.Code)), slog.String("error", refusal.Error()))
 	cleaned := req.cleaned()
 	if auditErr := s.record(ctx, core.AuditMergeRequest, req, cleaned.auditDetail(outcomeRefused).refusedWith(refusal)); auditErr != nil {
-		if refusal.Code != CodeMergedWrongBase {
+		if refusal.Code != CodeMergedWrongBase && refusal.Code != CodeMergedMovedBase {
 			return fmt.Errorf("record refused merge: %w", auditErr)
 		}
-		s.logger.ErrorContext(ctx, "misplaced merge was not recorded", slog.Int("pull_request", req.PullRequest), slog.Any("error", auditErr))
+		s.logger.ErrorContext(ctx, "the answer about a merge that happened was not recorded", slog.Int("pull_request", req.PullRequest), slog.Any("error", auditErr))
 	}
 	return refusal
 }
@@ -213,24 +216,40 @@ func (s *Service) alreadyMerged(ctx context.Context, v verification, approved ap
 	if err != nil {
 		return Result{}, s.refused(ctx, req, unreadable("the merge commit", err))
 	}
-	if base, ok := approvedBase(commit.Message, pr.HeadSHA); ok && base != pr.BaseRef {
+	base, ours := approvedBase(commit.Message, pr.HeadSHA)
+	if ours && base != pr.BaseRef {
 		return Result{}, s.refused(ctx, req, refuse(CodeMergedWrongBase, "the pull request was merged into %q as %s, not into %q", pr.BaseRef, commit.SHA, base))
 	}
 	if len(approved.following) == 0 {
 		return Result{}, s.refused(ctx, req, wrongBase(pr.BaseRef))
 	}
+	parentSHA := firstParent(commit)
+	if ours && parentSHA != req.BaseSHA {
+		return Result{}, s.refused(ctx, req, movedBase(commit.SHA, parentSHA, req.BaseSHA))
+	}
 	detail := req.auditDetail(outcomeAlreadyMerged)
-	detail.MergeCommitSHA, detail.MergedInto = commit.SHA, pr.BaseRef
+	detail.MergeCommitSHA, detail.MergedInto, detail.MergedOntoSHA = commit.SHA, pr.BaseRef, parentSHA
 	if err := s.record(ctx, core.AuditMergeRequest, req, detail); err != nil {
 		return Result{}, err
 	}
-	result := req.result(commit.SHA, intake.HasMigrationTrailer(commit.Message))
+	result := req.result(landing{commitSHA: commit.SHA, parentSHA: parentSHA, migration: intake.HasMigrationTrailer(commit.Message)})
 	result.AlreadyMerged = true
 	return result, nil
 }
 
-func (r Request) result(mergeCommitSHA string, migration bool) Result {
-	return Result{Repository: r.Repository, PullRequest: r.PullRequest, HeadSHA: r.HeadSHA, MergeCommitSHA: mergeCommitSHA, Migration: migration}
+func (r Request) result(l landing) Result {
+	return Result{Repository: r.Repository, PullRequest: r.PullRequest, HeadSHA: r.HeadSHA, MergeCommitSHA: l.commitSHA, MergedOntoSHA: l.parentSHA, Migration: l.migration}
+}
+
+func firstParent(commit github.GitCommit) string {
+	if len(commit.Parents) == 0 {
+		return ""
+	}
+	return commit.Parents[0]
+}
+
+func movedBase(mergeCommitSHA, parentSHA, baseSHA string) error {
+	return refuse(CodeMergedMovedBase, "the pull request was merged as %s, but onto %s and not onto %s, which it was reviewed against; look at what the base branch gained in between", mergeCommitSHA, parentSHA, baseSHA)
 }
 
 func (s *Service) merge(ctx context.Context, v verification, approved approval) (Result, error) {
@@ -242,7 +261,7 @@ func (s *Service) merge(ctx context.Context, v verification, approved approval) 
 	}
 	accepted := req.auditDetail(outcomeAccepted)
 	accepted.Attempt = rand.Text()
-	accepted.Apps, accepted.BaseSHA, accepted.BaseBranch = approved.appNames(), approved.baseSHA, baseBranch
+	accepted.Apps, accepted.BaseBranch = approved.appNames(), baseBranch
 	if err := s.record(ctx, core.AuditMergeRequest, req, accepted); err != nil {
 		return Result{}, fmt.Errorf("record accepted merge, so nothing was merged: %w", err)
 	}
@@ -319,9 +338,7 @@ func (v verification) readLanding(ctx context.Context, l landing, baseBranch str
 	l.branch = pr.BaseRef
 	l.migration = intake.HasMigrationTrailer(commit.Message)
 	l.ours = l.ours || v.request.wrote(commit.Message, baseBranch)
-	if len(commit.Parents) > 0 {
-		l.parentSHA = commit.Parents[0]
-	}
+	l.parentSHA = firstParent(commit)
 	return l, nil
 }
 
@@ -347,14 +364,12 @@ func (s *Service) conclude(ctx context.Context, v verification, detail auditDeta
 		return Result{}, s.finish(ctx, req, detail, outcomeWrongBase, s.misplaced(ctx, v, baseBranch, l))
 	case l.branch != baseBranch:
 		return Result{}, s.finish(ctx, req, detail, outcomeNotMerged, refuse(CodeWrongBase, "someone else merged the pull request into %q", l.branch))
+	case l.ours && l.parentSHA != detail.BaseSHA:
+		return Result{}, s.finish(ctx, req, detail, outcomeMovedBase, movedBase(l.commitSHA, l.parentSHA, detail.BaseSHA))
 	case l.ours:
 		detail.Outcome = outcomeMerged
 	default:
 		detail.Outcome = outcomeAlreadyMerged
-	}
-	if l.parentSHA != detail.BaseSHA {
-		s.logger.WarnContext(ctx, "the base branch moved between the checks and the merge",
-			slog.Int("pull_request", req.PullRequest), slog.String("checked", detail.BaseSHA), slog.String("merged_onto", l.parentSHA))
 	}
 	if err := s.record(ctx, core.AuditMergeResult, req, detail); err != nil {
 		s.logger.ErrorContext(ctx, "pull request merged but the result was not recorded",
@@ -363,7 +378,7 @@ func (s *Service) conclude(ctx context.Context, v verification, detail auditDeta
 	s.logger.InfoContext(ctx, "delegated merge finished",
 		slog.String("repository", req.Repository), slog.Int("pull_request", req.PullRequest), slog.String("head", req.HeadSHA),
 		slog.String("merge_commit", l.commitSHA), slog.String("outcome", string(detail.Outcome)), slog.String("actor", req.Actor.String()))
-	result := req.result(l.commitSHA, l.migration)
+	result := req.result(l)
 	result.AlreadyMerged = !l.ours
 	return result, nil
 }
@@ -442,7 +457,6 @@ func refusedForGood(err error) bool {
 
 type approval struct {
 	pull      github.PullRequest
-	baseSHA   string
 	following []config.App
 	apps      []config.App
 	migration bool
@@ -478,11 +492,10 @@ func (v verification) run(ctx context.Context) (approval, error) {
 	if !slices.Contains(v.service.policy.authors, pr.AuthorID) {
 		return approval{}, refuse(CodeAuthorNotAllowed, "the pull request's author (id:%d) is not in delegated_merge.authors", pr.AuthorID)
 	}
-	baseSHA, err := v.baseHead(ctx, pr.BaseRef)
-	if err != nil {
+	if err := v.checkBase(ctx, pr.BaseRef); err != nil {
 		return approval{}, err
 	}
-	files, commits, err := v.change(ctx, pr, baseSHA)
+	files, commits, err := v.change(ctx, pr, v.request.BaseSHA)
 	if err != nil {
 		return approval{}, err
 	}
@@ -502,7 +515,7 @@ func (v verification) run(ctx context.Context) (approval, error) {
 	if err := v.checkRequiredChecks(ctx, changed); err != nil {
 		return approval{}, err
 	}
-	return approval{pull: pr, baseSHA: baseSHA, following: following, apps: changed, migration: migration}, nil
+	return approval{pull: pr, following: following, apps: changed, migration: migration}, nil
 }
 
 func flaggedByAuthor(pr github.PullRequest, commits []github.CommitInfo) bool {
@@ -548,12 +561,15 @@ func wrongBase(branch string) error {
 	return refuse(CodeWrongBase, "the pull request merges into %q, which is not the source.branch of a promoted app", branch)
 }
 
-func (v verification) baseHead(ctx context.Context, branch string) (string, error) {
+func (v verification) checkBase(ctx context.Context, branch string) error {
 	sha, err := v.repository.client.BranchHead(ctx, v.repository.owner, v.repository.name, branch)
 	if err != nil {
-		return "", unreadable("the base branch", err)
+		return unreadable("the base branch", err)
 	}
-	return sha, nil
+	if sha != v.request.BaseSHA {
+		return refuse(CodeBaseMoved, "the base branch %s is at %s, not at %s, which the pull request was reviewed against", branch, sha, v.request.BaseSHA)
+	}
+	return nil
 }
 
 func (v verification) change(ctx context.Context, pr github.PullRequest, baseSHA string) ([]github.ChangedFile, []github.CommitInfo, error) {
@@ -651,19 +667,18 @@ func (v verification) checkRequiredChecks(ctx context.Context, apps []config.App
 	return unavailable("the required checks have the unknown state %q", evaluation.State)
 }
 
+// checkUnchanged is the last thing before the merge. It reads the base branch and the pull request at the same time, so
+// that neither answer is older than it has to be.
 func (v verification) checkUnchanged(ctx context.Context, approved approval) error {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	before := approved.pull
-	baseSHA, err := v.baseHead(ctx, before.BaseRef)
-	if err != nil {
-		return err
-	}
-	if baseSHA != approved.baseSHA {
-		return unavailable("the base branch moved while the pull request was being checked")
-	}
+	var baseErr error
+	var reading sync.WaitGroup
+	reading.Go(func() { baseErr = v.checkBase(ctx, before.BaseRef) })
 	after, err := v.pullRequest(ctx)
-	if err != nil {
+	reading.Wait()
+	if err := cmp.Or(baseErr, err); err != nil {
 		return err
 	}
 	switch {

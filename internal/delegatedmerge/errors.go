@@ -17,6 +17,7 @@ const (
 	CodeFork                Code = "pull_request_from_fork"
 	CodeWrongBase           Code = "wrong_base"
 	CodeHeadMoved           Code = "head_moved"
+	CodeBaseMoved           Code = "base_moved"
 	CodeAuthorNotAllowed    Code = "author_not_allowed"
 	CodeCommitAuthor        Code = "commit_author_mismatch"
 	CodeCommitUnverified    Code = "commit_not_verified"
@@ -31,6 +32,7 @@ const (
 	CodeNotMergeable        Code = "not_mergeable"
 	CodeMergeRejected       Code = "merge_rejected"
 	CodeMergedWrongBase     Code = "merged_into_wrong_base"
+	CodeMergedMovedBase     Code = "merged_onto_moved_base"
 )
 
 // Refusal says why a pull request was not merged. A CodeUnavailable refusal may succeed when the same request is sent again.

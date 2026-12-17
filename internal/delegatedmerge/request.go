@@ -22,6 +22,7 @@ const (
 	ApprovedByTrailer       = "Doorstep-Approved-By"
 	ApprovedHeadTrailer     = "Doorstep-Approved-Head"
 	ApprovedBaseTrailer     = "Doorstep-Approved-Base"
+	ApprovedBaseSHATrailer  = "Doorstep-Approved-Base-Commit"
 	ApprovalReasonTrailer   = "Doorstep-Approval-Reason"
 	ApprovalPolicyTrailer   = "Doorstep-Approval-Policy"
 	ApprovalEvidenceTrailer = "Doorstep-Approval-Evidence"
@@ -34,11 +35,13 @@ var (
 	issueLinkPattern     = regexp.MustCompile(`(?i)://|/issues/|/pull/`)
 )
 
-// Request asks for one pull request to be merged at exactly HeadSHA.
+// Request asks for one pull request to be merged at exactly HeadSHA onto exactly BaseSHA, the commit of the base branch it
+// was reviewed against.
 type Request struct {
 	Repository    string
 	PullRequest   int
 	HeadSHA       string
+	BaseSHA       string
 	Reason        string
 	PolicyVersion string
 	EvidenceURL   string
@@ -53,6 +56,9 @@ func (r Request) validate() error {
 	}
 	if core.ValidateCommitSHA(r.HeadSHA) != nil {
 		return refuse(CodeInvalidRequest, "head_sha must be 40 lowercase hex characters")
+	}
+	if core.ValidateCommitSHA(r.BaseSHA) != nil {
+		return refuse(CodeInvalidRequest, "base_sha must be 40 lowercase hex characters")
 	}
 	if err := validateLine("reason", r.Reason, MaxReasonLength); err != nil {
 		return err
@@ -109,6 +115,7 @@ func validateEvidenceURL(raw string) error {
 func (r Request) cleaned() Request {
 	r.Repository = core.CleanChangeText(r.Repository)
 	r.HeadSHA = core.CleanChangeText(r.HeadSHA)
+	r.BaseSHA = core.CleanChangeText(r.BaseSHA)
 	r.Reason = core.CleanChangeText(r.Reason)
 	r.PolicyVersion = core.CleanChangeText(r.PolicyVersion)
 	r.EvidenceURL = core.CleanChangeText(r.EvidenceURL)
@@ -128,6 +135,7 @@ func (r Request) squashMessage(baseBranch string) string {
 		ApprovedByTrailer + ": " + r.Actor.String(),
 		ApprovedHeadTrailer + ": " + r.HeadSHA,
 		ApprovedBaseTrailer + ": " + baseBranch,
+		ApprovedBaseSHATrailer + ": " + r.BaseSHA,
 		ApprovalReasonTrailer + ": " + r.Reason,
 		ApprovalPolicyTrailer + ": " + r.PolicyVersion,
 		ApprovalEvidenceTrailer + ": " + r.EvidenceURL,

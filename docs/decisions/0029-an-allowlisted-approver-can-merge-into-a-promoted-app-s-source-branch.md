@@ -1,7 +1,7 @@
 # 0029: An allowlisted approver can merge into a promoted app's source branch
 
 - Status: Proposed
-- Date: 2026-12-16
+- Date: 2026-12-17
 
 ## Context
 
@@ -21,7 +21,7 @@ Constraints:
 
 ### 1. One endpoint, off unless configured
 
-`POST /api/v1/repos/{owner}/{repo}/pulls/{number}/merge` squash-merges one pull request at exactly the head commit the caller names. It exists only when `delegated_merge` is configured, with at least one approver and one author. The request carries the head commit, a reason, the approver's policy version and a link to its evidence, all required, and whether the change is a migration.
+`POST /api/v1/repos/{owner}/{repo}/pulls/{number}/merge` squash-merges one pull request at exactly the head commit the caller names, if the base branch is at exactly the commit the caller names. It exists only when `delegated_merge` is configured, with at least one approver and one author. The request carries the head commit, the commit of the base branch it was reviewed against, a reason, the approver's policy version and a link to its evidence, all required, and whether the change is a migration.
 
 ### 2. An allowlist of tokens that can do nothing else
 
@@ -35,6 +35,7 @@ doorstep refuses unless all of these hold, read from GitHub during the request:
 
 - The pull request is open, not a draft, from a branch of the same repository, and merges into the `source.branch` of a promoted app.
 - Its head is the approved commit.
+- The base branch is at the commit the approver reviewed against. What a merge does depends on both: an old version pinned elsewhere, or a line next to the changed one, can have arrived on the base branch since the review. Otherwise the answer is `base_moved`, and the approver has to look again.
 - Its author is in `delegated_merge.authors`, by numeric account ID.
 - Every commit on it, and every push to its branch, is the author's (decision 4).
 - Every file it changes is under the `promote.paths` of a promoted app and matches no never-merge path. Both names of a renamed file count. The never-merge paths are the built-in `.github/**` and `**/*[Dd]oorstep*/**`, which cover a configuration of doorstep kept under a path that names it, plus `never_merge_paths`.
@@ -61,13 +62,13 @@ Both are needed. A signature alone does not show who assembled the branch: squas
 ### 5. Between the checks and the merge
 
 - The approved commit is sent with the merge request, and GitHub refuses the merge if the head is another commit by then.
-- Comparisons, commits and checks are read by commit ID. The last step before the merge, after the audit row is written and the token is looked up again, reads the base branch and the pull request once more, and any difference is a refusal.
-- GitHub's merge API cannot pin the base branch, so a change between that last read and the merge cannot be prevented. It is detected afterwards: doorstep reads the pull request and the merge commit back, and reports success only when the branch that received the commit is the one it checked.
+- Comparisons, commits and checks are read by commit ID. The last step before the merge, after the audit row is written and the token is looked up again, reads the base branch and the pull request once more, both at the same time, and any difference is a refusal.
+- GitHub's merge API cannot pin the base branch or its commit, so a change between that last read and the merge cannot be prevented. It is detected afterwards: doorstep reads the pull request and the merge commit back, and reports success only when the branch that received the commit is the one it checked and the merge commit's parent is the commit the approver named.
 
 Two things can happen in that moment:
 
-- **The base branch moves.** The change lands on a newer commit of the same branch. The merge counts as successful, the commit it was merged onto is recorded beside the one that was checked, and the difference is logged. The queue and gates still decide whether it deploys.
-- **The pull request is retargeted.** The change lands on another branch. When that is an app's `deploy/<app>`, Argo CD runs it without the queue, gates or freezes, together with whatever else the pull request's branch holds that the deploy branch does not, which can include merges still waiting to be promoted. doorstep answers `merged_into_wrong_base`, never success, writes a `merge.result` row with that outcome and the branch, logs an error and sends the `merge.misplaced` notification, once per merge commit. The `Doorstep-Approved-Base` trailer names the branch that was checked, so a repeated request gets the same code. Anyone who may merge can write that trailer, so it only decides what the caller is told: an alert needs an accepted request in the audit log.
+- **The base branch moves.** The change lands on a newer commit of the same branch, together with content the approver did not see. doorstep answers `merged_onto_moved_base`, never success, and writes a `merge.result` row with that outcome and both commits. There is no notification and nothing to undo at once, because the queue and gates still decide whether it deploys; the approver is told, and has to involve a person. GitHub's rule that branches must be up to date before merging closes this window where it is available and the App cannot bypass it. A merge queue does not, because it merges onto whatever is newest.
+- **The pull request is retargeted.** The change lands on another branch. When that is an app's `deploy/<app>`, Argo CD runs it without the queue, gates or freezes, together with whatever else the pull request's branch holds that the deploy branch does not, which can include merges still waiting to be promoted. doorstep answers `merged_into_wrong_base`, never success, writes a `merge.result` row with that outcome and the branch, logs an error and sends the `merge.misplaced` notification, once per merge commit. The `Doorstep-Approved-Base` and `Doorstep-Approved-Base-Commit` trailers name the branch and the commit that were checked, so a repeated request gets the same code. Anyone who may merge can write that trailer, so it only decides what the caller is told: an alert needs an accepted request in the audit log.
 
 A merge whose result is not established, because GitHub cannot be read back or doorstep stops in between, is settled without the caller. The accepted `merge.request` row is the record of it: every minute doorstep looks for accepted requests older than three minutes without a final `merge.result`, reads the pull request and the merge commit, records the result and alerts if the branch is wrong. This works across restarts and replicas. A merge that still cannot be verified after 15 minutes raises one `merge.misplaced` alert that says so, and doorstep keeps trying for seven days.
 
@@ -77,13 +78,13 @@ Retargeting needs write access to the repository. Without branch protection that
 
 ### 6. The record
 
-doorstep writes the whole squash message. The subject names the apps and the pull request's number, such as `Update ntfy (#42)`, and the body is trailers: `Doorstep-Approved-By`, `Doorstep-Approved-Head`, `Doorstep-Approved-Base`, `Doorstep-Approval-Reason`, `Doorstep-Approval-Policy`, `Doorstep-Approval-Evidence` and, when asked for, `Doorstep-Migration: true`. The pull request's title and description are left out, because anyone who can edit them could write trailers, skip CI on the source branch or close issues. The approver's values are refused rather than cleaned when they are not one line of printable text, contain square brackets, which every directive that skips CI needs, or name an issue together with a word GitHub reads as closing it.
+doorstep writes the whole squash message. The subject names the apps and the pull request's number, such as `Update ntfy (#42)`, and the body is trailers: `Doorstep-Approved-By`, `Doorstep-Approved-Head`, `Doorstep-Approved-Base`, `Doorstep-Approved-Base-Commit`, `Doorstep-Approval-Reason`, `Doorstep-Approval-Policy`, `Doorstep-Approval-Evidence` and, when asked for, `Doorstep-Migration: true`. The pull request's title and description are left out, because anyone who can edit them could write trailers, skip CI on the source branch or close issues. The approver's values are refused rather than cleaned when they are not one line of printable text, contain square brackets, which every directive that skips CI needs, or name an issue together with a word GitHub reads as closing it.
 
 Every authenticated request writes a `merge.request` audit row with its outcome, refusals and unreadable requests included. The row for an accepted request is written before the merge, and without it nothing is merged; a `merge.result` row follows with what happened. Once a merge was attempted, a failing audit log no longer changes the answer, so the caller always learns that something was merged. Alerts are recorded as `merge.alert`, which is what keeps them from repeating. The reason, policy version and evidence are the approver's claims and are recorded as such.
 
 ### 7. A repeated request succeeds
 
-A pull request already merged into the source branch at the approved commit is a success, whoever merged it, and the answer says so and whether the merge commit carries the migration trailer. When someone else merges while a request is being handled, the trailers on the merge commit show that it was not doorstep, and the audit log records `already_merged` instead of crediting the approver. When GitHub's answer to the merge is lost, doorstep reads the pull request until it knows; if it still does not, or cannot read which branch received the merge, it answers `503` and the same request can be sent again. GitHub refuses a merge with the same status for lasting reasons and for passing ones, such as a base branch that has just moved, and documents no way to tell them apart. Only messages known to be lasting are answered with `merge_rejected`; everything else is `503`, and a repeated request goes through every check again.
+A pull request already merged into the source branch at the approved commit is a success, whoever merged it, and the answer says so, which commit it was merged onto, and whether the merge commit carries the migration trailer. If doorstep merged it onto another commit than the one the request names, the answer is `merged_onto_moved_base` again; a request that names the commit it was merged onto succeeds, because then that is what was reviewed. Somebody else's merge onto another commit is their decision and not a refusal. When someone else merges while a request is being handled, the trailers on the merge commit show that it was not doorstep, and the audit log records `already_merged` instead of crediting the approver. When GitHub's answer to the merge is lost, doorstep reads the pull request until it knows; if it still does not, or cannot read which branch received the merge, it answers `503` and the same request can be sent again. GitHub refuses a merge with the same status for lasting reasons and for passing ones, such as a base branch that has just moved, and documents no way to tell them apart. Only messages known to be lasting are answered with `merge_rejected`; everything else is `503`, and a repeated request goes through every check again.
 
 ## Options considered
 
@@ -171,6 +172,42 @@ Cons:
 
 - Silent after a crash between the merge and the alert, and when the notification is lost.
 - Every short GitHub outage asks a person to check a merge that is nearly always right.
+
+### What happens when the base branch has moved
+
+#### The approver names the commit it reviewed against (chosen)
+
+Pros:
+
+- Nothing unreviewed is merged, apart from the moment described in decision 5.
+- The approver decides what it has to repeat. One that only searches the repository again needs no new review.
+
+Cons:
+
+- Every merge into the branch puts all other approvals out of date. On a busy branch an approver has to ask again often.
+
+#### Merge onto whatever is there
+
+Pros:
+
+- No approval is ever out of date.
+
+Cons:
+
+- The approver cannot know what it approved: a merge is the pull request's change on top of a base it never saw.
+
+#### doorstep writes the merge commit itself
+
+It would create the commit on top of the named one through the Git Data API and move the branch only forward, which GitHub refuses if the branch has moved.
+
+Pros:
+
+- Pins the base commit and the branch, with no moment left.
+
+Cons:
+
+- GitHub does not show the pull request as merged, so its history, the links from commits to pull requests and the bot's own bookkeeping break.
+- doorstep would write to the source branch directly, past the rules GitHub applies to merging pull requests.
 
 ### Who performs the merge
 

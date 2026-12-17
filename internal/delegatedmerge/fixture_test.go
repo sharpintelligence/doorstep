@@ -293,10 +293,12 @@ func (f *fixture) serviceVia(transport http.RoundTripper) *delegatedmerge.Servic
 }
 
 func (f *fixture) request() delegatedmerge.Request {
+	base, _ := f.repo.BranchSHA("main")
 	return delegatedmerge.Request{
 		Repository:    owner + "/" + repoName,
 		PullRequest:   1,
 		HeadSHA:       f.head,
+		BaseSHA:       base,
 		Reason:        "minor release, changelog reviewed",
 		PolicyVersion: "policy-2026.1",
 		EvidenceURL:   "https://reviews.example.com/runs/42",

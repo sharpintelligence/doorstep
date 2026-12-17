@@ -14,7 +14,8 @@ import (
 
 const (
 	mergeURL  = "/api/v1/repos/example-user/homelab/pulls/7/merge"
-	mergeBody = `{"head_sha":"` + gateSHA + `","reason":"reviewed","policy_version":"v1","evidence_url":"https://reviews.example.com/1","migration":true}`
+	baseSHA   = "fedcba9876543210fedcba9876543210fedcba98"
+	mergeBody = `{"head_sha":"` + gateSHA + `","base_sha":"` + baseSHA + `","reason":"reviewed","policy_version":"v1","evidence_url":"https://reviews.example.com/1","migration":true}`
 )
 
 type fakeMerges struct {
@@ -29,7 +30,7 @@ func (f *fakeMerges) Merge(_ context.Context, req delegatedmerge.Request) (deleg
 		return delegatedmerge.Result{}, f.err
 	}
 	return delegatedmerge.Result{
-		Repository: req.Repository, PullRequest: req.PullRequest, HeadSHA: req.HeadSHA, MergeCommitSHA: strings.Repeat("a", 40), Migration: req.Migration,
+		Repository: req.Repository, PullRequest: req.PullRequest, HeadSHA: req.HeadSHA, MergeCommitSHA: strings.Repeat("a", 40), MergedOntoSHA: req.BaseSHA, Migration: req.Migration,
 	}, nil
 }
 
@@ -56,13 +57,13 @@ func TestMergePullRequest(t *testing.T) {
 	}
 	want := map[string]any{
 		"repository": "example-user/homelab", "pull_request": float64(7), "head_sha": gateSHA,
-		"merge_commit_sha": strings.Repeat("a", 40), "already_merged": false, "migration": true,
+		"merge_commit_sha": strings.Repeat("a", 40), "merged_onto_sha": baseSHA, "already_merged": false, "migration": true,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("response = %v, want %v", got, want)
 	}
 	wantReq := delegatedmerge.Request{
-		Repository: "example-user/homelab", PullRequest: 7, HeadSHA: gateSHA, Reason: "reviewed", PolicyVersion: "v1",
+		Repository: "example-user/homelab", PullRequest: 7, HeadSHA: gateSHA, BaseSHA: baseSHA, Reason: "reviewed", PolicyVersion: "v1",
 		EvidenceURL: "https://reviews.example.com/1", Migration: true, Actor: alice, Role: core.RoleViewer,
 	}
 	if len(merges.merged) != 1 || merges.merged[0] != wantReq {
@@ -88,6 +89,8 @@ func TestMergePullRequestErrors(t *testing.T) {
 		{"not found", refusal(delegatedmerge.CodeNotFound), http.StatusNotFound, "not_found", ""},
 		{"unavailable", refusal(delegatedmerge.CodeUnavailable), http.StatusServiceUnavailable, "unavailable", unavailableRetryAfter},
 		{"refused", refusal(delegatedmerge.CodeHeadMoved), http.StatusConflict, "head_moved", ""},
+		{"base moved", refusal(delegatedmerge.CodeBaseMoved), http.StatusConflict, "base_moved", ""},
+		{"merged onto a moved base", refusal(delegatedmerge.CodeMergedMovedBase), http.StatusConflict, "merged_onto_moved_base", ""},
 		{"not recorded", errBoom, http.StatusInternalServerError, "internal", ""},
 	}
 	for _, tt := range tests {
