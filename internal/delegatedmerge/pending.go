@@ -3,6 +3,7 @@ package delegatedmerge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -21,7 +22,8 @@ const (
 )
 
 // SettlePending finishes accepted merges whose result was never established, because GitHub could not be read or
-// doorstep stopped in between. The audit log holds them, so nothing is lost in a restart.
+// doorstep stopped in between. The audit log holds them, so nothing is lost in a restart. Nobody was told about these, so a
+// merge onto a moved base raises an alert here.
 func (s *Service) SettlePending(ctx context.Context) {
 	ctx = github.FreshReads(ctx)
 	pending, err := s.audit.PendingMerges(ctx, core.PendingMergeFilter{
@@ -70,7 +72,17 @@ func (s *Service) settlePending(ctx context.Context, entry core.AuditEntry) {
 		s.stillPending(ctx, req, detail, entry.OccurredAt, err)
 		return
 	}
-	_, _ = s.conclude(ctx, v, detail, l)
+	_, err = s.conclude(ctx, v, detail, l)
+	if refusal, ok := errors.AsType[*Refusal](err); ok && refusal.Code == CodeMergedMovedBase {
+		s.alertOnce(ctx, req, alertKey{MergeCommitSHA: l.commitSHA}, core.MisplacedMerge{
+			PullRequest:    req.PullRequest,
+			Commit:         core.Commit{Repository: repo.repo.FullName(), SHA: l.commitSHA},
+			ExpectedBranch: detail.BaseBranch,
+			ActualBranch:   l.branch,
+			ExpectedBase:   detail.BaseSHA,
+			ActualBase:     l.parentSHA,
+		})
+	}
 }
 
 func (s *Service) stillPending(ctx context.Context, req Request, detail auditDetail, since time.Time, err error) {
@@ -118,7 +130,9 @@ func (s *Service) recordAlert(ctx context.Context, req Request, key alertKey, me
 		PullRequest    int    `json:"pull_request"`
 		ExpectedBranch string `json:"expected_branch"`
 		ActualBranch   string `json:"actual_branch,omitempty"`
-	}{key, merge.Commit.Repository, merge.PullRequest, merge.ExpectedBranch, merge.ActualBranch})
+		ExpectedBase   string `json:"expected_base_sha,omitempty"`
+		ActualBase     string `json:"actual_base_sha,omitempty"`
+	}{key, merge.Commit.Repository, merge.PullRequest, merge.ExpectedBranch, merge.ActualBranch, merge.ExpectedBase, merge.ActualBase})
 	if err != nil {
 		return false, err
 	}

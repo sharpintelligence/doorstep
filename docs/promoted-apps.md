@@ -201,9 +201,15 @@ The approver can do nothing else: it cannot deploy, roll back, freeze or report 
 
 ### A base branch that moves during the merge
 
-GitHub refuses a merge if the head changed, but has no way to name the commit it should go onto. doorstep reads `source.branch` together with the pull request as the last thing before the merge, and compares the merge commit's parent afterwards. A push in the moment between, usually well under a second, ends up in the merge without a review. doorstep then answers `merged_onto_moved_base`, records it and logs a warning. It sends no notification: the change is on the right branch and goes through the app's queue and gates. Look at the commits between the two that the answer names.
+GitHub refuses a merge if the head changed, but has no way to name the commit it should go onto. doorstep reads `source.branch` together with the pull request as the last thing before the merge, and compares the merge commit's parent afterwards. A push in the moment between, usually well under a second, ends up in the merge without a review. doorstep then answers `merged_onto_moved_base`, whichever request made the merge, records it and logs a warning. The change is on the right branch and goes through the app's queue and gates, so there is nothing to undo at once. Look at the commits between the two that the answer names. If the approver never got that answer, because doorstep or GitHub failed right after the merge, doorstep sends `merge.misplaced` with both commits when it finds out.
 
-Branch protection can close this gap: with "Require branches to be up to date before merging", GitHub itself refuses a pull request that does not contain the newest commit of the branch. It works only if doorstep's App cannot bypass the rule, and every merge then makes all other open pull requests out of date. A merge queue does not close it, because it merges onto whatever is newest when its turn comes.
+Branch protection can close this gap: with "Require branches to be up to date before merging", GitHub itself refuses a pull request that does not contain the newest commit of the branch. Three things to know:
+
+- The setting is part of GitHub's required status checks and does nothing until at least one check is required there. `source.required_checks` in doorstep does not count.
+- It works only if doorstep's App cannot bypass the rule.
+- Every merge makes all other open pull requests out of date. Such a pull request passes doorstep's checks, and then GitHub refuses it. doorstep cannot tell that from a passing problem and answers `503` every time, until the branch is updated. Let the update bot keep its branches up to date.
+
+A merge queue does not close it, because it merges onto whatever is newest when its turn comes.
 
 ### A merge into the wrong branch
 

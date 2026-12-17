@@ -63,6 +63,22 @@ func TestMisplacedMessageSaysWhenTheBranchIsNotKnown(t *testing.T) {
 	}
 }
 
+func TestMisplacedMessageSaysWhatTheBaseGained(t *testing.T) {
+	t.Parallel()
+
+	message := misplacedMessage(core.MisplacedMerge{
+		PullRequest: 7, Commit: core.Commit{SHA: "merged"}, ExpectedBranch: "main", ActualBranch: "main", ExpectedBase: "reviewed", ActualBase: "late",
+	})
+	for _, part := range []string{"merged", "main", "reviewed", "late"} {
+		if !strings.Contains(message, part) {
+			t.Errorf("message = %q, want %s in it", message, part)
+		}
+	}
+	if strings.Contains(message, "Undo") || strings.Contains(message, "retargeted") {
+		t.Errorf("message = %q, want no request to undo it", message)
+	}
+}
+
 func TestRepositoriesWithoutMergeAlerts(t *testing.T) {
 	t.Parallel()
 

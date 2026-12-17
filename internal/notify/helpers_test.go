@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -149,6 +150,13 @@ func samples() []sample {
 		PullRequest: 7, Commit: core.Commit{Repository: "example-user/homelab", SHA: testPinSHA}, ExpectedBranch: "main", ActualBranch: "deploy/ntfy",
 	}
 
+	movedBase := n(core.NotificationMergeMisplaced)
+	movedBase.Actor = "token:reviewer"
+	movedBase.Merge = &core.MisplacedMerge{
+		PullRequest: 7, Commit: core.Commit{Repository: "example-user/homelab", SHA: testPinSHA}, ExpectedBranch: "main", ActualBranch: "main",
+		ExpectedBase: strings.Repeat("1", 40), ActualBase: strings.Repeat("2", 40),
+	}
+
 	unconfirmed := n(core.NotificationMergeMisplaced)
 	unconfirmed.Actor = "token:reviewer"
 	unconfirmed.Merge = &core.MisplacedMerge{PullRequest: 7, Commit: core.Commit{Repository: "example-user/homelab"}, ExpectedBranch: "main"}
@@ -172,6 +180,7 @@ func samples() []sample {
 		{"lock-reminder", withLock(core.NotificationLockReminder, "", "")},
 		{"merge-misplaced", misplaced},
 		{"merge-unconfirmed", unconfirmed},
+		{"merge-moved-base", movedBase},
 	}
 }
 

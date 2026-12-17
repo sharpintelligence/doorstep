@@ -148,6 +148,9 @@ func outcome(n core.Notification) string {
 		if n.Merge.ActualBranch == "" {
 			return "pull request #" + strconv.Itoa(n.Merge.PullRequest) + " may have been merged into the wrong branch, check it"
 		}
+		if n.Merge.ActualBase != "" {
+			return "pull request #" + strconv.Itoa(n.Merge.PullRequest) + " was merged onto a base it was not reviewed against, check it"
+		}
 		return "pull request #" + strconv.Itoa(n.Merge.PullRequest) + " was merged into the wrong branch, manual action needed"
 	}
 	return string(n.Kind)

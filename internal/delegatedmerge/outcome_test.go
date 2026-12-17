@@ -2,9 +2,11 @@ package delegatedmerge_test
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/sharpintelligence/doorstep/internal/config"
@@ -133,6 +135,146 @@ func TestMergeReportsABaseThatMovedDuringTheMerge(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMergeReportsAMovedBaseWhicheverRequestMerged(t *testing.T) {
+	t.Parallel()
+
+	for _, crash := range []bool{false, true} {
+		t.Run("settled later "+strconv.FormatBool(crash), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			service, req := f.service(), f.request()
+			other := req
+			other.EvidenceURL = "https://reviews.example.com/runs/43"
+			late := ""
+			f.overtake(func() {
+				_, err := service.Merge(t.Context(), other)
+				assertMovedBase(t, err)
+				f.audit.setFail(crash)
+			}, func() { late = f.repo.Commit("main", "late", map[string]string{"README": "hello\n"}) })
+			_, err := service.Merge(t.Context(), req)
+			assertMovedBase(t, err)
+			f.audit.setFail(false)
+			service.SettlePending(t.Context())
+			results := f.details(core.AuditMergeResult)
+			if len(results) != 2 {
+				t.Fatalf("audited results = %+v, want one for each request", results)
+			}
+			for _, r := range results {
+				if r.Outcome != "merged_onto_moved_base" || r.MergedOntoSHA != late {
+					t.Errorf("audited result = %+v", r)
+				}
+			}
+			_, err = service.Merge(t.Context(), req)
+			assertMovedBase(t, err)
+		})
+	}
+}
+
+func TestMergeReportsAnotherRequestsMergeIntoTheWrongBranch(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.repo.CreateBranch("release", "main")
+	service, req := f.service(), f.request()
+	other := req
+	other.EvidenceURL = "https://reviews.example.com/runs/43"
+	f.overtake(func() { _, _ = service.Merge(t.Context(), other) }, func() { f.repo.SetPullBase(1, "release") })
+	_, err := service.Merge(t.Context(), req)
+	if refusal, ok := errors.AsType[*delegatedmerge.Refusal](err); !ok || refusal.Code != delegatedmerge.CodeMergedWrongBase {
+		t.Errorf("error = %v, want %s", err, delegatedmerge.CodeMergedWrongBase)
+	}
+	if len(f.alerts.merges) != 1 {
+		t.Errorf("alerts = %+v, want one", f.alerts.merges)
+	}
+}
+
+// overtake runs first when a merge arrives at GitHub, and second when the merge arrives that first leads to.
+func (f *fixture) overtake(first, second func()) {
+	var merges atomic.Int64
+	f.repo.OnRequest(func(method, path string) {
+		if method != http.MethodPut || path != mergePath {
+			return
+		}
+		switch merges.Add(1) {
+		case 1:
+			first()
+		case 2:
+			second()
+		}
+	})
+}
+
+func assertMovedBase(t *testing.T, err error) {
+	t.Helper()
+	if refusal, ok := errors.AsType[*delegatedmerge.Refusal](err); !ok || refusal.Code != delegatedmerge.CodeMergedMovedBase {
+		t.Errorf("error = %v, want %s", err, delegatedmerge.CodeMergedMovedBase)
+	}
+}
+
+func TestMergeFindsThatTheSameRequestHasMergedMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	for _, read := range []int{1, 2} {
+		t.Run("at read "+strconv.Itoa(read)+" of the base", func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			var merges atomic.Int64
+			service, req := f.serviceVia(roundTripper(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodPut && r.URL.Path == mergePath {
+					merges.Add(1)
+				}
+				return http.DefaultTransport.RoundTrip(r)
+			})), f.request()
+			f.onRequest(http.MethodGet, "/repos/example-user/homelab/git/ref/heads/main", read, func() {
+				if result, err := service.Merge(t.Context(), req); err != nil || result.AlreadyMerged {
+					t.Errorf("the first request = %+v, %v", result, err)
+				}
+			})
+			result, err := service.Merge(t.Context(), req)
+			if err != nil || result.MergeCommitSHA != f.repo.Commits("main")[0].SHA || result.MergedOntoSHA != f.base {
+				t.Errorf("the second request = %+v, %v, want the merge onto %s", result, err, f.base)
+			}
+			if commits := f.repo.Commits("main"); len(commits) != 2 || merges.Load() != 1 {
+				t.Errorf("main has %d commits after %d merge calls, want 2 after 1", len(commits), merges.Load())
+			}
+		})
+	}
+}
+
+func TestMergeFindsThatAnotherHeadWasMergedMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	const lastRead = 2
+	f := newFixture(t)
+	f.onRequest(http.MethodGet, pullPath, lastRead, func() {
+		f.repo.Commit(branch, "late", map[string]string{ntfyFile: "image: ntfy:3\n"})
+		f.repo.MergePull(1, "merged by hand")
+	})
+	_, err := f.service().Merge(t.Context(), f.request())
+	if refusal, ok := errors.AsType[*delegatedmerge.Refusal](err); !ok || refusal.Code != delegatedmerge.CodeHeadMoved && refusal.Code != delegatedmerge.CodeBaseMoved {
+		t.Errorf("error = %v, want a lasting refusal", err)
+	}
+}
+
+func TestMergeReportsAMovedBaseWithoutItsTrailers(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.onRequest(http.MethodPut, mergePath, 1, func() { f.repo.Commit("main", "late", map[string]string{"README": "hello\n"}) })
+	_, err := f.serviceVia(roundTripper(func(r *http.Request) (*http.Response, error) {
+		resp, err := http.DefaultTransport.RoundTrip(r)
+		if err != nil || !strings.Contains(r.URL.Path, "/git/commits/") {
+			return resp, err
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		resp.Body, resp.ContentLength = io.NopCloser(strings.NewReader(strings.ReplaceAll(string(body), "Doorstep-Approved", "Dropped"))), -1
+		resp.Header.Del("Content-Length")
+		return resp, err
+	})).Merge(t.Context(), f.request())
+	assertMovedBase(t, err)
 }
 
 func TestMergeLeavesABaseThatMovedToThePersonWhoMerged(t *testing.T) {

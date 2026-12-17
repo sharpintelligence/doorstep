@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "00112233445566778899aabbccddeeff",
+  "type": "merge.misplaced",
+  "occurred_at": "2026-11-23T10:30:00Z",
+  "app": "blog",
+  "environment": "prod",
+  "actor": "token:reviewer",
+  "merge": {
+    "pull_request": 7,
+    "commit": {
+      "repository": "example-user/homelab",
+      "sha": "89abcdef0123456789abcdef0123456789abcdef"
+    },
+    "expected_branch": "main",
+    "actual_branch": "main",
+    "expected_base_sha": "1111111111111111111111111111111111111111",
+    "actual_base_sha": "2222222222222222222222222222222222222222"
+  }
+}

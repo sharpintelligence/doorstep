@@ -94,7 +94,7 @@ A promoted app's deployment has `pull_request` (`number`, `url`) next to `deploy
 {"repository": "example-user/homelab", "pull_request": 42, "head_sha": "0123456789abcdef0123456789abcdef01234567", "merge_commit_sha": "...", "merged_onto_sha": "89abcdef0123456789abcdef0123456789abcdef", "already_merged": false, "migration": false}
 ```
 
-Sending the same request again is safe: a pull request already merged at `head_sha` is `200` with `"already_merged": true`, also when someone else merged it. `merged_onto_sha` is the first parent of the merge commit; compare it with `base_sha` after someone else's merge, which can have gone onto another commit. `migration` says whether the merge commit carries the migration trailer, so it can be `true` although the request did not ask for it, and after a person's merge it can be `false` although the request asked for it.
+Sending the same request again is safe: a pull request already merged at `head_sha` is `200` with `"already_merged": true`, also when someone else merged it. `merged_onto_sha` is the first parent of the merge commit. For a merge by doorstep that is the commit of the base branch it went onto. After somebody else's merge it can be another commit than `base_sha`; if they rebased several commits, it is the last but one of those and not a commit the base branch had. `migration` says whether the merge commit carries the migration trailer, so it can be `true` although the request did not ask for it, and after a person's merge it can be `false` although the request asked for it.
 
 A refusal has one of these codes. Nothing was merged, with three exceptions: `merged_into_wrong_base`, `merged_onto_moved_base`, and a `503` whose message says that the merge was not answered or not verified, which the same request settles.
 
@@ -106,7 +106,7 @@ A refusal has one of these codes. Nothing was merged, with three exceptions: `me
 | 409 | `pull_request_closed`, `pull_request_draft`, `pull_request_from_fork` | the pull request's state |
 | 409 | `wrong_base` | it does not merge into the `source.branch` of a promoted app |
 | 409 | `head_moved` | its head is not `head_sha`; review the new head |
-| 409 | `base_moved` | the base branch is not at `base_sha`; review the pull request against the new commit. Repeating the same request does not help |
+| 409 | `base_moved` | the base branch is not at `base_sha`; the pull request is not merged as far as GitHub shows. Review it against the new commit. If an earlier request for it is still without an answer, repeat that one first: GitHub can show a merge a moment late |
 | 409 | `author_not_allowed` | its author is not in `delegated_merge.authors` |
 | 409 | `commit_author_mismatch`, `commit_not_verified` | a commit is not by the author, or has no signature GitHub verified |
 | 409 | `pushed_by_other` | someone other than the author updated its branch |
@@ -121,13 +121,15 @@ A refusal has one of these codes. Nothing was merged, with three exceptions: `me
 | 409 | `merged_onto_moved_base` | **merged, but onto another commit** of the right branch than `base_sha`, which moved [in the last moment](promoted-apps.md#a-base-branch-that-moves-during-the-merge). Do not retry; review what the branch gained in between |
 | 503 | `unavailable` | GitHub could not be read, is still computing the merge, or did not merge for a reason that may pass, such as a base branch that has just changed; retry after `Retry-After` |
 
-Every request with a valid token is in the audit log as `merge.request`, refusals included, and a merge that was attempted also as `merge.result`. If the answer was a `503` after the merge was sent, doorstep finds out what happened by itself within a few minutes, records it and [alerts](promoted-apps.md#a-merge-into-the-wrong-branch) if needed; a repeated request only gets you the answer.
+Every request with a valid token is in the audit log as `merge.request`, refusals included, and a merge that was attempted also as `merge.result`. If the answer was a `503` after the merge was sent, doorstep finds out what happened by itself within a few minutes, records it and sends `merge.misplaced` if the merge went into [another branch](promoted-apps.md#a-merge-into-the-wrong-branch) or [onto another commit](promoted-apps.md#a-base-branch-that-moves-during-the-merge). The caller learns it from the same request.
 
 ## Errors
 
 ```json
 {"error": {"code": "rollback_in_progress", "message": "..."}}
 ```
+
+A request whose token or session is not accepted does not get as far as the API. Its body is flat, so tell these answers by the status: `401` `{"error": "unauthenticated"}` for a missing, unknown, expired or revoked token, `403` `{"error": "forbidden"}`, and `503` `{"error": "unavailable"}` if the database cannot be asked about it.
 
 | Status | Codes |
 | --- | --- |

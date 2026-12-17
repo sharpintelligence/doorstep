@@ -179,6 +179,8 @@ type webhookMerge struct {
 	Commit         webhookCommit `json:"commit"`
 	ExpectedBranch string        `json:"expected_branch"`
 	ActualBranch   string        `json:"actual_branch,omitempty"`
+	ExpectedBase   string        `json:"expected_base_sha,omitempty"`
+	ActualBase     string        `json:"actual_base_sha,omitempty"`
 }
 
 type webhookLock struct {
@@ -243,6 +245,8 @@ func webhookPayloadFor(n core.Notification, id string, links Links) webhookPaylo
 			Commit:         webhookCommit{Repository: m.Commit.Repository, SHA: m.Commit.SHA},
 			ExpectedBranch: m.ExpectedBranch,
 			ActualBranch:   m.ActualBranch,
+			ExpectedBase:   m.ExpectedBase,
+			ActualBase:     m.ActualBase,
 		}
 	}
 	return p

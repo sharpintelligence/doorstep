@@ -99,6 +99,33 @@ func TestSettlePendingRecordsABaseThatMovedBeforeACrash(t *testing.T) {
 	if len(results) != 1 || results[0].Outcome != "merged_onto_moved_base" || results[0].BaseSHA != f.base || results[0].MergedOntoSHA != late {
 		t.Errorf("audited results = %+v", results)
 	}
+	merged := f.repo.Commits("main")[0].SHA
+	want := core.MisplacedMerge{
+		PullRequest: 1, Commit: core.Commit{Repository: "example-user/homelab", SHA: merged}, ExpectedBranch: "main", ActualBranch: "main", ExpectedBase: f.base, ActualBase: late,
+	}
+	if len(f.alerts.merges) != 1 || f.alerts.merges[0] != want {
+		t.Errorf("alerts = %+v, want one %+v", f.alerts.merges, want)
+	}
+}
+
+func TestSettlePendingLeavesAPersonsMergeElsewhereAlone(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.repo.CreateBranch("release", "main")
+	f.onRequest(http.MethodPut, mergePath, 1, func() {
+		f.repo.SetPullBase(1, "release")
+		f.repo.MergePull(1, "merged by hand")
+		f.audit.setFail(true)
+	})
+	if _, err := f.service().Merge(t.Context(), f.request()); err == nil {
+		t.Fatal("Merge reported success")
+	}
+	f.audit.setFail(false)
+	f.service().SettlePending(t.Context())
+	if got := f.lastOutcome(); got != "not_merged" || len(f.alerts.merges) != 0 {
+		t.Errorf("outcome = %q, alerts = %+v, want none", got, f.alerts.merges)
+	}
 }
 
 func TestSettlePendingAlertsOnceWhenItCannotVerify(t *testing.T) {

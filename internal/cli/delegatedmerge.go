@@ -75,6 +75,10 @@ func misplacedMessage(merge core.MisplacedMerge) string {
 		return fmt.Sprintf("doorstep asked GitHub to merge pull request #%d into %s and has not been able to confirm the result. Check whether it was merged, and into which branch.",
 			merge.PullRequest, merge.ExpectedBranch)
 	}
+	if merge.ActualBase != "" {
+		return fmt.Sprintf("Pull request #%d was merged into %s as %s, but onto %s and not onto %s, which it was reviewed against. Look at the commits %s gained in between; nobody has reviewed the update together with them.",
+			merge.PullRequest, merge.ActualBranch, merge.Commit.SHA, merge.ActualBase, merge.ExpectedBase, merge.ActualBranch)
+	}
 	return fmt.Sprintf("Pull request #%d was retargeted during a delegated merge. Commit %s is on %s instead of %s, where it passed no queue or gate. Undo it on %s.",
 		merge.PullRequest, merge.Commit.SHA, merge.ActualBranch, merge.ExpectedBranch, merge.ActualBranch)
 }
