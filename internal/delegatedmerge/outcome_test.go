@@ -1,6 +1,7 @@
 package delegatedmerge_test
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -243,6 +244,57 @@ func TestMergeFindsThatTheSameRequestHasMergedMeanwhile(t *testing.T) {
 	}
 }
 
+// TestMergeSaysThatTheBaseMovedOnlyIfItKnows has a first request that merges while a second one reads the base, and a
+// GitHub that then does not say clearly what became of the pull request.
+func TestMergeSaysThatTheBaseMovedOnlyIfItKnows(t *testing.T) {
+	t.Parallel()
+
+	withoutCommit := roundTripper(func(r *http.Request) (*http.Response, error) {
+		resp, err := http.DefaultTransport.RoundTrip(r)
+		if err != nil || r.Method != http.MethodGet || r.URL.Path != pullPath {
+			return resp, err
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		var pull map[string]any
+		if err == nil {
+			err = json.Unmarshal(body, &pull)
+		}
+		if pull["merged"] == true {
+			pull["merge_commit_sha"] = nil
+		}
+		changed, encodeErr := json.Marshal(pull)
+		resp.Body, resp.ContentLength = io.NopCloser(strings.NewReader(string(changed))), int64(len(changed))
+		resp.Header.Del("Content-Length")
+		return resp, errors.Join(err, encodeErr)
+	})
+	for _, read := range []int{1, 2} {
+		for name, unclear := range map[string]struct {
+			transport http.RoundTripper
+			after     func(f *fixture)
+		}{
+			"cannot be read":      {nil, func(f *fixture) { f.repo.FailPullReads(true) }},
+			"has no merge commit": {withoutCommit, func(*fixture) {}},
+		} {
+			t.Run(name+" at read "+strconv.Itoa(read), func(t *testing.T) {
+				t.Parallel()
+				f := newFixture(t)
+				first, req := f.service(), f.request()
+				f.onRequest(http.MethodGet, "/repos/example-user/homelab/git/ref/heads/main", read, func() {
+					if _, err := first.Merge(t.Context(), req); err != nil {
+						t.Errorf("the first request: %v", err)
+					}
+					unclear.after(f)
+				})
+				_, err := f.serviceVia(unclear.transport).Merge(t.Context(), req)
+				if refusal, ok := errors.AsType[*delegatedmerge.Refusal](err); !ok || refusal.Code != delegatedmerge.CodeUnavailable {
+					t.Errorf("error = %v, want %s", err, delegatedmerge.CodeUnavailable)
+				}
+			})
+		}
+	}
+}
+
 func TestMergeFindsThatAnotherHeadWasMergedMeanwhile(t *testing.T) {
 	t.Parallel()
 
@@ -253,8 +305,8 @@ func TestMergeFindsThatAnotherHeadWasMergedMeanwhile(t *testing.T) {
 		f.repo.MergePull(1, "merged by hand")
 	})
 	_, err := f.service().Merge(t.Context(), f.request())
-	if refusal, ok := errors.AsType[*delegatedmerge.Refusal](err); !ok || refusal.Code != delegatedmerge.CodeHeadMoved && refusal.Code != delegatedmerge.CodeBaseMoved {
-		t.Errorf("error = %v, want a lasting refusal", err)
+	if refusal, ok := errors.AsType[*delegatedmerge.Refusal](err); !ok || refusal.Code != delegatedmerge.CodeHeadMoved {
+		t.Errorf("error = %v, want %s", err, delegatedmerge.CodeHeadMoved)
 	}
 }
 

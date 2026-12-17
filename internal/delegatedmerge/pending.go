@@ -3,7 +3,6 @@ package delegatedmerge
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -23,7 +22,8 @@ const (
 
 // SettlePending finishes accepted merges whose result was never established, because GitHub could not be read or
 // doorstep stopped in between. The audit log holds them, so nothing is lost in a restart. Nobody was told about these, so a
-// merge onto a moved base raises an alert here.
+// merge onto a moved base raises an alert here, before its result ends the search, unless it was reviewed against that base
+// by now.
 func (s *Service) SettlePending(ctx context.Context) {
 	ctx = github.FreshReads(ctx)
 	pending, err := s.audit.PendingMerges(ctx, core.PendingMergeFilter{
@@ -72,8 +72,7 @@ func (s *Service) settlePending(ctx context.Context, entry core.AuditEntry) {
 		s.stillPending(ctx, req, detail, entry.OccurredAt, err)
 		return
 	}
-	_, err = s.conclude(ctx, v, detail, l)
-	if refusal, ok := errors.AsType[*Refusal](err); ok && refusal.Code == CodeMergedMovedBase {
+	if l.onOtherBase(detail) && l.parentSHA != l.approvedBase {
 		s.alertOnce(ctx, req, alertKey{MergeCommitSHA: l.commitSHA}, core.MisplacedMerge{
 			PullRequest:    req.PullRequest,
 			Commit:         core.Commit{Repository: repo.repo.FullName(), SHA: l.commitSHA},
@@ -83,6 +82,7 @@ func (s *Service) settlePending(ctx context.Context, entry core.AuditEntry) {
 			ActualBase:     l.parentSHA,
 		})
 	}
+	_, _ = s.conclude(ctx, v, detail, l)
 }
 
 func (s *Service) stillPending(ctx context.Context, req Request, detail auditDetail, since time.Time, err error) {

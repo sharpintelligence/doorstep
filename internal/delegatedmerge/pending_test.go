@@ -92,6 +92,11 @@ func TestSettlePendingRecordsABaseThatMovedBeforeACrash(t *testing.T) {
 		t.Fatal("Merge reported success")
 	}
 	f.audit.setFail(false)
+	f.alerts.before = func() {
+		if results := f.details(core.AuditMergeResult); len(results) != 0 {
+			t.Errorf("the final result was written before the alert, which a stop in between would lose: %+v", results)
+		}
+	}
 	for range 2 {
 		f.service().SettlePending(t.Context())
 	}
@@ -105,6 +110,45 @@ func TestSettlePendingRecordsABaseThatMovedBeforeACrash(t *testing.T) {
 	}
 	if len(f.alerts.merges) != 1 || f.alerts.merges[0] != want {
 		t.Errorf("alerts = %+v, want one %+v", f.alerts.merges, want)
+	}
+}
+
+func TestSettlePendingIsSilentAboutAMergeThatWasReviewedAgain(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.repo.BlockMerges(1)
+	f.onRequest(http.MethodPut, mergePath, 1, func() { f.audit.setFail(true) })
+	if _, err := f.service().Merge(t.Context(), f.request()); err == nil {
+		t.Fatal("Merge reported success")
+	}
+	f.audit.setFail(false)
+	late := f.repo.Commit("main", "late", map[string]string{"README": "hello\n"})
+	if result, err := f.service().Merge(t.Context(), f.request()); err != nil || result.MergedOntoSHA != late {
+		t.Fatalf("the renewed request = %+v, %v", result, err)
+	}
+	f.service().SettlePending(t.Context())
+	if got := f.lastOutcome(); got != "merged_onto_moved_base" || len(f.alerts.merges) != 0 {
+		t.Errorf("outcome = %q, alerts = %+v, want none, because the merge was reviewed against its base", got, f.alerts.merges)
+	}
+}
+
+func TestSettlePendingLeavesAPersonsMergeOntoAnotherCommitAlone(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.onRequest(http.MethodPut, mergePath, 1, func() {
+		f.repo.Commit("main", "late", map[string]string{"README": "hello\n"})
+		f.repo.MergePull(1, "merged by hand")
+		f.audit.setFail(true)
+	})
+	if result, err := f.service().Merge(t.Context(), f.request()); err != nil || !result.AlreadyMerged {
+		t.Fatalf("Merge = %+v, %v", result, err)
+	}
+	f.audit.setFail(false)
+	f.service().SettlePending(t.Context())
+	if got := f.lastOutcome(); got != "already_merged" || len(f.alerts.merges) != 0 {
+		t.Errorf("outcome = %q, alerts = %+v, want none", got, f.alerts.merges)
 	}
 }
 

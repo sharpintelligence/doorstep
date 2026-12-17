@@ -156,14 +156,21 @@ func (r Request) wrote(message, baseBranch string) bool {
 	return true
 }
 
-func approvedBase(message, headSHA string) (string, bool) {
+// approvedBase reads from a merge commit which branch, and which commit of it, doorstep checked headSHA for.
+func approvedBase(message, headSHA string) (branch, sha string, ok bool) {
 	lines := strings.Split(message, "\n")
 	if !slices.Contains(lines, ApprovedHeadTrailer+": "+headSHA) {
-		return "", false
+		return "", "", false
 	}
+	branch, ok = trailer(lines, ApprovedBaseTrailer)
+	sha, _ = trailer(lines, ApprovedBaseSHATrailer)
+	return branch, sha, ok
+}
+
+func trailer(lines []string, name string) (string, bool) {
 	for _, line := range lines {
-		if branch, ok := strings.CutPrefix(line, ApprovedBaseTrailer+": "); ok {
-			return branch, true
+		if value, ok := strings.CutPrefix(line, name+": "); ok {
+			return value, true
 		}
 	}
 	return "", false

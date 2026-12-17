@@ -163,9 +163,13 @@ type detail struct {
 type recordedAlerts struct {
 	mu     sync.Mutex
 	merges []core.MisplacedMerge
+	before func()
 }
 
 func (a *recordedAlerts) MergeMisplaced(_ context.Context, merge core.MisplacedMerge, _ core.Actor) {
+	if a.before != nil {
+		a.before()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.merges = append(a.merges, merge)
