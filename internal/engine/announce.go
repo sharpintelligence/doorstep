@@ -31,7 +31,7 @@ func (e *Engine) Cancelled(ctx context.Context, ids ...core.DeploymentID) {
 		e.metrics.DeploymentFinished(d.Target.App, OutcomeCancelled, runDuration(d))
 		e.notify(ctx, core.NotificationDeployCancelled, d, "")
 		if d.StartedAt != nil {
-			e.abandon(ctx, d)
+			e.reportStrayPin(ctx, d, e.abandon(ctx, d))
 			e.unstageStopped(ctx, d)
 		}
 	}

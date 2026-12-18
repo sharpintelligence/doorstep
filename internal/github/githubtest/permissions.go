@@ -143,6 +143,8 @@ func requiredPermission(segments []string) string {
 			return "statuses"
 		}
 		return "contents"
+	case "issues":
+		return "pull_requests"
 	case "pulls":
 		if len(segments) >= 3 && segments[2] == "merge" {
 			return "contents"

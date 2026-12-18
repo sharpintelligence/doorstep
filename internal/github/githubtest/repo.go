@@ -62,6 +62,9 @@ type fakePull struct {
 	headSHA     string
 	headRepo    string
 	labels      []string
+	events      []string
+
+	heldChangedFiles *int
 }
 
 type rejection struct {
@@ -318,6 +321,40 @@ func (r *Repo) SetPullHeadRepo(number int, fullName string) {
 	}
 }
 
+// SetPullBase retargets a pull request.
+func (r *Repo) SetPullBase(number int, base string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.pullLocked(number); p != nil && p.base != base {
+		p.base = base
+		p.events = append(p.events, "base_ref_changed")
+	}
+}
+
+// HoldChangedFiles makes the pull request keep reporting this many changed files, as GitHub can for a moment after a change.
+func (r *Repo) HoldChangedFiles(number, changedFiles int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.pullLocked(number); p != nil {
+		p.heldChangedFiles = &changedFiles
+	}
+}
+
+func (r *Repo) handleIssueEvents(w http.ResponseWriter, req *http.Request) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.pullFromRequestLocked(req)
+	if p == nil {
+		WriteError(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	out := []map[string]string{}
+	for _, event := range p.events {
+		out = append(out, map[string]string{"event": event})
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) routeFakeRepos() {
 	routes := map[string]func(*Repo, http.ResponseWriter, *http.Request){
 		"GET /repos/{owner}/{repo}/contents/{path...}":           (*Repo).handleGetContents,
@@ -335,6 +372,7 @@ func (s *Server) routeFakeRepos() {
 		"GET /repos/{owner}/{repo}/commits/{sha}":                (*Repo).handleGetCommit,
 		"GET /repos/{owner}/{repo}/commits/{sha}/pulls":          (*Repo).handleCommitPulls,
 		"GET /repos/{owner}/{repo}/compare/{basehead}":           (*Repo).handleCompare,
+		"GET /repos/{owner}/{repo}/issues/{number}/events":       (*Repo).handleIssueEvents,
 		"GET /repos/{owner}/{repo}/pulls":                        (*Repo).handleListPulls,
 		"POST /repos/{owner}/{repo}/pulls":                       (*Repo).handleCreatePull,
 		"GET /repos/{owner}/{repo}/pulls/{number}":               (*Repo).handleGetPull,
@@ -1026,6 +1064,10 @@ func (r *Repo) pullJSONLocked(p *fakePull) map[string]any {
 	if p.headRepo != "" {
 		headRepo = map[string]string{"full_name": p.headRepo}
 	}
+	changedFiles := len(r.changedFilesLocked(base, head))
+	if p.heldChangedFiles != nil {
+		changedFiles = *p.heldChangedFiles
+	}
 	return map[string]any{
 		"number":           p.number,
 		"state":            p.state,
@@ -1036,7 +1078,7 @@ func (r *Repo) pullJSONLocked(p *fakePull) map[string]any {
 		"title":            p.title,
 		"body":             p.body,
 		"html_url":         "https://github.test/" + r.FullName() + "/pull/" + strconv.Itoa(p.number),
-		"changed_files":    len(r.changedFilesLocked(base, head)),
+		"changed_files":    changedFiles,
 		"head":             map[string]any{"ref": p.head, "sha": head, "repo": headRepo},
 		"base":             map[string]any{"ref": p.base, "sha": base},
 		"labels":           labelsJSON(p.labels),
