@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 const (
@@ -19,12 +20,19 @@ const (
 	MergeableDirty  = "dirty"
 
 	maxPullsPerPage = 100
+
+	mergeRecheckTimeout  = 30 * time.Second
+	mergeRecheckAttempts = 3
+	mergeRecheckDelay    = 2 * time.Second
 )
 
 type PullRequest struct {
 	Number         int
+	AuthorID       int64
 	State          string
+	Draft          bool
 	Merged         bool
+	Mergeable      *bool
 	MergeableState string
 	MergeCommitSHA string
 	HeadRef        string
@@ -58,16 +66,19 @@ type MergeRequest struct {
 }
 
 type pullResponse struct {
-	Number         int     `json:"number"`
-	State          string  `json:"state"`
-	Merged         bool    `json:"merged"`
-	MergedAt       *string `json:"merged_at"`
-	MergeableState string  `json:"mergeable_state"`
-	MergeCommitSHA *string `json:"merge_commit_sha"`
-	Title          string  `json:"title"`
-	Body           *string `json:"body"`
-	HTMLURL        string  `json:"html_url"`
-	ChangedFiles   int     `json:"changed_files"`
+	Number         int             `json:"number"`
+	State          string          `json:"state"`
+	Draft          bool            `json:"draft"`
+	Merged         bool            `json:"merged"`
+	MergedAt       *string         `json:"merged_at"`
+	Mergeable      *bool           `json:"mergeable"`
+	MergeableState string          `json:"mergeable_state"`
+	MergeCommitSHA *string         `json:"merge_commit_sha"`
+	Title          string          `json:"title"`
+	Body           *string         `json:"body"`
+	HTMLURL        string          `json:"html_url"`
+	ChangedFiles   int             `json:"changed_files"`
+	User           accountResponse `json:"user"`
 	Head           struct {
 		Ref  string `json:"ref"`
 		SHA  string `json:"sha"`
@@ -83,8 +94,11 @@ type pullResponse struct {
 func (p pullResponse) toPullRequest() PullRequest {
 	pr := PullRequest{
 		Number:         p.Number,
+		AuthorID:       p.User.ID,
 		State:          p.State,
+		Draft:          p.Draft,
 		Merged:         p.Merged || p.MergedAt != nil,
+		Mergeable:      p.Mergeable,
 		MergeableState: p.MergeableState,
 		HeadRef:        p.Head.Ref,
 		HeadSHA:        p.Head.SHA,
@@ -208,6 +222,34 @@ func (r *Repo) MergePullRequest(ctx context.Context, number int, req MergeReques
 		return "", fmt.Errorf("merge pull request #%d in %s: not merged", number, r.FullName())
 	}
 	return out.SHA, nil
+}
+
+// OutcomeUnknown reports whether a failed write may have taken effect at GitHub all the same.
+func OutcomeUnknown(err error) bool {
+	if apiErr, ok := errors.AsType[*APIError](err); ok {
+		return apiErr.StatusCode >= http.StatusInternalServerError
+	}
+	_, ok := errors.AsType[*url.Error](err)
+	return ok
+}
+
+// MergedAt reads a pull request until it shows whether it was merged with the given head, and returns the merge commit.
+// It outlives the cancellation of ctx, so that a merge request with an unknown outcome is settled.
+func (r *Repo) MergedAt(ctx context.Context, number int, headSHA string, wait func(context.Context, time.Duration) error) (string, bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mergeRecheckTimeout)
+	defer cancel()
+	for attempt := 1; ; attempt++ {
+		pr, err := r.GetPullRequest(ctx, number)
+		switch {
+		case err == nil && pr.Merged && pr.MergeCommitSHA != "" && pr.HeadSHA == headSHA:
+			return pr.MergeCommitSHA, true
+		case err == nil && pr.State != PullStateOpen, attempt == mergeRecheckAttempts:
+			return "", false
+		}
+		if wait(ctx, mergeRecheckDelay) != nil {
+			return "", false
+		}
+	}
 }
 
 func (r *Repo) UpdatePullRequestBranch(ctx context.Context, number int, expectedHeadSHA string) error {

@@ -22,6 +22,8 @@ type Catalog struct {
 	Notifications []Notification
 	Prometheus    []PrometheusServer
 	Auth          Auth
+
+	DelegatedMerge *DelegatedMerge
 }
 
 func (c Catalog) App(name string) (App, bool) {

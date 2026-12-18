@@ -444,6 +444,30 @@ Each gate has `type`, an optional `name` (default: the type, unique per app acro
 
 Use one of `oidc` or `github`; both need `server.public_url`. Setup notes are in [install.md](install.md#sign-in-and-tokens).
 
+### `delegated_merge`
+
+Lets an external reviewer have doorstep merge pull requests into a promoted app's `source.branch` ([promoted-apps.md](promoted-apps.md#merge-through-an-approver), [api.md](api.md#delegated-merge)). Leave the section out to keep it off.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `approvers` | required | API tokens that may ask for a merge, as `token:<name>`, at most 10. Each must have the role `viewer`. |
+| `authors` | required | Accounts whose pull requests may be merged, as GitHub `id:<numeric id>`, at most 10. |
+| `never_merge_paths` | none | Extra [patterns](#commits-that-change-nothing-deployable) of files an approver can never have merged, at most 50. |
+| `default_never_merge_paths` | `true` | `false` drops the built-in patterns `.github/**` and `**/*[Dd]oorstep*/**`. |
+
+```yaml
+delegated_merge:
+  approvers: ["token:update-reviewer"]
+  authors: ["id:29139614"]
+apps:
+  - name: ntfy
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [kubernetes/apps/ntfy]
+```
+
 ### Secrets in the file
 
 The file never holds a secret. Keys ending in `_env` name an environment variable and keys ending in `_file` an absolute path; files are re-read on use where noted.

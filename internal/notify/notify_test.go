@@ -552,3 +552,17 @@ func TestCloneCopiesPointedToValues(t *testing.T) {
 		})
 	}
 }
+
+func TestNotifyTargetsReachesOnlyTheNamedTargets(t *testing.T) {
+	t.Parallel()
+
+	ops, phone, other := newFakeSink("ops"), newFakeSink("phone"), newFakeSink("other")
+	d := newTestDispatcher(t, Options{Sinks: []Sink{ops, phone, other}, Routes: map[string][]string{testTarget.App: {"ops", "phone"}}})
+	d.NotifyTargets(t.Context(), sampleNamed(t, "merge-misplaced"), []string{"phone", "other"})
+	if err := d.Close(t.Context()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if len(ops.got()) != 0 || len(phone.got()) != 1 || len(other.got()) != 0 {
+		t.Errorf("ops = %d, phone = %d, other = %d, want only phone", len(ops.got()), len(phone.got()), len(other.got()))
+	}
+}

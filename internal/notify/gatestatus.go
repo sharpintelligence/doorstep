@@ -434,7 +434,7 @@ func endedAs(kind core.NotificationKind) (string, bool) {
 	case core.NotificationDeploySkipped:
 		return "skipped", true
 	case core.NotificationDeploySucceeded, core.NotificationDeployRolledBack, core.NotificationDeployQueued,
-		core.NotificationDeployStarted, core.NotificationDeployRetrying, core.NotificationLockChanged, core.NotificationLockReminder:
+		core.NotificationDeployStarted, core.NotificationDeployRetrying, core.NotificationLockChanged, core.NotificationLockReminder, core.NotificationMergeMisplaced:
 		return "", false
 	}
 	return "", false

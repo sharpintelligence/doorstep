@@ -146,6 +146,7 @@ type webhookPayload struct {
 	Message     string             `json:"message,omitempty"`
 	Deployment  *webhookDeployment `json:"deployment,omitempty"`
 	Lock        *webhookLock       `json:"lock,omitempty"`
+	Merge       *webhookMerge      `json:"merge,omitempty"`
 }
 
 type webhookDeployment struct {
@@ -171,6 +172,15 @@ type webhookDeployment struct {
 type webhookCommit struct {
 	Repository string `json:"repository"`
 	SHA        string `json:"sha"`
+}
+
+type webhookMerge struct {
+	PullRequest    int           `json:"pull_request"`
+	Commit         webhookCommit `json:"commit"`
+	ExpectedBranch string        `json:"expected_branch"`
+	ActualBranch   string        `json:"actual_branch,omitempty"`
+	ExpectedBase   string        `json:"expected_base_sha,omitempty"`
+	ActualBase     string        `json:"actual_base_sha,omitempty"`
 }
 
 type webhookLock struct {
@@ -227,6 +237,16 @@ func webhookPayloadFor(n core.Notification, id string, links Links) webhookPaylo
 			Change:    string(n.LockChange),
 			CreatedAt: l.CreatedAt.UTC(),
 			ExpiresAt: utc(l.ExpiresAt),
+		}
+	}
+	if m := n.Merge; m != nil {
+		p.Merge = &webhookMerge{
+			PullRequest:    m.PullRequest,
+			Commit:         webhookCommit{Repository: m.Commit.Repository, SHA: m.Commit.SHA},
+			ExpectedBranch: m.ExpectedBranch,
+			ActualBranch:   m.ActualBranch,
+			ExpectedBase:   m.ExpectedBase,
+			ActualBase:     m.ActualBase,
 		}
 	}
 	return p

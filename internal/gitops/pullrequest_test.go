@@ -466,7 +466,7 @@ func TestPinPullRequestRefusesContentPlantedThroughAnotherBase(t *testing.T) {
 					f.repo.SetPullBase(1, plantedBranch)
 					f.updatePullBranch(t, 1)
 					if lagging {
-						f.repo.HoldChangedFiles(1, 1)
+						f.repo.SetChangedFiles(1, 1)
 						f.repo.SetPullBase(1, "main")
 					}
 				})

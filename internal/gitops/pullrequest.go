@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -194,7 +193,7 @@ func (r *pullRun) syncHead(ctx context.Context, expected []byte, message string)
 			Content: expected,
 			SHA:     file.SHA,
 		})
-		if outcomeUnknown(err) && r.headHolds(ctx, expected) {
+		if github.OutcomeUnknown(err) && r.headHolds(ctx, expected) {
 			return nil
 		}
 		return err
@@ -385,7 +384,7 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 		r.w.logger.DebugContext(ctx, "pin pull request not mergeable yet", slog.Int("pull_request", pr.Number), slog.Any("error", err))
 		return Result{}, false, nil
 	}
-	if outcomeUnknown(err) {
+	if github.OutcomeUnknown(err) {
 		sha, err = r.mergedAs(ctx, pr.Number, pr.HeadSHA, err)
 	}
 	if err != nil {
@@ -453,15 +452,6 @@ func (r Request) unsettled(err error) error {
 
 func unverified(number int, cause error) error {
 	return fmt.Errorf("%w: #%d: %w", ErrMergeUnverified, number, cause)
-}
-
-func outcomeUnknown(err error) bool {
-	var apiErr *github.APIError
-	if errors.As(err, &apiErr) {
-		return apiErr.StatusCode >= http.StatusInternalServerError
-	}
-	var urlErr *url.Error
-	return errors.As(err, &urlErr)
 }
 
 func (r *pullRun) supersede(ctx context.Context, pr github.PullRequest) {

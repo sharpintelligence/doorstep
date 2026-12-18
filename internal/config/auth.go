@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -22,9 +23,9 @@ const (
 	DefaultGroupsClaim   = "groups"
 	DefaultUsernameClaim = "preferred_username"
 
-	maxGitHubTeamSlug     = 100
-	maxGitHubUserIDDigits = 19
-	githubUserPrefix      = "id:"
+	maxGitHubTeamSlug = 100
+	githubUserIDBits  = 63
+	githubUserPrefix  = "id:"
 )
 
 func DefaultOIDCScopes() []string {
@@ -203,11 +204,17 @@ func (a Auth) userError(entry string) error {
 	if a.GitHub == nil {
 		return nil
 	}
-	id, ok := strings.CutPrefix(entry, githubUserPrefix)
-	if !ok || id == "" || len(id) > maxGitHubUserIDDigits || strings.ContainsFunc(id, func(r rune) bool { return r < '0' || r > '9' }) {
-		return fmt.Errorf("%q must be %s followed by the numeric GitHub user ID, such as id:583231; logins can be renamed and reclaimed, so they are not accepted", entry, githubUserPrefix)
+	_, err := parseGitHubUser(entry)
+	return err
+}
+
+func parseGitHubUser(entry string) (int64, error) {
+	digits, ok := strings.CutPrefix(entry, githubUserPrefix)
+	id, err := strconv.ParseUint(digits, 10, githubUserIDBits)
+	if !ok || err != nil {
+		return 0, fmt.Errorf("%q must be %s followed by the numeric GitHub user ID, such as id:583231; logins can be renamed and reclaimed, so they are not accepted", entry, githubUserPrefix)
 	}
-	return nil
+	return int64(id), nil
 }
 
 func validateEntries(addf func(field, format string, args ...any), field string, entries []string, fold bool, check func(string) error) {
