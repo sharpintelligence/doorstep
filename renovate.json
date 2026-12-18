@@ -1,6 +1,25 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Dependabot updates Go modules, the Dockerfile's images and the GitHub Actions themselves (.github/dependabot.yml). Renovate takes only what Dependabot cannot see: the tools in mise.toml and the tool versions passed to actions, such as cosign-release and the runner images",
   "extends": [
     "config:recommended"
+  ],
+  "enabledManagers": [
+    "mise",
+    "github-actions"
+  ],
+  "packageRules": [
+    {
+      "description": "Dependabot bumps the actions themselves",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action"],
+      "enabled": false
+    },
+    {
+      "description": "Go moves with the Dockerfile's golang image, which Dependabot bumps; change mise.toml and go.mod by hand in the same PR",
+      "matchManagers": ["mise"],
+      "matchDepNames": ["go"],
+      "enabled": false
+    }
   ]
 }
