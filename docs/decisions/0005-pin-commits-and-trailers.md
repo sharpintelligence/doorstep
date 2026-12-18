@@ -1,7 +1,7 @@
 # 0005: Pin commits, byte-preserving edits and trailers
 
-- Status: Proposed
-- Date: 2026-12-16
+- Status: Accepted
+- Date: 2026-12-17
 
 ## Context
 

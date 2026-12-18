@@ -10,7 +10,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0002](0002-rollback-is-a-new-deployment.md) | A rollback is a new deployment | Accepted | 2026-12-05 |
 | [0003](0003-queue-batching-and-urgent.md) | Queue batching and urgent deploys | Accepted | 2026-12-11 |
 | [0004](0004-freeze-locks.md) | Freeze locks stop new deploys, not recovery | Accepted | 2026-12-05 |
-| [0005](0005-pin-commits-and-trailers.md) | Pin commits, byte-preserving edits and trailers | Proposed | 2026-12-16 |
+| [0005](0005-pin-commits-and-trailers.md) | Pin commits, byte-preserving edits and trailers | Accepted | 2026-12-17 |
 | [0006](0006-notifications-are-best-effort.md) | Notifications are best effort | Accepted | 2026-12-08 |
 | [0007](0007-authentication-and-roles.md) | Authentication and roles | Accepted | 2026-11-30 |
 | [0008](0008-kubernetes-rest-client.md) | A small Kubernetes REST client, one get and watch per wait | Accepted | 2026-12-06 |
