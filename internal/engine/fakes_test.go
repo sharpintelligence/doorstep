@@ -42,7 +42,8 @@ type enteredKey struct {
 }
 
 type fakeStore struct {
-	clock *clocktest.Clock
+	pinReadErr error
+	clock      *clocktest.Clock
 
 	mu           sync.Mutex
 	nextID       core.DeploymentID
@@ -152,6 +153,9 @@ func (s *fakeStore) recorded() []engine.Transition {
 func (s *fakeStore) PinPullRequest(_ context.Context, id core.DeploymentID) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.pinReadErr != nil {
+		return 0, s.pinReadErr
+	}
 	number := 0
 	for _, note := range s.notes {
 		if note.id == id && note.data["step"] == string(core.NotePinMerge) {

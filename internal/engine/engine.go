@@ -263,35 +263,46 @@ func (e *Engine) cleanUpIfStopped(ctx context.Context, d core.Deployment) {
 		e.unstageStopped(ctx, current)
 		return
 	}
-	e.abandon(ctx, current)
+	e.reportStrayPin(ctx, current, e.abandon(ctx, current))
 }
 
-func (e *Engine) abandon(ctx context.Context, d core.Deployment) {
+// abandon closes the pin pull request of a stopped deployment. It returns why a
+// person must check the pin, once, or nothing.
+func (e *Engine) abandon(ctx context.Context, d core.Deployment) string {
 	if d.Digest == "" {
-		return
+		return ""
 	}
 	requested, err := e.store.PinPullRequest(ctx, d.ID)
-	if err == nil {
-		err = e.pins.Abandon(ctx, PinRequest{Deployment: d, Digest: d.Digest, PullRequest: requested})
+	if err != nil {
+		return e.strayPin(ctx, d, "the pin pull request of this deployment could not be looked up, so it was left alone: "+cleanReason(err.Error()))
 	}
+	err = e.pins.Abandon(ctx, PinRequest{Deployment: d, Digest: d.Digest, PullRequest: requested})
 	switch {
 	case err == nil:
 	case errors.Is(err, ErrNeedsAttention), errors.Is(err, ErrPinUnverified):
-		e.reportStrayPin(ctx, d, cleanReason(err.Error()))
+		return e.strayPin(ctx, d, cleanReason(err.Error()))
 	default:
 		e.logFor(d).WarnContext(ctx, "abandon pin", slog.String("error", err.Error()))
 	}
+	return ""
 }
 
-func (e *Engine) reportStrayPin(ctx context.Context, d core.Deployment, reason string) {
+func (e *Engine) strayPin(ctx context.Context, d core.Deployment, reason string) string {
 	first, err := e.store.RecordStrayPin(ctx, d.ID, reason)
 	if err != nil {
 		e.logFor(d).ErrorContext(ctx, "stray pin was not recorded, so it can be reported again", slog.String("error", err.Error()))
 	}
 	if !first && err == nil {
-		return
+		return ""
 	}
 	e.logFor(d).ErrorContext(ctx, "the pin of a stopped deployment must be checked by a person", slog.String("reason", reason))
+	return reason
+}
+
+func (e *Engine) reportStrayPin(ctx context.Context, d core.Deployment, reason string) {
+	if reason == "" {
+		return
+	}
 	d.FailureReason = reason
 	e.notify(ctx, core.NotificationDeployFailed, d, "The deployment was "+string(d.State)+", but its pin must be checked.")
 }

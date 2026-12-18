@@ -124,3 +124,47 @@ func TestACancelledPinIsReportedOnce(t *testing.T) {
 		})
 	}
 }
+
+func failureReports(h *harness) []core.Notification {
+	var reports []core.Notification
+	for _, n := range h.notifier.all() {
+		if n.Kind == core.NotificationDeployFailed {
+			reports = append(reports, n)
+		}
+	}
+	return reports
+}
+
+func TestAPinThatFailsIsReportedOnceWithItsStrayPin(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness()
+	d := h.store.add(in(core.StatePinning, deploy()))
+	h.pins.abandonErr = fmt.Errorf("abc is on deploy/ntfy: %w", engine.ErrNeedsAttention)
+	h.pins.pinFn = func(context.Context, int, engine.PinRequest) (engine.PinResult, error) {
+		return engine.PinResult{}, fmt.Errorf("branch protection: %w", engine.ErrPermanent)
+	}
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	reports := failureReports(h)
+	if len(reports) != 1 || !strings.Contains(reports[0].Message, "abc is on deploy/ntfy") {
+		t.Errorf("reports = %+v, abandoned %d, state %s, want one that also names the stray pin", reports, len(h.pins.abandoned()), h.store.deployment(d.ID).State)
+	}
+}
+
+func TestAPinThatCannotBeLookedUpIsReported(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness()
+	started := h.clock.Now()
+	cancelled := in(core.StateCancelled, deploy())
+	cancelled.StartedAt = &started
+	d := h.store.add(cancelled)
+	h.store.pinReadErr = errors.New("database is down")
+	h.engine(t).Cancelled(t.Context(), d.ID)
+	reports := failureReports(h)
+	if len(reports) != 1 || !strings.Contains(reports[0].Deployment.FailureReason, "database is down") || len(h.pins.abandoned()) != 0 {
+		t.Errorf("reports = %+v, abandoned = %+v, want one report and nothing abandoned blindly", reports, h.pins.abandoned())
+	}
+}
