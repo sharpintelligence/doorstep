@@ -35,12 +35,16 @@ type Transition struct {
 	LeaseHolder    string
 }
 
+// PinRequest asks for a pin. PullRequest is the one whose merge was requested before, if any, and MergeRequested is called
+// with the number of each before its merge is requested, which fails when it fails.
 type PinRequest struct {
-	Deployment core.Deployment
-	Digest     core.Digest
-	Blocks     []core.Digest
-	Unblocks   []core.Digest
-	Repin      bool
+	PullRequest    int
+	MergeRequested func(ctx context.Context, number int) error
+	Deployment     core.Deployment
+	Digest         core.Digest
+	Blocks         []core.Digest
+	Unblocks       []core.Digest
+	Repin          bool
 }
 
 type PinResult struct {
@@ -71,6 +75,8 @@ type DeploymentStore interface {
 	StagingRun(ctx context.Context, id core.DeploymentID) (core.StagingRun, error)
 	ListGateResults(ctx context.Context, id core.DeploymentID) ([]core.GateResult, error)
 	StagingLocations(ctx context.Context, finishedWithin time.Duration) ([]core.StagingLocation, error)
+	PinPullRequest(ctx context.Context, id core.DeploymentID) (int, error)
+	RecordStrayPin(ctx context.Context, id core.DeploymentID, message string) (bool, error)
 	RecordNote(ctx context.Context, id core.DeploymentID, leaseHolder, message string, data json.RawMessage) error
 }
 

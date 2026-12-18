@@ -28,6 +28,7 @@ func TestNotificationKinds(t *testing.T) {
 		{kind: NotificationDeploySkipped, deploy: true},
 		{kind: NotificationLockChanged, lock: true, byDefault: true},
 		{kind: NotificationLockReminder, lock: true, byDefault: true},
+		{kind: NotificationMergeMisplaced, byDefault: true},
 	}
 
 	var covered []NotificationKind
@@ -123,6 +124,10 @@ func TestNotificationValidate(t *testing.T) {
 		{name: "lock acquired", n: Notification{Kind: NotificationLockChanged, Target: target, Lock: lock(), LockChange: LockAcquired}},
 		{name: "lock released", n: Notification{Kind: NotificationLockChanged, Target: target, Lock: lock(), LockChange: LockReleased}},
 		{name: "lock reminder", n: Notification{Kind: NotificationLockReminder, Target: target, Lock: lock()}},
+		{name: "misplaced merge", n: Notification{Kind: NotificationMergeMisplaced, Target: target, Merge: &MisplacedMerge{PullRequest: 7}}},
+		{name: "misplaced merge without a merge", n: Notification{Kind: NotificationMergeMisplaced, Target: target}, wantErr: []string{"merge.misplaced notification needs a merge"}},
+		{name: "misplaced merge with a lock", n: Notification{Kind: NotificationMergeMisplaced, Target: target, Lock: lock(), Merge: &MisplacedMerge{PullRequest: 7}}, wantErr: []string{"must not carry a deployment or a lock"}},
+		{name: "lock reminder with a merge", n: Notification{Kind: NotificationLockReminder, Target: target, Lock: lock(), Merge: &MisplacedMerge{PullRequest: 7}}, wantErr: []string{"lock.reminder notification must not carry a merge"}},
 		{
 			name:    "unknown kind",
 			n:       Notification{Kind: "deploy.exploded", Target: target, Deployment: deploy()},

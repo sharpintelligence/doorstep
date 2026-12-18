@@ -202,7 +202,21 @@ func (e *Engine) writePin(ctx context.Context, d core.Deployment, repin bool) (P
 		return PinResult{}, fmt.Errorf("read pending block trailers: %w", err)
 	}
 	trailers = core.BlockTrailers{Blocks: trailers.Blocks, Unblocks: trailers.Unblocks}
-	res, err := e.pins.Pin(ctx, PinRequest{Deployment: d, Digest: d.Digest, Blocks: trailers.Blocks, Unblocks: trailers.Unblocks, Repin: repin})
+	requested, err := e.store.PinPullRequest(ctx, d.ID)
+	if err != nil {
+		return PinResult{}, err
+	}
+	res, err := e.pins.Pin(ctx, PinRequest{
+		Deployment: d, Digest: d.Digest, Blocks: trailers.Blocks, Unblocks: trailers.Unblocks, Repin: repin, PullRequest: requested,
+		MergeRequested: func(ctx context.Context, number int) error {
+			if number == requested {
+				return nil
+			}
+			requested = number
+			data := fmt.Appendf(nil, `{"step":%q,"pull_request":%d}`, core.NotePinMerge, number)
+			return e.store.RecordNote(ctx, d.ID, e.leaseHolder, fmt.Sprintf("merging pin pull request #%d", number), data)
+		},
+	})
 	if err != nil {
 		return PinResult{}, err
 	}
@@ -585,8 +599,9 @@ func (e *Engine) retryUntilDeadline(ctx context.Context, d core.Deployment, limi
 		return d, Result{}, fmt.Errorf("%s: %w", action, cause)
 	}
 	return e.fail(ctx, d, Failure{
-		Class:  core.FailureTransient,
-		Reason: fmt.Sprintf("%s: gave up after %s: %v", action, limit, cause),
+		Class:   core.FailureTransient,
+		Reason:  fmt.Sprintf("%s: gave up after %s: %v", action, limit, cause),
+		KeepPin: errors.Is(cause, ErrPinUnverified),
 	})
 }
 

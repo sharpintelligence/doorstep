@@ -23,6 +23,7 @@ const (
 	NotificationDeploySkipped    NotificationKind = "deploy.skipped"
 	NotificationLockChanged      NotificationKind = "lock.changed"
 	NotificationLockReminder     NotificationKind = "lock.reminder"
+	NotificationMergeMisplaced   NotificationKind = "merge.misplaced"
 )
 
 func NotificationKinds() []NotificationKind {
@@ -38,6 +39,7 @@ func NotificationKinds() []NotificationKind {
 		NotificationDeploySkipped,
 		NotificationLockChanged,
 		NotificationLockReminder,
+		NotificationMergeMisplaced,
 	}
 }
 
@@ -50,6 +52,7 @@ func DefaultNotificationKinds() []NotificationKind {
 		NotificationDeployRolledBack,
 		NotificationLockChanged,
 		NotificationLockReminder,
+		NotificationMergeMisplaced,
 	}
 }
 
@@ -70,7 +73,7 @@ func (k NotificationKind) Valid() bool {
 }
 
 func (k NotificationKind) IsDeploy() bool {
-	return k.Valid() && !k.IsLock()
+	return k.Valid() && !k.IsLock() && k != NotificationMergeMisplaced
 }
 
 func (k NotificationKind) IsLock() bool {
@@ -92,6 +95,18 @@ func (c LockChange) Valid() bool {
 	return slices.Contains(LockChanges(), c)
 }
 
+// MisplacedMerge is a delegated merge that landed on another branch than the one it was checked for, or, with
+// ExpectedBase and ActualBase, on another commit of it. Without an ActualBranch it is not known whether the pull request
+// was merged, or where.
+type MisplacedMerge struct {
+	PullRequest    int
+	Commit         Commit
+	ExpectedBranch string
+	ActualBranch   string
+	ExpectedBase   string
+	ActualBase     string
+}
+
 type Notification struct {
 	Kind       NotificationKind
 	Target     Target
@@ -99,6 +114,7 @@ type Notification struct {
 	RollbackOf *Deployment
 	Lock       *Lock
 	LockChange LockChange
+	Merge      *MisplacedMerge
 	Actor      string
 	Message    string
 	OccurredAt time.Time
@@ -109,10 +125,16 @@ func (n Notification) Validate() error {
 		return fmt.Errorf("%w: %q", ErrUnknownNotificationKind, n.Kind)
 	}
 	errs := []error{n.Target.Validate()}
-	if n.Kind.IsDeploy() {
+	switch {
+	case n.Kind.IsDeploy():
 		errs = append(errs, n.validateDeployment()...)
-	} else {
+	case n.Kind.IsLock():
 		errs = append(errs, n.validateLock()...)
+	default:
+		errs = append(errs, n.validateMerge()...)
+	}
+	if n.Merge != nil && n.Kind != NotificationMergeMisplaced {
+		errs = append(errs, fmt.Errorf("%s notification must not carry a merge", n.Kind))
 	}
 	return errors.Join(errs...)
 }
@@ -143,6 +165,17 @@ func (n Notification) validateDeployment() []error {
 		if n.RollbackOf.Target != n.Target {
 			errs = append(errs, fmt.Errorf("rolled back deployment target %s does not match notification target %s", n.RollbackOf.Target, n.Target))
 		}
+	}
+	return errs
+}
+
+func (n Notification) validateMerge() []error {
+	var errs []error
+	if n.Deployment != nil || n.RollbackOf != nil || n.Lock != nil || n.LockChange != "" {
+		errs = append(errs, fmt.Errorf("%s notification must not carry a deployment or a lock", n.Kind))
+	}
+	if n.Merge == nil {
+		errs = append(errs, fmt.Errorf("%s notification needs a merge", n.Kind))
 	}
 	return errs
 }

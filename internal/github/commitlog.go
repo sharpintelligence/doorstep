@@ -10,9 +10,15 @@ import (
 
 const MaxPathCommits = 100
 
+// CommitInfo describes a commit. AuthorID, CommitterID and CommitterLogin are the accounts GitHub matches to the
+// commit's email addresses, which anyone can write, so they prove nothing unless Verified is true: then the committer signed it.
 type CommitInfo struct {
-	SHA     string
-	Message string
+	SHA            string
+	Message        string
+	AuthorID       int64
+	CommitterID    int64
+	CommitterLogin string
+	Verified       bool
 }
 
 func (r *Repo) ListCommits(ctx context.Context, ref, path string, limit int) ([]CommitInfo, error) {
