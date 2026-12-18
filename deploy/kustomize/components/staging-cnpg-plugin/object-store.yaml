@@ -1,0 +1,15 @@
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: staging-backups
+spec:
+  configuration:
+    destinationPath: s3://example-backups/
+    endpointURL: https://s3.example.internal:9000
+    s3Credentials:
+      accessKeyId:
+        name: staging-backup-reader
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: staging-backup-reader
+        key: ACCESS_SECRET_KEY

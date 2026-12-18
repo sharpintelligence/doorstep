@@ -33,6 +33,25 @@ func newRootCommand(stdout, stderr io.Writer, lookupEnv LookupEnv) *cobra.Comman
 	root.AddCommand(
 		newVersionCommand(),
 		newServeCommand(lookupEnv),
+		newMigrateCommand(lookupEnv),
+		newTokenCommand(lookupEnv, osUsername),
+		newSessionCommand(lookupEnv, osUsername),
+		newImageCommand(lookupEnv),
+		newConfigCommand(lookupEnv),
+		newLockCommand(lookupEnv),
+		newUnlockCommand(lookupEnv),
+		newLocksCommand(lookupEnv),
+		newDeployCommand(lookupEnv),
+		newCancelCommand(lookupEnv),
+		newDeploymentsCommand(lookupEnv),
+		newDeploymentCommand(lookupEnv),
+		newQueueCommand(lookupEnv),
+		newRollbackCommand(lookupEnv),
+		newBlockCommand(lookupEnv),
+		newUnblockCommand(lookupEnv),
+		newBlocksCommand(lookupEnv),
+		newNotifyCommand(lookupEnv),
+		newArgoCDCommand(lookupEnv),
 	)
 	return root
 }

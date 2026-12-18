@@ -157,7 +157,7 @@ func TestHandler(t *testing.T) {
 			s.shuttingDown.Store(tt.shuttingDown)
 
 			rec := httptest.NewRecorder()
-			s.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, http.NoBody))
+			s.handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, http.NoBody))
 
 			if rec.Code != tt.wantCode {
 				t.Fatalf("status = %d, want %d (body %q)", rec.Code, tt.wantCode, rec.Body.String())
@@ -208,9 +208,48 @@ func TestNewCopiesChecks(t *testing.T) {
 	checks["late"] = failing("added after New")
 
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", http.NoBody))
+	s.handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", http.NoBody))
 	if rec.Code != http.StatusOK {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+}
+
+func TestRoutes(t *testing.T) {
+	t.Parallel()
+
+	routes := map[string]http.Handler{
+		"GET /metrics": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "custom") }),
+		"GET /boom":    http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }),
+	}
+	tests := []struct {
+		name     string
+		routes   map[string]http.Handler
+		method   string
+		path     string
+		wantCode int
+		wantBody string
+	}{
+		{name: "mounted route served", routes: routes, method: http.MethodGet, path: "/metrics", wantCode: http.StatusOK, wantBody: "custom"},
+		{name: "route method restricted", routes: routes, method: http.MethodPost, path: "/metrics", wantCode: http.StatusMethodNotAllowed},
+		{name: "route not mounted without routes", method: http.MethodGet, path: "/metrics", wantCode: http.StatusNotFound},
+		{name: "healthz still served", routes: routes, method: http.MethodGet, path: "/healthz", wantCode: http.StatusOK},
+		{name: "readyz still served", routes: routes, method: http.MethodGet, path: "/readyz", wantCode: http.StatusOK},
+		{name: "route panics are recovered", routes: routes, method: http.MethodGet, path: "/boom", wantCode: http.StatusInternalServerError},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := New(Options{Routes: tt.routes})
+			rec := httptest.NewRecorder()
+			s.handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, http.NoBody))
+			if rec.Code != tt.wantCode {
+				t.Errorf("status = %d, want %d", rec.Code, tt.wantCode)
+			}
+			if tt.wantBody != "" && rec.Body.String() != tt.wantBody {
+				t.Errorf("body = %q, want %q", rec.Body.String(), tt.wantBody)
+			}
+		})
 	}
 }
 
@@ -259,7 +298,7 @@ func TestReadyzHidesCheckErrors(t *testing.T) {
 	})
 
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", http.NoBody))
+	s.handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", http.NoBody))
 
 	if strings.Contains(rec.Body.String(), "db.internal") {
 		t.Errorf("response leaks check error: %q", rec.Body.String())
@@ -301,7 +340,7 @@ func TestReadinessCache(t *testing.T) {
 
 			for _, offset = range tt.offsets {
 				rec := httptest.NewRecorder()
-				s.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", http.NoBody))
+				s.handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", http.NoBody))
 				if rec.Code != http.StatusServiceUnavailable {
 					t.Fatalf("status at %s = %d, want %d", offset, rec.Code, http.StatusServiceUnavailable)
 				}
@@ -330,7 +369,7 @@ func TestReadinessConcurrentProbesShareOneRun(t *testing.T) {
 	for range probes {
 		wg.Go(func() {
 			rec := httptest.NewRecorder()
-			s.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", http.NoBody))
+			s.handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", http.NoBody))
 			codes <- rec.Code
 		})
 	}
@@ -359,7 +398,7 @@ func TestReadinessSurvivesCancelledProbe(t *testing.T) {
 	cancel()
 
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/readyz", http.NoBody))
+	s.handler.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/readyz", http.NoBody))
 	if rec.Code != http.StatusOK {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusOK)
 	}
@@ -474,7 +513,9 @@ func TestLogRequests(t *testing.T) {
 
 	tests := []struct {
 		name      string
+		method    string
 		path      string
+		htmx      bool
 		handler   http.HandlerFunc
 		minLevel  slog.Level
 		wantLog   bool
@@ -533,12 +574,73 @@ func TestLogRequests(t *testing.T) {
 			minLevel: slog.LevelInfo,
 		},
 		{
+			name:     "metrics hidden at info",
+			path:     "/metrics",
+			handler:  func(http.ResponseWriter, *http.Request) {},
+			minLevel: slog.LevelInfo,
+		},
+		{
+			name:      "metrics logged at debug",
+			path:      "/metrics",
+			handler:   func(http.ResponseWriter, *http.Request) {},
+			minLevel:  slog.LevelDebug,
+			wantLog:   true,
+			wantLevel: "DEBUG",
+			wantCode:  http.StatusOK,
+		},
+		{
 			name:      "probe logged at debug",
 			path:      "/healthz",
 			handler:   func(http.ResponseWriter, *http.Request) {},
 			minLevel:  slog.LevelDebug,
 			wantLog:   true,
 			wantLevel: "DEBUG",
+			wantCode:  http.StatusOK,
+		},
+		{
+			name:     "static asset hidden at info",
+			method:   http.MethodGet,
+			path:     "/static/app.css",
+			handler:  func(http.ResponseWriter, *http.Request) {},
+			minLevel: slog.LevelInfo,
+		},
+		{
+			name:     "htmx poll hidden at info",
+			method:   http.MethodGet,
+			path:     "/apps/blog",
+			htmx:     true,
+			handler:  func(http.ResponseWriter, *http.Request) {},
+			minLevel: slog.LevelInfo,
+		},
+		{
+			name:      "htmx poll logged at debug",
+			method:    http.MethodGet,
+			path:      "/apps/blog",
+			htmx:      true,
+			handler:   func(http.ResponseWriter, *http.Request) {},
+			minLevel:  slog.LevelDebug,
+			wantLog:   true,
+			wantLevel: "DEBUG",
+			wantCode:  http.StatusOK,
+		},
+		{
+			name:      "page load logged at info",
+			method:    http.MethodGet,
+			path:      "/apps/blog",
+			handler:   func(http.ResponseWriter, *http.Request) {},
+			minLevel:  slog.LevelInfo,
+			wantLog:   true,
+			wantLevel: "INFO",
+			wantCode:  http.StatusOK,
+		},
+		{
+			name:      "htmx post logged at info",
+			path:      "/apps/blog/lock",
+			htmx:      true,
+			handler:   func(http.ResponseWriter, *http.Request) {},
+			minLevel:  slog.LevelInfo,
+			wantLog:   true,
+			wantLevel: "INFO",
 			wantCode:  http.StatusOK,
 		},
 	}
@@ -548,8 +650,15 @@ func TestLogRequests(t *testing.T) {
 			t.Parallel()
 			var logs lockedBuffer
 			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: tt.minLevel}))
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tt.path, http.NoBody)
+			method := tt.method
+			if method == "" {
+				method = http.MethodPost
+			}
+			req := httptest.NewRequestWithContext(t.Context(), method, tt.path, http.NoBody)
 			req.RemoteAddr = "192.0.2.1:1234"
+			if tt.htmx {
+				req.Header.Set("HX-Request", "true")
+			}
 			logRequests(logger, tt.handler).ServeHTTP(httptest.NewRecorder(), req)
 
 			out := logs.String()
@@ -566,7 +675,7 @@ func TestLogRequests(t *testing.T) {
 			want := map[string]any{
 				"msg":    "request",
 				"level":  tt.wantLevel,
-				"method": http.MethodPost,
+				"method": method,
 				"path":   tt.path,
 				"status": tt.wantCode,
 				"remote": "192.0.2.1:1234",
@@ -796,5 +905,34 @@ func TestRunServeError(t *testing.T) {
 	err := New(Options{}).Run(t.Context(), ln)
 	if !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("Run() = %v, want net.ErrClosed", err)
+	}
+}
+
+func TestRoutesRejectReservedPatterns(t *testing.T) {
+	t.Parallel()
+
+	handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	tests := []struct {
+		name    string
+		pattern string
+		wantMsg string
+	}{
+		{name: "healthz", pattern: "GET /healthz", wantMsg: `"GET /healthz" is reserved`},
+		{name: "readyz", pattern: "GET /readyz", wantMsg: `"GET /readyz" is reserved`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			defer func() {
+				v := recover()
+				msg, _ := v.(string)
+				if !strings.Contains(msg, tt.wantMsg) {
+					t.Errorf("panic = %v, want message containing %q", v, tt.wantMsg)
+				}
+			}()
+			New(Options{Routes: map[string]http.Handler{tt.pattern: handler}})
+			t.Error("New did not panic")
+		})
 	}
 }

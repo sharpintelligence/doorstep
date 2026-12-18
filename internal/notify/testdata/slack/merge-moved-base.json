@@ -1,0 +1,47 @@
+{
+  "text": "blog (prod): pull request #7 was merged onto a base it was not reviewed against, check it",
+  "attachments": [
+    {
+      "color": "#8B0000",
+      "fallback": "blog (prod): pull request #7 was merged onto a base it was not reviewed against, check it",
+      "blocks": [
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "*blog (prod)*: pull request #7 was merged onto a base it was not reviewed against, check it"
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Commit*\n<https://github.com/example-user/homelab/commit/89abcdef0123456789abcdef0123456789abcdef|example-user/homelab@89abcde>"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Merged into*\nmain"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Checked for*\nmain"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Merged onto*\n<https://github.com/example-user/homelab/commit/2222222222222222222222222222222222222222|example-user/homelab@2222222>"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Reviewed against*\n<https://github.com/example-user/homelab/commit/1111111111111111111111111111111111111111|example-user/homelab@1111111>"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Requested by*\ntoken:reviewer"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

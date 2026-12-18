@@ -30,10 +30,22 @@ linters:
     - usestdlibvars
   exclusions:
     rules:
+      - path: _test\.go$
+        text: "^G101: Potential hardcoded credentials"
+        linters:
+          - gosec
+      - path: ^internal/config/github\.go$
+        text: "^G101: Potential hardcoded credentials"
+        linters:
+          - gosec
       - path: ^internal/cli/cli\.go$
         text: "^Function `newRootCommand->newServeCommand->newServeCommand\\$1` should pass the context parameter$"
         linters:
           - contextcheck
+      - path: (_test\.go|^internal/auth/cookies\.go)$
+        text: "^G124: http.Cookie missing or has insecure Secure"
+        linters:
+          - gosec
   settings:
     depguard:
       rules:

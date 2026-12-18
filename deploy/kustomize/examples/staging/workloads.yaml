@@ -1,0 +1,27 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sample-report
+spec:
+  schedule: "0 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: report
+              image: registry.example.com/sample/report@sha256:1111111111111111111111111111111111111111111111111111111111111111
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sample-public
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: doorstep
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

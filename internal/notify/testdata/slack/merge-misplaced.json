@@ -1,0 +1,39 @@
+{
+  "text": "blog (prod): pull request #7 was merged into the wrong branch, manual action needed",
+  "attachments": [
+    {
+      "color": "#8B0000",
+      "fallback": "blog (prod): pull request #7 was merged into the wrong branch, manual action needed",
+      "blocks": [
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "*blog (prod)*: pull request #7 was merged into the wrong branch, manual action needed\nPull request #7 was retargeted during a delegated merge."
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Commit*\n<https://github.com/example-user/homelab/commit/89abcdef0123456789abcdef0123456789abcdef|example-user/homelab@89abcde>"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Merged into*\ndeploy/ntfy"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Checked for*\nmain"
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Requested by*\ntoken:reviewer"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

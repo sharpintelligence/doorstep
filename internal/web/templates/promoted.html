@@ -1,0 +1,11 @@
+{{define "pending-diff"}}
+{{if .Unavailable}}<p class="muted">GitHub could not be read, so the pending change is not shown. It is read again shortly.</p>
+{{else if not .Head}}<p class="muted"><code>{{.Branch}}</code> does not exist yet.</p>
+{{else if not .Carries.SHA}}<p class="muted">The head of <code>{{.Branch}}</code> names no <code>{{.Main}}</code> commit, so the pending change is not known.</p>
+{{else if and (not .Files) (not .Truncated)}}<p class="muted">Nothing pending: no file under <code>promote.paths</code> differs between {{template "link" (commitLink .Carries.Repository .Carries.SHA)}}, which <code>{{.Branch}}</code> carries, and the head of <code>{{.Main}}</code>.</p>
+{{else}}
+<p>Files under <code>promote.paths</code> that differ between {{template "link" (commitLink .Carries.Repository .Carries.SHA)}}, which <code>{{.Branch}}</code> carries, and {{template "link" (commitLink .Carries.Repository .MainHead)}}, the head of <code>{{.Main}}</code>:</p>
+<ul class="related">{{range .Files}}<li><code>{{.}}</code></li>{{end}}</ul>
+{{if .Truncated}}<p class="hint">The change is too large to list in full; compare the two commits on GitHub to see every file.</p>{{end}}
+{{end}}
+{{end}}
