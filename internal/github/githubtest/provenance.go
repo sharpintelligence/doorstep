@@ -68,10 +68,6 @@ func (r *Repo) SetPullDraft(number int, draft bool) {
 	r.updatePull(number, func(p *fakePull) { p.draft = draft })
 }
 
-func (r *Repo) SetPullBase(number int, base string) {
-	r.updatePull(number, func(p *fakePull) { p.base = base })
-}
-
 func (r *Repo) SetPullText(number int, title, body string) {
 	r.updatePull(number, func(p *fakePull) { p.title, p.body = title, body })
 }

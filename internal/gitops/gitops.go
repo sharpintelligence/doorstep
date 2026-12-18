@@ -71,7 +71,7 @@ func (w *Writer) Pin(ctx context.Context, req Request) (Result, error) {
 	}
 	repo, err := w.repos.Repo(ctx, req.Target.Owner, req.Target.Repo, github.WriteGitOps)
 	if err != nil {
-		return Result{}, err
+		return Result{}, req.unsettled(err)
 	}
 	var result Result
 	if req.Target.Mode == ModePullRequest {

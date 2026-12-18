@@ -65,6 +65,7 @@ type fakePull struct {
 	labels      []string
 	author      Account
 	draft       bool
+	events      []string
 
 	changedFiles  *int
 	heldTestMerge *string
@@ -327,6 +328,31 @@ func (r *Repo) SetPullHeadRepo(number int, fullName string) {
 	}
 }
 
+// SetPullBase retargets a pull request.
+func (r *Repo) SetPullBase(number int, base string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.pullLocked(number); p != nil && p.base != base {
+		p.base = base
+		p.events = append(p.events, "base_ref_changed")
+	}
+}
+
+func (r *Repo) handleIssueEvents(w http.ResponseWriter, req *http.Request) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.pullFromRequestLocked(req)
+	if p == nil {
+		WriteError(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	out := []map[string]string{}
+	for _, event := range p.events {
+		out = append(out, map[string]string{"event": event})
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) routeFakeRepos() {
 	routes := map[string]func(*Repo, http.ResponseWriter, *http.Request){
 		"GET /repos/{owner}/{repo}/contents/{path...}":           (*Repo).handleGetContents,
@@ -345,6 +371,7 @@ func (s *Server) routeFakeRepos() {
 		"GET /repos/{owner}/{repo}/commits/{sha}/pulls":          (*Repo).handleCommitPulls,
 		"GET /repos/{owner}/{repo}/compare/{basehead}":           (*Repo).handleCompare,
 		"GET /repos/{owner}/{repo}/activity":                     (*Repo).handleActivity,
+		"GET /repos/{owner}/{repo}/issues/{number}/events":       (*Repo).handleIssueEvents,
 		"GET /repos/{owner}/{repo}/pulls":                        (*Repo).handleListPulls,
 		"POST /repos/{owner}/{repo}/pulls":                       (*Repo).handleCreatePull,
 		"GET /repos/{owner}/{repo}/pulls/{number}":               (*Repo).handleGetPull,

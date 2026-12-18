@@ -228,6 +228,14 @@ func (s engineStore) RecordNote(ctx context.Context, id core.DeploymentID, lease
 	return s.store.RecordStepNote(ctx, id, store.StepNote{LeaseHolder: leaseHolder, Message: message, Data: data})
 }
 
+func (s engineStore) PinPullRequest(ctx context.Context, id core.DeploymentID) (int, error) {
+	return s.store.PinPullRequest(ctx, id)
+}
+
+func (s engineStore) RecordStrayPin(ctx context.Context, id core.DeploymentID, message string) (bool, error) {
+	return s.store.RecordStrayPin(ctx, id, message)
+}
+
 func (s engineStore) RetryState(ctx context.Context, id core.DeploymentID) (engine.RetryState, error) {
 	state, err := s.store.RetryState(ctx, id)
 	if err != nil {
@@ -404,6 +412,8 @@ func (p pinWriter) request(req engine.PinRequest) (gitops.Request, error) {
 		Blocks:           req.Blocks,
 		Unblocks:         req.Unblocks,
 		Repin:            req.Repin,
+		PullRequest:      req.PullRequest,
+		MergeRequested:   req.MergeRequested,
 	}, nil
 }
 
@@ -411,7 +421,10 @@ func classifyPinError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, gitops.ErrPullRequestTampered) {
+	switch {
+	case errors.Is(err, gitops.ErrMergeUnverified):
+		return fmt.Errorf("%w: %w", engine.ErrPinUnverified, err)
+	case errors.Is(err, gitops.ErrPullRequestTampered), errors.Is(err, gitops.ErrPullRequestMisplaced), errors.Is(err, gitops.ErrPullRequestRetargeted):
 		return fmt.Errorf("%w: %w", engine.ErrNeedsAttention, err)
 	}
 	permanent := []error{

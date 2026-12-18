@@ -56,4 +56,6 @@ const (
 	NoteTakeover    NoteStep = "takeover"
 	NoteArgoCD      NoteStep = "argocd"
 	NoteInterrupted NoteStep = "interrupted"
+	NotePinMerge    NoteStep = "pin_merge"
+	NotePinStray    NoteStep = "pin_stray"
 )
