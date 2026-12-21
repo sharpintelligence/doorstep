@@ -56,6 +56,13 @@ WHERE token_hash = $1
   AND revoked_at IS NULL
   AND (expires_at IS NULL OR expires_at > now())`
 
+const apiAccessRoleSQL = `
+SELECT role
+FROM api_tokens
+WHERE name = $1
+  AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > now())`
+
 const touchAPITokenSQL = `
 UPDATE api_tokens SET last_used_at = now()
 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '` + apiTokenTouchInterval + `')`
@@ -97,6 +104,19 @@ func (s *Store) FindAPITokenByHash(ctx context.Context, hash [32]byte) (APIToken
 		return APIToken{}, fmt.Errorf("find api token: %w", err)
 	}
 	return t, nil
+}
+
+// APITokenRole returns the role of a token that is neither revoked nor expired, or core.ErrNotFound. Names are never reused.
+func (s *Store) APITokenRole(ctx context.Context, name string) (core.Role, error) {
+	var role core.Role
+	err := s.db.QueryRow(ctx, apiAccessRoleSQL, name).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("active api token %s: %w", name, core.ErrNotFound)
+	}
+	if err != nil {
+		return "", fmt.Errorf("read role of api token %s: %w", name, err)
+	}
+	return role, nil
 }
 
 func (s *Store) TouchAPIToken(ctx context.Context, id int64) error {

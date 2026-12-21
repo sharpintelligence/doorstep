@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -142,6 +143,24 @@ func samples() []sample {
 	skipped.Actor = "doorstep"
 	skipped.Message = "No code changes since #41, which is already running. 1 file changed: README.md."
 
+	misplaced := n(core.NotificationMergeMisplaced)
+	misplaced.Actor = "token:reviewer"
+	misplaced.Message = "Pull request #7 was retargeted during a delegated merge."
+	misplaced.Merge = &core.MisplacedMerge{
+		PullRequest: 7, Commit: core.Commit{Repository: "example-user/homelab", SHA: testPinSHA}, ExpectedBranch: "main", ActualBranch: "deploy/ntfy",
+	}
+
+	movedBase := n(core.NotificationMergeMisplaced)
+	movedBase.Actor = "token:reviewer"
+	movedBase.Merge = &core.MisplacedMerge{
+		PullRequest: 7, Commit: core.Commit{Repository: "example-user/homelab", SHA: testPinSHA}, ExpectedBranch: "main", ActualBranch: "main",
+		ExpectedBase: strings.Repeat("1", 40), ActualBase: strings.Repeat("2", 40),
+	}
+
+	unconfirmed := n(core.NotificationMergeMisplaced)
+	unconfirmed.Actor = "token:reviewer"
+	unconfirmed.Merge = &core.MisplacedMerge{PullRequest: 7, Commit: core.Commit{Repository: "example-user/homelab"}, ExpectedBranch: "main"}
+
 	return []sample{
 		{"deploy-queued", withDeployment(core.NotificationDeployQueued, queued, nil)},
 		{"deploy-started", withDeployment(core.NotificationDeployStarted, baseDeployment(42, core.StateResolving), nil)},
@@ -159,6 +178,9 @@ func samples() []sample {
 		{"lock-acquired", withLock(core.NotificationLockChanged, core.LockAcquired, "")},
 		{"lock-released", withLock(core.NotificationLockChanged, core.LockReleased, "carol")},
 		{"lock-reminder", withLock(core.NotificationLockReminder, "", "")},
+		{"merge-misplaced", misplaced},
+		{"merge-unconfirmed", unconfirmed},
+		{"merge-moved-base", movedBase},
 	}
 }
 

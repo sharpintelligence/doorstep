@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -139,6 +140,21 @@ func New(opts Options) (*Dispatcher, error) {
 }
 
 func (d *Dispatcher) Notify(ctx context.Context, n core.Notification) {
+	d.send(ctx, n, d.targets(n.Target.App))
+}
+
+// NotifyTargets sends a notification to the named targets of its app only.
+func (d *Dispatcher) NotifyTargets(ctx context.Context, n core.Notification, names []string) {
+	var workers []*worker
+	for _, w := range d.routes[n.Target.App] {
+		if slices.Contains(names, w.sink.Name()) {
+			workers = append(workers, w)
+		}
+	}
+	d.send(ctx, n, workers)
+}
+
+func (d *Dispatcher) send(ctx context.Context, n core.Notification, workers []*worker) {
 	if n.OccurredAt.IsZero() {
 		n.OccurredAt = d.now()
 	}
@@ -154,7 +170,7 @@ func (d *Dispatcher) Notify(ctx context.Context, n core.Notification) {
 
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	for _, w := range d.targets(n.Target.App) {
+	for _, w := range workers {
 		if !w.sink.Accepts(n) {
 			continue
 		}
@@ -257,6 +273,7 @@ func clone(n core.Notification) core.Notification {
 		l.ExpiresAt = clonePointer(l.ExpiresAt)
 		n.Lock = &l
 	}
+	n.Merge = clonePointer(n.Merge)
 	return n
 }
 

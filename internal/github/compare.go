@@ -20,6 +20,11 @@ func (c Comparison) HeadContainsBase() bool {
 	return c == ComparisonAhead || c == ComparisonIdentical
 }
 
+// CompareFiles lists what merging head into base would bring, by commit ID.
+func (r *Repo) CompareFiles(ctx context.Context, base, head string) (FileComparison, error) {
+	return r.client.CompareFiles(ctx, r.owner, r.name, base, head)
+}
+
 func (r *Repo) Compare(ctx context.Context, base, head string) (Comparison, error) {
 	for _, sha := range []string{base, head} {
 		if !commitSHAPattern.MatchString(sha) {

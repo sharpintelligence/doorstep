@@ -26,6 +26,7 @@ func NotificationEvents() []string {
 		"deploy.skipped",
 		"lock.changed",
 		"lock.reminder",
+		"merge.misplaced",
 	}
 }
 
@@ -38,6 +39,7 @@ func DefaultNotificationEvents() []string {
 		"deploy.rolled_back",
 		"lock.changed",
 		"lock.reminder",
+		"merge.misplaced",
 	}
 }
 
@@ -146,6 +148,7 @@ func (c Catalog) Validate() error {
 	validateStagingBranches(&errs, c.Apps)
 	validatePromotedApplications(&errs, c.Apps)
 	validatePromoteOrder(&errs, c.Apps)
+	validateDelegatedMerge(&errs, c)
 	errs = append(errs, c.Auth.validate()...)
 	return errors.Join(errs...)
 }

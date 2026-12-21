@@ -223,3 +223,29 @@ func TestListAndRevokeAPITokens(t *testing.T) {
 		t.Errorf("reusing a revoked name error = %v, want ErrTokenExists", err)
 	}
 }
+
+func TestAPITokenRole(t *testing.T) {
+	t.Parallel()
+
+	st := storetest.Open(t)
+	live := newToken("reviewer")
+	live.Role = core.RoleViewer
+	mustCreateToken(t, st, live)
+	if role, err := st.APITokenRole(t.Context(), "reviewer"); err != nil || role != core.RoleViewer {
+		t.Errorf("APITokenRole = %q, %v, want viewer", role, err)
+	}
+	expiring := newToken("expiring")
+	expiring.TTL = time.Microsecond
+	mustCreateToken(t, st, expiring)
+	if _, err := st.RevokeAPIToken(t.Context(), "reviewer"); err != nil {
+		t.Fatalf("RevokeAPIToken: %v", err)
+	}
+	for _, name := range []string{"reviewer", "expiring", "unknown"} {
+		if role, err := st.APITokenRole(t.Context(), name); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("APITokenRole(%s) = %q, %v, want %v", name, role, err, core.ErrNotFound)
+		}
+	}
+	if _, err := st.CreateAPIToken(t.Context(), live); !errors.Is(err, store.ErrTokenExists) {
+		t.Errorf("recreating a revoked name = %v, want %v", err, store.ErrTokenExists)
+	}
+}

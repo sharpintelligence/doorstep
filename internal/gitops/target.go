@@ -1,6 +1,7 @@
 package gitops
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path"
@@ -69,6 +70,8 @@ type Request struct {
 	Blocks           []core.Digest
 	Unblocks         []core.Digest
 	Repin            bool
+	PullRequest      int
+	MergeRequested   func(ctx context.Context, number int) error
 }
 
 type Result struct {
