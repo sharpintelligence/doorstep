@@ -277,15 +277,18 @@ func (e *Engine) announceFailure(ctx context.Context, failed core.Deployment, f 
 		slog.Bool("rollback_eligible", rollbackEligible(f, decision)),
 		slog.String("reason", f.Reason),
 	)
+	stray := ""
 	if f.Stage == core.StatePinning && !f.KeepPin {
-		e.abandon(ctx, failed)
+		if reason := e.abandon(ctx, failed); reason != "" {
+			stray = "its pin must be checked: " + reason
+		}
 	}
 	outcome := OutcomeFailed
 	if failed.Kind == core.KindRollback {
 		outcome = OutcomeRollbackFailed
 	}
 	e.metrics.DeploymentFinished(failed.Target.App, outcome, runDuration(failed))
-	e.notify(ctx, core.NotificationDeployFailed, failed, joinSentences(finalMessage(f, decision), rollback))
+	e.notify(ctx, core.NotificationDeployFailed, failed, joinSentences(joinSentences(finalMessage(f, decision), rollback), stray))
 }
 
 func rollbackEligible(f Failure, decision Decision) bool {

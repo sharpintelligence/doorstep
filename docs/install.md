@@ -36,7 +36,7 @@ Create one App (account or organization **Settings → Developer settings → Gi
   | Permission | Access | Why |
   | --- | --- | --- |
   | Contents | Read and write | write pins to the GitOps repo; for [promoted apps](promoted-apps.md), create `deploy/<app>` branches and write commits to them; read branches and compare commits |
-  | Pull requests | Read and write | `pull_request` deploy mode; read labels for `migrations.labels`; list open pull requests in the GitOps repo for [promoted apps](promoted-apps.md#pull-requests-and-blocks) |
+  | Pull requests | Read and write | `pull_request` deploy mode; [delegated merges](promoted-apps.md#merge-through-an-approver); read labels for `migrations.labels`; list open pull requests in the GitOps repo for [promoted apps](promoted-apps.md#pull-requests-and-blocks) |
   | Checks | Read | CI results |
   | Commit statuses | Read and write | CI results; gate statuses `doorstep/<app>/<phase>/<gate>`; `doorstep/<app>/blocked` on GitOps pull requests for promoted apps |
   | Deployments | Read and write | GitHub deployments per app |
@@ -197,7 +197,7 @@ Roles, each including the ones above it:
 | `deployer` | deploy, cancel, roll back, block, lock |
 | `admin` | manage API tokens in the UI |
 
-A merge is the approval: deploys from merges need no role, and no role can deploy an unmerged commit.
+A merge is the approval: deploys from merges need no role, and no role can deploy or merge an unmerged commit. Only a token you list as an [approver](promoted-apps.md#merge-through-an-approver) can have doorstep merge a pull request.
 
 API tokens for CI and the CLI are created against the database, so there is no bootstrap password:
 

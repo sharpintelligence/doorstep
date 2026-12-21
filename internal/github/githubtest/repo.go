@@ -48,6 +48,7 @@ type fakeCommit struct {
 	files     map[string][]byte
 	seq       int
 	committed time.Time
+	identity  *CommitIdentity
 }
 
 type fakePull struct {
@@ -62,6 +63,12 @@ type fakePull struct {
 	headSHA     string
 	headRepo    string
 	labels      []string
+	author      Account
+	draft       bool
+	events      []string
+
+	changedFiles  *int
+	heldTestMerge *string
 }
 
 type rejection struct {
@@ -87,6 +94,9 @@ type Repo struct {
 	mergeableState  string
 	requireUpToDate bool
 	matchingLimit   int
+	activity        map[string][]branchUpdate
+	testMerges      map[string]string
+	failPullReads   bool
 }
 
 func (s *Server) AddRepo(owner, name string, installationID int64) *Repo {
@@ -318,6 +328,31 @@ func (r *Repo) SetPullHeadRepo(number int, fullName string) {
 	}
 }
 
+// SetPullBase retargets a pull request.
+func (r *Repo) SetPullBase(number int, base string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.pullLocked(number); p != nil && p.base != base {
+		p.base = base
+		p.events = append(p.events, "base_ref_changed")
+	}
+}
+
+func (r *Repo) handleIssueEvents(w http.ResponseWriter, req *http.Request) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.pullFromRequestLocked(req)
+	if p == nil {
+		WriteError(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	out := []map[string]string{}
+	for _, event := range p.events {
+		out = append(out, map[string]string{"event": event})
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) routeFakeRepos() {
 	routes := map[string]func(*Repo, http.ResponseWriter, *http.Request){
 		"GET /repos/{owner}/{repo}/contents/{path...}":           (*Repo).handleGetContents,
@@ -335,6 +370,8 @@ func (s *Server) routeFakeRepos() {
 		"GET /repos/{owner}/{repo}/commits/{sha}":                (*Repo).handleGetCommit,
 		"GET /repos/{owner}/{repo}/commits/{sha}/pulls":          (*Repo).handleCommitPulls,
 		"GET /repos/{owner}/{repo}/compare/{basehead}":           (*Repo).handleCompare,
+		"GET /repos/{owner}/{repo}/activity":                     (*Repo).handleActivity,
+		"GET /repos/{owner}/{repo}/issues/{number}/events":       (*Repo).handleIssueEvents,
 		"GET /repos/{owner}/{repo}/pulls":                        (*Repo).handleListPulls,
 		"POST /repos/{owner}/{repo}/pulls":                       (*Repo).handleCreatePull,
 		"GET /repos/{owner}/{repo}/pulls/{number}":               (*Repo).handleGetPull,
@@ -719,24 +756,9 @@ func (r *Repo) handleCompare(w http.ResponseWriter, req *http.Request) {
 	for _, c := range ahead[:min(len(ahead), perPage)] {
 		commits = append(commits, commitJSON(c))
 	}
-	files := []any{}
-	for _, name := range slices.Sorted(maps.Keys(head.files)) {
-		before, existed := mergeBase.files[name]
-		switch {
-		case !existed:
-			files = append(files, map[string]string{"filename": name, "status": "added"})
-		case !bytes.Equal(before, head.files[name]):
-			files = append(files, map[string]string{"filename": name, "status": "modified"})
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(mergeBase.files)) {
-		if _, kept := head.files[name]; !kept {
-			files = append(files, map[string]string{"filename": name, "status": "removed"})
-		}
-	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"status":            status,
-		"files":             files,
+		"files":             diffFiles(mergeBase.files, head.files),
 		"ahead_by":          len(ahead),
 		"behind_by":         len(r.ancestorsLocked(base)) - len(r.ancestorsLocked(mergeBase)),
 		"total_commits":     len(ahead),
@@ -796,7 +818,13 @@ func commitJSON(c *fakeCommit) map[string]any {
 	for _, p := range c.parents {
 		parents = append(parents, map[string]string{"sha": p})
 	}
-	return map[string]any{"sha": c.sha, "commit": map[string]string{"message": c.message}, "parents": parents}
+	details := map[string]any{"message": c.message}
+	out := map[string]any{"sha": c.sha, "commit": details, "parents": parents}
+	if c.identity != nil {
+		out["author"], out["committer"] = c.identity.Author, c.identity.Committer
+		details["verification"] = map[string]bool{"verified": c.identity.Verified}
+	}
+	return out
 }
 
 func (r *Repo) handleListPulls(w http.ResponseWriter, req *http.Request) {
@@ -879,6 +907,10 @@ func (r *Repo) handleCreatePull(w http.ResponseWriter, req *http.Request) {
 func (r *Repo) handleGetPull(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.failPullReads {
+		WriteError(w, http.StatusBadGateway, "Bad Gateway")
+		return
+	}
 	p := r.pullFromRequestLocked(req)
 	if p == nil {
 		WriteError(w, http.StatusNotFound, "Not Found")
@@ -970,11 +1002,7 @@ func (r *Repo) handleMergePull(w http.ResponseWriter, req *http.Request) {
 		message += "\n\n" + body.CommitMessage
 	}
 	c := r.newCommitLocked(message, []string{base}, tree)
-	r.branches[p.base] = c.sha
-	p.headSHA = head
-	p.state = "closed"
-	p.merged = true
-	p.mergeCommit = c.sha
+	r.finishMergeLocked(p, head, c)
 	WriteJSON(w, http.StatusOK, map[string]any{"sha": c.sha, "merged": true, "message": "Pull Request successfully merged"})
 }
 
@@ -1026,8 +1054,17 @@ func (r *Repo) pullJSONLocked(p *fakePull) map[string]any {
 	if p.headRepo != "" {
 		headRepo = map[string]string{"full_name": p.headRepo}
 	}
-	return map[string]any{
+	changedFiles := 0
+	if mergeBase, tip := r.mergeBaseLocked(base, head), r.commits[head]; mergeBase != nil && tip != nil {
+		changedFiles = len(diffFiles(mergeBase.files, tip.files))
+	}
+	if p.changedFiles != nil {
+		changedFiles = *p.changedFiles
+	}
+	out := map[string]any{
 		"number":           p.number,
+		"user":             p.author,
+		"draft":            p.draft,
 		"state":            p.state,
 		"merged":           p.merged,
 		"merged_at":        mergedAt,
@@ -1036,11 +1073,15 @@ func (r *Repo) pullJSONLocked(p *fakePull) map[string]any {
 		"title":            p.title,
 		"body":             p.body,
 		"html_url":         "https://github.test/" + r.FullName() + "/pull/" + strconv.Itoa(p.number),
-		"changed_files":    len(r.changedFilesLocked(base, head)),
+		"changed_files":    changedFiles,
 		"head":             map[string]any{"ref": p.head, "sha": head, "repo": headRepo},
 		"base":             map[string]any{"ref": p.base, "sha": base},
 		"labels":           labelsJSON(p.labels),
 	}
+	if p.state == "open" {
+		r.describeOpenPullLocked(p, out)
+	}
+	return out
 }
 
 func labelsJSON(labels []string) []map[string]string {
