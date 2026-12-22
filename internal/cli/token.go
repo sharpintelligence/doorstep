@@ -28,12 +28,8 @@ func newTokenCommand(lookupEnv LookupEnv, currentUser func() string) *cobra.Comm
 	admin.bindFlags(cmd.PersistentFlags())
 
 	withTokens := func(cmd *cobra.Command, fn func(ctx context.Context, tokens *auth.Tokens) error) error {
-		file, err := loadConfigFile(cmd.Flags().Changed, admin.configFlag, lookupEnv)
-		if err != nil {
-			return err
-		}
 		return admin.withRepository(cmd, func(ctx context.Context, repo auth.Repository, logger *slog.Logger) error {
-			return fn(ctx, auth.NewTokens(repo, logger, configuredTokens(file.Catalog())...))
+			return fn(ctx, auth.NewTokens(repo, logger))
 		})
 	}
 
@@ -91,7 +87,7 @@ func newTokenCommand(lookupEnv LookupEnv, currentUser func() string) *cobra.Comm
 				if err != nil {
 					return err
 				}
-				return printTokens(cmd.OutOrStdout(), list, tokens.IsConfigured)
+				return printTokens(cmd.OutOrStdout(), list)
 			})
 		},
 	}
@@ -122,7 +118,7 @@ func newTokenCommand(lookupEnv LookupEnv, currentUser func() string) *cobra.Comm
 	return cmd
 }
 
-func printTokens(out io.Writer, tokens []store.APIToken, configured func(name string) bool) error {
+func printTokens(out io.Writer, tokens []store.APIToken) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "NAME\tROLE\tCREATED\tEXPIRES\tLAST USED\tSTATE")
 	for _, t := range tokens {
@@ -132,8 +128,6 @@ func printTokens(out io.Writer, tokens []store.APIToken, configured func(name st
 			state = "revoked"
 		case t.Expired:
 			state = "expired"
-		case configured(t.Name):
-			state = "shadowed by api_tokens"
 		}
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
 			t.Name, t.Role, formatTime(&t.CreatedAt, "-"), formatTime(t.ExpiresAt, "never"), formatTime(t.LastUsedAt, "never"), state)

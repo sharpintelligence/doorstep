@@ -12,7 +12,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0004](0004-freeze-locks.md) | Freeze locks stop new deploys, not recovery | Accepted | 2026-12-05 |
 | [0005](0005-pin-commits-and-trailers.md) | Pin commits, byte-preserving edits and trailers | Accepted | 2026-12-17 |
 | [0006](0006-notifications-are-best-effort.md) | Notifications are best effort | Accepted | 2026-12-08 |
-| [0007](0007-authentication-and-roles.md) | Authentication and roles | Accepted | 2026-12-22 |
+| [0007](0007-authentication-and-roles.md) | Authentication and roles | Accepted | 2026-12-17 |
 | [0008](0008-kubernetes-rest-client.md) | A small Kubernetes REST client, one get and watch per wait | Accepted | 2026-12-06 |
 | [0009](0009-blocks-in-postgres-mirrored-to-git.md) | Blocks live in Postgres and are mirrored to git | Accepted | 2026-12-06 |
 | [0010](0010-webhooks-and-polling-safety-net.md) | Webhooks plus a polling safety net | Accepted | 2026-12-05 |
@@ -34,8 +34,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0026](0026-promoted-app-versions-and-blocks.md) | A promoted app's version is the content of its paths | Accepted | 2026-12-06 |
 | [0027](0027-ephemeral-staging-before-the-prod-pin.md) | Ephemeral staging before the prod pin | Accepted | 2026-12-10 |
 | [0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md) | Promoted Compose stacks converge from their deploy branch | Accepted | 2026-12-11 |
-| [0029](0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md) | An allowlisted approver can merge into a promoted app's source branch | Accepted | 2026-12-22 |
-| [0030](0030-api-tokens-declared-by-hash-in-the-configuration.md) | API tokens declared by hash in the configuration | Accepted | 2026-12-22 |
+| [0029](0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md) | An allowlisted approver can merge into a promoted app's source branch | Accepted | 2026-12-17 |
 
 ## When to write one
 

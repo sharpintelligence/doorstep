@@ -1,7 +1,7 @@
 # 0029: An allowlisted approver can merge into a promoted app's source branch
 
 - Status: Accepted
-- Date: 2026-12-22
+- Date: 2026-12-17
 
 ## Context
 
@@ -27,7 +27,7 @@ Constraints:
 
 `delegated_merge.approvers` names API tokens. A caller must be on the list and its token must have exactly the role `viewer`; a listed token with a higher role is refused. A `viewer` can read and change nothing, so an approver can merge what passes the checks and cannot deploy, roll back, cancel, block, freeze or report a gate. No role implies approval: an admin who is not on the list is refused.
 
-Revoking the token takes effect at once on every replica: each request looks the token up in Postgres, and it is looked up again immediately before the merge. A revoked name cannot be used again. An approver may also be a token declared by hash in the configuration ([ADR 0030](0030-api-tokens-declared-by-hash-in-the-configuration.md)), which must have the role `viewer` there; deleting its hash file revokes it the same way, while rotating the file does not stop a request already in flight. Removing the approver from the configuration takes effect when doorstep restarts.
+Revoking the token takes effect at once on every replica: each request looks the token up in Postgres, and it is looked up again immediately before the merge. A revoked name cannot be used again. Removing the approver from the configuration takes effect when doorstep restarts.
 
 ### 3. doorstep verifies the pull request itself
 

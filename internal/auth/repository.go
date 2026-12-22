@@ -11,7 +11,6 @@ type Repository interface {
 	CreateAPIToken(ctx context.Context, t store.NewAPIToken) (store.APIToken, error)
 	FindAPITokenByHash(ctx context.Context, hash [32]byte) (store.APIToken, error)
 	TouchAPIToken(ctx context.Context, id int64) error
-	APITokenRole(ctx context.Context, name string) (core.Role, error)
 	ListAPITokens(ctx context.Context) ([]store.APIToken, error)
 	RevokeAPIToken(ctx context.Context, name string) (store.APIToken, error)
 

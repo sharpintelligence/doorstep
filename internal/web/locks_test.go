@@ -236,7 +236,7 @@ func TestTokensPageKeepsTheCreateFormInARail(t *testing.T) {
 		t.Errorf("token list at %d, create rail at %d; want the list then the rail holding the form", list, rail)
 	}
 	for _, want := range []string{
-		`<h2 id="tokens-heading">Tokens <span class="count">2</span></h2>`,
+		`<h2 id="tokens-heading">Tokens <span class="count">1</span></h2>`,
 		`<th scope="row"><code>ci</code></th>`,
 		`<td>` + chipHTML(roleNeutral, iconUser, "reporter") + `</td>`,
 		`<td><span class="muted">never</span></td>`,

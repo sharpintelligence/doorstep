@@ -1,7 +1,7 @@
 # 0007: Authentication and roles
 
 - Status: Accepted
-- Date: 2026-12-22
+- Date: 2026-12-17
 
 ## Context
 
@@ -14,7 +14,7 @@ The audience is homelab operators and small teams. Many run an OpenID Connect pr
 1. **Roles gate operating doorstep, not what ships.** Ordered roles `viewer < reporter < deployer < admin` (`core.Role`), checked with one comparison (`Role.Allows`). A viewer reads; a reporter may also post external gate reports ([ADR 0014](0014-external-gates-and-commit-status-mirror.md)); a deployer may also request a manual deploy or rollback, cancel a deployment and take or release a freeze; an admin may also administer API tokens. A webhook-triggered deploy of a merged commit needs no role, and no role can make doorstep deploy an unmerged commit or merge one. Merging is open only to the API tokens in `delegated_merge.approvers`, which must have the role `viewer` so that they can do nothing else, and only for pull requests doorstep has verified ([ADR 0029](0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md)). An approver decides what is merged, not when it deploys.
 2. **One sign-in provider per instance**: generic OIDC or GitHub, in the `auth` section, behind one `auth.IdentityProvider`. Configuring both is an error. With neither, only API tokens authenticate. Authentication cannot be turned off.
 3. **Deny by default.** Roles are mapped from groups and users in `auth.roles`, highest match wins, and `auth.default_role` is empty unless set, so signing in grants nothing on its own.
-4. **API tokens are random, hashed and administered from the CLI.** A token is `dsp_` plus 32 random bytes in base64url; only its SHA-256 is stored. `doorstep token create|list|revoke` uses the database directly, so there is no bootstrap credential. A token can instead be declared in the configuration by its hash alone ([ADR 0030](0030-api-tokens-declared-by-hash-in-the-configuration.md)).
+4. **API tokens are random, hashed and administered from the CLI.** A token is `dsp_` plus 32 random bytes in base64url; only its SHA-256 is stored. `doorstep token create|list|revoke` uses the database directly, so there is no bootstrap credential.
 5. **Server-side sessions in Postgres.** The cookie holds a random token; the database holds its hash and an identity snapshot with the role. Sessions have an absolute lifetime (`auth.session_ttl`, default 12 hours) and no refresh. The in-flight sign-in (state, nonce, PKCE verifier, return path) is a single-use database row.
 6. **Security attributes derive from one setting.** `server.public_url` must be `https` (or `http` on loopback); it sets the `__Host-` cookie names, the `Secure` flag, the redirect URI and the trusted origin for CSRF.
 7. **CSRF is enforced by the authenticator.** Session-authenticated unsafe requests must pass Go's `http.CrossOriginProtection` and present a per-session HMAC token. Bearer-token requests are exempt.
