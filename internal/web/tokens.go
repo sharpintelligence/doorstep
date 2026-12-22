@@ -19,9 +19,11 @@ type tokenForm struct {
 }
 
 type tokensView struct {
-	Tokens []store.APIToken
-	Roles  []core.Role
-	Form   tokenForm
+	Tokens     []store.APIToken
+	Configured []auth.ConfiguredTokenStatus
+	Shadowed   map[string]bool
+	Roles      []core.Role
+	Form       tokenForm
 }
 
 type tokenCreatedView struct {
@@ -39,7 +41,12 @@ func (h *Handler) renderTokens(w http.ResponseWriter, r *http.Request, status in
 		h.internalError(w, r, fmt.Errorf("list api tokens: %w", err))
 		return
 	}
-	p := h.newPage(r, "API tokens", "tokens", tokensView{Tokens: tokens, Roles: core.Roles(), Form: form})
+	configured := h.tokens.Configured(r.Context())
+	shadowed := make(map[string]bool, len(configured))
+	for _, c := range configured {
+		shadowed[c.Name] = true
+	}
+	p := h.newPage(r, "API tokens", "tokens", tokensView{Tokens: tokens, Configured: configured, Shadowed: shadowed, Roles: core.Roles(), Form: form})
 	p.Error = message
 	h.render(w, r, status, "tokens", p)
 }
@@ -72,6 +79,9 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrTokenExists):
 		h.renderTokens(w, r, http.StatusConflict, "A token named "+form.Name+" already exists. Pick another name or revoke the old token first.", form)
+		return
+	case errors.Is(err, auth.ErrTokenNameConfigured):
+		h.renderTokens(w, r, http.StatusConflict, "The name "+form.Name+" belongs to a token in the configuration file. Pick another name.", form)
 		return
 	case errors.Is(err, auth.ErrInvalidTokenName), errors.Is(err, core.ErrUnknownRole):
 		h.renderTokens(w, r, http.StatusBadRequest, err.Error(), form)

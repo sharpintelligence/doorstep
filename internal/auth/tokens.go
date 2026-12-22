@@ -12,16 +12,15 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/store"
 )
 
-const maxTokenName = 63
-
 var (
 	ErrUnauthenticated  = errors.New("unauthenticated")
-	ErrInvalidTokenName = errors.New("invalid token name")
+	ErrInvalidTokenName = core.ErrInvalidTokenName
 )
 
 type Tokens struct {
-	repo   Repository
-	logger *slog.Logger
+	repo       Repository
+	logger     *slog.Logger
+	configured []*configuredToken
 }
 
 type CreateTokenInput struct {
@@ -31,29 +30,23 @@ type CreateTokenInput struct {
 	By        Requester
 }
 
-func NewTokens(repo Repository, logger *slog.Logger) *Tokens {
+func NewTokens(repo Repository, logger *slog.Logger, configured ...ConfiguredToken) *Tokens {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Tokens{repo: repo, logger: logger}
+	return &Tokens{repo: repo, logger: logger, configured: newConfiguredTokens(configured)}
 }
 
 func ValidateTokenName(name string) error {
-	if name == "" || len(name) > maxTokenName {
-		return fmt.Errorf("%w: %q must be 1 to %d characters", ErrInvalidTokenName, name, maxTokenName)
-	}
-	for i, r := range name {
-		lowerAlnum := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
-		if !lowerAlnum && (i == 0 || (r != '.' && r != '_' && r != '-')) {
-			return fmt.Errorf("%w: %q must be lowercase letters, digits, '.', '_' and '-', starting with a letter or digit", ErrInvalidTokenName, name)
-		}
-	}
-	return nil
+	return core.ValidateTokenName(name)
 }
 
 func (t *Tokens) Create(ctx context.Context, in CreateTokenInput) (string, store.APIToken, error) {
 	var errs []error
 	errs = append(errs, ValidateTokenName(in.Name))
+	if t.configuredNamed(in.Name) != nil {
+		errs = append(errs, fmt.Errorf("%w: %q is in api_tokens", ErrTokenNameConfigured, in.Name))
+	}
 	if !in.Role.Valid() {
 		errs = append(errs, fmt.Errorf("%w %q", core.ErrUnknownRole, in.Role))
 	}
@@ -118,21 +111,36 @@ func (t *Tokens) Authenticate(ctx context.Context, raw string) (Principal, error
 	if !wellFormedToken(raw) {
 		return Principal{}, ErrUnauthenticated
 	}
-	token, err := t.repo.FindAPITokenByHash(ctx, hashSecret(raw))
-	if errors.Is(err, core.ErrNotFound) {
-		return Principal{}, ErrUnauthenticated
-	}
-	if err != nil {
+	hash := hashSecret(raw)
+	token, err := t.repo.FindAPITokenByHash(ctx, hash)
+	switch {
+	case err == nil && t.configuredNamed(token.Name) == nil:
+		if err := t.repo.TouchAPIToken(ctx, token.ID); err != nil {
+			t.logger.WarnContext(ctx, "recording api token use failed", slog.String("token", token.Name), slog.Any("error", err))
+		}
+		return Principal{
+			Actor:  core.Actor{Kind: core.ActorToken, ID: token.Name, Name: token.Name},
+			Role:   token.Role,
+			Method: MethodToken,
+		}, nil
+	case err != nil && !errors.Is(err, core.ErrNotFound):
 		return Principal{}, err
 	}
-	if err := t.repo.TouchAPIToken(ctx, token.ID); err != nil {
-		t.logger.WarnContext(ctx, "recording api token use failed", slog.String("token", token.Name), slog.Any("error", err))
+	if p, ok := t.authenticateConfigured(ctx, hash); ok {
+		return p, nil
 	}
-	return Principal{
-		Actor:  core.Actor{Kind: core.ActorToken, ID: token.Name, Name: token.Name},
-		Role:   token.Role,
-		Method: MethodToken,
-	}, nil
+	return Principal{}, ErrUnauthenticated
+}
+
+// APITokenRole returns the role of an active token, or core.ErrNotFound. A configured token is active while its hash file is valid.
+func (t *Tokens) APITokenRole(ctx context.Context, name string) (core.Role, error) {
+	if c := t.configuredNamed(name); c != nil {
+		if _, ok := t.configuredHash(ctx, c); ok {
+			return c.Role, nil
+		}
+		return "", fmt.Errorf("configured api token %s: %w", name, core.ErrNotFound)
+	}
+	return t.repo.APITokenRole(ctx, name)
 }
 
 func mustJSON(v map[string]any) json.RawMessage {

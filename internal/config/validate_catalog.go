@@ -149,6 +149,7 @@ func (c Catalog) Validate() error {
 	validatePromotedApplications(&errs, c.Apps)
 	validatePromoteOrder(&errs, c.Apps)
 	validateDelegatedMerge(&errs, c)
+	validateAPITokens(&errs, c.APITokens)
 	errs = append(errs, c.Auth.validate()...)
 	return errors.Join(errs...)
 }

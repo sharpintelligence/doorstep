@@ -14,7 +14,7 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/intake"
 )
 
-func (d *serveDeps) buildDelegatedMerges(ctx context.Context) (*delegatedmerge.Service, error) {
+func (d *serveDeps) buildDelegatedMerges(ctx context.Context, tokens delegatedmerge.Tokens) (*delegatedmerge.Service, error) {
 	if d.catalog.DelegatedMerge == nil || d.githubApp == nil {
 		return nil, nil
 	}
@@ -27,7 +27,7 @@ func (d *serveDeps) buildDelegatedMerges(ctx context.Context) (*delegatedmerge.S
 		GitHub:  d.githubApp,
 		Checks:  intake.LiveChecks{Source: intake.GitHub{Clients: d.githubApp}},
 		Audit:   d.store,
-		Tokens:  d.store,
+		Tokens:  tokens,
 		Alerts:  mergeAlerter{notifier: d.notifier, apps: d.catalog.Apps, now: time.Now},
 		Logger:  d.logger,
 	})

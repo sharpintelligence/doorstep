@@ -85,6 +85,14 @@ func validateDelegatedMerge(errs *[]error, c Catalog) {
 		return err
 	})
 	validatePatterns(r, "never_merge_paths", d.NeverMergePaths, MaxDelegatedNeverMergePaths)
+	for i, approver := range d.Approvers {
+		name, _ := strings.CutPrefix(approver, string(core.ActorToken)+":")
+		for _, t := range c.APITokens {
+			if t.Name == name && t.Role != string(core.RoleViewer) {
+				r.addf(fmt.Sprintf("approvers[%d]", i), "api_tokens gives %s the role %q; an approver must have the role %s", name, t.Role, core.RoleViewer)
+			}
+		}
+	}
 	if !slices.ContainsFunc(c.Apps, App.Promoted) {
 		r.addf("approvers", "needs at least one promoted app to merge pull requests for")
 	}

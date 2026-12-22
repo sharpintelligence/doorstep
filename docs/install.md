@@ -209,6 +209,8 @@ kubectl -n doorstep exec deploy/doorstep -- doorstep session revoke --user githu
 
 The token is printed once. Give each CI job its own token, and list it in the `reporters` of the external gates it may pass.
 
+A token that should never be seen, or that rotates, can instead be declared in [`api_tokens`](configuration.md#api_tokens) with only its SHA-256 in a mounted file.
+
 ## Check it works
 
 Merge a pull request in one of your apps. Its deploy should appear on the app's page in the UI and in `doorstep deployments <app>`, go through `resolving`, `pinning`, `syncing` and `verifying`, and leave a pin commit in the GitOps repository. Then `doorstep rollback <app>` should re-pin the previous digest and list a block in `doorstep blocks <app>`.

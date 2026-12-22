@@ -12,7 +12,7 @@
 <tr>
 <th scope="row"><code>{{.Name}}</code></th>
 <td>{{template "chip" roleChip .Role}}</td>
-<td>{{if .RevokedAt}}{{template "chip" flagChip "revoked"}}{{else if .Expired}}{{template "chip" flagChip "expired"}}{{else}}{{template "chip" flagChip "active"}}{{end}}</td>
+<td>{{if .RevokedAt}}{{template "chip" flagChip "revoked"}}{{else if .Expired}}{{template "chip" flagChip "expired"}}{{else if index $.Content.Shadowed .Name}}{{template "chip" flagChip "shadowed by configuration"}}{{else}}{{template "chip" flagChip "active"}}{{end}}</td>
 <td>{{with .LastUsedAt}}{{template "time" .}}{{else}}<span class="muted">never</span>{{end}}</td>
 <td>{{.CreatedBy}}, {{template "time" .CreatedAt}}</td>
 <td>{{with .ExpiresAt}}{{template "time" .}}{{else}}never{{end}}</td>
@@ -24,6 +24,25 @@
 </div>
 {{else}}
 <p class="muted">No API tokens yet. Create one for each machine that calls the API.</p>
+{{end}}
+{{if .Content.Configured}}
+<h3 id="configured-tokens-heading">From configuration <span class="count">{{len .Content.Configured}}</span></h3>
+<div class="table-scroll" role="region" aria-labelledby="configured-tokens-caption" tabindex="0">
+<table>
+<caption id="configured-tokens-caption">Tokens in api_tokens; each works while its hash file holds a valid hash</caption>
+<thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Hash file</th></tr></thead>
+<tbody>
+{{range .Content.Configured}}
+<tr>
+<th scope="row"><code>{{.Name}}</code></th>
+<td>{{template "chip" roleChip .Role}}</td>
+<td>{{if .Valid}}{{template "chip" flagChip "active"}}{{else}}{{template "chip" flagChip "no valid hash"}}{{end}}</td>
+<td><code>{{.SHA256File}}</code></td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</div>
 {{end}}
 </section>
 

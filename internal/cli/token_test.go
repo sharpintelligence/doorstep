@@ -245,3 +245,38 @@ func TestRunTokenRecordsActor(t *testing.T) {
 		t.Errorf("audit = %q, want %q", got, want)
 	}
 }
+
+func TestRunTokenCreateRefusesConfiguredName(t *testing.T) {
+	t.Parallel()
+
+	r, st := migratedDatabase(t)
+	path := writeConfig(t, "api_tokens:\n  - {name: reviewer, role: viewer, sha256_file: /nonexistent/reviewer.sha256}\n")
+	code, stdout, stderr := r.run("token", "create", "--config", path, "--name", "reviewer", "--role", "viewer")
+	if code == 0 || stdout != "" || !strings.Contains(stderr, "declared in the configuration") {
+		t.Errorf("token create = %d %q %q", code, stdout, stderr)
+	}
+	if list, err := st.ListAPITokens(t.Context()); err != nil || len(list) != 0 {
+		t.Errorf("tokens = %+v, %v", list, err)
+	}
+	r.mustRun("token", "create", "--config", path, "--name", "ci", "--role", "viewer")
+	r.mustRun("token", "create", "--name", "reviewer", "--role", "admin")
+	stdout, _ = r.mustRun("token", "list", "--config", path)
+	if !regexp.MustCompile(`(?m)^reviewer .*shadowed by api_tokens$`).MatchString(stdout) || !regexp.MustCompile(`(?m)^ci .*active$`).MatchString(stdout) {
+		t.Errorf("token list = %q", stdout)
+	}
+}
+
+func TestConfigValidateDoesNotReadTokenHashFiles(t *testing.T) {
+	t.Parallel()
+
+	path := writeConfig(t, authApp+"api_tokens:\n  - {name: reviewer, role: viewer, sha256_file: /nonexistent/reviewer.sha256}\n")
+	stdout, _ := cliRun{t: t}.mustRun("config", "validate", "--config", path)
+	if stdout != "ok: 1 apps, 0 notification targets\n" {
+		t.Errorf("config validate stdout = %q", stdout)
+	}
+	path = writeConfig(t, authApp+"api_tokens:\n  - {name: reviewer, role: root, sha256_file: reviewer.sha256}\n")
+	code, _, stderr := cliRun{t: t}.run("config", "validate", "--config", path)
+	if code != 1 || !strings.Contains(stderr, "api_tokens[0] (reviewer): role") || !strings.Contains(stderr, "sha256_file") {
+		t.Errorf("config validate = %d %q", code, stderr)
+	}
+}

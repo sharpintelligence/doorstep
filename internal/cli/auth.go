@@ -12,8 +12,9 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
 
-func newAuthService(cfg config.Config, a config.Auth, repo auth.Repository, lookupEnv LookupEnv, logger *slog.Logger) (*auth.Service, error) {
-	opts := auth.Options{Repository: repo, PublicURL: cfg.Server.PublicURL, SessionTTL: a.TTL(), Logger: logger}
+func newAuthService(cfg config.Config, catalog config.Catalog, repo auth.Repository, lookupEnv LookupEnv, logger *slog.Logger) (*auth.Service, error) {
+	a := catalog.Auth
+	opts := auth.Options{Repository: repo, PublicURL: cfg.Server.PublicURL, SessionTTL: a.TTL(), Logger: logger, ConfiguredTokens: configuredTokens(catalog)}
 	if !a.Enabled() {
 		return auth.New(opts)
 	}
@@ -52,6 +53,14 @@ func newAuthService(cfg config.Config, a config.Auth, repo auth.Repository, look
 	opts.Provider = provider
 	opts.Mapper = mapper
 	return auth.New(opts)
+}
+
+func configuredTokens(c config.Catalog) []auth.ConfiguredToken {
+	out := make([]auth.ConfiguredToken, 0, len(c.APITokens))
+	for _, t := range c.APITokens {
+		out = append(out, auth.ConfiguredToken{Name: t.Name, Role: core.Role(t.Role), SHA256File: t.SHA256File})
+	}
+	return out
 }
 
 func roleMapper(a config.Auth) (auth.RoleMapper, error) {
