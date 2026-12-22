@@ -134,20 +134,6 @@ func (r *fakeRepo) TouchAPIToken(context.Context, int64) error {
 	})
 }
 
-func (r *fakeRepo) APITokenRole(_ context.Context, name string) (core.Role, error) {
-	var role core.Role
-	err := r.do(func(s *fakeState) error {
-		for _, t := range s.tokens {
-			if t.Name == name && t.RevokedAt == nil && (t.ExpiresAt == nil || t.ExpiresAt.After(time.Now())) {
-				role = t.Role
-				return nil
-			}
-		}
-		return core.ErrNotFound
-	})
-	return role, err
-}
-
 func (r *fakeRepo) ListAPITokens(context.Context) ([]store.APIToken, error) {
 	var out []store.APIToken
 	err := r.do(func(s *fakeState) error {

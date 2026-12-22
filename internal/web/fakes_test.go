@@ -367,13 +367,12 @@ func (f *fakeAudit) ListAudit(_ context.Context, filter store.AuditFilter) ([]co
 }
 
 type fakeTokens struct {
-	mu         sync.Mutex
-	tokens     []store.APIToken
-	configured []auth.ConfiguredTokenStatus
-	created    []auth.CreateTokenInput
-	revoked    []string
-	createErr  error
-	revokeErr  error
+	mu        sync.Mutex
+	tokens    []store.APIToken
+	created   []auth.CreateTokenInput
+	revoked   []string
+	createErr error
+	revokeErr error
 }
 
 func (f *fakeTokens) Create(_ context.Context, in auth.CreateTokenInput) (string, store.APIToken, error) {
@@ -388,10 +387,6 @@ func (f *fakeTokens) Create(_ context.Context, in auth.CreateTokenInput) (string
 
 func (f *fakeTokens) List(context.Context) ([]store.APIToken, error) {
 	return f.tokens, nil
-}
-
-func (f *fakeTokens) Configured(context.Context) []auth.ConfiguredTokenStatus {
-	return f.configured
 }
 
 func (f *fakeTokens) Revoke(_ context.Context, name string, _ auth.Requester) error {

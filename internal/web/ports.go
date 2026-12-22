@@ -70,7 +70,6 @@ type Tokens interface {
 	Create(ctx context.Context, in auth.CreateTokenInput) (string, store.APIToken, error)
 	List(ctx context.Context) ([]store.APIToken, error)
 	Revoke(ctx context.Context, name string, by auth.Requester) error
-	Configured(ctx context.Context) []auth.ConfiguredTokenStatus
 }
 
 type Promotions interface {

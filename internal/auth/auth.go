@@ -25,8 +25,6 @@ type Options struct {
 	Mapper     RoleMapper
 	Logger     *slog.Logger
 	Now        func() time.Time
-
-	ConfiguredTokens []ConfiguredToken
 }
 
 type Service struct {
@@ -44,7 +42,7 @@ func New(opts Options) (*Service, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	tokens := NewTokens(opts.Repository, logger, opts.ConfiguredTokens...)
+	tokens := NewTokens(opts.Repository, logger)
 	a := &Authenticator{
 		repo:        opts.Repository,
 		tokens:      tokens,

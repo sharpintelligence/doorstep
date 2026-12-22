@@ -29,7 +29,6 @@ type File struct {
 	Notifications []Notification     `yaml:"notifications"`
 	Prometheus    []PrometheusServer `yaml:"prometheus"`
 	Apps          []App              `yaml:"apps"`
-	APITokens     []APIToken         `yaml:"api_tokens"`
 
 	DelegatedMerge *DelegatedMerge `yaml:"delegated_merge"`
 }
@@ -174,7 +173,7 @@ func (f File) Apply(base Config) Config {
 }
 
 func (f File) Catalog() Catalog {
-	c := Catalog{Notifications: slices.Clone(f.Notifications), Auth: f.Auth.withDefaults(), DelegatedMerge: f.DelegatedMerge.clone(), APITokens: slices.Clone(f.APITokens)}
+	c := Catalog{Notifications: slices.Clone(f.Notifications), Auth: f.Auth.withDefaults(), DelegatedMerge: f.DelegatedMerge.clone()}
 	for i := range c.Notifications {
 		c.Notifications[i].Events = slices.Clone(c.Notifications[i].Events)
 		c.Notifications[i].Headers = slices.Clone(c.Notifications[i].Headers)

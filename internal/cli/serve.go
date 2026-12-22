@@ -179,7 +179,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	if err != nil {
 		return err
 	}
-	authService, err := newAuthService(cfg, catalog, auth.NewRepository(st), in.lookupEnv, logger)
+	authService, err := newAuthService(cfg, catalog.Auth, auth.NewRepository(st), in.lookupEnv, logger)
 	if err != nil {
 		return fmt.Errorf("authentication: %w", err)
 	}
@@ -211,7 +211,7 @@ func serve(ctx context.Context, logOutput io.Writer, in serveInput) error {
 	if err != nil {
 		return err
 	}
-	merges, err := d.buildDelegatedMerges(ctx, authService.Tokens())
+	merges, err := d.buildDelegatedMerges(ctx)
 	if err != nil {
 		return err
 	}

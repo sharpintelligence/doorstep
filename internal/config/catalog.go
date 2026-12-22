@@ -22,7 +22,6 @@ type Catalog struct {
 	Notifications []Notification
 	Prometheus    []PrometheusServer
 	Auth          Auth
-	APITokens     []APIToken
 
 	DelegatedMerge *DelegatedMerge
 }
