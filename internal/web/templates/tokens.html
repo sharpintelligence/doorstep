@@ -12,7 +12,7 @@
 <tr>
 <th scope="row"><code>{{.Name}}</code></th>
 <td>{{template "chip" roleChip .Role}}</td>
-<td>{{if .RevokedAt}}{{template "chip" flagChip "revoked"}}{{else if .Expired}}{{template "chip" flagChip "expired"}}{{else}}{{template "chip" flagChip "active"}}{{end}}</td>
+<td>{{if .RevokedAt}}{{template "chip" flagChip "revoked"}}{{else if .Expired}}{{template "chip" flagChip "expired"}}{{else if index $.Content.Shadowed .Name}}{{template "chip" flagChip "shadowed by configuration"}}{{else}}{{template "chip" flagChip "active"}}{{end}}</td>
 <td>{{with .LastUsedAt}}{{template "time" .}}{{else}}<span class="muted">never</span>{{end}}</td>
 <td>{{.CreatedBy}}, {{template "time" .CreatedAt}}</td>
 <td>{{with .ExpiresAt}}{{template "time" .}}{{else}}never{{end}}</td>

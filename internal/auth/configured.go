@@ -64,6 +64,10 @@ func (t *Tokens) configuredNamed(name string) *configuredToken {
 	return nil
 }
 
+func (t *Tokens) IsConfigured(name string) bool {
+	return t.configuredNamed(name) != nil
+}
+
 func (t *Tokens) Configured(ctx context.Context) []ConfiguredTokenStatus {
 	out := make([]ConfiguredTokenStatus, 0, len(t.configured))
 	for _, c := range t.configured {

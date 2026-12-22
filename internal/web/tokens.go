@@ -21,6 +21,7 @@ type tokenForm struct {
 type tokensView struct {
 	Tokens     []store.APIToken
 	Configured []auth.ConfiguredTokenStatus
+	Shadowed   map[string]bool
 	Roles      []core.Role
 	Form       tokenForm
 }
@@ -40,7 +41,12 @@ func (h *Handler) renderTokens(w http.ResponseWriter, r *http.Request, status in
 		h.internalError(w, r, fmt.Errorf("list api tokens: %w", err))
 		return
 	}
-	p := h.newPage(r, "API tokens", "tokens", tokensView{Tokens: tokens, Configured: h.tokens.Configured(r.Context()), Roles: core.Roles(), Form: form})
+	configured := h.tokens.Configured(r.Context())
+	shadowed := make(map[string]bool, len(configured))
+	for _, c := range configured {
+		shadowed[c.Name] = true
+	}
+	p := h.newPage(r, "API tokens", "tokens", tokensView{Tokens: tokens, Configured: configured, Shadowed: shadowed, Roles: core.Roles(), Form: form})
 	p.Error = message
 	h.render(w, r, status, "tokens", p)
 }

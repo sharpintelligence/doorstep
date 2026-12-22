@@ -34,7 +34,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0026](0026-promoted-app-versions-and-blocks.md) | A promoted app's version is the content of its paths | Accepted | 2026-12-06 |
 | [0027](0027-ephemeral-staging-before-the-prod-pin.md) | Ephemeral staging before the prod pin | Accepted | 2026-12-10 |
 | [0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md) | Promoted Compose stacks converge from their deploy branch | Accepted | 2026-12-11 |
-| [0029](0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md) | An allowlisted approver can merge into a promoted app's source branch | Accepted | 2026-12-17 |
+| [0029](0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md) | An allowlisted approver can merge into a promoted app's source branch | Accepted | 2026-12-22 |
 | [0030](0030-api-tokens-declared-by-hash-in-the-configuration.md) | API tokens declared by hash in the configuration | Accepted | 2026-12-22 |
 
 ## When to write one

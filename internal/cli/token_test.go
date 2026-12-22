@@ -259,6 +259,11 @@ func TestRunTokenCreateRefusesConfiguredName(t *testing.T) {
 		t.Errorf("tokens = %+v, %v", list, err)
 	}
 	r.mustRun("token", "create", "--config", path, "--name", "ci", "--role", "viewer")
+	r.mustRun("token", "create", "--name", "reviewer", "--role", "admin")
+	stdout, _ = r.mustRun("token", "list", "--config", path)
+	if !regexp.MustCompile(`(?m)^reviewer .*shadowed by api_tokens$`).MatchString(stdout) || !regexp.MustCompile(`(?m)^ci .*active$`).MatchString(stdout) {
+		t.Errorf("token list = %q", stdout)
+	}
 }
 
 func TestConfigValidateDoesNotReadTokenHashFiles(t *testing.T) {

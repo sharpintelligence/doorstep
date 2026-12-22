@@ -56,6 +56,8 @@ apps:
 		{name: "author id 0", settings: `{approvers: ["token:a"], authors: ["id:0"]}`, wantErr: "must not be 0"},
 		{name: "negative author id", settings: `{approvers: ["token:a"], authors: ["id:-1"]}`, wantErr: "numeric GitHub user ID"},
 		{name: "bad path", settings: `{approvers: ["token:a"], authors: ["id:1"], never_merge_paths: [/etc]}`, wantErr: "delegated_merge: never_merge_paths[0]"},
+		{name: "configured viewer approver", settings: `{approvers: ["token:reviewer"], authors: ["id:1"]}`, apps: "\napi_tokens: [{name: reviewer, role: viewer, sha256_file: /run/reviewer}]" + promotedAppYAML},
+		{name: "configured admin approver", settings: `{approvers: ["token:other", "token:reviewer"], authors: ["id:1"]}`, apps: "\napi_tokens: [{name: reviewer, role: admin, sha256_file: /run/reviewer}]" + promotedAppYAML, wantErr: `delegated_merge: approvers[1]: api_tokens gives reviewer the role "admin"`},
 		{name: "no promoted app", settings: `{approvers: ["token:a"], authors: ["id:1"]}`, apps: imageApp, wantErr: "needs at least one promoted app"},
 	}
 	for _, tt := range tests {
