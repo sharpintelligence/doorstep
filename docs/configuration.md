@@ -468,6 +468,38 @@ apps:
       paths: [kubernetes/apps/ntfy]
 ```
 
+### `api_tokens[]`
+
+API tokens that live outside the database. doorstep gets only each token's SHA-256 from a file, so the token can be generated and handed to its client without any person, or doorstep, seeing it, for example by a Kubernetes secret generator that writes the token into the client's Secret and its hash into doorstep's. Use these for a client whose token rotates: a database token's name can never be reused, while a configured token rotates by changing its file. At most 20.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `name` | required | Token name, as for `doorstep token create`, unique in the list. The actor is `token:<name>`. |
+| `role` | required | `viewer`, `reporter`, `deployer` or `admin`. |
+| `sha256_file` | required | Absolute path of a file holding `sha256:` and the 64 lowercase hex digits of the SHA-256 of the whole token, `dsp_` included, with an optional trailing newline. |
+
+```yaml
+api_tokens:
+  - name: update-reviewer
+    role: viewer
+    sha256_file: /etc/doorstep/api-tokens/update-reviewer.sha256
+apps:
+  - name: blog
+    source:
+      repo: example-user/blog
+    image:
+      repository: ghcr.io/example-user/blog
+    gitops:
+      repo: example-user/gitops
+      path: apps/blog
+```
+
+A token is `dsp_` followed by 43 base64url characters (32 random bytes). With a token in `$TOKEN`, `printf 'sha256:%s\n' "$(printf %s "$TOKEN" | sha256sum | cut -d' ' -f1)"` writes the file; in a Go template, `sha256:{{ .token | sha256sum }}`.
+
+The file is not read at startup or by `doorstep config validate`, so it may appear later. It is read again whenever a presented token is not in the database, so a new hash takes effect without a restart and the old token stops working at once. While the file is missing the token is off (logged at debug); while it holds anything else the token is off and a warning, without the content, is logged once per change. A configured token writes nothing to the database: it has no last-used time and no audit row of its own, though what it does is audited as `token:<name>`.
+
+A configured name belongs to the configuration: `doorstep token create` and the UI refuse it, and a database token with that name no longer authenticates. Turn a configured token off at once by deleting its file; removing it from the list takes a restart. The UI's token page lists configured tokens and whether their file holds a valid hash. A configured token can be a [`delegated_merge`](#delegated_merge) approver; the merge recheck treats it as revoked while its file is not valid.
+
 ### Secrets in the file
 
 The file never holds a secret. Keys ending in `_env` name an environment variable and keys ending in `_file` an absolute path; files are re-read on use where noted.

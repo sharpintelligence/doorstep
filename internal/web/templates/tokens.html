@@ -25,6 +25,25 @@
 {{else}}
 <p class="muted">No API tokens yet. Create one for each machine that calls the API.</p>
 {{end}}
+{{if .Content.Configured}}
+<h3 id="configured-tokens-heading">From configuration <span class="count">{{len .Content.Configured}}</span></h3>
+<div class="table-scroll" role="region" aria-labelledby="configured-tokens-caption" tabindex="0">
+<table>
+<caption id="configured-tokens-caption">Tokens in api_tokens; each works while its hash file holds a valid hash</caption>
+<thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Hash file</th></tr></thead>
+<tbody>
+{{range .Content.Configured}}
+<tr>
+<th scope="row"><code>{{.Name}}</code></th>
+<td>{{template "chip" roleChip .Role}}</td>
+<td>{{if .Valid}}{{template "chip" flagChip "active"}}{{else}}{{template "chip" flagChip "no valid hash"}}{{end}}</td>
+<td><code>{{.SHA256File}}</code></td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</div>
+{{end}}
 </section>
 
 <aside class="tokens-rail" aria-labelledby="create-token-heading">

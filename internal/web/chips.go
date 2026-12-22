@@ -162,6 +162,8 @@ func flagLook(flag string) look {
 		return look{roleNeutral, iconBan}
 	case "expired":
 		return look{roleNeutral, iconClock}
+	case "no valid hash":
+		return look{roleWait, iconAlert}
 	}
 	return look{}
 }

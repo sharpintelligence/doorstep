@@ -28,8 +28,12 @@ func newTokenCommand(lookupEnv LookupEnv, currentUser func() string) *cobra.Comm
 	admin.bindFlags(cmd.PersistentFlags())
 
 	withTokens := func(cmd *cobra.Command, fn func(ctx context.Context, tokens *auth.Tokens) error) error {
+		file, err := loadConfigFile(cmd.Flags().Changed, admin.configFlag, lookupEnv)
+		if err != nil {
+			return err
+		}
 		return admin.withRepository(cmd, func(ctx context.Context, repo auth.Repository, logger *slog.Logger) error {
-			return fn(ctx, auth.NewTokens(repo, logger))
+			return fn(ctx, auth.NewTokens(repo, logger, configuredTokens(file.Catalog())...))
 		})
 	}
 

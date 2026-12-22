@@ -498,6 +498,12 @@ func TestTokenActions(t *testing.T) {
 			wantStatus: http.StatusBadRequest, wantBody: `value="CI"`,
 		},
 		{
+			name: "configured name", path: "/tokens", form: url.Values{"name": {"reviewer"}, "role": {"viewer"}},
+			principal:  &admin,
+			setup:      func(f *fakes) { f.tokens.createErr = fmt.Errorf("%w: reviewer", auth.ErrTokenNameConfigured) },
+			wantStatus: http.StatusConflict, wantBody: "configuration file",
+		},
+		{
 			name: "bad expiry", path: "/tokens", form: url.Values{"name": {"ci"}, "role": {"viewer"}, "expires_in": {"-1h"}},
 			principal:  &admin,
 			wantStatus: http.StatusBadRequest, wantBody: "positive duration",

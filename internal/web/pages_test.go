@@ -83,6 +83,10 @@ func richFakes() *fakes {
 	dep := core.DeploymentID(9)
 	f.audit.entries = []core.AuditEntry{{ID: 77, OccurredAt: started, Actor: alice, Role: core.RoleDeployer, Action: core.AuditDeployRequest, Target: &blog, DeploymentID: &dep, DeploymentNumber: 9, Detail: json.RawMessage(`{"commit":"` + shaApp + `"}`)}}
 	f.tokens.tokens = []store.APIToken{{ID: 1, Name: "ci", Role: core.RoleReporter, CreatedBy: "cli:alice", CreatedAt: started}}
+	f.tokens.configured = []auth.ConfiguredTokenStatus{
+		{ConfiguredToken: auth.ConfiguredToken{Name: "reviewer", Role: core.RoleViewer, SHA256File: "/run/reviewer.sha256"}, Valid: true},
+		{ConfiguredToken: auth.ConfiguredToken{Name: "bot", Role: core.RoleDeployer, SHA256File: "/run/bot.sha256"}},
+	}
 	return f
 }
 
@@ -233,7 +237,11 @@ func TestPagesRender(t *testing.T) {
 			name:      "tokens",
 			path:      "/tokens",
 			principal: admin,
-			want:      []string{"ci", "reporter", `action="/tokens/ci/revoke"`, `action="/tokens"`, `<a href="/tokens" aria-current="page">Tokens</a>`},
+			want: []string{
+				"ci", "reporter", `action="/tokens/ci/revoke"`, `action="/tokens"`, `<a href="/tokens" aria-current="page">Tokens</a>`,
+				"From configuration", "<code>reviewer</code>", "<code>/run/reviewer.sha256</code>", "no valid hash",
+			},
+			reject: []string{`action="/tokens/reviewer/revoke"`, `action="/tokens/bot/revoke"`},
 		},
 		{
 			name:   "navigation hides tokens from non-admins",
