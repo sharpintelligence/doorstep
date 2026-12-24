@@ -116,15 +116,66 @@ type App struct {
 const (
 	MaxPromotePaths            = 20
 	MaxPromoteAfter            = 10
+	MaxPromoteImages           = 10
 	DefaultPromoteAfterTimeout = time.Hour
+	DefaultImageResolveTimeout = 15 * time.Minute
+	MaxImageResolveTimeout     = 6 * time.Hour
 	WorkflowsPath              = ".github/workflows"
 )
 
 type Promote struct {
-	Paths        []string     `yaml:"paths"`
-	Sync         *PromoteSync `yaml:"sync"`
-	After        []string     `yaml:"after"`
-	AfterTimeout *Duration    `yaml:"after_timeout"`
+	Paths        []string       `yaml:"paths"`
+	Images       []PromoteImage `yaml:"images"`
+	Sync         *PromoteSync   `yaml:"sync"`
+	After        []string       `yaml:"after"`
+	AfterTimeout *Duration      `yaml:"after_timeout"`
+}
+
+type PromoteImage struct {
+	Repository     string     `yaml:"repository"`
+	Paths          []string   `yaml:"paths"`
+	Pin            PromotePin `yaml:"pin"`
+	ResolveTimeout *Duration  `yaml:"resolve_timeout"`
+}
+
+type PromotePin struct {
+	Path      string        `yaml:"path"`
+	Kustomize *KustomizePin `yaml:"kustomize"`
+	YAML      *YAMLPin      `yaml:"yaml"`
+}
+
+func (p PromotePin) Pin() Pin {
+	return Pin{Kustomize: p.Kustomize, YAML: p.YAML}
+}
+
+func (p PromotePin) File() (string, bool) {
+	switch p.Pin().Strategy() {
+	case PinKustomize:
+		return path.Join(p.Path, "kustomization.yaml"), true
+	case PinYAML:
+		return path.Join(p.Path, p.YAML.File), true
+	default:
+		return "", false
+	}
+}
+
+func (i PromoteImage) ResolveTimeoutOrDefault() time.Duration {
+	if i.ResolveTimeout == nil {
+		return DefaultImageResolveTimeout
+	}
+	return i.ResolveTimeout.Std()
+}
+
+func (p Promote) VersionPaths() []string {
+	out := slices.Clone(p.Paths)
+	for _, img := range p.Images {
+		for _, dir := range img.Paths {
+			if !slices.Contains(out, dir) {
+				out = append(out, dir)
+			}
+		}
+	}
+	return out
 }
 
 func (p Promote) AfterTimeoutOrDefault() time.Duration {
@@ -635,6 +686,9 @@ func (a App) withDefaults() App {
 			paths[i] = cleanRelative(p)
 		}
 		promote := Promote{Paths: paths, After: slices.Clone(a.Promote.After)}
+		for _, img := range a.Promote.Images {
+			promote.Images = append(promote.Images, img.withDefaults())
+		}
 		if len(promote.After) > 0 {
 			promote.AfterTimeout = new(Duration(a.Promote.AfterTimeoutOrDefault()))
 		} else if a.Promote.AfterTimeout != nil {
@@ -687,6 +741,16 @@ func (r Retry) clone() *Retry {
 		out.MaxBackoff = new(*r.MaxBackoff)
 	}
 	return &out
+}
+
+func (i PromoteImage) withDefaults() PromoteImage {
+	out := PromoteImage{Repository: i.Repository, ResolveTimeout: new(Duration(i.ResolveTimeoutOrDefault()))}
+	for _, p := range i.Paths {
+		out.Paths = append(out.Paths, cleanRelative(p))
+	}
+	pin := i.Pin.Pin().withDefaults(i.Repository)
+	out.Pin = PromotePin{Path: cleanRelative(i.Pin.Path), Kustomize: pin.Kustomize, YAML: pin.YAML}
+	return out
 }
 
 func (p Pin) withDefaults(repository string) Pin {

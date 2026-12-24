@@ -103,14 +103,15 @@ func newEngine(in engineInput) (engineWiring, error) {
 	if err != nil {
 		return engineWiring{}, err
 	}
+	resolver := digestResolver{resolver: registry.New(resolverOpts), logger: in.logger}
 	e, err := engine.New(engine.Options{
 		Store:    engineStore{store: in.store},
-		Resolver: digestResolver{resolver: registry.New(resolverOpts), logger: in.logger},
+		Resolver: resolver,
 		Pins: pinWriter{
 			writer:  in.writer,
 			targets: targets,
 		},
-		Promoter:  enginePromoter(in.writer, in.promotions),
+		Promoter:  enginePromoter(in.writer, in.promotions, resolver, in.logger),
 		Sync:      sync,
 		Shared:    sharedApplications{apps: in.apps, failures: in.store},
 		Order:     in.queue,
@@ -162,11 +163,11 @@ func newEngine(in engineInput) (engineWiring, error) {
 	return engineWiring{engine: e, drains: drains, runs: runs}, nil
 }
 
-func enginePromoter(writer *gitops.Writer, promotions *promote.Service) engine.Promoter {
+func enginePromoter(writer *gitops.Writer, promotions *promote.Service, resolver engine.DigestResolver, logger *slog.Logger) engine.Promoter {
 	if writer == nil || promotions == nil {
 		return nil
 	}
-	return promoter{writer: writer, promotions: promotions}
+	return promoter{writer: writer, promotions: promotions, resolver: resolver, logger: logger}
 }
 
 func queueHandler(e *engine.Engine) queue.Handler {

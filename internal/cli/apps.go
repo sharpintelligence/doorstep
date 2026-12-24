@@ -33,7 +33,7 @@ func (w appWiring) intake() intake.App {
 		Promoted:        w.app.Promoted(),
 	}
 	if w.app.Promoted() {
-		app.PromotePaths = w.app.Promote.Paths
+		app.PromotePaths = w.app.Promote.VersionPaths()
 		app.After = w.app.Promote.After
 	}
 	return app
@@ -47,11 +47,30 @@ func (w appWiring) promote() promote.App {
 	return promote.App{
 		Target:      w.target(),
 		Branch:      w.deployBranch(),
-		Paths:       w.app.Promote.Paths,
+		Paths:       w.app.Promote.VersionPaths(),
 		IgnorePaths: w.app.Source.IgnorePatterns(),
 		Statuses:    w.app.Source.StatusesEnabled(),
 		CheckSynced: w.app.CheckSynced(),
+		Images:      w.promotedImages(),
 	}
+}
+
+func (w appWiring) promotedImages() []promote.Image {
+	var out []promote.Image
+	for _, img := range w.app.Promote.Images {
+		t := gitops.Target{
+			App:             w.app.Name,
+			Owner:           w.app.Source.Repo.Owner(),
+			Repo:            w.app.Source.Repo.Name(),
+			Branch:          w.app.Source.Branch,
+			Dir:             img.Pin.Path,
+			ImageRepository: img.Repository,
+			Mode:            gitops.ModeCommit,
+		}
+		setPinStrategy(&t, img.Pin.Pin(), img.Repository)
+		out = append(out, promote.Image{Repository: img.Repository, Paths: img.Paths, Target: t, ResolveTimeout: img.ResolveTimeoutOrDefault()})
+	}
+	return out
 }
 
 func migrationPolicy(m *config.Migrations) *intake.MigrationPolicy {
@@ -78,19 +97,23 @@ func (w appWiring) gitops(githubHost string) gitops.Target {
 	if a.GitOps.PinSourceRef {
 		t.SourceRef = &gitops.SourceRef{Host: githubHost, Repository: string(a.Source.Repo)}
 	}
+	setPinStrategy(&t, a.Pin, a.Image.Repository)
+	return t
+}
+
+func setPinStrategy(t *gitops.Target, pin config.Pin, repository string) {
 	switch {
-	case a.Pin.YAML != nil:
+	case pin.YAML != nil:
 		format := gitops.FormatDigest
-		if a.Pin.YAML.Format == config.PinFormatReference {
+		if pin.YAML.Format == config.PinFormatReference {
 			format = gitops.FormatReference
 		}
-		t.YAML = &gitops.YAMLValue{File: a.Pin.YAML.File, Path: a.Pin.YAML.Segments(), Format: format}
-	case a.Pin.Kustomize != nil && a.Pin.Kustomize.Image != "":
-		t.Kustomize = &gitops.KustomizeImage{Name: a.Pin.Kustomize.Image}
+		t.YAML = &gitops.YAMLValue{File: pin.YAML.File, Path: pin.YAML.Segments(), Format: format}
+	case pin.Kustomize != nil && pin.Kustomize.Image != "":
+		t.Kustomize = &gitops.KustomizeImage{Name: pin.Kustomize.Image}
 	default:
-		t.Kustomize = &gitops.KustomizeImage{Name: a.Image.Repository}
+		t.Kustomize = &gitops.KustomizeImage{Name: repository}
 	}
-	return t
 }
 
 func (w appWiring) argocd() argocd.Application {

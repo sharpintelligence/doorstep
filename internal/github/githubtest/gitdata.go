@@ -140,6 +140,18 @@ func (r *Repo) handleGetTree(w http.ResponseWriter, req *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{"sha": ref, "tree": entries, "truncated": false})
 }
 
+func (r *Repo) handleGetBlob(w http.ResponseWriter, req *http.Request) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	sha := req.PathValue("sha")
+	content, ok := r.blobs[sha]
+	if !ok {
+		WriteError(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"sha": sha, "size": len(content), "encoding": "base64", "content": wrapBase64(content)})
+}
+
 func recursiveEntries(files map[string][]byte) []map[string]string {
 	entries := []map[string]string{}
 	dirs := map[string]bool{}

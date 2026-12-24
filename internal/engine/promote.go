@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -20,6 +21,16 @@ func (e *Engine) withPromoter(ctx context.Context, d core.Deployment, step promo
 }
 
 func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
+	pins, err := e.promoter.Pins(ctx, d)
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrImageNotReady):
+		return e.awaitImage(ctx, d, err)
+	case errors.Is(err, ErrPermanent):
+		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "resolve the images of " + commitName(d.Commit) + ": " + err.Error()})
+	default:
+		return e.retryUntilDeadline(ctx, d, e.resolveTimeout, err, "resolve the images of "+commitName(d.Commit))
+	}
 	content, err := e.promoter.Content(ctx, d)
 	switch {
 	case err == nil:
@@ -41,11 +52,22 @@ func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.
 		}
 	}
 	version := content.Version()
-	resolved, lineage := "resolved "+commitName(d.Commit)+" to content version "+version[:shortDigestLength], core.Lineage{ContentVersion: version}
+	resolved, lineage := "resolved "+commitName(d.Commit)+" to content version "+version[:shortDigestLength]+pinsNote(pins), core.Lineage{ContentVersion: version}
 	if d.Kind == core.KindDeploy && e.stagingFor(d.Target).Enabled {
 		return e.startStaging(ctx, d, resolved, lineage)
 	}
 	return e.startPinning(ctx, d, resolved, lineage)
+}
+
+func pinsNote(pins []ImagePin) string {
+	if len(pins) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(pins))
+	for _, p := range pins {
+		names = append(names, p.String())
+	}
+	return "; images " + strings.Join(names, ", ")
 }
 
 func (e *Engine) promoteRollbackUnversioned(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {

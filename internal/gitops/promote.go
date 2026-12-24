@@ -84,6 +84,8 @@ type PromoteRequest struct {
 	Since            time.Time
 	BuildOnForeign   bool
 	AlwaysCommit     bool
+	Files            []File
+	Images           []string
 }
 
 type PromoteResult struct {
@@ -106,6 +108,11 @@ func (r PromoteRequest) Validate() error {
 	}
 	if !strings.EqualFold(r.AppCommit.Repository, r.Branch.Repository) {
 		errs = append(errs, fmt.Errorf("commit %s is not in %s", r.AppCommit, r.Branch.Repository))
+	}
+	for _, f := range r.Files {
+		if err := validateRelative(f.Path); err != nil || f.Path == "" || strings.HasPrefix(f.Path, ".github/workflows/") {
+			errs = append(errs, fmt.Errorf("file %q cannot be carried in a promotion", f.Path))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -219,7 +226,7 @@ func (w *Writer) Promote(ctx context.Context, req PromoteRequest) (PromoteResult
 		if err != nil {
 			return err
 		}
-		tree, err := deployTree(ctx, repo, head, req.AppCommit.SHA)
+		tree, err := deployTree(ctx, repo, head, req.AppCommit.SHA, req.Files)
 		if err != nil {
 			return err
 		}
@@ -316,23 +323,31 @@ func (w *Writer) promotionMessage(req PromoteRequest) (string, string, error) {
 		explanation = "Roll " + req.Branch.App + " back to " + formatAppCommit(req.AppCommit) + asDeployment(req.Number) + ", reverting " +
 			deploymentName(req.RollbackOfNumber, t.RollbackOf) + "."
 	}
-	return subject, explanation + "\n\n" + trailers, nil
+	var pins strings.Builder
+	for _, image := range req.Images {
+		pins.WriteString("\nPin " + image + ".")
+	}
+	return subject, explanation + pins.String() + "\n\n" + trailers, nil
 }
 
 func (w *Writer) writeOnto(ctx context.Context, repo *github.Repo, b DeployBranch, head DeployHead, mainSHA, message string) (string, error) {
-	tree, err := deployTree(ctx, repo, head, mainSHA)
+	tree, err := deployTree(ctx, repo, head, mainSHA, nil)
 	if err != nil {
 		return "", err
 	}
 	return commitOnto(ctx, repo, b, head, tree, message)
 }
 
-func deployTree(ctx context.Context, repo *github.Repo, head DeployHead, mainSHA string) (string, error) {
+func deployTree(ctx context.Context, repo *github.Repo, head DeployHead, mainSHA string, files []File) (string, error) {
 	main, err := repo.GitCommit(ctx, mainSHA)
 	if err != nil {
 		return "", err
 	}
-	return carryWorkflows(ctx, repo, main.Tree, head.Tree)
+	tree, err := carryWorkflows(ctx, repo, main.Tree, head.Tree)
+	if err != nil || len(files) == 0 {
+		return tree, err
+	}
+	return repo.CreateTree(ctx, tree, overlayEntries(files))
 }
 
 func commitOnto(ctx context.Context, repo *github.Repo, b DeployBranch, head DeployHead, tree, message string) (string, error) {

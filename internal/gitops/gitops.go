@@ -140,8 +140,10 @@ func (w *Writer) load(ctx context.Context, repo *github.Repo, t Target, ref stri
 		}
 		return file, current, err
 	}
-	if _, err := repo.BranchSHA(ctx, ref); err != nil {
-		return github.File{}, pinState{}, err
+	if core.ValidateCommitSHA(ref) != nil {
+		if _, err := repo.BranchSHA(ctx, ref); err != nil {
+			return github.File{}, pinState{}, err
+		}
 	}
 	return github.File{}, pinState{}, fmt.Errorf("%w: no %s on %s in %s: %w",
 		ErrPinNotFound, strings.Join(t.candidateFiles(), " or "), ref, repo.FullName(), lastErr)

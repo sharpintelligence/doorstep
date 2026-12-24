@@ -23,6 +23,14 @@ type fakePromoter struct {
 	content   core.Content
 	unchanged bool
 	requests  []engine.PromoteRequest
+	pins      []engine.ImagePin
+	pinsErr   error
+}
+
+func (p *fakePromoter) Pins(context.Context, core.Deployment) ([]engine.ImagePin, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.pins, p.pinsErr
 }
 
 func (p *fakePromoter) Content(context.Context, core.Deployment) (core.Content, error) {
@@ -438,5 +446,54 @@ func TestHandlePromotedRollbackNeverStages(t *testing.T) {
 	}
 	if staged, _ := h.stager.calls(); len(staged) != 0 || len(p.requests) != 1 {
 		t.Fatalf("staged %v and promoted %d times, want no staging and one promotion", staged, len(p.requests))
+	}
+}
+
+func TestHandlePromotionWaitsForItsImage(t *testing.T) {
+	t.Parallel()
+
+	h, p := promotedHarness()
+	p.pinsErr = &engine.ImageNotReadyError{Image: "registry.example.com/private/worker:" + appSHA, Timeout: 2 * time.Hour, Err: errors.New("manifest unknown")}
+	d := h.store.add(promotedDeploy())
+	res, err := h.run(t, t.Context(), d.ID)
+	if err != nil || res.RequeueAfter != engine.DefaultResolveRetryInterval {
+		t.Fatalf("Handle() = %+v, %v; want a retry", res, err)
+	}
+	if got := h.store.deployment(d.ID); got.State != core.StateResolving {
+		t.Fatalf("state = %s, want resolving", got.State)
+	}
+	h.clock.Advance(engine.DefaultResolveTimeout + time.Minute)
+	if res, err := h.run(t, t.Context(), d.ID); err != nil || res.RequeueAfter == 0 {
+		t.Fatalf("Handle() past the default timeout = %+v, %v; want the image's own timeout to apply", res, err)
+	}
+	h.clock.Advance(2 * time.Hour)
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	got := h.store.deployment(d.ID)
+	want := "image registry.example.com/private/worker:" + appSHA + " was not available within 2h0m0s"
+	if got.State != core.StateFailed || !strings.Contains(got.FailureReason, want) {
+		t.Fatalf("deployment is %s with %q, want failed with %q", got.State, got.FailureReason, want)
+	}
+	if len(p.requests) != 0 {
+		t.Errorf("promoted %d times, want none", len(p.requests))
+	}
+}
+
+func TestHandlePromotionNamesItsImages(t *testing.T) {
+	t.Parallel()
+
+	h, p := promotedHarness()
+	p.pins = []engine.ImagePin{
+		{Repository: "registry.example.com/private/worker", Tag: appSHA, Digest: digestNew},
+		{Repository: "registry.example.com/private/web", Digest: digestOld},
+	}
+	d := h.store.add(promotedDeploy())
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	want := "; images registry.example.com/private/worker@" + string(digestNew) + " (built from " + appSHA[:12] + "), registry.example.com/private/web@" + string(digestOld) + " (unchanged)"
+	if !slices.ContainsFunc(h.store.recorded(), func(tr engine.Transition) bool { return strings.HasSuffix(tr.Message, want) }) {
+		t.Errorf("transitions = %+v, want a message ending in %q", h.store.recorded(), want)
 	}
 }
