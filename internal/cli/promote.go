@@ -201,6 +201,15 @@ func (c promotedChanges) unchanged(ctx context.Context, d core.Deployment, log *
 	return engine.Skip{Baseline: core.Deployment{Commit: baseline.Carries()}, Reason: deployable.ReasonSince(baseline.Carries())}, true
 }
 
+func (p promoter) ImageTimeout(t core.Target) time.Duration {
+	app, _ := p.promotions.App(t)
+	var longest time.Duration
+	for _, img := range app.Images {
+		longest = max(longest, img.ResolveTimeout)
+	}
+	return longest
+}
+
 func (p promoter) Pins(ctx context.Context, d core.Deployment) ([]engine.ImagePin, error) {
 	app, err := p.app(d.Target)
 	if err != nil || len(app.Images) == 0 {
@@ -225,6 +234,16 @@ func (p promoter) pin(ctx context.Context, d core.Deployment, b promote.Build) (
 	pin := engine.ImagePin{Repository: b.Image.Repository, Tag: b.Tag, Digest: b.Carried}
 	if pin.Digest != "" {
 		return pin, nil
+	}
+	if d.Kind == core.KindRollback {
+		digest, found, err := p.promotions.PromotedDigest(ctx, d.Target, b.Image, d.Commit.SHA)
+		if err != nil {
+			return pin, classifyPromoteError(err)
+		}
+		if found {
+			pin.Tag, pin.Digest = "", digest
+			return pin, nil
+		}
 	}
 	if b.Tag != "" {
 		ref := core.ImageRef{Repository: b.Image.Repository, Tag: b.Tag}

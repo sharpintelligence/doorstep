@@ -197,3 +197,32 @@ func (s *Service) lastChange(ctx context.Context, app App, img Image, sha string
 	}
 	return newest, nil
 }
+
+func (s *Service) PromotedDigest(ctx context.Context, t core.Target, img Image, sha string) (core.Digest, bool, error) {
+	app, ok := s.apps[t]
+	if !ok || s.images == nil {
+		return "", false, fmt.Errorf("promote: %s is not a promoted app with images", t)
+	}
+	head, err := s.branches.Head(ctx, app.Branch)
+	if err != nil {
+		return "", false, err
+	}
+	entries, _, err := s.readLog(ctx, app, head.SHA)
+	if err != nil {
+		return "", false, err
+	}
+	for _, e := range entries {
+		if !e.promotion || e.carries != sha {
+			continue
+		}
+		pinned, err := s.images.PinnedAt(ctx, img.Target, e.commit.SHA)
+		if errors.Is(err, gitops.ErrPinNotFound) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		return pinned.Digest, pinned.Digest != "", nil
+	}
+	return "", false, nil
+}

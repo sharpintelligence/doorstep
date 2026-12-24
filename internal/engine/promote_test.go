@@ -16,21 +16,26 @@ import (
 )
 
 type fakePromoter struct {
-	mu        sync.Mutex
-	checkErr  error
-	err       error
-	head      string
-	content   core.Content
-	unchanged bool
-	requests  []engine.PromoteRequest
-	pins      []engine.ImagePin
-	pinsErr   error
+	mu           sync.Mutex
+	checkErr     error
+	err          error
+	head         string
+	content      core.Content
+	unchanged    bool
+	requests     []engine.PromoteRequest
+	pins         []engine.ImagePin
+	pinsErr      error
+	imageTimeout time.Duration
 }
 
 func (p *fakePromoter) Pins(context.Context, core.Deployment) ([]engine.ImagePin, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.pins, p.pinsErr
+}
+
+func (p *fakePromoter) ImageTimeout(core.Target) time.Duration {
+	return p.imageTimeout
 }
 
 func (p *fakePromoter) Content(context.Context, core.Deployment) (core.Content, error) {
@@ -495,5 +500,31 @@ func TestHandlePromotionNamesItsImages(t *testing.T) {
 	want := "; images registry.example.com/private/worker@" + string(digestNew) + " (built from " + appSHA[:12] + "), registry.example.com/private/web@" + string(digestOld) + " (unchanged)"
 	if !slices.ContainsFunc(h.store.recorded(), func(tr engine.Transition) bool { return strings.HasSuffix(tr.Message, want) }) {
 		t.Errorf("transitions = %+v, want a message ending in %q", h.store.recorded(), want)
+	}
+}
+
+func TestHandlePromotionRetriesWithinItsImageTimeout(t *testing.T) {
+	t.Parallel()
+
+	h, p := promotedHarness()
+	p.imageTimeout = 2 * time.Hour
+	p.pinsErr = errors.New("connection reset")
+	d := h.store.add(promotedDeploy())
+	if _, err := h.run(t, t.Context(), d.ID); err == nil {
+		t.Fatal("Handle() = nil, want the transient error to be retried")
+	}
+	h.clock.Advance(engine.DefaultResolveTimeout + time.Minute)
+	if _, err := h.run(t, t.Context(), d.ID); err == nil {
+		t.Fatal("Handle() past the default timeout = nil, want a retry within the image's timeout")
+	}
+	if got := h.store.deployment(d.ID); got.State != core.StateResolving {
+		t.Fatalf("state = %s (%s), want still resolving", got.State, got.FailureReason)
+	}
+	h.clock.Advance(2 * time.Hour)
+	if _, err := h.run(t, t.Context(), d.ID); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if got := h.store.deployment(d.ID); got.State != core.StateFailed {
+		t.Fatalf("state = %s, want failed after the image's timeout", got.State)
 	}
 }

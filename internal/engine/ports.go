@@ -75,6 +75,7 @@ func (p ImagePin) String() string {
 
 type Promoter interface {
 	Pins(ctx context.Context, d core.Deployment) ([]ImagePin, error)
+	ImageTimeout(t core.Target) time.Duration
 	Content(ctx context.Context, d core.Deployment) (core.Content, error)
 	Promote(ctx context.Context, req PromoteRequest) (PinResult, error)
 	Head(ctx context.Context, d core.Deployment) (string, error)

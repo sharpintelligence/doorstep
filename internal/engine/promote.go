@@ -21,6 +21,7 @@ func (e *Engine) withPromoter(ctx context.Context, d core.Deployment, step promo
 }
 
 func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.Deployment, Result, error) {
+	limit := max(e.resolveTimeout, e.promoter.ImageTimeout(d.Target))
 	pins, err := e.promoter.Pins(ctx, d)
 	switch {
 	case err == nil:
@@ -29,7 +30,7 @@ func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.
 	case errors.Is(err, ErrPermanent):
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "resolve the images of " + commitName(d.Commit) + ": " + err.Error()})
 	default:
-		return e.retryUntilDeadline(ctx, d, e.resolveTimeout, err, "resolve the images of "+commitName(d.Commit))
+		return e.retryUntilDeadline(ctx, d, limit, err, "resolve the images of "+commitName(d.Commit))
 	}
 	content, err := e.promoter.Content(ctx, d)
 	switch {
@@ -40,12 +41,12 @@ func (e *Engine) resolvePromotion(ctx context.Context, d core.Deployment) (core.
 	case errors.Is(err, ErrPermanent):
 		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "read " + commitName(d.Commit) + ": " + err.Error()})
 	default:
-		return e.retryUntilDeadline(ctx, d, e.resolveTimeout, err, "read "+commitName(d.Commit))
+		return e.retryUntilDeadline(ctx, d, limit, err, "read "+commitName(d.Commit))
 	}
 	if d.Kind == core.KindDeploy {
 		block, found, err := e.contentBlock(ctx, d, content)
 		if err != nil {
-			return e.retryUntilDeadline(ctx, d, e.resolveTimeout, err, "check blocks")
+			return e.retryUntilDeadline(ctx, d, limit, err, "check blocks")
 		}
 		if found {
 			return e.refuseBlocked(ctx, d, block)

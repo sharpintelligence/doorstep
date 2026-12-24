@@ -53,7 +53,7 @@ func (b DeployBranch) Validate() error {
 }
 
 func (b DeployBranch) Owns(t Trailers) bool {
-	return t.App == b.App && strings.EqualFold(t.AppCommit.Repository, b.Repository)
+	return t.App == b.App && t.Digest == "" && strings.EqualFold(t.AppCommit.Repository, b.Repository)
 }
 
 func (b DeployBranch) owner() (string, string) {

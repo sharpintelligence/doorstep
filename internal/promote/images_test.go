@@ -193,3 +193,27 @@ func TestBuildsCarryTheRunningDigestUntilTheImageChanges(t *testing.T) {
 		t.Fatalf("Builds(image change) = %+v, want tag %s", builds, built)
 	}
 }
+
+func TestPromotedDigestReadsTheTargetsPromotionCommit(t *testing.T) {
+	t.Parallel()
+
+	f := newImageFixture(t)
+	built := f.repo.Commit("main", "bump base image", map[string]string{"images/worker/Dockerfile": "FROM busybox\n"})
+	_, err := f.writer.Promote(t.Context(), gitops.PromoteRequest{
+		Branch: f.app.Branch, Deployment: 9, Kind: core.KindDeploy, Since: time.Now(),
+		AppCommit: core.Commit{Repository: "acme/gitops", SHA: built},
+		Files:     []gitops.File{{Path: "apps/worker/kustomization.yaml", Content: []byte(workerKustomization(newerDigest))}},
+	})
+	if err != nil {
+		t.Fatalf("Promote: %v", err)
+	}
+	f.repo.Commit("main", "pin on main", map[string]string{"apps/worker/kustomization.yaml": workerKustomization(newerDigest)})
+
+	digest, found, err := f.svc.PromotedDigest(t.Context(), f.app.Target, f.app.Images[0], built)
+	if err != nil || !found || digest != newerDigest {
+		t.Fatalf("PromotedDigest() = %s, %v, %v; want %s from the promotion commit", digest, found, err, newerDigest)
+	}
+	if _, found, err := f.svc.PromotedDigest(t.Context(), f.app.Target, f.app.Images[0], strings.Repeat("c", 40)); err != nil || found {
+		t.Errorf("PromotedDigest(never promoted) = %v, %v; want not found", found, err)
+	}
+}

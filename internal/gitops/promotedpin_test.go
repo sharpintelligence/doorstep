@@ -126,3 +126,15 @@ func TestPromoteRefusesAPinnedFileUnderWorkflows(t *testing.T) {
 		t.Fatalf("Promote() error = %v, want ErrInvalidRequest", err)
 	}
 }
+
+func TestADeployBranchDoesNotOwnAPinCommit(t *testing.T) {
+	t.Parallel()
+
+	commit := core.Commit{Repository: "acme/gitops", SHA: strings.Repeat("a", 40)}
+	if !ntfyBranch.Owns(Trailers{App: "ntfy", Deployment: 4, AppCommit: commit}) {
+		t.Fatal("Owns(promotion trailers) = false")
+	}
+	if ntfyBranch.Owns(Trailers{App: "ntfy", Deployment: 4, AppCommit: commit, Digest: pinnedDigest}) {
+		t.Error("Owns(pin commit trailers) = true, want a pin commit on main never read as a promotion")
+	}
+}
