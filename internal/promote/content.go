@@ -112,6 +112,13 @@ func (s *Service) collect(ctx context.Context, app App, entry github.TreeEntry, 
 			return ErrTooManyFiles
 		}
 		content[p] = entry.SHA
+		if t, ok := app.pinTarget(p); ok {
+			id, err := s.unpinned(ctx, app, t, entry.SHA)
+			if err != nil {
+				return err
+			}
+			content[p] = id
+		}
 	}
 	return nil
 }

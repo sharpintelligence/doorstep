@@ -265,6 +265,12 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `pin.yaml.path` | | Dot path to the value; numbers index lists (`spec.template.spec.containers.0.image`). |
 | `pin.yaml.format` | `digest` | `digest` writes `sha256:...`; `reference` writes `repository@sha256:...`. |
 | `promote.paths` | | Makes this a promoted app ([below](#promoted-apps)): directories or files in `source.repo` whose content is the app's version. |
+| `promote.images[]` | none | Up to 10 images the same repository builds and the app runs; doorstep pins each one in the promotion ([below](#images-built-in-the-gitops-repository)). Not allowed with `staging.enabled`. |
+| `promote.images[].repository` | required | Lowercase, fully qualified, no tag. Tagged with the full SHA of the newest commit that changed `paths`. |
+| `promote.images[].paths` | required | Directories or files the image is built from, as for `promote.paths`. They are part of the app's version and must not cover a pin file. |
+| `promote.images[].pin.path` | repository root | Directory of the pin, inside `promote.paths`. |
+| `promote.images[].pin.kustomize.image`, `promote.images[].pin.yaml.file`, `promote.images[].pin.yaml.path`, `promote.images[].pin.yaml.format` | as `pin` | Where the digest goes, under `pin.path`, as for an image app's `pin`. |
+| `promote.images[].resolve_timeout` | `15m` | How long a promotion waits for the image's tag to appear in the registry, at most `6h`. |
 | `promote.sync.check` | | Sync the promoted app by a GitHub check run instead of an Argo CD Application: the full name of the apply job's check run, as GitHub shows it (`converge / apply` for a job `apply` in a reusable workflow called by a job `converge`) ([promoted-apps.md](promoted-apps.md#apps-synced-by-a-check-run)). |
 | `promote.sync.timeout` | `10m` | With `promote.sync.check`, how long a promotion waits for a completed apply run. |
 | `promote.after` | | Up to 10 other promoted apps, with the same `source.repo` and `source.branch`, whose promotion of the same merge must succeed before this app's starts ([promoted-apps.md](promoted-apps.md#promote-in-order)). No cycles. |
@@ -310,7 +316,7 @@ A deploy that fails, or is cancelled after it pinned, leaves its version pinned 
 
 The walkthrough, with onboarding and limits, is in [promoted-apps.md](promoted-apps.md).
 
-An app with `promote.paths` deploys software described entirely in the GitOps repository, such as a Helm chart bumped by Renovate, instead of an image doorstep pins. `source.repo` and `source.branch` name the GitOps repository and the branch whose merges approve changes; `image`, `gitops`, `pin` and `deploy.mode` are not allowed. A green merge to `source.branch` that changes a file under `promote.paths` (other than ignored files) since what the app runs is queued like any deploy, and doorstep promotes it by writing a commit to the branch `deploy/<app>` with that merge's tree, keeping `.github/workflows` as it was on the branch. The app's Argo CD Application must track `deploy/<app>` for every source; until it does, doorstep keeps the branch level with what the Application runs and queues nothing. A promotion waits for Argo CD to sync exactly that commit, then runs the after gates. If someone else writes to `deploy/<app>`, automatic promotions of the app stop and fail until an operator requests a deploy, which builds on top of that write. Paths must not include `.github/workflows`, and an image app's pin file must not lie inside a promoted app's paths. Rolling back writes a forward commit with the earlier tree, and `auto_rollback` applies as for image apps. `migrations` flags upgrades that cannot be rolled back safely, such as CRD changes or operator state migrations, with the same effects as for image apps, but only through the app's own changes: `migrations.paths` match only changed files under `promote.paths`, and a trailer or label counts only on a commit that changes a file under them other than ignored files ([promoted-apps.md](promoted-apps.md#upgrades-that-cannot-be-rolled-back-safely), [operating.md](operating.md#promoted-apps), [ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md), [ADR 0026](decisions/0026-promoted-app-versions-and-blocks.md)). Add a promoted app, or turn an image app into one, only once a release that supports promoted apps has finished rolling out: a pod of an earlier release still running during the rollout would claim the app's deployments and fail them.
+An app with `promote.paths` deploys software described entirely in the GitOps repository, such as a Helm chart bumped by Renovate, instead of an image doorstep pins. `source.repo` and `source.branch` name the GitOps repository and the branch whose merges approve changes; `image`, `gitops`, `pin` and `deploy.mode` are not allowed; images the repository builds go under `promote.images`. A green merge to `source.branch` that changes a file under `promote.paths` (other than ignored files) since what the app runs is queued like any deploy, and doorstep promotes it by writing a commit to the branch `deploy/<app>` with that merge's tree, keeping `.github/workflows` as it was on the branch. The app's Argo CD Application must track `deploy/<app>` for every source; until it does, doorstep keeps the branch level with what the Application runs and queues nothing. A promotion waits for Argo CD to sync exactly that commit, then runs the after gates. If someone else writes to `deploy/<app>`, automatic promotions of the app stop and fail until an operator requests a deploy, which builds on top of that write. Paths must not include `.github/workflows`, and an image app's pin file must not lie inside a promoted app's paths; an image the GitOps repository builds itself is pinned by the promoted app instead ([below](#images-built-in-the-gitops-repository)). Rolling back writes a forward commit with the earlier tree, and `auto_rollback` applies as for image apps. `migrations` flags upgrades that cannot be rolled back safely, such as CRD changes or operator state migrations, with the same effects as for image apps, but only through the app's own changes: `migrations.paths` match only changed files under `promote.paths`, and a trailer or label counts only on a commit that changes a file under them other than ignored files ([promoted-apps.md](promoted-apps.md#upgrades-that-cannot-be-rolled-back-safely), [operating.md](operating.md#promoted-apps), [ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md), [ADR 0026](decisions/0026-promoted-app-versions-and-blocks.md)). Add a promoted app, or turn an image app into one, only once a release that supports promoted apps has finished rolling out: a pod of an earlier release still running during the rollout would claim the app's deployments and fail them.
 
 ```yaml
 apps:
@@ -336,6 +342,28 @@ apps:
         check: converge / apply
         timeout: 20m
 ```
+
+#### Images built in the GitOps repository
+
+A promoted app whose image the GitOps repository itself builds (a Dockerfile under `images/`, pushed by the repository's CI on merge) lists it under `promote.images`, and doorstep pins it as part of the promotion; no second pull request copies the digest.
+
+```yaml
+apps:
+  - name: worker
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [kubernetes/apps/worker]
+      images:
+        - repository: registry.example.com/private/worker
+          paths: [images/worker]
+          pin:
+            path: kubernetes/apps/worker
+          resolve_timeout: 2h
+```
+
+For each image, a promotion of a merge either carries the digest the app runs, when no file under the image's `paths` differs from what `deploy/<app>` runs, or resolves the tag named after the newest commit at or before the merge that changed a file under `paths` and waits up to `resolve_timeout` for it to appear; a tag that never appears fails the deployment in `resolving`. Your CI must push that tag: build on every push that changes a file under `paths` and tag the image with `git log -1 --format=%H -- <paths>`, which is the pushed commit itself with squash merges. `required_checks` still apply to the merge. The promotion commit carries the merge's tree with the pin set; doorstep then writes the same pin to `source.branch` as a pin commit with its trailers, so the branch shows what runs. That commit is not a candidate, since a pin file's version ignores the digest; a hand edit of the digest alone is likewise not deployed and is overwritten by the next promotion. Give the App write access to `source.branch` (with a protected branch, add it to the bypass list). A failed write to `source.branch` is logged and written again by the next promotion. A rollback pins the digest its target's promotion commit pinned; for a target older than the deploy branch's log, the tag of its newest build commit, or, when that tag is gone, the digest its own tree pins. Rolling back an image change blocks it like any promoted change, by the files under the image's `paths`. Adding `promote.images` to an app changes how its pin files count in the version once, so a block that holds a pin file stops holding; clear or re-create such blocks when you add the images.
 
 With `promote.after`, a promotion of a merge waits in the queue until each named app's promotion of the same merge has ended, and goes ahead only if it succeeded or was skipped; otherwise it fails as `configuration` before writing anything and is never rolled back. A merge that changes nothing a named app runs does not wait for that app ([promoted-apps.md](promoted-apps.md#promote-in-order)).
 

@@ -25,6 +25,7 @@ type App struct {
 	IgnorePaths []string
 	Statuses    bool
 	CheckSynced bool
+	Images      []Image
 }
 
 func (a App) Covers(path string) bool {
@@ -70,6 +71,7 @@ type Options struct {
 	PullStatuses PullStatuses
 	PullCompare  deployable.Compare
 	Blocks       ContentBlocks
+	Images       ImageSource
 	AppURL       func(app string) string
 	Interval     time.Duration
 	Now          func() time.Time
@@ -90,6 +92,8 @@ type Service struct {
 	pullStatuses  PullStatuses
 	pullCompare   deployable.Compare
 	contentBlocks ContentBlocks
+	images        ImageSource
+	unpinnedIDs   unpinnedCache
 	appURL        func(app string) string
 	marks         pullMarks
 	interval      time.Duration
@@ -124,6 +128,8 @@ func New(opts Options) (*Service, error) {
 		pullStatuses:  opts.PullStatuses,
 		pullCompare:   opts.PullCompare,
 		contentBlocks: opts.Blocks,
+		images:        opts.Images,
+		unpinnedIDs:   unpinnedCache{entries: map[string]string{}},
 		appURL:        opts.AppURL,
 		marks:         pullMarks{apps: map[core.Target]*appMarks{}},
 		interval:      opts.Interval,
@@ -248,7 +254,58 @@ func (s *Service) changedFiles(ctx context.Context, app App, base, head string) 
 			files = append(files, f.PreviousPath)
 		}
 	}
+	files, err = s.withoutRepins(ctx, app, base, head, files)
+	if err != nil {
+		return nil, false, err
+	}
 	return files, comparison.Truncated, nil
+}
+
+func (s *Service) withoutRepins(ctx context.Context, app App, base, head string, files []string) ([]string, error) {
+	if len(app.Images) == 0 {
+		return files, nil
+	}
+	out := files[:0:0]
+	for _, f := range files {
+		if _, ok := app.pinTarget(f); !ok {
+			out = append(out, f)
+			continue
+		}
+		same, err := s.sameUnpinned(ctx, app, f, base, head)
+		if err != nil {
+			return nil, err
+		}
+		if !same {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) sameUnpinned(ctx context.Context, app App, path, base, head string) (bool, error) {
+	if s.trees == nil {
+		return false, nil
+	}
+	var ids [2]string
+	for i, sha := range []string{base, head} {
+		commit, err := s.trees.ReadCommit(ctx, app.Branch, sha)
+		if err != nil {
+			return false, err
+		}
+		content, err := s.pathContent(ctx, app, commit.Tree, []string{path})
+		if err != nil {
+			return false, err
+		}
+		blob, ok := content[path]
+		if !ok {
+			return false, nil
+		}
+		t, _ := app.pinTarget(path)
+		if ids[i], err = s.unpinned(ctx, app, t, blob); err != nil {
+			return false, err
+		}
+	}
+	return ids[0] == ids[1], nil
 }
 
 func (s *Service) Candidate(ctx context.Context, t core.Target, sha string) (bool, error) {

@@ -1,0 +1,228 @@
+package promote
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/gitops"
+)
+
+const unpinnedCacheSize = 256
+
+type Image struct {
+	Repository     string
+	Paths          []string
+	Target         gitops.Target
+	ResolveTimeout time.Duration
+}
+
+func (i Image) pinFile(path string) bool {
+	return slices.Contains(i.Target.PinFiles(), path)
+}
+
+type ImageSource interface {
+	ReadBlob(ctx context.Context, b gitops.DeployBranch, sha string) ([]byte, error)
+	PinnedAt(ctx context.Context, t gitops.Target, ref string) (gitops.Pinned, error)
+	PathCommits(ctx context.Context, repository, ref, path string, limit int) ([]github.CommitInfo, error)
+}
+
+type Build struct {
+	Image   Image
+	Tag     string
+	Carried core.Digest
+}
+
+func (a App) pinTarget(path string) (gitops.Target, bool) {
+	for _, img := range a.Images {
+		if img.pinFile(path) {
+			return img.Target, true
+		}
+	}
+	return gitops.Target{}, false
+}
+
+type unpinnedCache struct {
+	mu      sync.Mutex
+	entries map[string]string
+}
+
+func (s *Service) unpinned(ctx context.Context, app App, t gitops.Target, blob string) (string, error) {
+	key := blob + "\x00" + t.ImageRepository + "\x00" + fmt.Sprint(t.Kustomize, t.YAML)
+	s.unpinnedIDs.mu.Lock()
+	id, ok := s.unpinnedIDs.entries[key]
+	s.unpinnedIDs.mu.Unlock()
+	if ok {
+		return id, nil
+	}
+	if s.images == nil {
+		return "", errors.New("promote: no image source to read pin files from")
+	}
+	content, err := s.images.ReadBlob(ctx, app.Branch, blob)
+	if err != nil {
+		return "", err
+	}
+	id, ok = gitops.UnpinnedID(t, content)
+	if !ok {
+		id = blob
+	}
+	s.unpinnedIDs.mu.Lock()
+	defer s.unpinnedIDs.mu.Unlock()
+	if len(s.unpinnedIDs.entries) >= unpinnedCacheSize {
+		clear(s.unpinnedIDs.entries)
+	}
+	s.unpinnedIDs.entries[key] = id
+	return id, nil
+}
+
+func (s *Service) Builds(ctx context.Context, t core.Target, sha string) ([]Build, error) {
+	app, ok := s.apps[t]
+	if !ok {
+		return nil, fmt.Errorf("promote: %s is not a promoted app", t)
+	}
+	if len(app.Images) == 0 {
+		return nil, nil
+	}
+	if s.images == nil || s.trees == nil {
+		return nil, errors.New("promote: no image source to resolve images from")
+	}
+	head, err := s.branches.Head(ctx, app.Branch)
+	if err != nil {
+		return nil, err
+	}
+	commit, err := s.trees.ReadCommit(ctx, app.Branch, sha)
+	if err != nil {
+		return nil, err
+	}
+	builds := make([]Build, 0, len(app.Images))
+	for _, img := range app.Images {
+		build, err := s.build(ctx, app, img, head, commit.Tree, sha)
+		if err != nil {
+			return nil, fmt.Errorf("image %s: %w", img.Repository, err)
+		}
+		builds = append(builds, build)
+	}
+	return builds, nil
+}
+
+func (s *Service) build(ctx context.Context, app App, img Image, head gitops.DeployHead, tree, sha string) (Build, error) {
+	running, err := s.pathContent(ctx, app, head.Tree, img.Paths)
+	if err != nil {
+		return Build{}, err
+	}
+	candidate, err := s.pathContent(ctx, app, tree, img.Paths)
+	if err != nil {
+		return Build{}, err
+	}
+	if maps.Equal(running, candidate) {
+		pinned, err := s.images.PinnedAt(ctx, img.Target, head.SHA)
+		if err == nil && pinned.Digest != "" {
+			return Build{Image: img, Carried: pinned.Digest}, nil
+		}
+		if err != nil && !errors.Is(err, gitops.ErrPinNotFound) {
+			return Build{}, err
+		}
+	}
+	tag, err := s.lastChange(ctx, app, img, sha)
+	if err != nil {
+		return Build{}, err
+	}
+	return Build{Image: img, Tag: tag}, nil
+}
+
+func (s *Service) pathContent(ctx context.Context, app App, root string, paths []string) (core.Content, error) {
+	content := core.Content{}
+	for _, p := range paths {
+		entry, found, err := s.lookup(ctx, app, root, p)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			if err := s.collectRaw(ctx, app, entry, p, content); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return content, nil
+}
+
+func (s *Service) collectRaw(ctx context.Context, app App, entry github.TreeEntry, p string, content core.Content) error {
+	switch entry.Type {
+	case github.TreeTypeTree:
+		entries, err := s.trees.ReadTree(ctx, app.Branch, entry.SHA)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if err := s.collectRaw(ctx, app, e, p+"/"+e.Path, content); err != nil {
+				return err
+			}
+		}
+	case github.TreeTypeBlob:
+		if len(content) >= maxContentFiles {
+			return ErrTooManyFiles
+		}
+		content[p] = entry.SHA
+	}
+	return nil
+}
+
+func (s *Service) lastChange(ctx context.Context, app App, img Image, sha string) (string, error) {
+	var newest string
+	for _, p := range img.Paths {
+		commits, err := s.images.PathCommits(ctx, app.Branch.Repository, sha, p, 1)
+		if err != nil {
+			return "", err
+		}
+		if len(commits) == 0 || commits[0].SHA == newest {
+			continue
+		}
+		if newest == "" {
+			newest = commits[0].SHA
+			continue
+		}
+		later, err := s.git.Contains(ctx, app.Branch.Repository, newest, commits[0].SHA)
+		if err != nil {
+			return "", err
+		}
+		if later {
+			newest = commits[0].SHA
+		}
+	}
+	return newest, nil
+}
+
+func (s *Service) PromotedDigest(ctx context.Context, t core.Target, img Image, sha string) (core.Digest, bool, error) {
+	app, ok := s.apps[t]
+	if !ok || s.images == nil {
+		return "", false, fmt.Errorf("promote: %s is not a promoted app with images", t)
+	}
+	head, err := s.branches.Head(ctx, app.Branch)
+	if err != nil {
+		return "", false, err
+	}
+	entries, _, err := s.readLog(ctx, app, head.SHA)
+	if err != nil {
+		return "", false, err
+	}
+	for _, e := range entries {
+		if !e.promotion || e.carries != sha {
+			continue
+		}
+		pinned, err := s.images.PinnedAt(ctx, img.Target, e.commit.SHA)
+		if errors.Is(err, gitops.ErrPinNotFound) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		return pinned.Digest, pinned.Digest != "", nil
+	}
+	return "", false, nil
+}

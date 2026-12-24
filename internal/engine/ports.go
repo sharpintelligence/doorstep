@@ -60,7 +60,22 @@ type PromoteRequest struct {
 	Trailers   core.BlockTrailers
 }
 
+type ImagePin struct {
+	Repository string
+	Tag        string
+	Digest     core.Digest
+}
+
+func (p ImagePin) String() string {
+	if p.Tag == "" {
+		return p.Repository + "@" + string(p.Digest) + " (unchanged)"
+	}
+	return p.Repository + "@" + string(p.Digest) + " (built from " + p.Tag[:min(len(p.Tag), 12)] + ")"
+}
+
 type Promoter interface {
+	Pins(ctx context.Context, d core.Deployment) ([]ImagePin, error)
+	ImageTimeout(t core.Target) time.Duration
 	Content(ctx context.Context, d core.Deployment) (core.Content, error)
 	Promote(ctx context.Context, req PromoteRequest) (PinResult, error)
 	Head(ctx context.Context, d core.Deployment) (string, error)

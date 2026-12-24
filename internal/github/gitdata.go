@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -39,10 +40,11 @@ type GitCommit struct {
 }
 
 type TreeEntry struct {
-	Path string
-	Mode string
-	Type string
-	SHA  string
+	Path    string
+	Mode    string
+	Type    string
+	SHA     string
+	Content []byte
 }
 
 type gitCommitResponse struct {
@@ -110,23 +112,22 @@ func (r *Repo) CreateTree(ctx context.Context, base string, entries []TreeEntry)
 	if !commitSHAPattern.MatchString(base) {
 		return "", fmt.Errorf("create tree in %s: %w: base %q must be 40 lowercase hex characters", r.FullName(), ErrInvalidCommitSHA, base)
 	}
-	type entry struct {
-		Path string  `json:"path"`
-		Mode string  `json:"mode"`
-		Type string  `json:"type"`
-		SHA  *string `json:"sha"`
-	}
 	body := struct {
-		BaseTree string  `json:"base_tree"`
-		Tree     []entry `json:"tree"`
+		BaseTree string           `json:"base_tree"`
+		Tree     []map[string]any `json:"tree"`
 	}{BaseTree: base}
 	for _, e := range entries {
 		if err := validatePath(e.Path); err != nil {
 			return "", err
 		}
-		out := entry{Path: e.Path, Mode: e.Mode, Type: e.Type}
-		if e.SHA != "" {
-			out.SHA = &e.SHA
+		out := map[string]any{"path": e.Path, "mode": e.Mode, "type": e.Type}
+		switch {
+		case e.Content != nil:
+			out["content"] = string(e.Content)
+		case e.SHA != "":
+			out["sha"] = e.SHA
+		default:
+			out["sha"] = nil
 		}
 		body.Tree = append(body.Tree, out)
 	}
@@ -244,4 +245,32 @@ func (r *Repo) DeleteFile(ctx context.Context, req DeleteFileRequest) (string, e
 		return "", fmt.Errorf("delete %s on %s in %s: response has no commit sha", req.Path, req.Branch, r.FullName())
 	}
 	return out.Commit.SHA, nil
+}
+
+func (r *Repo) Blob(ctx context.Context, sha string) ([]byte, error) {
+	if !commitSHAPattern.MatchString(sha) {
+		return nil, fmt.Errorf("get blob %s: %w: %q must be 40 lowercase hex characters", r.FullName(), ErrInvalidCommitSHA, sha)
+	}
+	var out struct {
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
+		Size     int64  `json:"size"`
+	}
+	if err := r.do(ctx, http.MethodGet, r.endpoint("git/blobs", sha), nil, nil, &out); err != nil {
+		return nil, fmt.Errorf("get blob %s in %s: %w", sha, r.FullName(), err)
+	}
+	switch {
+	case out.Size > MaxFileSize:
+		return nil, fmt.Errorf("%w: blob %s in %s is %d bytes, the limit is %d", ErrFileTooLarge, sha, r.FullName(), out.Size, MaxFileSize)
+	case out.Encoding != "base64":
+		return nil, fmt.Errorf("blob %s in %s has unsupported encoding %q", sha, r.FullName(), out.Encoding)
+	}
+	content, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(out.Content, "\n", ""))
+	if err != nil {
+		return nil, fmt.Errorf("decode blob %s in %s: %w", sha, r.FullName(), err)
+	}
+	if int64(len(content)) != out.Size {
+		return nil, fmt.Errorf("blob %s in %s is %d bytes, expected %d", sha, r.FullName(), len(content), out.Size)
+	}
+	return content, nil
 }

@@ -129,14 +129,21 @@ func (e *Engine) awaitImage(ctx context.Context, d core.Deployment, cause error)
 	if err != nil {
 		return d, Result{}, errors.Join(cause, err)
 	}
-	if elapsed >= e.resolveTimeout {
+	limit, image := e.resolveTimeout, d.Image.String()
+	if notReady := (*ImageNotReadyError)(nil); errors.As(cause, &notReady) {
+		image = notReady.Image
+		if notReady.Timeout > 0 {
+			limit = notReady.Timeout
+		}
+	}
+	if elapsed >= limit {
 		return e.fail(ctx, d, Failure{
 			Class:  core.FailureTransient,
-			Reason: fmt.Sprintf("image %s was not available within %s: %v", d.Image, e.resolveTimeout, cause),
+			Reason: fmt.Sprintf("image %s was not available within %s: %v", image, limit, cause),
 		})
 	}
 	e.logFor(d).InfoContext(ctx, "image not ready; waiting",
-		slog.String("image", d.Image.String()),
+		slog.String("image", image),
 		slog.String("reason", cause.Error()),
 		slog.Duration("retry_in", e.resolveRetry),
 	)

@@ -1,6 +1,6 @@
 # Promoted apps
 
-A promoted app is software that exists only in your GitOps repository: a Helm chart bumped by Renovate, digests in chart values, or `image:tag@sha256:...` in raw manifests. There is no image for doorstep to pin, so it deploys the repository's own content. Merging to `main` is the approval, by a person or by an [approver you configure](#merge-through-an-approver), and doorstep decides when that merge reaches the cluster, through the app's queue, gates, retries and locks. The settings and their rules are in [configuration.md](configuration.md#promoted-apps); the design is [ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md).
+A promoted app is software that exists only in your GitOps repository: a Helm chart bumped by Renovate, digests in chart values, `image:tag@sha256:...` in raw manifests, or an image the repository builds itself. doorstep deploys the repository's own content, pinning the images it builds on the way ([below](#images-the-repository-builds)). Merging to `main` is the approval, by a person or by an [approver you configure](#merge-through-an-approver), and doorstep decides when that merge reaches the cluster, through the app's queue, gates, retries and locks. The settings and their rules are in [configuration.md](configuration.md#promoted-apps); the design is [ADR 0025](decisions/0025-promoted-apps-deploy-through-forward-only-branches.md).
 
 ## How it works
 
@@ -68,6 +68,10 @@ An Application source doorstep cannot promote (a chart from a Helm repository, a
 A push is queued for the app when a file under `promote.paths` differs from what `deploy/<app>` runs, ignoring files that match the [ignore patterns](configuration.md#commits-that-change-nothing-deployable) (the built-ins and `source.ignore_paths`). Pushes that touch nothing the app runs create no deployment. A queued promotion whose change turns out to be empty by the time it runs, for example a revert merged while it waited, ends `skipped`. Manual and urgent deploys are never skipped.
 
 The queue works as for any app: a green merge waits for its `required_checks`, a newer merge supersedes an older one still waiting and carries its changes, and freezes, gates, retries, staging and `argocd.sync_timeout` apply. Blocked versions are not promoted automatically. The promotion carries the whole repository tree from the merge, so content the app reads from an unlisted path is promoted with it, but a change to that path alone does not start a promotion until the path is listed. The Application manifest is on the branch too, but Argo CD applies it from `main`.
+
+## Images the repository builds
+
+An app whose image the GitOps repository builds itself, say from `images/worker`, lists it under [`promote.images`](configuration.md#images-built-in-the-gitops-repository). The image's build inputs then count as the app's content: a merge that changes them is promoted like a manifest change, and the promotion waits for the image's tag, writes `deploy/<app>` with the digest pinned, and writes the same pin to `main`. One merge and no re-pin pull request. Merges that only change manifests keep the digest the app runs.
 
 ## Staging
 
@@ -328,7 +332,7 @@ What runs is visible to doorstep only through the check run and through metrics,
 
 ## Limits
 
-- Staging is opt-in. A promoted app with `staging.enabled` runs the merged `main` commit in a temporary namespace before the promotion commit is written ([staging.md](staging.md#promoted-apps)). Leave it off for cluster-scoped components such as CRDs, operators, Argo CD and Traefik, which cannot run a second copy in the same cluster.
+- Staging is opt-in, and not available yet for an app with `promote.images`. A promoted app with `staging.enabled` runs the merged `main` commit in a temporary namespace before the promotion commit is written ([staging.md](staging.md#promoted-apps)). Leave it off for cluster-scoped components such as CRDs, operators, Argo CD and Traefik, which cannot run a second copy in the same cluster.
 - Every source of the Application must track `deploy/<app>`, and a promoted app cannot share its Application with another app ([configuration.md](configuration.md#promoted-apps)).
 - Application sources that read a Helm repository, an OCI registry or another git repository are not supported; keep the chart in the repository, vendored or as a wrapper chart whose dependencies Argo CD fetches.
 - Rollback writes a forward commit with the target's tree, `auto_rollback` applies as for image apps except across a [flagged upgrade](#upgrades-that-cannot-be-rolled-back-safely), and a rollback blocks the rolled-back change (files, not a commit) until a merge changes one of them. `doorstep block` works against what `deploy/<app>` carries. Details are in [operating.md](operating.md#promoted-apps) and [ADR 0026](decisions/0026-promoted-app-versions-and-blocks.md).

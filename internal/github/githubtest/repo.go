@@ -365,6 +365,7 @@ func (s *Server) routeFakeRepos() {
 		"GET /repos/{owner}/{repo}/git/commits/{sha}":            (*Repo).handleGetGitCommit,
 		"POST /repos/{owner}/{repo}/git/commits":                 (*Repo).handleCreateGitCommit,
 		"GET /repos/{owner}/{repo}/git/trees/{ref...}":           (*Repo).handleGetTree,
+		"GET /repos/{owner}/{repo}/git/blobs/{sha}":              (*Repo).handleGetBlob,
 		"POST /repos/{owner}/{repo}/git/trees":                   (*Repo).handleCreateTree,
 		"GET /repos/{owner}/{repo}/commits":                      (*Repo).handleListCommits,
 		"GET /repos/{owner}/{repo}/commits/{sha}":                (*Repo).handleGetCommit,

@@ -138,6 +138,20 @@ func (c Catalog) Validate() error {
 				}
 			}
 		}
+		if a.Promoted() {
+			for k, img := range a.Promote.Images {
+				file, ok := img.Pin.File()
+				if !ok {
+					continue
+				}
+				target := strings.Join([]string{strings.ToLower(string(a.Source.Repo)), a.Source.Branch, file, pinKey(img.Pin.Pin())}, "\x00")
+				if first, dup := pinOwners[target]; dup && first != i {
+					r.addf(fmt.Sprintf("promote.images[%d].pin", k), "writes the same image pin as apps[%d] (%s) in %s on branch %s", first, c.Apps[first].Name, a.Source.Repo, a.Source.Branch)
+				} else if !dup {
+					pinOwners[target] = i
+				}
+			}
+		}
 		if dir, ok := a.kustomizationDir(); ok && a.Pin.Strategy() == PinYAML {
 			if owner, found := kustomizePins[dir]; found {
 				r.addf("pin.yaml.file", "writes the kustomization that apps[%d] (%s) pins with kustomize; use pin.kustomize instead", owner, c.Apps[owner].Name)
@@ -384,6 +398,7 @@ func validatePromote(r reporter, a App) {
 		r.addf("promote.paths", "has %d paths, more than the limit of %d", len(paths), MaxPromotePaths)
 	}
 	validatePromoteAfter(r, a)
+	validatePromoteImages(r, a)
 	seen := make(map[string]int, len(paths))
 	for i, p := range paths {
 		field := fmt.Sprintf("promote.paths[%d]", i)
@@ -396,6 +411,84 @@ func validatePromote(r reporter, a App) {
 			continue
 		}
 		seen[p] = i
+	}
+}
+
+func validatePromoteImages(r reporter, a App) {
+	images := a.Promote.Images
+	if len(images) > MaxPromoteImages {
+		r.addf("promote.images", "has %d images, more than the limit of %d", len(images), MaxPromoteImages)
+	}
+	if len(images) > 0 && a.Staging.Enabled {
+		r.addf("staging.enabled", "not supported for a promoted app with promote.images")
+	}
+	pins := make(map[string]int, len(images))
+	var files []string
+	for _, img := range images {
+		if file, ok := img.Pin.File(); ok {
+			files = append(files, file)
+		}
+	}
+	for i, img := range images {
+		field := fmt.Sprintf("promote.images[%d]", i)
+		ir := reporter{prefix: r.prefix + ": " + field, errs: r.errs}
+		ir.check("repository", validateImageRepository(img.Repository))
+		switch {
+		case len(img.Paths) == 0:
+			ir.addf("paths", "is required: the files the image is built from")
+		case len(img.Paths) > MaxPromotePaths:
+			ir.addf("paths", "has %d paths, more than the limit of %d", len(img.Paths), MaxPromotePaths)
+		}
+		for k, p := range img.Paths {
+			pf := fmt.Sprintf("paths[%d]", k)
+			if err := validatePromotePath(p); err != nil {
+				ir.check(pf, err)
+				continue
+			}
+			for _, file := range files {
+				if pathCovers(p, file) {
+					ir.addf(pf, "covers the pin file %s; the image's build inputs must not include a file doorstep pins", file)
+				}
+			}
+		}
+		if img.Pin.Path != "" {
+			ir.check("pin.path", validateRelativePath(img.Pin.Path))
+		}
+		validatePin(ir, img.Pin.Pin())
+		if file, ok := img.Pin.File(); ok {
+			if !promotePathsCover(a.Promote.Paths, file) {
+				ir.addf("pin", "writes %s, outside promote.paths; the pin must be part of what the app promotes", file)
+			}
+			key := file + "\x00" + pinKey(img.Pin.Pin())
+			if first, dup := pins[key]; dup {
+				ir.addf("pin", "writes the same image pin as promote.images[%d]", first)
+			} else {
+				pins[key] = i
+			}
+		}
+		if t := img.ResolveTimeout; t != nil && (*t <= 0 || t.Std() > MaxImageResolveTimeout) {
+			ir.addf("resolve_timeout", "must be positive and at most %s", MaxImageResolveTimeout)
+		}
+	}
+}
+
+func promotePathsCover(paths []string, p string) bool {
+	for _, dir := range paths {
+		if dir != "" && pathCovers(dir, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func pinKey(p Pin) string {
+	switch p.Strategy() {
+	case PinKustomize:
+		return "kustomize image " + p.Kustomize.Image
+	case PinYAML:
+		return "yaml path " + p.YAML.Path
+	default:
+		return ""
 	}
 }
 

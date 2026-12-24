@@ -5,7 +5,7 @@
 
 ## Context
 
-doorstep deploys apps whose image it builds from a repository it follows: it resolves `image:<commit SHA>` and pins the digest in the GitOps repository ([ADR 0001](0001-go-and-core-design.md), [ADR 0005](0005-pin-commits-and-trailers.md)). Most of what runs in a small cluster is not built that way. Argo CD itself, kube-prometheus-stack, Traefik, cert-manager, CloudNativePG and apps such as ntfy are third-party software described entirely in the GitOps repository: a Helm chart version in `Chart.yaml` and `Chart.lock`, digests in chart values, or `image:tag@sha256:...` in raw manifests. Renovate proposes their updates as pull requests to the GitOps repository, and each update is reviewed and merged there. There is no other repository whose merges doorstep could follow and no image for it to pin.
+doorstep deploys apps whose image it builds from a repository it follows: it resolves `image:<commit SHA>` and pins the digest in the GitOps repository ([ADR 0001](0001-go-and-core-design.md), [ADR 0005](0005-pin-commits-and-trailers.md)). Most of what runs in a small cluster is not built that way. Argo CD itself, kube-prometheus-stack, Traefik, cert-manager, CloudNativePG and apps such as ntfy are third-party software described entirely in the GitOps repository: a Helm chart version in `Chart.yaml` and `Chart.lock`, digests in chart values, or `image:tag@sha256:...` in raw manifests. Renovate proposes their updates as pull requests to the GitOps repository, and each update is reviewed and merged there. Some apps also run an image the GitOps repository builds itself, from a directory of build inputs that its CI builds and pushes on merge to `main`; such an image changes through a merge to the same repository. There is no other repository whose merges doorstep could follow.
 
 Today those Applications track the GitOps repository's `main`, so a merge is live as soon as Argo CD syncs it, with no queue, freeze lock, gate, retry, rollback or block. Those updates need the same queue, gates and rollback as built apps, without giving up the principle that merge is the approval ([ADR 0001](0001-go-and-core-design.md)): merging an update to `main` approves it, and doorstep decides when it reaches the cluster.
 
@@ -26,7 +26,7 @@ Apps built from a repository doorstep follows are outside this decision. They ke
 
 A promoted app is configured with `promote.paths`, one or more directories or files in the GitOps repository, and without `image`, `pin` or `deploy.mode`. Its `source.repo` and `source.branch` are the GitOps repository and the branch whose merges approve changes (`main`). `source.required_checks`, `source.ignore_paths`, `source.default_ignore_paths`, `source.statuses` and `source.deployments` keep their meaning, applied to that repository. A pin file of an image app may not lie inside any promoted app's paths; promoted apps may share paths with each other.
 
-The prod Application of a promoted app tracks the branch `deploy/<app>` instead of `main`. The name is fixed. doorstep never merges pull requests and never edits files for these apps; it writes commits to `deploy/<app>`. Apps doorstep does not manage keep tracking `main`.
+The prod Application of a promoted app tracks the branch `deploy/<app>` instead of `main`. The name is fixed. doorstep never merges pull requests for these apps and edits no file other than the image pins below; it writes commits to `deploy/<app>`. Apps doorstep does not manage keep tracking `main`.
 
 A promoted app with no Application, such as a Docker Compose stack on a host outside the cluster, is synced by a GitHub check run instead (`promote.sync.check`, [ADR 0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md)): the GitOps repository's CI applies each push to `deploy/<app>`, and doorstep reads the apply job's check run on the promotion commit. Everything in this ADR applies to such an app except what reads the Application: the source check, the watcher below, onboarding at the synced revision and the tracking window, retries, and the gates and staging that read Argo CD. ADR 0028 replaces those for it, and there a rollback always writes a commit.
 
@@ -38,13 +38,28 @@ Each promotion is one commit on `deploy/<app>`:
 - its only parent is the previous head of `deploy/<app>`;
 - its subject is `promote(<app>): <owner/repo>@<12 hex>` for a deploy and `rollback(<app>): <owner/repo>@<12 hex>` for a rollback, naming the `main` commit whose tree it carries;
 - its first sentence names the deployment by its per-app number without `#` (`Promote <owner/repo>@<sha> to ntfy as deployment 7.`), and a rollback also the number it reverts;
-- its last paragraph holds trailers in the order of [ADR 0005](0005-pin-commits-and-trailers.md): `Doorstep-App`, `Doorstep-Deployment` (the global id), `Doorstep-Kind`, `Doorstep-App-Commit` (`owner/repo@<sha>` of the promoted `main` commit), `Doorstep-Rollback-Of`, `Doorstep-Block` and `Doorstep-Unblock` (repeated, with values of the form `owner/repo@<sha>`, see [ADR 0026](0026-promoted-app-versions-and-blocks.md)), `Doorstep-URL`. `Doorstep-Image`, `Doorstep-Digest` and `Doorstep-Previous-Digest` are absent; the previous version is the parent commit's `Doorstep-App-Commit`.
+- its last paragraph holds trailers in the order of [ADR 0005](0005-pin-commits-and-trailers.md): `Doorstep-App`, `Doorstep-Deployment` (the global id), `Doorstep-Kind`, `Doorstep-App-Commit` (`owner/repo@<sha>` of the promoted `main` commit), `Doorstep-Rollback-Of`, `Doorstep-Block` and `Doorstep-Unblock` (repeated, with values of the form `owner/repo@<sha>`, see [ADR 0026](0026-promoted-app-versions-and-blocks.md)), `Doorstep-URL`. `Doorstep-Image`, `Doorstep-Digest` and `Doorstep-Previous-Digest` are absent; the previous version is the parent commit's `Doorstep-App-Commit`, and images pinned in the promotion are named in its body.
 
 Carrying `.github/workflows` forward means no doorstep write to `deploy/<app>` ever changes a workflow file. GitHub refuses a ref update by a GitHub App that brings in workflow file changes unless the App holds the *Workflows* permission, which doorstep does not ask for. Argo CD never reads `.github/workflows`, and `promote.paths` may not include it.
 
 doorstep writes the commit through the Git Data API: read the head of `deploy/<app>`, create the commit with that head as parent, then update the ref with `force: false`. The fast-forward-only update is the compare-and-set: if the branch moved since it was read, GitHub refuses the update. Before every attempt (the first, and each retry after a refusal, a timeout or a crash) doorstep reads the head and checks whether it is already this deployment's commit: its `Doorstep-Deployment` and `Doorstep-App-Commit` trailers match the deployment and its committer time is not earlier than the deployment's move to `pinning`, so a commit from before a database restore that reused the deployment id does not match. If it is, the commit was written and the attempt ends. Otherwise doorstep builds on the head it read, unless that head is foreign (see below), a bounded number of times. A commit left unreferenced by a failed attempt is harmless. doorstep never force-pushes `deploy/<app>` and never deletes it.
 
 A rollback is another forward commit whose tree is the rollback target's promoted `main` tree, built the same way. For an Argo CD-synced app, a rollback whose target tree equals the current head's tree writes no commit, as a pin rollback to an already pinned digest writes none ([ADR 0005](0005-pin-commits-and-trailers.md)), and waits for the head it found instead. Pending `Doorstep-Block` and `Doorstep-Unblock` trailers ride on the app's next promotion commit, with no empty commits ([ADR 0009](0009-blocks-in-postgres-mirrored-to-git.md)).
+
+### Images the GitOps repository builds
+
+A promoted app lists the images the GitOps repository builds for it under `promote.images`: for each, the image repository, the paths of its build inputs, a pin target inside `promote.paths` (a kustomize `images` entry or a YAML value, as for an image app, [ADR 0005](0005-pin-commits-and-trailers.md)) and how long to wait for the image. The build paths are part of the app's paths, so a merge that changes them is a candidate and a block can hold them; they may not cover a pin file.
+
+The digest a promotion pins is a function of the promoted `main` commit and what `deploy/<app>` runs, computed again at each step rather than stored:
+
+- when no file under the image's build paths differs between the promoted commit's tree and the head of `deploy/<app>`, the digest pinned on `deploy/<app>` is carried, with no registry call;
+- otherwise the tag is the newest commit at or before the promoted commit that changed a file under the build paths, as the commits list of GitHub reports it per path, and the digest is what the registry returns for that tag. The repository's CI pushes that tag for every push that changes the build inputs. A tag not yet in the registry keeps the deployment in `resolving` until the image's timeout, and then fails it;
+- a rollback whose image is not carried takes the digest its target's promotion commit pinned, found in the branch log below; only a target that log does not hold falls back to the tag;
+- when no commit changed the build paths, or for a rollback whose tag is no longer in the registry, the digest the promoted commit's own tree pins is used, which is what ran before doorstep pinned the image.
+
+A full commit SHA tag is pushed once, by the repository's CI, so computing it again gives the same digest. While a promotion waits for its images, other errors in `resolving` are retried for the longest `resolve_timeout` of its images, not the shorter default. Pin commits on `main` carry `Doorstep-Digest`, which promotion commits never do, so the branch log and the head check never read one as a promotion.
+
+The promotion commit's tree is the promoted `main` commit's tree with each pin set, and its body names each pinned `repository@digest`. After writing it, doorstep writes the same pins to `main` as ordinary pin commits with the trailers of [ADR 0005](0005-pin-commits-and-trailers.md), so `main` shows what runs; a rollback does the same with the target's digests. A failed write to `main` is logged and does not fail the deployment, and the next promotion writes it again. A pin file's version is its content with the pinned value replaced by a fixed placeholder ([ADR 0026](0026-promoted-app-versions-and-blocks.md)), so the pin commit on `main` changes no version and is never a candidate, and a hand edit of a digest alone is not deployed. Staging is not available for an app with `promote.images`, since the staging file carries no image fields for promoted apps ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)).
 
 ### The branch log and losing Postgres
 
@@ -328,6 +343,63 @@ Cons:
 
 - One tree read per revision change, and identical content from a foreign commit would hide that someone else wrote the branch.
 
+### Images the GitOps repository builds
+
+#### The promoted app pins its images (chosen)
+
+Pros:
+
+- One merge, one deployment: the image and the manifests that run it move together, through the app's own queue, gates, rollback and blocks.
+- The pin is a function of the promoted commit, so nothing can race it, and the pin commit on `main` is recognised by its unchanged version rather than by a separate loop guard.
+
+Cons:
+
+- doorstep edits a file on `main` for a promoted app, which it otherwise never does.
+- Each step computes the digest again, one registry call per changed image.
+
+#### A separate image app per image, handing its pin to the promoted app
+
+Configured with a path filter for the build inputs and a reference to the promoted app that owns the pin file.
+
+Pros:
+
+- Reuses the image app's resolve-and-pin path as it is.
+
+Cons:
+
+- One change becomes two deployments of two apps, joined by a cross-app wait whose outcome decides the first app's result.
+- Needs a path filter, a loop guard against its own pin commits and a way to name another app's promotion as its deploy.
+
+#### Promoting the pin commit on `main`
+
+Pros:
+
+- The deploy branch keeps carrying an unmodified `main` tree.
+
+Cons:
+
+- The pin commit lands after the merge, so its tree carries every unrelated merge in between, and its own checks must pass before it promotes.
+
+#### Pinning only on `deploy/<app>`
+
+Pros:
+
+- No write to `main`.
+
+Cons:
+
+- `main` keeps a stale digest forever, which misleads anyone reading or editing the manifests.
+
+#### Storing the resolved digests
+
+Pros:
+
+- No registry call after `resolving`.
+
+Cons:
+
+- Needs a new column or event payload for a list of digests per deployment, for a value a full commit SHA tag already fixes.
+
 ### Workflow files on deploy branches
 
 #### Carry `.github/workflows` forward from the previous head (chosen)
@@ -562,7 +634,7 @@ Cons:
 - Third-party apps get queueing, freeze locks, gates, retries, rollback and blocks without doorstep editing their manifests, and Renovate keeps working on any pin format.
 - A namespaced promoted app can also run its merged `main` commit in a staging namespace before `deploy/<app>` moves ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)). The staging Application reads a fixed `main` commit rather than `deploy/<app>`; that is the one Application of the app that does, and it never serves production. CRDs, operators and other cluster-scoped promoted apps reach production without staging.
 - doorstep's writes to the GitOps repository grow from commits on its branch (and pull requests it merges) to commits through the Git Data API on `deploy/*` branches and creating those branches, with the same *Contents* permission and without *Workflows*. It still never writes deployment state to the cluster.
-- A promoted app's deployments carry no image or digest. Read models, notifications and the UI show the promoted `main` commit and its pull request instead. Retry evidence keyed on digests ([ADR 0017](0017-retry-before-rollback.md), decision 7) has no previous digest to compare with, so crash loops and OOM kills of promoted apps are judged by the distinct-nodes rule or retried as unknown.
+- A promoted app's deployments carry no image or digest of their own; the digests of `promote.images` are named in the `resolving` transition and the promotion commit. Read models, notifications and the UI show the promoted `main` commit and its pull request instead. Retry evidence keyed on digests ([ADR 0017](0017-retry-before-rollback.md), decision 7) has no previous digest to compare with, so crash loops and OOM kills of promoted apps are judged by the distinct-nodes rule or retried as unknown.
 - `main` shows what is approved, `deploy/<app>` what is promoted. A merge whose promotion is blocked, frozen or failed is on `main` and not in the cluster, and the pending change for an app is its paths between the promoted `main` commit and the head of `main`.
 - The Application manifests stay on `main`, so changes to them (sync options, inline Helm parameters, sources) reach the cluster without doorstep. App configuration belongs in the app's paths, not in its Application, and Applications that take a chart from a Helm repository cannot be promoted apps.
 - Commits doorstep writes with its installation token trigger GitHub Actions. Every promotion runs any `on: push` workflow in the GitOps repository that does not filter branches, using the workflow definitions frozen on `deploy/<app>`; GitOps repository workflows filter on `main`. GitHub deployments in the GitOps repository likewise trigger its `on: deployment` workflows unless `source.deployments` is `false`.
@@ -571,5 +643,6 @@ Cons:
 - With `promote.after`, a merge that fails for a named app also fails its dependents without changing them, and they are redeployed by hand or by the next merge that changes them. A named app frozen or held by a gate holds its dependents too, with no time limit.
 - A broken Argo CD cannot apply the rollback of its own upgrade, since every rollback is a git write Argo CD must sync.
 - Argo CD managing its own install is an ordinary promoted app, with no refusal, flag or extra window. doorstep reads the Application through the Kubernetes API, so a restarting controller shows as a revision not yet reached, bounded by `argocd.sync_timeout` and `retry`, and the `after` gates run once it is reached. A soak catches a broken version only while the controller is alive enough to update the Application's status; a crash-looping controller leaves it `Healthy`, so only an external gate (Prometheus on the controller's metrics) catches that. Automatic rollback stays allowed unless the upgrade is flagged ([ADR 0015](0015-migration-aware-releases.md)): when Argo CD cannot sync, the rollback write only returns `deploy/argocd` to the last good content, and the failure surfaces as `deploy.failed` followed by a failed rollback. Repair is then manual: under a global freeze, `doorstep rollback argocd` (rollbacks are never frozen) writes the last good content to `deploy/argocd` where none was written, and when Argo CD cannot apply it the previous pin is rendered and applied directly. A revert on `main` is not used, since the freeze holds its promotion. Staging cannot cover Argo CD, which is cluster-scoped.
+- An image the GitOps repository builds deploys with the merge that changes its build inputs, gated like any promotion; no second pull request copies its digest. The guarantee that the pinned image is the one CI built from `main` rests on the registry accepting pushes of those tags only from that CI.
 - The escape hatch when doorstep is down is a forward commit to `deploy/<app>` restoring an earlier tree, or switching the Application back to `main`. A commit to the branch lasts only until doorstep's next promotion unless the same change lands on `main`.
 - Acceptance rests on real promotions and the failures they met. A path no real promotion has exercised is proven only by its hermetic tests and the fakes behind them, until one does.

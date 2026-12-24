@@ -1,6 +1,23 @@
 package engine
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
+
+type ImageNotReadyError struct {
+	Image   string
+	Timeout time.Duration
+	Err     error
+}
+
+func (e *ImageNotReadyError) Error() string {
+	return "image " + e.Image + " not ready: " + e.Err.Error()
+}
+
+func (e *ImageNotReadyError) Unwrap() []error {
+	return []error{ErrImageNotReady, e.Err}
+}
 
 var (
 	ErrPermanent      = errors.New("permanent deployment error")
