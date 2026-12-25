@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -69,6 +70,9 @@ func UnpinnedID(content []byte, targets ...Target) (string, bool) {
 	unpinned := content
 	for _, t := range targets {
 		current, err := readPin(t, unpinned)
+		if errors.Is(err, ErrPinNotFound) {
+			continue
+		}
 		if err != nil {
 			return "", false
 		}

@@ -157,3 +157,16 @@ func TestUnpinnedIDIgnoresEveryImagePinnedInTheFile(t *testing.T) {
 		t.Error("UnpinnedID() with one target blanked the other image's digest too")
 	}
 }
+
+func TestUnpinnedIDSkipsAnImageTheFileDoesNotPinYet(t *testing.T) {
+	t.Parallel()
+
+	web := workerPin
+	web.ImageRepository = "registry.example.com/private/web"
+	web.Kustomize = &KustomizeImage{Name: "registry.example.com/private/web"}
+	a, okA := UnpinnedID([]byte(workerKustomization(pinnedDigest)), web, workerPin)
+	b, okB := UnpinnedID([]byte(workerKustomization(newerDigest)), web, workerPin)
+	if !okA || !okB || a != b {
+		t.Fatalf("UnpinnedID with a target the file lacks = %s %v, %s %v; want equal IDs", a, okA, b, okB)
+	}
+}
