@@ -425,9 +425,6 @@ func validatePromoteImages(r reporter, a App) {
 	if len(images) > MaxPromoteImages {
 		r.addf("promote.images", "has %d images, more than the limit of %d", len(images), MaxPromoteImages)
 	}
-	if len(images) > 0 && a.Staging.Enabled {
-		r.addf("staging.enabled", "not supported for a promoted app with promote.images")
-	}
 	pins := make(map[string]int, len(images))
 	var files []string
 	for _, img := range images {

@@ -104,6 +104,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 		return engineWiring{}, err
 	}
 	resolver := digestResolver{resolver: registry.New(resolverOpts), logger: in.logger}
+	promotions := enginePromoter(in.writer, in.promotions, resolver, in.logger)
 	e, err := engine.New(engine.Options{
 		Store:    engineStore{store: in.store},
 		Resolver: resolver,
@@ -111,7 +112,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 			writer:  in.writer,
 			targets: targets,
 		},
-		Promoter:  enginePromoter(in.writer, in.promotions, resolver, in.logger),
+		Promoter:  promotions,
 		Sync:      sync,
 		Shared:    sharedApplications{apps: in.apps, failures: in.store},
 		Order:     in.queue,
@@ -130,7 +131,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 		Policy:      policy,
 		SyncTimeout: in.apps.SyncTimeout,
 		Staging:     in.apps.Staging,
-		Stager:      stager{writer: in.writer, applications: in.watcher, apps: in.apps},
+		Stager:      stager{writer: in.writer, applications: in.watcher, apps: in.apps, promoter: promotions},
 		StagingLock: stagingLock{store: in.store, recorder: evaluator, shared: in.apps.SharedApplication},
 		Logger:      in.logger,
 	})

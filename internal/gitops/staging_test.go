@@ -417,3 +417,37 @@ func TestStagingRejectsInvalidRequests(t *testing.T) {
 		t.Fatalf("invalid requests created branches %v", f.repo.Branches())
 	}
 }
+
+func TestStagePromotedAppNamesTheImagesItPins(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, Options{})
+	merged := f.repo.Seed("main", "kubernetes/apps/ntfy/kustomization.yaml", "resources: []\n")
+	run := core.StagingRun{App: "ntfy", Deployment: 8, Nonce: "d4e5f6"}
+	image := StagingImage{Repository: "registry.example.com/private/worker", Digest: string(newerDigest), Reference: "registry.example.com/private/worker@" + string(newerDigest)}
+	candidate := promotedCandidate(merged)
+	candidate.Images = []StagingImage{image}
+	if _, err := f.writer.Stage(t.Context(), promotedStagingTarget(), run, candidate); err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+	content, _ := f.repo.File("doorstep-staging", StagingPath(run))
+	var got StagingFile
+	if err := json.Unmarshal([]byte(content), &got); err != nil {
+		t.Fatalf("staging file %q: %v", content, err)
+	}
+	if !reflect.DeepEqual(got.Images, []StagingImage{image}) || got.Image != (StagingImage{}) {
+		t.Errorf("staging file images = %+v, image = %+v; want the promoted image only under images", got.Images, got.Image)
+	}
+
+	repinned := candidate
+	repinned.Images = []StagingImage{{Repository: image.Repository, Digest: string(pinnedDigest), Reference: image.Repository + "@" + string(pinnedDigest)}}
+	if _, err := f.writer.Stage(t.Context(), promotedStagingTarget(), run, repinned); !errors.Is(err, ErrStagingFileMismatch) {
+		t.Errorf("Stage() of the same run with other digests error = %v, want ErrStagingFileMismatch", err)
+	}
+
+	bad := promotedCandidate(merged)
+	bad.Images = []StagingImage{{Repository: image.Repository, Digest: "sha256:short", Reference: image.Repository + "@sha256:short"}}
+	if _, err := f.writer.Stage(t.Context(), promotedStagingTarget(), core.StagingRun{App: "ntfy", Deployment: 9, Nonce: "a1a1a1"}, bad); !errors.Is(err, ErrInvalidStagingRequest) {
+		t.Errorf("Stage() with a malformed image error = %v, want ErrInvalidStagingRequest", err)
+	}
+}

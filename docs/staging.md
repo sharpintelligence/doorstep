@@ -42,6 +42,7 @@ The file is data for your template, nothing else. Its fields:
 | `source.commit` | `89ab…` | Full SHA of the app commit being deployed. |
 | `source.pin_ref` | `false` | `gitops.pin_source_ref` of the app. When `true`, render the manifests from `source.repository` at `source.commit` ([below](#apps-that-pin-the-source-ref)). |
 | `source.paths` | `["kubernetes/apps/ntfy"]` | `promote.paths` of a promoted app; absent for image apps. |
+| `images` | `[{"repository": "registry.example.com/private/worker", "digest": "sha256:…", "reference": "…@sha256:…"}]` | A promoted app's `promote.images` with the digests the promotion will pin; absent when it has none. |
 
 For a [promoted app](#promoted-apps) the file has no `image`; `source.repository` is the GitOps repository, `source.commit` is the merged `main` commit the promotion will carry, and `overlay.revision` is that same commit.
 
@@ -412,6 +413,22 @@ spec:
 ```
 
 - `targetRevision` is a commit of `main`, never `deploy/<app>`: staging runs the change before it is promoted.
+- An app with [`promote.images`](configuration.md#images-built-in-the-gitops-repository) has `images` in its file: the digests the promotion will write, which `main`'s manifests at that commit don't carry yet. Apply them as kustomize image overrides; `hasKey` keeps files without images rendering under `missingkey=error`:
+
+  ```yaml
+  templatePatch: |
+    {{- if hasKey . "images" }}
+    spec:
+      source:
+        kustomize:
+          images:
+          {{- range .images }}
+            - "{{ .reference }}"
+          {{- end }}
+    {{- end }}
+  ```
+
+  An override reaches only images the overlay renders through kustomize; an image pinned in Helm values needs the template to pass the reference as a Helm parameter instead.
 - To put a promoted app's files on the image apps' branch instead, by setting its `staging.branch` to `doorstep-staging`, first add an `exclude: true` entry for `staging/<app>/*.json` after the shared ApplicationSet's `staging/*/*.json` and give this ApplicationSet a second git generator on `doorstep-staging` for the same path, and only then enable staging for the app. Keep the two lists in step for every promoted app.
 - For a chart vendored in the repository, render the overlay with kustomize's `helmCharts` from a path relative to it, or replace `source` with a `templatePatch` whose sources are the chart path and a `ref:` source for value files, both at `{{.source.commit}}`, with the release namespace set to `{{.namespace}}`. `source.paths` lists the app's paths for such templates (`{{index .source.paths 0}}`).
 - Charts often render cluster-scoped RBAC, CRDs or webhooks. Remove them in the overlay: the AppProject refuses them, and a second copy would collide with production's. An app that cannot run without its cluster-scoped resources, such as an operator, a CRD bundle, Argo CD or an ingress controller, cannot stage; leave `staging.enabled` off for it.
