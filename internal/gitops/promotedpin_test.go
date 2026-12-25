@@ -63,26 +63,26 @@ func TestPinnedAtACommitWithoutThePinReportsItMissing(t *testing.T) {
 func TestUnpinnedIDIgnoresOnlyTheDigest(t *testing.T) {
 	t.Parallel()
 
-	a, okA := UnpinnedID(workerPin, []byte(workerKustomization(pinnedDigest)))
-	b, okB := UnpinnedID(workerPin, []byte(workerKustomization(newerDigest)))
+	a, okA := UnpinnedID([]byte(workerKustomization(pinnedDigest)), workerPin)
+	b, okB := UnpinnedID([]byte(workerKustomization(newerDigest)), workerPin)
 	if !okA || !okB || a != b {
 		t.Fatalf("UnpinnedID differs by digest: %s %v, %s %v", a, okA, b, okB)
 	}
 	if len(a) != 40 || strings.Trim(a, "0123456789abcdef") != "" {
 		t.Errorf("UnpinnedID() = %q, want 40 lowercase hex characters", a)
 	}
-	changed, _ := UnpinnedID(workerPin, []byte(strings.Replace(workerKustomization(pinnedDigest), "deployment.yaml", "statefulset.yaml", 1)))
+	changed, _ := UnpinnedID([]byte(strings.Replace(workerKustomization(pinnedDigest), "deployment.yaml", "statefulset.yaml", 1)), workerPin)
 	if changed == a {
 		t.Error("UnpinnedID() ignores a change beside the digest")
 	}
-	if _, ok := UnpinnedID(workerPin, []byte("images: [")); ok {
+	if _, ok := UnpinnedID([]byte("images: ["), workerPin); ok {
 		t.Error("UnpinnedID() accepted a file that does not parse")
 	}
 	yamlPin := workerPin
 	yamlPin.Kustomize = nil
 	yamlPin.YAML = &YAMLValue{File: "app.yaml", Path: []string{"image"}, Format: FormatReference}
-	x, _ := UnpinnedID(yamlPin, []byte("image: registry.example.com/private/worker@"+string(pinnedDigest)+"\n"))
-	y, _ := UnpinnedID(yamlPin, []byte("image: registry.example.com/private/worker@"+string(newerDigest)+"\n"))
+	x, _ := UnpinnedID([]byte("image: registry.example.com/private/worker@"+string(pinnedDigest)+"\n"), yamlPin)
+	y, _ := UnpinnedID([]byte("image: registry.example.com/private/worker@"+string(newerDigest)+"\n"), yamlPin)
 	if x != y {
 		t.Error("UnpinnedID() of a reference pin differs by digest")
 	}
@@ -136,5 +136,24 @@ func TestADeployBranchDoesNotOwnAPinCommit(t *testing.T) {
 	}
 	if ntfyBranch.Owns(Trailers{App: "ntfy", Deployment: 4, AppCommit: commit, Digest: pinnedDigest}) {
 		t.Error("Owns(pin commit trailers) = true, want a pin commit on main never read as a promotion")
+	}
+}
+
+func TestUnpinnedIDIgnoresEveryImagePinnedInTheFile(t *testing.T) {
+	t.Parallel()
+
+	web := workerPin
+	web.ImageRepository = "registry.example.com/private/web"
+	web.Kustomize = &KustomizeImage{Name: "registry.example.com/private/web"}
+	file := func(worker, webDigest core.Digest) []byte {
+		return []byte(workerKustomization(worker) + "  - name: registry.example.com/private/web\n    digest: " + string(webDigest) + "\n")
+	}
+	a, okA := UnpinnedID(file(pinnedDigest, pinnedDigest), workerPin, web)
+	b, okB := UnpinnedID(file(newerDigest, newerDigest), workerPin, web)
+	if !okA || !okB || a != b {
+		t.Fatalf("UnpinnedID differs by the digests of the images it pins: %s %v, %s %v", a, okA, b, okB)
+	}
+	if only, _ := UnpinnedID(file(pinnedDigest, newerDigest), workerPin); only == a {
+		t.Error("UnpinnedID() with one target blanked the other image's digest too")
 	}
 }

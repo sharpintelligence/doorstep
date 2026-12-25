@@ -65,15 +65,17 @@ func (t Target) PinFiles() []string {
 	return t.candidateFiles()
 }
 
-func UnpinnedID(t Target, content []byte) (string, bool) {
-	current, err := readPin(t, content)
-	if err != nil {
-		return "", false
-	}
+func UnpinnedID(content []byte, targets ...Target) (string, bool) {
 	unpinned := content
-	if placeholder := (pinState{value: t.desiredValue(unpinnedDigest)}); current.value != "" && current != placeholder {
-		if unpinned, err = writePin(t, content, placeholder); err != nil {
+	for _, t := range targets {
+		current, err := readPin(t, unpinned)
+		if err != nil {
 			return "", false
+		}
+		if placeholder := (pinState{value: t.desiredValue(unpinnedDigest)}); current.value != "" && current != placeholder {
+			if unpinned, err = writePin(t, unpinned, placeholder); err != nil {
+				return "", false
+			}
 		}
 	}
 	sum := sha256.Sum256(append([]byte("unpinned\x00"), unpinned...))
