@@ -263,7 +263,7 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `pin.kustomize.image` | `image.repository` | `images` entry whose `digest` is set in the kustomization in `gitops.path`. |
 | `pin.yaml.file` | | YAML file under `gitops.path`. |
 | `pin.yaml.path` | | Dot path to the value; numbers index lists (`spec.template.spec.containers.0.image`). |
-| `pin.yaml.format` | `digest` | `digest` writes `sha256:...`; `reference` writes `repository@sha256:...`, and reads it with or without a tag (`repository:tag@sha256:...`). |
+| `pin.yaml.format` | `digest` | `digest` writes `sha256:...`; `reference` writes `repository@sha256:...`, and reads it with or without a tag (`repository:tag@sha256:...`); the next write drops the tag. |
 | `promote.paths` | | Makes this a promoted app ([below](#promoted-apps)): directories or files in `source.repo` whose content is the app's version. |
 | `promote.images[]` | none | Up to 10 images the same repository builds and the app runs; doorstep pins each one in the promotion ([below](#images-built-in-the-gitops-repository)). With `staging.enabled`, the staging file lists their digests ([staging.md](staging.md#promoted-apps)). |
 | `promote.images[].repository` | required | Lowercase, fully qualified, no tag. Tagged with the full SHA of the newest commit that changed `paths`. |

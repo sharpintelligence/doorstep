@@ -214,4 +214,16 @@ func TestPinnedAtReadsAReferenceWithATag(t *testing.T) {
 	if pinned, err := f.writer.PinnedAt(t.Context(), other, at); err != nil || pinned.Digest != pinnedDigest {
 		t.Errorf("PinnedAt() with a registry port = %+v, %v; want %s", pinned, err, pinnedDigest)
 	}
+	at = f.repo.Commit("main", "port and tag", map[string]string{
+		"apps/ntfy/values.yaml": "image: registry.example.com:5000/private/worker:v1@" + string(pinnedDigest) + "\n",
+	})
+	if pinned, err := f.writer.PinnedAt(t.Context(), other, at); err != nil || pinned.Digest != pinnedDigest {
+		t.Errorf("PinnedAt() with a registry port and a tag = %+v, %v; want %s", pinned, err, pinnedDigest)
+	}
+	at = f.repo.Commit("main", "tag only", map[string]string{
+		"apps/ntfy/values.yaml": "image: registry.example.com/private/worker:v1\n",
+	})
+	if pinned, err := f.writer.PinnedAt(t.Context(), pin, at); err != nil || pinned.Digest != "" {
+		t.Errorf("PinnedAt() of a tag without a digest = %+v, %v; want no digest", pinned, err)
+	}
 }
