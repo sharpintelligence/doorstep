@@ -99,6 +99,7 @@ type StagingFile struct {
 	Nonce       string         `json:"nonce"`
 	Namespace   string         `json:"namespace"`
 	Image       StagingImage   `json:"image,omitzero"`
+	Images      []StagingImage `json:"images,omitempty"`
 	Overlay     StagingOverlay `json:"overlay"`
 	Source      StagingSource  `json:"source"`
 }
@@ -106,6 +107,7 @@ type StagingFile struct {
 type StagingCandidate struct {
 	Digest core.Digest
 	Commit core.Commit
+	Images []StagingImage
 }
 
 func (c StagingCandidate) validateFor(t StagingTarget) error {
@@ -115,6 +117,11 @@ func (c StagingCandidate) validateFor(t StagingTarget) error {
 	errs := []error{c.Commit.Validate()}
 	if c.Digest != "" {
 		errs = append(errs, errors.New("a promoted app's candidate is a commit, not a digest"))
+	}
+	for _, img := range c.Images {
+		if err := core.Digest(img.Digest).Validate(); err != nil || img.Repository == "" || img.Reference != img.Repository+"@"+img.Digest {
+			errs = append(errs, fmt.Errorf("staged image %q is not repository@digest", img.Reference))
+		}
 	}
 	if !strings.EqualFold(c.Commit.Repository, t.repository()) {
 		errs = append(errs, fmt.Errorf("a promoted app's candidate commit must be in %s, not %s", t.repository(), c.Commit.Repository))
@@ -292,7 +299,9 @@ func stagingFile(t StagingTarget, run core.StagingRun, candidate StagingCandidat
 		Overlay:     StagingOverlay{Repository: t.repository(), Path: t.Overlay, Revision: revision},
 		Source:      StagingSource{Repository: candidate.Commit.Repository, Commit: candidate.Commit.SHA, PinRef: t.PinSourceRef, Paths: t.Paths},
 	}
-	if !t.Promoted() {
+	if t.Promoted() {
+		f.Images = candidate.Images
+	} else {
 		f.Image = StagingImage{
 			Repository: t.ImageRepository,
 			Digest:     string(candidate.Digest),

@@ -332,7 +332,7 @@ What runs is visible to doorstep only through the check run and through metrics,
 
 ## Limits
 
-- Staging is opt-in, and not available yet for an app with `promote.images`. A promoted app with `staging.enabled` runs the merged `main` commit in a temporary namespace before the promotion commit is written ([staging.md](staging.md#promoted-apps)). Leave it off for cluster-scoped components such as CRDs, operators, Argo CD and Traefik, which cannot run a second copy in the same cluster.
+- Staging is opt-in. A promoted app with `staging.enabled` runs the merged `main` commit in a temporary namespace before the promotion commit is written ([staging.md](staging.md#promoted-apps)). Leave it off for cluster-scoped components such as CRDs, operators, Argo CD and Traefik, which cannot run a second copy in the same cluster.
 - Every source of the Application must track `deploy/<app>`, and a promoted app cannot share its Application with another app ([configuration.md](configuration.md#promoted-apps)).
 - Application sources that read a Helm repository, an OCI registry or another git repository are not supported; keep the chart in the repository, vendored or as a wrapper chart whose dependencies Argo CD fetches.
 - Rollback writes a forward commit with the target's tree, `auto_rollback` applies as for image apps except across a [flagged upgrade](#upgrades-that-cannot-be-rolled-back-safely), and a rollback blocks the rolled-back change (files, not a commit) until a merge changes one of them. `doorstep block` works against what `deploy/<app>` carries. Details are in [operating.md](operating.md#promoted-apps) and [ADR 0026](decisions/0026-promoted-app-versions-and-blocks.md).

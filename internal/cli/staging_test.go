@@ -184,7 +184,7 @@ apps:
 			if writer.target.PinSourceRef != pinSourceRef {
 				t.Errorf("PinSourceRef = %t, want %t", writer.target.PinSourceRef, pinSourceRef)
 			}
-			if want := (gitops.StagingCandidate{Digest: d.Digest, Commit: d.Commit}); writer.candidate != want {
+			if want := (gitops.StagingCandidate{Digest: d.Digest, Commit: d.Commit}); !reflect.DeepEqual(writer.candidate, want) {
 				t.Errorf("candidate = %+v, want %+v", writer.candidate, want)
 			}
 		})
@@ -222,7 +222,53 @@ apps:
 	if err := (stager{writer: writer, apps: apps}).Stage(t.Context(), d, core.StagingRun{App: "ntfy", Deployment: 42, Nonce: "a1b2c3"}); err != nil {
 		t.Fatalf("Stage() error = %v", err)
 	}
-	if want := (gitops.StagingCandidate{Commit: d.Commit}); writer.candidate != want {
+	if want := (gitops.StagingCandidate{Commit: d.Commit}); !reflect.DeepEqual(writer.candidate, want) {
+		t.Errorf("candidate = %+v, want %+v", writer.candidate, want)
+	}
+}
+
+type pinsPromoter struct {
+	engine.Promoter
+	pins []engine.ImagePin
+}
+
+func (p pinsPromoter) Pins(context.Context, core.Deployment) ([]engine.ImagePin, error) {
+	return p.pins, nil
+}
+
+func TestStagerStagesThePinsAPromotionWillWrite(t *testing.T) {
+	t.Parallel()
+
+	apps := newCatalogApps(loadCatalog(t, `
+apps:
+  - name: ntfy
+    source:
+      repo: example-user/homelab
+    promote:
+      paths: [kubernetes/apps/ntfy, kubernetes/app-baseline]
+      images:
+        - repository: registry.example.com/private/worker
+          paths: [images/worker]
+          pin:
+            path: kubernetes/apps/ntfy
+    staging:
+      enabled: true
+      path: kubernetes/staging/ntfy
+`))
+	digest := core.Digest("sha256:" + strings.Repeat("b", 64))
+	writer := &recordingStagingWriter{}
+	d := core.Deployment{
+		Target: core.AppTarget("ntfy"),
+		Commit: core.Commit{Repository: "example-user/homelab", SHA: "0123456789abcdef0123456789abcdef01234567"},
+	}
+	promoter := pinsPromoter{pins: []engine.ImagePin{{Repository: "registry.example.com/private/worker", Digest: digest}}}
+	if err := (stager{writer: writer, apps: apps, promoter: promoter}).Stage(t.Context(), d, core.StagingRun{App: "ntfy", Deployment: 42, Nonce: "a1b2c3"}); err != nil {
+		t.Fatalf("Stage() error = %v", err)
+	}
+	want := gitops.StagingCandidate{Commit: d.Commit, Images: []gitops.StagingImage{{
+		Repository: "registry.example.com/private/worker", Digest: string(digest), Reference: "registry.example.com/private/worker@" + string(digest),
+	}}}
+	if !reflect.DeepEqual(writer.candidate, want) {
 		t.Errorf("candidate = %+v, want %+v", writer.candidate, want)
 	}
 }

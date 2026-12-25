@@ -97,7 +97,6 @@ func TestCatalogValidatePromotedImages(t *testing.T) {
 				withImage(nil)(a)
 				a.Staging = Staging{Enabled: true, Path: "kubernetes/staging/ntfy"}
 			}),
-			wantErr: []string{"staging.enabled: not supported for a promoted app with promote.images"},
 		},
 	}
 	for _, tt := range tests {

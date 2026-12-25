@@ -72,6 +72,7 @@ type stager struct {
 	writer       stagingWriter
 	applications applicationInspector
 	apps         catalogApps
+	promoter     engine.Promoter
 }
 
 func (s stager) app(d core.Deployment) (appWiring, error) {
@@ -104,7 +105,20 @@ func (s stager) Stage(ctx context.Context, d core.Deployment, run core.StagingRu
 	if err != nil {
 		return err
 	}
-	_, err = s.writer.Stage(ctx, a.stagingTarget(), run, gitops.StagingCandidate{Digest: d.Digest, Commit: d.Commit})
+	candidate := gitops.StagingCandidate{Digest: d.Digest, Commit: d.Commit}
+	if a.app.Promoted() && len(a.app.Promote.Images) > 0 {
+		if s.promoter == nil {
+			return fmt.Errorf("%w: %s pins images but no promoter is configured", engine.ErrPermanent, d.Target)
+		}
+		pins, err := s.promoter.Pins(ctx, d)
+		if err != nil {
+			return err
+		}
+		for _, p := range pins {
+			candidate.Images = append(candidate.Images, gitops.StagingImage{Repository: p.Repository, Digest: string(p.Digest), Reference: p.Repository + "@" + string(p.Digest)})
+		}
+	}
+	_, err = s.writer.Stage(ctx, a.stagingTarget(), run, candidate)
 	return classifyStagingError(err)
 }
 
