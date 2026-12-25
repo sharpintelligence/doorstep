@@ -122,3 +122,35 @@ func (w *Writer) ReadBlob(ctx context.Context, b DeployBranch, sha string) ([]by
 	}
 	return repo.Blob(ctx, sha)
 }
+
+func (t Target) PinKey() string {
+	parts := []string{strings.ToLower(t.Owner + "/" + t.Repo), t.Branch, t.Dir, t.ImageRepository}
+	switch {
+	case t.Kustomize != nil:
+		parts = append(parts, "kustomize", t.Kustomize.Name)
+	case t.YAML != nil:
+		parts = append(parts, "yaml", t.YAML.File, strings.Join(t.YAML.Path, "."), string(t.YAML.Format))
+	}
+	return strings.Join(parts, "\x00")
+}
+
+func (w *Writer) LastPin(ctx context.Context, t Target) (Trailers, bool, error) {
+	repo, err := w.repos.Repo(ctx, t.Owner, t.Repo, github.WriteGitOps)
+	if err != nil {
+		return Trailers{}, false, err
+	}
+	file, _, err := w.load(ctx, repo, t, t.Branch)
+	if err != nil {
+		return Trailers{}, false, err
+	}
+	commits, err := repo.ListCommits(ctx, t.Branch, file.Path, historyDepth)
+	if err != nil {
+		return Trailers{}, false, err
+	}
+	for _, c := range commits {
+		if tr := ParseMessage(c.Message); tr.Digest != "" && strings.EqualFold(tr.Image, t.ImageRepository) {
+			return tr, true, nil
+		}
+	}
+	return Trailers{}, false, nil
+}

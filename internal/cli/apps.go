@@ -2,7 +2,6 @@ package cli
 
 import (
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
@@ -254,22 +253,28 @@ func promotedApps(catalog config.Catalog) []promote.App {
 			apps = append(apps, appWiring{app: a}.promote())
 		}
 	}
-	users := map[string]int{}
+	writers := map[string]map[core.Target]bool{}
 	for _, app := range apps {
 		for _, img := range app.Images {
-			users[sharedImageKey(app, img)]++
+			for _, t := range img.Targets {
+				key := t.PinKey()
+				if writers[key] == nil {
+					writers[key] = map[core.Target]bool{}
+				}
+				writers[key][app.Target] = true
+			}
 		}
 	}
 	for _, app := range apps {
 		for i, img := range app.Images {
-			app.Images[i].Shared = users[sharedImageKey(app, img)] > 1
+			for _, t := range img.Targets {
+				if len(writers[t.PinKey()]) > 1 {
+					app.Images[i].Shared = true
+				}
+			}
 		}
 	}
 	return apps
-}
-
-func sharedImageKey(app promote.App, img promote.Image) string {
-	return strings.ToLower(app.Branch.Repository) + "\x00" + app.Branch.Main + "\x00" + img.Repository
 }
 
 func syncApplications(catalog config.Catalog) map[core.Target]argocd.Application {

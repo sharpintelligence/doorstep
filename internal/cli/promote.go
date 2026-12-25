@@ -291,6 +291,9 @@ func (p promoter) pinnedFiles(ctx context.Context, app promote.App, d core.Deplo
 
 func (p promoter) mirror(ctx context.Context, app promote.App, d core.Deployment, pins []engine.ImagePin) {
 	for i, img := range app.Images {
+		if img.Shared && p.newerPinOnSource(ctx, img, d) {
+			continue
+		}
 		if img.Shared && d.Kind == core.KindRollback {
 			p.logger.InfoContext(ctx, "rollback leaves the source branch's pin of an image other apps share",
 				slog.String("app", d.Target.App), slog.Int64("deployment", int64(d.ID)), slog.String("image", img.Repository))
@@ -319,4 +322,19 @@ func (p promoter) mirror(ctx context.Context, app promote.App, d core.Deployment
 
 func commitName(c core.Commit) string {
 	return c.Repository + "@" + c.SHA
+}
+
+func (p promoter) newerPinOnSource(ctx context.Context, img promote.Image, d core.Deployment) bool {
+	last, found, err := p.writer.LastPin(ctx, img.Targets[0])
+	if err != nil || !found || last.AppCommit.SHA == "" || last.AppCommit.SHA == d.Commit.SHA {
+		return false
+	}
+	newer, err := p.promotions.Contains(ctx, d.Commit.Repository, d.Commit.SHA, last.AppCommit.SHA)
+	if err != nil || !newer {
+		return false
+	}
+	p.logger.InfoContext(ctx, "the source branch already pins a shared image from a newer merge; leaving it",
+		slog.String("app", d.Target.App), slog.Int64("deployment", int64(d.ID)),
+		slog.String("image", img.Repository), slog.String("pinned_from", last.AppCommit.SHA))
+	return true
 }
