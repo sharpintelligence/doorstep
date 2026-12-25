@@ -191,3 +191,27 @@ func TestPinFilesAtAppliesEveryEditToASharedFile(t *testing.T) {
 		t.Fatalf("PinFilesAt() = %+v, want one file pinning both images", files)
 	}
 }
+
+func TestPinnedAtReadsAReferenceWithATag(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, Options{})
+	pin := workerPin
+	pin.Kustomize = nil
+	pin.YAML = &YAMLValue{File: "values.yaml", Path: []string{"image"}, Format: FormatReference}
+	at := f.repo.Commit("main", "seed", map[string]string{
+		"apps/ntfy/values.yaml": "image: registry.example.com/private/worker:src-0123@" + string(pinnedDigest) + "\n",
+	})
+	pinned, err := f.writer.PinnedAt(t.Context(), pin, at)
+	if err != nil || pinned.Digest != pinnedDigest {
+		t.Fatalf("PinnedAt() = %+v, %v; want %s", pinned, err, pinnedDigest)
+	}
+	other := pin
+	other.ImageRepository = "registry.example.com:5000/private/worker"
+	at = f.repo.Commit("main", "port", map[string]string{
+		"apps/ntfy/values.yaml": "image: registry.example.com:5000/private/worker@" + string(pinnedDigest) + "\n",
+	})
+	if pinned, err := f.writer.PinnedAt(t.Context(), other, at); err != nil || pinned.Digest != pinnedDigest {
+		t.Errorf("PinnedAt() with a registry port = %+v, %v; want %s", pinned, err, pinnedDigest)
+	}
+}

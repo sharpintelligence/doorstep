@@ -229,6 +229,9 @@ func (t Target) desiredValue(digest core.Digest) string {
 func (t Target) digestOf(value string) core.Digest {
 	if t.YAML != nil && t.YAML.Format == FormatReference {
 		repository, digest, ok := strings.Cut(value, "@")
+		if i := strings.LastIndex(repository, ":"); i > strings.LastIndex(repository, "/") {
+			repository = repository[:i]
+		}
 		if !ok || repository != t.ImageRepository {
 			return ""
 		}
