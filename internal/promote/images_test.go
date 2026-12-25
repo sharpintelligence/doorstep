@@ -2,6 +2,7 @@ package promote
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,7 @@ type imageFixture struct {
 	writer *gitops.Writer
 	svc    *Service
 	app    App
+	git    imageRepo
 }
 
 func workerKustomization(digest core.Digest) string {
@@ -124,7 +126,7 @@ func newImageFixture(t *testing.T) *imageFixture {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	return &imageFixture{repo: repo, writer: writer, svc: svc, app: app}
+	return &imageFixture{repo: repo, writer: writer, svc: svc, app: app, git: git}
 }
 
 func (f *imageFixture) carried(t *testing.T) string {
@@ -215,5 +217,32 @@ func TestPromotedDigestReadsTheTargetsPromotionCommit(t *testing.T) {
 	}
 	if _, found, err := f.svc.PromotedDigest(t.Context(), f.app.Target, f.app.Images[0], strings.Repeat("c", 40)); err != nil || found {
 		t.Errorf("PromotedDigest(never promoted) = %v, %v; want not found", found, err)
+	}
+}
+
+func TestARepinOfTwoImagesInOneFileIsNotAChange(t *testing.T) {
+	t.Parallel()
+
+	f := newImageFixture(t)
+	const webImage = "registry.example.com/private/web"
+	web := f.app.Images[0]
+	web.Repository, web.Paths = webImage, []string{"images/web"}
+	web.Target.ImageRepository, web.Target.Kustomize = webImage, &gitops.KustomizeImage{Name: webImage}
+	app := f.app
+	app.Images = append(slices.Clone(app.Images), web)
+	svc, err := New(Options{
+		Apps: []App{app}, Branches: f.writer, Trees: f.writer, Applications: fakeApplications{},
+		Git: f.git, Compare: f.git.compare, Images: imageSource{Writer: f.writer, imageRepo: f.git},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	both := func(worker, webDigest core.Digest) string {
+		return workerKustomization(worker) + "  - name: " + webImage + "\n    digest: " + string(webDigest) + "\n"
+	}
+	base := f.repo.Commit("main", "pin web too", map[string]string{"apps/worker/kustomization.yaml": both(workerDigest, workerDigest)})
+	repin := f.repo.Commit("main", "pin both", map[string]string{"apps/worker/kustomization.yaml": both(newerDigest, newerDigest)})
+	if change := svc.Change(t.Context(), app.Target, base, repin); !change.Empty() {
+		t.Errorf("Change(re-pin of both images) = %+v, want empty", change)
 	}
 }

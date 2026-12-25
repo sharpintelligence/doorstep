@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,13 +40,14 @@ type Build struct {
 	Carried core.Digest
 }
 
-func (a App) pinTarget(path string) (gitops.Target, bool) {
+func (a App) pinTargets(path string) []gitops.Target {
+	var targets []gitops.Target
 	for _, img := range a.Images {
 		if img.pinFile(path) {
-			return img.Target, true
+			targets = append(targets, img.Target)
 		}
 	}
-	return gitops.Target{}, false
+	return targets
 }
 
 type unpinnedCache struct {
@@ -53,8 +55,13 @@ type unpinnedCache struct {
 	entries map[string]string
 }
 
-func (s *Service) unpinned(ctx context.Context, app App, t gitops.Target, blob string) (string, error) {
-	key := blob + "\x00" + t.ImageRepository + "\x00" + fmt.Sprint(t.Kustomize, t.YAML)
+func (s *Service) unpinned(ctx context.Context, app App, targets []gitops.Target, blob string) (string, error) {
+	var b strings.Builder
+	b.WriteString(blob)
+	for _, t := range targets {
+		b.WriteString("\x00" + t.ImageRepository + "\x00" + fmt.Sprint(t.Kustomize, t.YAML))
+	}
+	key := b.String()
 	s.unpinnedIDs.mu.Lock()
 	id, ok := s.unpinnedIDs.entries[key]
 	s.unpinnedIDs.mu.Unlock()
@@ -68,7 +75,7 @@ func (s *Service) unpinned(ctx context.Context, app App, t gitops.Target, blob s
 	if err != nil {
 		return "", err
 	}
-	id, ok = gitops.UnpinnedID(t, content)
+	id, ok = gitops.UnpinnedID(content, targets...)
 	if !ok {
 		id = blob
 	}

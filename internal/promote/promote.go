@@ -267,7 +267,7 @@ func (s *Service) withoutRepins(ctx context.Context, app App, base, head string,
 	}
 	out := files[:0:0]
 	for _, f := range files {
-		if _, ok := app.pinTarget(f); !ok {
+		if len(app.pinTargets(f)) == 0 {
 			out = append(out, f)
 			continue
 		}
@@ -300,8 +300,7 @@ func (s *Service) sameUnpinned(ctx context.Context, app App, path, base, head st
 		if !ok {
 			return false, nil
 		}
-		t, _ := app.pinTarget(path)
-		if ids[i], err = s.unpinned(ctx, app, t, blob); err != nil {
+		if ids[i], err = s.unpinned(ctx, app, app.pinTargets(path), blob); err != nil {
 			return false, err
 		}
 	}
