@@ -36,30 +36,51 @@ func (w *Writer) PinnedAt(ctx context.Context, t Target, ref string) (Pinned, er
 	return Pinned{Digest: t.digestOf(current.value), Value: current.value, File: file.Path}, nil
 }
 
-func (w *Writer) PinFileAt(ctx context.Context, t Target, ref string, digest core.Digest) (File, error) {
-	if err := t.Validate(); err != nil {
-		return File{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+type PinEdit struct {
+	Target Target
+	Digest core.Digest
+}
+
+func (w *Writer) PinFilesAt(ctx context.Context, ref string, edits []PinEdit) ([]File, error) {
+	var files []File
+	index := map[string]int{}
+	for _, e := range edits {
+		t := e.Target
+		if err := t.Validate(); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+		}
+		if _, err := core.ParseDigest(string(e.Digest)); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+		}
+		repo, err := w.repos.Repo(ctx, t.Owner, t.Repo, github.WriteGitOps)
+		if err != nil {
+			return nil, err
+		}
+		file, _, err := w.load(ctx, repo, t, ref)
+		if err != nil {
+			return nil, fmt.Errorf("read pin of %s at %s: %w", t.App, ref, err)
+		}
+		i, seen := index[file.Path]
+		if !seen {
+			i = len(files)
+			index[file.Path] = i
+			files = append(files, File{Path: file.Path, Content: file.Content})
+		}
+		current, err := readPin(t, files[i].Content)
+		if err != nil {
+			return nil, fmt.Errorf("pin %s in %s at %s: %w", t.App, file.Path, ref, err)
+		}
+		desired := pinState{value: t.desiredValue(e.Digest)}
+		if current == desired {
+			continue
+		}
+		edited, err := writePin(t, files[i].Content, desired)
+		if err != nil {
+			return nil, fmt.Errorf("pin %s in %s at %s: %w", t.App, file.Path, ref, err)
+		}
+		files[i].Content = edited
 	}
-	if _, err := core.ParseDigest(string(digest)); err != nil {
-		return File{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
-	}
-	repo, err := w.repos.Repo(ctx, t.Owner, t.Repo, github.WriteGitOps)
-	if err != nil {
-		return File{}, err
-	}
-	file, current, err := w.load(ctx, repo, t, ref)
-	if err != nil {
-		return File{}, fmt.Errorf("read pin of %s at %s: %w", t.App, ref, err)
-	}
-	desired := pinState{value: t.desiredValue(digest)}
-	if current == desired {
-		return File{Path: file.Path, Content: file.Content}, nil
-	}
-	edited, err := writePin(t, file.Content, desired)
-	if err != nil {
-		return File{}, fmt.Errorf("pin %s in %s at %s: %w", t.App, file.Path, ref, err)
-	}
-	return File{Path: file.Path, Content: edited}, nil
+	return files, nil
 }
 
 func (t Target) PinFiles() []string {
