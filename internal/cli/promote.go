@@ -274,15 +274,15 @@ func (p promoter) pin(ctx context.Context, d core.Deployment, b promote.Build) (
 }
 
 func (p promoter) pinnedFiles(ctx context.Context, app promote.App, d core.Deployment, pins []engine.ImagePin) ([]gitops.File, []string, error) {
-	files := make([]gitops.File, 0, len(pins))
+	edits := make([]gitops.PinEdit, 0, len(pins))
 	names := make([]string, 0, len(pins))
 	for i, img := range app.Images {
-		f, err := p.writer.PinFileAt(ctx, img.Target, d.Commit.SHA, pins[i].Digest)
-		if err != nil {
-			return nil, nil, classifyPromoteError(err)
-		}
-		files = append(files, f)
+		edits = append(edits, gitops.PinEdit{Target: img.Target, Digest: pins[i].Digest})
 		names = append(names, pins[i].Repository+"@"+string(pins[i].Digest))
+	}
+	files, err := p.writer.PinFilesAt(ctx, d.Commit.SHA, edits)
+	if err != nil {
+		return nil, nil, classifyPromoteError(err)
 	}
 	return files, names, nil
 }

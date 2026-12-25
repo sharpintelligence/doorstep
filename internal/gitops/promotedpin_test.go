@@ -30,7 +30,7 @@ func workerKustomization(digest core.Digest) string {
 	return "resources:\n  - deployment.yaml\nimages:\n  - name: registry.example.com/private/worker\n    digest: " + string(digest) + "\n"
 }
 
-func TestPinFileAtSetsTheDigestAtACommit(t *testing.T) {
+func TestPinFilesAtSetsTheDigestAtACommit(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t, Options{})
@@ -41,12 +41,13 @@ func TestPinFileAtSetsTheDigestAtACommit(t *testing.T) {
 	if err != nil || pinned.Digest != pinnedDigest || pinned.File != "apps/ntfy/kustomization.yaml" {
 		t.Fatalf("PinnedAt() = %+v, %v; want %s", pinned, err, pinnedDigest)
 	}
-	file, err := f.writer.PinFileAt(t.Context(), workerPin, at, newerDigest)
-	if err != nil {
-		t.Fatalf("PinFileAt: %v", err)
+	files, err := f.writer.PinFilesAt(t.Context(), at, []PinEdit{{Target: workerPin, Digest: newerDigest}})
+	if err != nil || len(files) != 1 {
+		t.Fatalf("PinFilesAt() = %v, %v", files, err)
 	}
+	file := files[0]
 	if file.Path != "apps/ntfy/kustomization.yaml" || string(file.Content) != workerKustomization(newerDigest) {
-		t.Errorf("PinFileAt() = %s %q", file.Path, file.Content)
+		t.Errorf("PinFilesAt() = %s %q", file.Path, file.Content)
 	}
 }
 
@@ -168,5 +169,25 @@ func TestUnpinnedIDSkipsAnImageTheFileDoesNotPinYet(t *testing.T) {
 	b, okB := UnpinnedID([]byte(workerKustomization(newerDigest)), web, workerPin)
 	if !okA || !okB || a != b {
 		t.Fatalf("UnpinnedID with a target the file lacks = %s %v, %s %v; want equal IDs", a, okA, b, okB)
+	}
+}
+
+func TestPinFilesAtAppliesEveryEditToASharedFile(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, Options{})
+	web := workerPin
+	web.ImageRepository = "registry.example.com/private/web"
+	web.Kustomize = &KustomizeImage{Name: "registry.example.com/private/web"}
+	both := func(worker, webDigest core.Digest) string {
+		return workerKustomization(worker) + "  - name: registry.example.com/private/web\n    digest: " + string(webDigest) + "\n"
+	}
+	at := f.repo.Commit("main", "seed", map[string]string{"apps/ntfy/kustomization.yaml": both(pinnedDigest, pinnedDigest)})
+	files, err := f.writer.PinFilesAt(t.Context(), at, []PinEdit{{Target: workerPin, Digest: newerDigest}, {Target: web, Digest: newerDigest}})
+	if err != nil {
+		t.Fatalf("PinFilesAt: %v", err)
+	}
+	if len(files) != 1 || string(files[0].Content) != both(newerDigest, newerDigest) {
+		t.Fatalf("PinFilesAt() = %+v, want one file pinning both images", files)
 	}
 }
