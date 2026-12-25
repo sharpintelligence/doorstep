@@ -439,6 +439,12 @@ func TestStagePromotedAppNamesTheImagesItPins(t *testing.T) {
 		t.Errorf("staging file images = %+v, image = %+v; want the promoted image only under images", got.Images, got.Image)
 	}
 
+	repinned := candidate
+	repinned.Images = []StagingImage{{Repository: image.Repository, Digest: string(pinnedDigest), Reference: image.Repository + "@" + string(pinnedDigest)}}
+	if _, err := f.writer.Stage(t.Context(), promotedStagingTarget(), run, repinned); !errors.Is(err, ErrStagingFileMismatch) {
+		t.Errorf("Stage() of the same run with other digests error = %v, want ErrStagingFileMismatch", err)
+	}
+
 	bad := promotedCandidate(merged)
 	bad.Images = []StagingImage{{Repository: image.Repository, Digest: "sha256:short", Reference: image.Repository + "@sha256:short"}}
 	if _, err := f.writer.Stage(t.Context(), promotedStagingTarget(), core.StagingRun{App: "ntfy", Deployment: 9, Nonce: "a1a1a1"}, bad); !errors.Is(err, ErrInvalidStagingRequest) {

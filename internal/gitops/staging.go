@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -251,6 +252,9 @@ func checkStagingFile(content []byte, run core.StagingRun, candidate StagingCand
 	}
 	if f.Source.Commit != "" && f.Source.Commit != candidate.Commit.SHA {
 		return fmt.Errorf("%w: it stages commit %s, not %s", ErrStagingFileMismatch, f.Source.Commit, candidate.Commit.SHA)
+	}
+	if !slices.Equal(f.Images, candidate.Images) {
+		return fmt.Errorf("%w: it stages images %v, not %v", ErrStagingFileMismatch, f.Images, candidate.Images)
 	}
 	return nil
 }
