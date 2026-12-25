@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -55,10 +56,12 @@ type unpinnedCache struct {
 }
 
 func (s *Service) unpinned(ctx context.Context, app App, targets []gitops.Target, blob string) (string, error) {
-	key := blob
+	var b strings.Builder
+	b.WriteString(blob)
 	for _, t := range targets {
-		key += "\x00" + t.ImageRepository + "\x00" + fmt.Sprint(t.Kustomize, t.YAML)
+		b.WriteString("\x00" + t.ImageRepository + "\x00" + fmt.Sprint(t.Kustomize, t.YAML))
 	}
+	key := b.String()
 	s.unpinnedIDs.mu.Lock()
 	id, ok := s.unpinnedIDs.entries[key]
 	s.unpinnedIDs.mu.Unlock()
