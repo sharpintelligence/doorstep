@@ -20,12 +20,9 @@ const unpinnedCacheSize = 256
 type Image struct {
 	Repository     string
 	Paths          []string
-	Target         gitops.Target
+	Targets        []gitops.Target
+	Shared         bool
 	ResolveTimeout time.Duration
-}
-
-func (i Image) pinFile(path string) bool {
-	return slices.Contains(i.Target.PinFiles(), path)
 }
 
 type ImageSource interface {
@@ -43,8 +40,10 @@ type Build struct {
 func (a App) pinTargets(path string) []gitops.Target {
 	var targets []gitops.Target
 	for _, img := range a.Images {
-		if img.pinFile(path) {
-			targets = append(targets, img.Target)
+		for _, t := range img.Targets {
+			if slices.Contains(t.PinFiles(), path) {
+				targets = append(targets, t)
+			}
 		}
 	}
 	return targets
@@ -59,7 +58,7 @@ func (s *Service) unpinned(ctx context.Context, app App, targets []gitops.Target
 	var b strings.Builder
 	b.WriteString(blob)
 	for _, t := range targets {
-		b.WriteString("\x00" + t.ImageRepository + "\x00" + fmt.Sprint(t.Kustomize, t.YAML))
+		b.WriteString("\x00" + t.PinKey())
 	}
 	key := b.String()
 	s.unpinnedIDs.mu.Lock()
@@ -128,12 +127,12 @@ func (s *Service) build(ctx context.Context, app App, img Image, head gitops.Dep
 		return Build{}, err
 	}
 	if maps.Equal(running, candidate) {
-		pinned, err := s.images.PinnedAt(ctx, img.Target, head.SHA)
-		if err == nil && pinned.Digest != "" {
-			return Build{Image: img, Carried: pinned.Digest}, nil
-		}
-		if err != nil && !errors.Is(err, gitops.ErrPinNotFound) {
+		digest, err := s.agreedDigest(ctx, img, head.SHA)
+		if err != nil {
 			return Build{}, err
+		}
+		if digest != "" {
+			return Build{Image: img, Carried: digest}, nil
 		}
 	}
 	tag, err := s.lastChange(ctx, app, img, sha)
@@ -222,14 +221,26 @@ func (s *Service) PromotedDigest(ctx context.Context, t core.Target, img Image, 
 		if !e.promotion || e.carries != sha {
 			continue
 		}
-		pinned, err := s.images.PinnedAt(ctx, img.Target, e.commit.SHA)
-		if errors.Is(err, gitops.ErrPinNotFound) {
-			return "", false, nil
-		}
-		if err != nil {
-			return "", false, err
-		}
-		return pinned.Digest, pinned.Digest != "", nil
+		digest, err := s.agreedDigest(ctx, img, e.commit.SHA)
+		return digest, digest != "", err
 	}
 	return "", false, nil
+}
+
+func (s *Service) agreedDigest(ctx context.Context, img Image, ref string) (core.Digest, error) {
+	var agreed core.Digest
+	for _, t := range img.Targets {
+		pinned, err := s.images.PinnedAt(ctx, t, ref)
+		if errors.Is(err, gitops.ErrPinNotFound) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if pinned.Digest == "" || agreed != "" && pinned.Digest != agreed {
+			return "", nil
+		}
+		agreed = pinned.Digest
+	}
+	return agreed, nil
 }

@@ -132,16 +132,33 @@ type Promote struct {
 }
 
 type PromoteImage struct {
-	Repository     string     `yaml:"repository"`
-	Paths          []string   `yaml:"paths"`
-	Pin            PromotePin `yaml:"pin"`
-	ResolveTimeout *Duration  `yaml:"resolve_timeout"`
+	Repository     string       `yaml:"repository"`
+	Paths          []string     `yaml:"paths"`
+	Pin            PromotePin   `yaml:"pin"`
+	Pins           []PromotePin `yaml:"pins"`
+	ResolveTimeout *Duration    `yaml:"resolve_timeout"`
+}
+
+func (i PromoteImage) PinList() []PromotePin {
+	if len(i.Pins) > 0 {
+		return i.Pins
+	}
+	return []PromotePin{i.Pin}
+}
+
+func (p PromotePin) set() bool {
+	return p.Path != "" || p.Kustomize != nil || p.YAML != nil
 }
 
 type PromotePin struct {
 	Path      string        `yaml:"path"`
 	Kustomize *KustomizePin `yaml:"kustomize"`
 	YAML      *YAMLPin      `yaml:"yaml"`
+}
+
+func (p PromotePin) withDefaults(repository string) PromotePin {
+	pin := p.Pin().withDefaults(repository)
+	return PromotePin{Path: cleanRelative(p.Path), Kustomize: pin.Kustomize, YAML: pin.YAML}
 }
 
 func (p PromotePin) Pin() Pin {
@@ -748,8 +765,16 @@ func (i PromoteImage) withDefaults() PromoteImage {
 	for _, p := range i.Paths {
 		out.Paths = append(out.Paths, cleanRelative(p))
 	}
-	pin := i.Pin.Pin().withDefaults(i.Repository)
-	out.Pin = PromotePin{Path: cleanRelative(i.Pin.Path), Kustomize: pin.Kustomize, YAML: pin.YAML}
+	if len(i.Pins) > 0 {
+		if i.Pin.set() {
+			out.Pin = i.Pin
+		}
+		for _, p := range i.Pins {
+			out.Pins = append(out.Pins, p.withDefaults(i.Repository))
+		}
+		return out
+	}
+	out.Pin = i.Pin.withDefaults(i.Repository)
 	return out
 }
 

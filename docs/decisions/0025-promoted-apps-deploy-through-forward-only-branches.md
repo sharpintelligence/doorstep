@@ -48,7 +48,7 @@ A rollback is another forward commit whose tree is the rollback target's promote
 
 ### Images the GitOps repository builds
 
-A promoted app lists the images the GitOps repository builds for it under `promote.images`: for each, the image repository, the paths of its build inputs, a pin target inside `promote.paths` (a kustomize `images` entry or a YAML value, as for an image app, [ADR 0005](0005-pin-commits-and-trailers.md)) and how long to wait for the image. The build paths are part of the app's paths, so a merge that changes them is a candidate and a block can hold them; they may not cover a pin file.
+A promoted app lists the images the GitOps repository builds for it under `promote.images`: for each, the image repository, the paths of its build inputs, one or more pin targets inside `promote.paths` (a kustomize `images` entry or a YAML value, as for an image app, [ADR 0005](0005-pin-commits-and-trailers.md)) and how long to wait for the image. All pins of a file are applied to one copy of it, and its version blanks every pinned value. Promoted apps whose paths share the pin files may declare the identical image: each pins the same digest, since the digest is a function of the merge, the pins on `main` are written once, and a rollback of one of them does not write `main`, which keeps the digest the others run. The build paths are part of the app's paths, so a merge that changes them is a candidate and a block can hold them; they may not cover a pin file.
 
 The digest a promotion pins is a function of the promoted `main` commit and what `deploy/<app>` runs, computed again at each step rather than stored:
 

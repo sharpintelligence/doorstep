@@ -58,17 +58,21 @@ func (w appWiring) promote() promote.App {
 func (w appWiring) promotedImages() []promote.Image {
 	var out []promote.Image
 	for _, img := range w.app.Promote.Images {
-		t := gitops.Target{
-			App:             w.app.Name,
-			Owner:           w.app.Source.Repo.Owner(),
-			Repo:            w.app.Source.Repo.Name(),
-			Branch:          w.app.Source.Branch,
-			Dir:             img.Pin.Path,
-			ImageRepository: img.Repository,
-			Mode:            gitops.ModeCommit,
+		var targets []gitops.Target
+		for _, pin := range img.PinList() {
+			t := gitops.Target{
+				App:             w.app.Name,
+				Owner:           w.app.Source.Repo.Owner(),
+				Repo:            w.app.Source.Repo.Name(),
+				Branch:          w.app.Source.Branch,
+				Dir:             pin.Path,
+				ImageRepository: img.Repository,
+				Mode:            gitops.ModeCommit,
+			}
+			setPinStrategy(&t, pin.Pin(), img.Repository)
+			targets = append(targets, t)
 		}
-		setPinStrategy(&t, img.Pin.Pin(), img.Repository)
-		out = append(out, promote.Image{Repository: img.Repository, Paths: img.Paths, Target: t, ResolveTimeout: img.ResolveTimeoutOrDefault()})
+		out = append(out, promote.Image{Repository: img.Repository, Paths: img.Paths, Targets: targets, ResolveTimeout: img.ResolveTimeoutOrDefault()})
 	}
 	return out
 }
@@ -247,6 +251,27 @@ func promotedApps(catalog config.Catalog) []promote.App {
 	for _, a := range catalog.Apps {
 		if a.Promoted() {
 			apps = append(apps, appWiring{app: a}.promote())
+		}
+	}
+	writers := map[string]map[core.Target]bool{}
+	for _, app := range apps {
+		for _, img := range app.Images {
+			for _, t := range img.Targets {
+				key := t.PinKey()
+				if writers[key] == nil {
+					writers[key] = map[core.Target]bool{}
+				}
+				writers[key][app.Target] = true
+			}
+		}
+	}
+	for _, app := range apps {
+		for i, img := range app.Images {
+			for _, t := range img.Targets {
+				if len(writers[t.PinKey()]) > 1 {
+					app.Images[i].Shared = true
+				}
+			}
 		}
 	}
 	return apps

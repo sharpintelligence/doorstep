@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode"
@@ -140,15 +141,20 @@ func (c Catalog) Validate() error {
 		}
 		if a.Promoted() {
 			for k, img := range a.Promote.Images {
-				file, ok := img.Pin.File()
-				if !ok {
-					continue
-				}
-				target := strings.Join([]string{strings.ToLower(string(a.Source.Repo)), a.Source.Branch, file, pinKey(img.Pin.Pin())}, "\x00")
-				if first, dup := pinOwners[target]; dup && first != i {
-					r.addf(fmt.Sprintf("promote.images[%d].pin", k), "writes the same image pin as apps[%d] (%s) in %s on branch %s", first, c.Apps[first].Name, a.Source.Repo, a.Source.Branch)
-				} else if !dup {
-					pinOwners[target] = i
+				for _, pin := range img.PinList() {
+					file, ok := pin.File()
+					if !ok {
+						continue
+					}
+					target := strings.Join([]string{strings.ToLower(string(a.Source.Repo)), a.Source.Branch, file, pinKey(pin.Pin())}, "\x00")
+					first, dup := pinOwners[target]
+					switch {
+					case !dup:
+						pinOwners[target] = i
+					case first == i, sharesImage(c.Apps[first], img):
+					default:
+						r.addf(fmt.Sprintf("promote.images[%d]", k), "writes the same image pin as apps[%d] (%s) in %s on branch %s; apps may share a pin only by declaring the same image", first, c.Apps[first].Name, a.Source.Repo, a.Source.Branch)
+					}
 				}
 			}
 		}
@@ -425,8 +431,10 @@ func validatePromoteImages(r reporter, a App) {
 	pins := make(map[string]int, len(images))
 	var files []string
 	for _, img := range images {
-		if file, ok := img.Pin.File(); ok {
-			files = append(files, file)
+		for _, pin := range img.PinList() {
+			if file, ok := pin.File(); ok {
+				files = append(files, file)
+			}
 		}
 	}
 	for i, img := range images {
@@ -451,17 +459,35 @@ func validatePromoteImages(r reporter, a App) {
 				}
 			}
 		}
-		if img.Pin.Path != "" {
-			ir.check("pin.path", validateRelativePath(img.Pin.Path))
+		if len(img.Pins) > 0 && img.Pin.set() {
+			ir.addf("pins", "set either pin or pins, not both")
 		}
-		validatePin(ir, img.Pin.Pin())
-		if file, ok := img.Pin.File(); ok {
-			if !promotePathsCover(a.Promote.Paths, file) {
-				ir.addf("pin", "writes %s, outside promote.paths; the pin must be part of what the app promotes", file)
+		if len(img.Pins) > MaxPromotePaths {
+			ir.addf("pins", "has %d pins, more than the limit of %d", len(img.Pins), MaxPromotePaths)
+		}
+		for k, pin := range img.PinList() {
+			field := "pin"
+			if len(img.Pins) > 0 {
+				field = fmt.Sprintf("pins[%d]", k)
 			}
-			key := file + "\x00" + pinKey(img.Pin.Pin())
+			pr := ir
+			if len(img.Pins) > 0 {
+				pr = reporter{prefix: ir.prefix + ": " + field, errs: ir.errs}
+			}
+			if pin.Path != "" {
+				pr.check("pin.path", validateRelativePath(pin.Path))
+			}
+			validatePin(pr, pin.Pin())
+			file, ok := pin.File()
+			if !ok {
+				continue
+			}
+			if !promotePathsCover(a.Promote.Paths, file) {
+				ir.addf(field, "writes %s, outside promote.paths; the pin must be part of what the app promotes", file)
+			}
+			key := file + "\x00" + pinKey(pin.Pin())
 			if first, dup := pins[key]; dup {
-				ir.addf("pin", "writes the same image pin as promote.images[%d]", first)
+				ir.addf(field, "writes the same image pin as promote.images[%d]", first)
 			} else {
 				pins[key] = i
 			}
@@ -470,6 +496,18 @@ func validatePromoteImages(r reporter, a App) {
 			ir.addf("resolve_timeout", "must be positive and at most %s", MaxImageResolveTimeout)
 		}
 	}
+}
+
+func sharesImage(other App, img PromoteImage) bool {
+	if !other.Promoted() {
+		return false
+	}
+	for _, o := range other.Promote.Images {
+		if reflect.DeepEqual(o, img) {
+			return true
+		}
+	}
+	return false
 }
 
 func promotePathsCover(paths []string, p string) bool {

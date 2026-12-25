@@ -336,3 +336,7 @@ func tracksBranch(app App, sources []argocd.Source) bool {
 	}
 	return tracked
 }
+
+func (s *Service) Contains(ctx context.Context, repository, ancestor, descendant string) (bool, error) {
+	return s.git.Contains(ctx, repository, ancestor, descendant)
+}
