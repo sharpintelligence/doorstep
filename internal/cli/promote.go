@@ -258,7 +258,7 @@ func (p promoter) pin(ctx context.Context, d core.Deployment, b promote.Build) (
 			return pin, &engine.ImageNotReadyError{Image: ref.String(), Timeout: b.Image.ResolveTimeout, Err: err}
 		}
 	}
-	pinned, err := p.writer.PinnedAt(ctx, b.Image.Target, d.Commit.SHA)
+	pinned, err := p.writer.PinnedAt(ctx, b.Image.Targets[0], d.Commit.SHA)
 	if err != nil {
 		return pin, classifyPromoteError(err)
 	}
@@ -277,7 +277,9 @@ func (p promoter) pinnedFiles(ctx context.Context, app promote.App, d core.Deplo
 	edits := make([]gitops.PinEdit, 0, len(pins))
 	names := make([]string, 0, len(pins))
 	for i, img := range app.Images {
-		edits = append(edits, gitops.PinEdit{Target: img.Target, Digest: pins[i].Digest})
+		for _, t := range img.Targets {
+			edits = append(edits, gitops.PinEdit{Target: t, Digest: pins[i].Digest})
+		}
 		names = append(names, pins[i].Repository+"@"+string(pins[i].Digest))
 	}
 	files, err := p.writer.PinFilesAt(ctx, d.Commit.SHA, edits)
@@ -289,21 +291,28 @@ func (p promoter) pinnedFiles(ctx context.Context, app promote.App, d core.Deplo
 
 func (p promoter) mirror(ctx context.Context, app promote.App, d core.Deployment, pins []engine.ImagePin) {
 	for i, img := range app.Images {
-		_, err := p.writer.Pin(ctx, gitops.Request{
-			Target:           img.Target,
-			Digest:           pins[i].Digest,
-			Deployment:       d.ID,
-			Number:           d.Number,
-			Kind:             d.Kind,
-			AppCommit:        d.Commit,
-			RollbackOf:       d.RollbackOfID,
-			RollbackOfNumber: d.RollbackOfNumber,
-			Repin:            true,
-		})
-		if err != nil {
-			p.logger.WarnContext(ctx, "write the promoted pin to the source branch failed; the next promotion writes it again",
-				slog.String("app", d.Target.App), slog.Int64("deployment", int64(d.ID)),
-				slog.String("image", img.Repository), slog.String("error", err.Error()))
+		if img.Shared && d.Kind == core.KindRollback {
+			p.logger.InfoContext(ctx, "rollback leaves the source branch's pin of an image other apps share",
+				slog.String("app", d.Target.App), slog.Int64("deployment", int64(d.ID)), slog.String("image", img.Repository))
+			continue
+		}
+		for _, t := range img.Targets {
+			_, err := p.writer.Pin(ctx, gitops.Request{
+				Target:           t,
+				Digest:           pins[i].Digest,
+				Deployment:       d.ID,
+				Number:           d.Number,
+				Kind:             d.Kind,
+				AppCommit:        d.Commit,
+				RollbackOf:       d.RollbackOfID,
+				RollbackOfNumber: d.RollbackOfNumber,
+				Repin:            true,
+			})
+			if err != nil {
+				p.logger.WarnContext(ctx, "write the promoted pin to the source branch failed; the next promotion writes it again",
+					slog.String("app", d.Target.App), slog.Int64("deployment", int64(d.ID)),
+					slog.String("image", img.Repository), slog.String("error", err.Error()))
+			}
 		}
 	}
 }

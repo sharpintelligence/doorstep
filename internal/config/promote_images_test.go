@@ -128,9 +128,15 @@ func TestCatalogValidatePromotedImageSharedByTwoApps(t *testing.T) {
 	other := promotedApp()
 	other.Name = "ntfy-copy"
 	withImage(nil)(&other)
-	err := promotedCatalog(withImage(nil), other).Validate()
-	if err == nil || !strings.Contains(err.Error(), "apps[1] (ntfy-copy): promote.images[0].pin: writes the same image pin as apps[0] (ntfy)") {
-		t.Fatalf("Validate() = %v, want the shared pin refused", err)
+	if err := promotedCatalog(withImage(nil), other).Validate(); err != nil {
+		t.Fatalf("Validate() = %v, want two apps declaring the same image to share its pin", err)
+	}
+	different := promotedApp()
+	different.Name = "ntfy-copy"
+	withImage(func(i *PromoteImage) { i.ResolveTimeout = new(Duration(time.Hour)) })(&different)
+	err := promotedCatalog(withImage(nil), different).Validate()
+	if err == nil || !strings.Contains(err.Error(), "apps[1] (ntfy-copy): promote.images[0]: writes the same image pin as apps[0] (ntfy)") {
+		t.Fatalf("Validate() = %v, want a pin shared by different image declarations refused", err)
 	}
 }
 
@@ -153,5 +159,46 @@ func TestPromotedImageDefaults(t *testing.T) {
 	}
 	if file, _ := img.Pin.File(); file != "kubernetes/apps/ntfy/kustomization.yaml" {
 		t.Errorf("Pin.File() = %s", file)
+	}
+}
+
+func TestCatalogValidatePromotedImagePins(t *testing.T) {
+	t.Parallel()
+
+	values := func(file, path string) PromotePin {
+		return PromotePin{Path: "kubernetes/apps/ntfy", YAML: &YAMLPin{File: file, Path: path, Format: PinFormatReference}}
+	}
+	tests := []struct {
+		name    string
+		mutate  func(*PromoteImage)
+		wantErr string
+	}{
+		{name: "several files and paths", mutate: func(i *PromoteImage) {
+			i.Pin = PromotePin{}
+			i.Pins = []PromotePin{values("runner.yaml", "template.spec.containers.0.image"), values("docker.yaml", "template.spec.initContainers.0.image"), values("docker.yaml", "template.spec.containers.0.image")}
+		}},
+		{name: "pin and pins", mutate: func(i *PromoteImage) {
+			i.Pins = []PromotePin{values("runner.yaml", "a")}
+		}, wantErr: "promote.images[0]: pins: set either pin or pins, not both"},
+		{name: "a pin outside promote.paths", mutate: func(i *PromoteImage) {
+			i.Pin = PromotePin{}
+			i.Pins = []PromotePin{values("runner.yaml", "a"), {Path: "elsewhere", YAML: &YAMLPin{File: "x.yaml", Path: "a"}}}
+		}, wantErr: "promote.images[0]: pins[1]: writes elsewhere/x.yaml, outside promote.paths"},
+		{name: "the same pin twice", mutate: func(i *PromoteImage) {
+			i.Pin = PromotePin{}
+			i.Pins = []PromotePin{values("runner.yaml", "a"), values("runner.yaml", "a")}
+		}, wantErr: "promote.images[0]: pins[1]: writes the same image pin as promote.images[0]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := promotedCatalog(withImage(tt.mutate)).Validate()
+			switch {
+			case tt.wantErr == "" && err != nil:
+				t.Fatalf("Validate() = %v, want nil", err)
+			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+				t.Fatalf("Validate() = %v, want %q", err, tt.wantErr)
+			}
+		})
 	}
 }

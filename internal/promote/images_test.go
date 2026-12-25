@@ -106,10 +106,10 @@ func newImageFixture(t *testing.T) *imageFixture {
 		Images: []Image{{
 			Repository: workerImage,
 			Paths:      []string{"images/worker"},
-			Target: gitops.Target{
+			Targets: []gitops.Target{{
 				App: "worker", Owner: "acme", Repo: "gitops", Branch: "main", Dir: "apps/worker",
 				ImageRepository: workerImage, Kustomize: &gitops.KustomizeImage{Name: workerImage}, Mode: gitops.ModeCommit,
-			},
+			}},
 			ResolveTimeout: time.Hour,
 		}},
 	}
@@ -227,7 +227,9 @@ func TestARepinOfTwoImagesInOneFileIsNotAChange(t *testing.T) {
 	const webImage = "registry.example.com/private/web"
 	web := f.app.Images[0]
 	web.Repository, web.Paths = webImage, []string{"images/web"}
-	web.Target.ImageRepository, web.Target.Kustomize = webImage, &gitops.KustomizeImage{Name: webImage}
+	webTarget := web.Targets[0]
+	webTarget.ImageRepository, webTarget.Kustomize = webImage, &gitops.KustomizeImage{Name: webImage}
+	web.Targets = []gitops.Target{webTarget}
 	app := f.app
 	app.Images = append(slices.Clone(app.Images), web)
 	svc, err := New(Options{

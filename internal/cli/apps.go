@@ -2,6 +2,7 @@ package cli
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
@@ -58,17 +59,21 @@ func (w appWiring) promote() promote.App {
 func (w appWiring) promotedImages() []promote.Image {
 	var out []promote.Image
 	for _, img := range w.app.Promote.Images {
-		t := gitops.Target{
-			App:             w.app.Name,
-			Owner:           w.app.Source.Repo.Owner(),
-			Repo:            w.app.Source.Repo.Name(),
-			Branch:          w.app.Source.Branch,
-			Dir:             img.Pin.Path,
-			ImageRepository: img.Repository,
-			Mode:            gitops.ModeCommit,
+		var targets []gitops.Target
+		for _, pin := range img.PinList() {
+			t := gitops.Target{
+				App:             w.app.Name,
+				Owner:           w.app.Source.Repo.Owner(),
+				Repo:            w.app.Source.Repo.Name(),
+				Branch:          w.app.Source.Branch,
+				Dir:             pin.Path,
+				ImageRepository: img.Repository,
+				Mode:            gitops.ModeCommit,
+			}
+			setPinStrategy(&t, pin.Pin(), img.Repository)
+			targets = append(targets, t)
 		}
-		setPinStrategy(&t, img.Pin.Pin(), img.Repository)
-		out = append(out, promote.Image{Repository: img.Repository, Paths: img.Paths, Target: t, ResolveTimeout: img.ResolveTimeoutOrDefault()})
+		out = append(out, promote.Image{Repository: img.Repository, Paths: img.Paths, Targets: targets, ResolveTimeout: img.ResolveTimeoutOrDefault()})
 	}
 	return out
 }
@@ -249,7 +254,22 @@ func promotedApps(catalog config.Catalog) []promote.App {
 			apps = append(apps, appWiring{app: a}.promote())
 		}
 	}
+	users := map[string]int{}
+	for _, app := range apps {
+		for _, img := range app.Images {
+			users[sharedImageKey(app, img)]++
+		}
+	}
+	for _, app := range apps {
+		for i, img := range app.Images {
+			app.Images[i].Shared = users[sharedImageKey(app, img)] > 1
+		}
+	}
 	return apps
+}
+
+func sharedImageKey(app promote.App, img promote.Image) string {
+	return strings.ToLower(app.Branch.Repository) + "\x00" + app.Branch.Main + "\x00" + img.Repository
 }
 
 func syncApplications(catalog config.Catalog) map[core.Target]argocd.Application {

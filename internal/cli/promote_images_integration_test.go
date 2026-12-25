@@ -131,3 +131,109 @@ func awaitMainPin(t *testing.T, f *engineFixture, image, digest string) string {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+const promotedSharedFilesConfig = `
+apps:
+  - name: ntfy
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+      deployments: false
+    promote:
+      paths: [kubernetes/apps/ntfy]
+      images:
+        - repository: ghcr.io/example-user/api
+          paths: [images/api]
+          pin:
+            path: kubernetes/apps/ntfy
+        - repository: ghcr.io/example-user/web
+          paths: [images/web]
+          pin:
+            path: kubernetes/apps/ntfy
+        - repository: ghcr.io/example-user/runner
+          paths: [images/runner]
+          pins:
+            - path: kubernetes/apps/ntfy
+              yaml: {file: runner.yaml, path: template.spec.containers.0.image, format: reference}
+            - path: kubernetes/apps/ntfy
+              yaml: {file: docker.yaml, path: template.spec.initContainers.0.image, format: reference}
+            - path: kubernetes/apps/ntfy
+              yaml: {file: docker.yaml, path: template.spec.containers.0.image, format: reference}
+`
+
+func sharedKustomization(api, apiDigest, web, webDigest string) string {
+	return "resources:\n  - deployment.yaml\nimages:\n  - name: " + api + "\n    digest: " + apiDigest + "\n  - name: " + web + "\n    digest: " + webDigest + "\n"
+}
+
+func runnerValues(ref string) string {
+	return "template:\n  spec:\n    containers:\n      - name: runner\n        image: " + ref + "\n"
+}
+
+func dockerValues(ref string) string {
+	return "template:\n  spec:\n    initContainers:\n      - name: init\n        image: " + ref + "\n    containers:\n      - name: runner\n        image: " + ref + "\n"
+}
+
+func TestEnginePinsSeveralImagesAndFilesInOnePromotion(t *testing.T) {
+	t.Parallel()
+
+	f := newEngineFixture(t)
+	api, web, runner := f.registry.Repo("example-user/api"), f.registry.Repo("example-user/web"), f.registry.Repo("example-user/runner")
+	apiOld, webOld, runnerOld := f.registry.Push("example-user/api", "old"), f.registry.Push("example-user/web", "old"), f.registry.Push("example-user/runner", "old")
+	onboarded := f.homelab.Commit("main", "add ntfy", map[string]string{
+		"images/api/Dockerfile":                   "FROM scratch\n",
+		"images/web/Dockerfile":                   "FROM scratch\n",
+		"images/runner/Dockerfile":                "FROM scratch\n",
+		"kubernetes/apps/ntfy/kustomization.yaml": sharedKustomization(api, apiOld, web, webOld),
+		"kubernetes/apps/ntfy/deployment.yaml":    "kind: Deployment\n",
+		"kubernetes/apps/ntfy/runner.yaml":        runnerValues(runner + "@" + runnerOld),
+		"kubernetes/apps/ntfy/docker.yaml":        dockerValues(runner + "@" + runnerOld),
+	})
+	f.argo.Set(ntfyApplication("main", onboarded))
+	s := startEngineServeWith(t, f, promotedSharedFilesConfig)
+	awaitNtfyDeployBranch(t, f.homelab)
+	f.argo.Set(ntfyApplication("deploy/ntfy", onboarded))
+	followCtx, stopFollowing := context.WithCancel(t.Context())
+	defer stopFollowing()
+	followNtfyDeployBranch(followCtx, f)
+
+	bump := f.homelab.Commit("main", "bump every image", map[string]string{
+		"images/api/Dockerfile":    "FROM busybox\n",
+		"images/web/Dockerfile":    "FROM busybox\n",
+		"images/runner/Dockerfile": "FROM busybox\n",
+	})
+	apiNew, webNew, runnerNew := f.registry.Push("example-user/api", bump), f.registry.Push("example-user/web", bump), f.registry.Push("example-user/runner", bump)
+	s.pushHomelab(bump)
+	d := s.awaitState(*s.awaitTracked(bump).DeploymentID, core.StateSucceeded, core.StateFailed)
+	if d.State != core.StateSucceeded {
+		t.Fatalf("promotion = %s (%s)\n%s", d.State, d.FailureReason, s.stderr.String())
+	}
+	want := map[string]string{
+		"kubernetes/apps/ntfy/kustomization.yaml": sharedKustomization(api, apiNew, web, webNew),
+		"kubernetes/apps/ntfy/runner.yaml":        runnerValues(runner + "@" + runnerNew),
+		"kubernetes/apps/ntfy/docker.yaml":        dockerValues(runner + "@" + runnerNew),
+	}
+	tree, _ := f.homelab.Tree("deploy/ntfy")
+	for path, content := range want {
+		if tree[path] != content {
+			t.Errorf("deploy/ntfy %s = %q, want %q", path, tree[path], content)
+		}
+	}
+	deadline := time.Now().Add(engineWaitLimit)
+	for {
+		mismatched := ""
+		for path, content := range want {
+			if got, _ := f.homelab.File("main", path); got != content {
+				mismatched = path
+			}
+		}
+		if mismatched == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			got, _ := f.homelab.File("main", mismatched)
+			t.Fatalf("main %s = %q, want %q", mismatched, got, want[mismatched])
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.stop()
+}

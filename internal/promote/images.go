@@ -20,12 +20,9 @@ const unpinnedCacheSize = 256
 type Image struct {
 	Repository     string
 	Paths          []string
-	Target         gitops.Target
+	Targets        []gitops.Target
+	Shared         bool
 	ResolveTimeout time.Duration
-}
-
-func (i Image) pinFile(path string) bool {
-	return slices.Contains(i.Target.PinFiles(), path)
 }
 
 type ImageSource interface {
@@ -43,8 +40,10 @@ type Build struct {
 func (a App) pinTargets(path string) []gitops.Target {
 	var targets []gitops.Target
 	for _, img := range a.Images {
-		if img.pinFile(path) {
-			targets = append(targets, img.Target)
+		for _, t := range img.Targets {
+			if slices.Contains(t.PinFiles(), path) {
+				targets = append(targets, t)
+			}
 		}
 	}
 	return targets
@@ -128,7 +127,7 @@ func (s *Service) build(ctx context.Context, app App, img Image, head gitops.Dep
 		return Build{}, err
 	}
 	if maps.Equal(running, candidate) {
-		pinned, err := s.images.PinnedAt(ctx, img.Target, head.SHA)
+		pinned, err := s.images.PinnedAt(ctx, img.Targets[0], head.SHA)
 		if err == nil && pinned.Digest != "" {
 			return Build{Image: img, Carried: pinned.Digest}, nil
 		}
@@ -222,7 +221,7 @@ func (s *Service) PromotedDigest(ctx context.Context, t core.Target, img Image, 
 		if !e.promotion || e.carries != sha {
 			continue
 		}
-		pinned, err := s.images.PinnedAt(ctx, img.Target, e.commit.SHA)
+		pinned, err := s.images.PinnedAt(ctx, img.Targets[0], e.commit.SHA)
 		if errors.Is(err, gitops.ErrPinNotFound) {
 			return "", false, nil
 		}
