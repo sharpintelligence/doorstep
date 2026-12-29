@@ -144,7 +144,11 @@ func resolvedMessage(d core.Deployment) string {
 	}
 	pins := make([]ImagePin, 0, len(d.Images))
 	for _, i := range d.Images {
-		pins = append(pins, ImagePin{Repository: i.Repository, Tag: i.Tag, Digest: i.Digest})
+		pin := ImagePin{Repository: i.Repository, Tag: i.Tag, Digest: i.Digest}
+		if d.Kind == core.KindDeploy && i.Tag != d.Commit.SHA {
+			pin.Tag = ""
+		}
+		pins = append(pins, pin)
 	}
 	return "resolved " + commitName(d.Commit) + pinsNote(pins)
 }

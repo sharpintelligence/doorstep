@@ -95,6 +95,12 @@ func TestCatalogValidateImages(t *testing.T) {
 		{name: "the same repository", mutate: func(c *Catalog) { c.Apps[0].Images[1].Repository = c.Apps[0].Images[0].Repository }, want: []string{"images[1]: repository: duplicate of images[0]"}},
 		{name: "bad repository", mutate: func(c *Catalog) { c.Apps[0].Images[1].Repository = "shop:latest" }, want: []string{"apps[0] (shop): images[1]: repository:"}},
 		{name: "the same pin", mutate: func(c *Catalog) { c.Apps[0].Images[1].Pin.Kustomize.Image = c.Apps[0].Images[0].Repository }, want: []string{"images[1].pin: writes the same image pin as apps[0] (shop)"}},
+		{name: "paths", mutate: func(c *Catalog) {
+			c.Apps[0].Images[1].Paths = []string{"web", "package.json", ".github/workflows/images.yaml"}
+		}},
+		{name: "path patterns", mutate: func(c *Catalog) { c.Apps[0].Images[1].Paths = []string{"web/**"} }, want: []string{`images[1]: paths[0]: "web/**" must name a directory or file, not a pattern`}},
+		{name: "the whole repository", mutate: func(c *Catalog) { c.Apps[0].Images[1].Paths = []string{""} }, want: []string{"images[1]: paths[0]: must name a directory or file below the repository root"}},
+		{name: "a path outside", mutate: func(c *Catalog) { c.Apps[0].Images[1].Paths = []string{"../web", "web", "web"} }, want: []string{"images[1]: paths[0]:", "images[1]: paths[2]: duplicate of paths[1]"}},
 		{name: "two files", mutate: func(c *Catalog) {
 			c.Apps[0].Images[0].Pin, c.Apps[0].Images[1].Pin = yamlPin("api.yaml", "digest"), yamlPin("web.yaml", "digest")
 		}, want: []string{"images[1]: pin: is not in the file images[0] is pinned in"}},

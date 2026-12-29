@@ -343,6 +343,7 @@ type Image struct {
 
 type AppImage struct {
 	Repository     string    `yaml:"repository"`
+	Paths          []string  `yaml:"paths"`
 	Pin            Pin       `yaml:"pin"`
 	ResolveTimeout *Duration `yaml:"resolve_timeout"`
 }
@@ -352,6 +353,11 @@ func (i AppImage) ResolveTimeoutOrDefault() time.Duration {
 }
 
 func (i AppImage) withDefaults() AppImage {
+	var paths []string
+	for _, p := range i.Paths {
+		paths = append(paths, cleanRelative(p))
+	}
+	i.Paths = paths
 	i.Pin = i.Pin.withDefaults(i.Repository)
 	i.ResolveTimeout = new(Duration(i.ResolveTimeoutOrDefault()))
 	return i

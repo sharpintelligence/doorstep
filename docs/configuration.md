@@ -258,6 +258,7 @@ One app is one image, or [several images built from the same commit](#several-im
 | `image.repository` | required | Lowercase, fully qualified, no tag (`ghcr.io/example-user/blog`). Images are tagged with the full commit SHA. |
 | `images[]` | none | Instead of `image` and `pin`: 2 to 10 images built from the same commit, deployed and rolled back together ([below](#several-images-from-one-commit)). |
 | `images[].repository` | required | As `image.repository`. |
+| `images[].paths` | none | Directories or files the image is built from, relative to the root of `source.repo`, at most 20 and no patterns. When none of them changed, a deploy keeps the image that runs ([below](#leave-an-unchanged-image-alone)). Without it, every deploy takes the new image. |
 | `images[].pin.kustomize.image`, `images[].pin.yaml.file`, `images[].pin.yaml.path`, `images[].pin.yaml.format` | as `pin` | Where the image's digest goes, under `gitops.path`. All images of an app are pinned in one file. |
 | `images[].resolve_timeout` | `15m` | How long a deploy waits for the image's tag to appear in the registry, at most `6h`. |
 | `gitops.repo` | required | Repository Argo CD syncs from. |
@@ -344,6 +345,31 @@ apps:
 ```
 
 The version of a deployment is the set of its images, shown as one digest computed from all of them. No registry holds that digest; the deployment page, `doorstep deployment` and the API list the real ones. A rollback restores every image and blocks the set it replaced. You can also block the digest of one image, which stops every set that contains it.
+
+##### Leave an unchanged image alone
+
+CI stamps the commit into an image, so its digest changes with every commit and a frontend-only merge would restart the API too. With `paths`, a deploy keeps the digest an image runs with when nothing under them changed:
+
+```yaml
+apps:
+  - name: shop
+    source:
+      repo: example-user/shop
+    images:
+      - repository: ghcr.io/example-user/shop-api
+        paths: [api, go.mod, go.sum, .github/workflows/images.yaml]
+      - repository: ghcr.io/example-user/shop-web
+        paths: [web, .github/workflows/images.yaml]
+    gitops:
+      repo: example-user/homelab
+      path: apps/shop
+```
+
+List everything the image is built from: its sources, its Dockerfile, lock files, shared directories (in every image that uses them), what symbolic links in its directories point to, and the workflow that sets build arguments. **A file you leave out can keep a stale image running**, so leave `paths` out when you are not sure. `source.ignore_paths` does not apply here: a changed README under a listed directory brings the new image with the next deploy.
+
+doorstep compares the commit the running image was built from with the commit being deployed. It takes the new image whenever it cannot be sure: a listed path is missing in either commit, GitHub cannot be read, what is pinned is not what last succeeded (after a failed deploy or a hand edit), or the release is [flagged as not safely reversible](operating.md#releases-that-cannot-be-rolled-back-safely), such as one with a migration. Deploying the commit an image was already built from looks its tag up again. CI must still build and tag every image for every commit. The deployment page says which commit an image that was kept was built from.
+
+##### Change an app to several images
 
 To move an app from `image` to `images`, first pin the new image by hand in the GitOps repository so the entry exists, then [freeze the app](operating.md#freezing-deploys) and wait until none of its deploys is unfinished. Change the configuration, wait until every replica runs with it, and lift the freeze: a replica that still has the old configuration would deploy only the one image. If the app sets `staging.branch` itself, change that too ([staging.md](staging.md#apps-with-several-images)). A rollback never crosses that change, or any later change to the list: an earlier deployment does not say what every image should be. Deploy an earlier commit instead. Add `images` only once every replica runs a release that supports it, and see [going back a release](operating.md#apps-with-several-images) before you revert doorstep itself. The design is [ADR 0030](decisions/0030-image-apps-deploy-several-images-as-one-version.md).
 
