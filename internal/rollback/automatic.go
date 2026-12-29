@@ -169,6 +169,7 @@ func (s *Service) automaticOnce(ctx context.Context, req AutomaticRequest) (Auto
 			Change:       to.Change.Cleaned(),
 			Image:        to.Image,
 			Digest:       to.Digest,
+			Images:       to.Images.Unpinned(),
 			RollbackOfID: &bad.ID,
 		}, core.PriorityRollback)
 		if err != nil {

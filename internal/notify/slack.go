@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 
@@ -182,7 +183,9 @@ func slackFields(n core.Notification, links Links) []slackText {
 	if d.Commit.SHA != "" {
 		fields = append(fields, slackField("Commit", slackCommit(d.Commit, links)))
 	}
-	if d.Digest != "" {
+	if len(d.Images) > 0 {
+		fields = append(fields, slackField("Images", slackImages(d.Images)))
+	} else if d.Digest != "" {
 		fields = append(fields, slackField("Image", "`"+slackEscape(shortDigest(d.Digest))+"`"))
 	}
 	if requester := firstNonEmpty(d.RequestedBy, n.Actor); requester != "" {
@@ -195,6 +198,14 @@ func slackFields(n core.Notification, links Links) []slackText {
 		fields = append(fields, slackField("Reason", slackEscape(truncateText(d.FailureReason, maxReasonRunes))))
 	}
 	return fields
+}
+
+func slackImages(images core.ImageSet) string {
+	lines := make([]string, 0, len(images))
+	for _, i := range images {
+		lines = append(lines, "`"+slackEscape(path.Base(i.Repository)+" "+shortDigest(i.Digest))+"`")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func slackCommit(c core.Commit, links Links) string {

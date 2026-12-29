@@ -16,7 +16,7 @@ type argoSync struct {
 }
 
 func (a argoSync) WaitSynced(ctx context.Context, req engine.SyncRequest, observe func(core.SyncStatus)) (core.SyncStatus, error) {
-	return a.watcher.WaitSynced(ctx, req.Target, req.Revision, req.Digest, observe)
+	return a.watcher.WaitSynced(ctx, req.Target, req.Revision, req.Digests, observe)
 }
 
 func (a argoSync) Check(ctx context.Context, req engine.SyncRequest) (core.SyncStatus, error) {

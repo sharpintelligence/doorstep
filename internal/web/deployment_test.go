@@ -364,3 +364,26 @@ func TestDeploymentPageShowsStagingGates(t *testing.T) {
 		t.Error("page says no gate ran while a staging gate is pending")
 	}
 }
+
+func TestDeploymentPageListsEveryImage(t *testing.T) {
+	t.Parallel()
+
+	f := deploymentFakes()
+	h := f.history.histories[21]
+	older := strings.Repeat("9", 40)
+	h.Deployment.Images = core.ImageSet{
+		{Repository: "ghcr.io/acme/api", Tag: older, Digest: core.Digest("sha256:" + strings.Repeat("a", 64))},
+		{Repository: "ghcr.io/acme/web", Tag: h.Deployment.Commit.SHA, Digest: core.Digest("sha256:" + strings.Repeat("b", 64))},
+	}
+	h.Deployment.Digest = h.Deployment.Images.Digest()
+	f.history.histories[21] = h
+	html := pageAs(t, f, "/apps/blog/deployments/21", viewer)
+	for _, i := range h.Deployment.Images {
+		if !strings.Contains(html, i.Reference()) {
+			t.Errorf("page lacks %s", i.Reference())
+		}
+	}
+	if !strings.Contains(html, "built from") || !strings.Contains(html, older) || !strings.Contains(html, "Digest of the set") {
+		t.Errorf("page does not say which commit an unchanged image was built from")
+	}
+}

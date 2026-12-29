@@ -35,10 +35,10 @@ func newFakePods(pods ...core.PodStatus) *fakePods {
 	return &fakePods{pods: pods, polled: make(chan struct{}, 1)}
 }
 
-func (f *fakePods) version(digest core.Digest) VersionPods {
+func (f *fakePods) version(digests []core.Digest) VersionPods {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.digests = append(f.digests, digest)
+	f.digests = append(f.digests, digests...)
 	return f
 }
 
@@ -113,7 +113,7 @@ func crashFixture(t *testing.T, pods *fakePods, configure func(*Options)) *fixtu
 			configure(o)
 		}
 	})
-	f.digest = newDigest
+	f.digests = []core.Digest{newDigest}
 	return f
 }
 
@@ -232,7 +232,7 @@ func TestWaitSyncedPollsPodsOnlyForTheNewVersionAtThePin(t *testing.T) {
 		t.Parallel()
 		pods := newFakePods(newPod("a", crashLoop()))
 		f := crashFixture(t, pods, shortWait)
-		f.digest = ""
+		f.digests = nil
 		f.srv.Set(progressingAtPin())
 		if r := await(t, f.start(t.Context(), blogTarget)); !errors.Is(r.err, core.ErrSyncTimeout) {
 			t.Fatalf("WaitSynced error = %v, want ErrSyncTimeout", r.err)

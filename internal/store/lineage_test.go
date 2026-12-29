@@ -49,7 +49,7 @@ func TestSetLineagePatches(t *testing.T) {
 		if err != nil {
 			t.Fatalf("step %d SetLineage: %v", i, err)
 		}
-		if lineageOf(got) != step.want {
+		if !reflect.DeepEqual(lineageOf(got), step.want) {
 			t.Errorf("step %d lineage = %+v, want %+v", i, lineageOf(got), step.want)
 		}
 		if got.State != core.StateResolving {

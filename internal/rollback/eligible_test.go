@@ -32,6 +32,7 @@ func TestEligible(t *testing.T) {
 	tests := []struct {
 		name    string
 		pins    bool
+		images  []string
 		current *core.Deployment
 		to      core.Deployment
 		blocks  []core.Block
@@ -59,7 +60,7 @@ func TestEligible(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := rollback.Eligible(tt.pins, tt.current, tt.to, tt.blocks); got != tt.want {
+			if got := rollback.Eligible(tt.pins, tt.images, tt.current, tt.to, tt.blocks); got != tt.want {
 				t.Errorf("Eligible = %v, want %v", got, tt.want)
 			}
 		})

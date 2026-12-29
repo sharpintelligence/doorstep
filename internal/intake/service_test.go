@@ -2,6 +2,7 @@ package intake_test
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -250,7 +251,7 @@ func TestHandlePushEnqueuesGreenCommit(t *testing.T) {
 		Commit:      core.Commit{Repository: "Example-User/blog", SHA: shaA},
 		Image:       core.ImageRef{Repository: "ghcr.io/example-user/blog", Tag: shaA},
 	}
-	if deployments[0] != want {
+	if !reflect.DeepEqual(deployments[0], want) {
 		t.Errorf("deployment = %+v\nwant %+v", deployments[0], want)
 	}
 	if call := h.checks.lastCall(); call.repository != "Example-User/blog" || call.sha != shaA || call.names != nil {

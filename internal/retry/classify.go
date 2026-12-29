@@ -295,11 +295,12 @@ func crashNodesOf(findings []Finding) []string {
 
 func splitPods(pods []core.PodStatus, d core.Deployment) ([]core.PodStatus, []core.PodStatus, bool) {
 	var current, previous, unmatched []core.PodStatus
+	deployed, replaced := d.NewDigests(), d.ReplacedDigests()
 	for _, p := range pods {
 		switch {
-		case p.Runs(d.Digest):
+		case p.RunsAny(deployed):
 			current = append(current, p)
-		case d.PreviousDigest != d.Digest && p.Runs(d.PreviousDigest):
+		case p.RunsAny(replaced):
 			previous = append(previous, p)
 		default:
 			unmatched = append(unmatched, p)

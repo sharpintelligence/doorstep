@@ -192,11 +192,11 @@ func (f *fakeRepo) LastSuccessfulDeployment(_ context.Context, t core.Target, fi
 	ds := slices.Clone(f.state.deployments)
 	newestFirst(ds)
 	for _, d := range ds {
-		if d.Target != t || d.State != core.StateSucceeded || d.Digest == "" || filter.Exclude.Matches(d) {
+		if d.Target != t || d.State != core.StateSucceeded || d.Digest == "" || filter.Exclude.Matches(d) || !slices.Equal(d.Images.Repositories(), slices.Sorted(slices.Values(filter.Images))) {
 			continue
 		}
 		blocked := slices.ContainsFunc(f.state.blocks, func(b core.Block) bool {
-			return b.Target == t && b.Active() && (b.Digest == d.Digest || filter.CommitBlocks && b.Commit.SHA != "" && b.Commit.SHA == d.Commit.SHA)
+			return b.Target == t && b.Active() && (slices.Contains(d.Digests(), b.Digest) || filter.CommitBlocks && b.Commit.SHA != "" && b.Commit.SHA == d.Commit.SHA)
 		})
 		if !blocked {
 			return d, nil
@@ -287,7 +287,8 @@ func (f *fakeRepo) ListDeployments(_ context.Context, filter store.DeploymentFil
 			len(filter.States) > 0 && !slices.Contains(filter.States, d.State),
 			len(filter.Kinds) > 0 && !slices.Contains(filter.Kinds, d.Kind),
 			filter.CommitSHA != "" && d.Commit.SHA != filter.CommitSHA,
-			filter.Digest != "" && d.Digest != filter.Digest:
+			filter.Digest != "" && !slices.Contains(d.Digests(), filter.Digest),
+			filter.Version != "" && d.Digest != filter.Version:
 			continue
 		}
 		page.Items = append(page.Items, d)

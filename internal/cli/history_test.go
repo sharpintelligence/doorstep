@@ -469,3 +469,23 @@ func TestAPIClientRequestEncodesQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestDeploymentDetailListsEveryImage(t *testing.T) {
+	t.Parallel()
+
+	set, api, web := "sha256:"+strings.Repeat("e", 64), "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	fake := &fakeAPI{status: http.StatusOK, body: `{"deployment":{"id":42,"number":12,"app":"shop","kind":"deploy","state":"succeeded",
+		"image":{"repository":"","tag":"","digest":"` + set + `"},
+		"images":[{"repository":"ghcr.io/acme/api","tag":"c","digest":"` + api + `"},{"repository":"ghcr.io/acme/web","tag":"c","digest":"` + web + `"}]}}`}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	code, stdout, stderr := runCLI(t, []string{"deployment", "--id", "42"}, map[string]string{EnvServerURL: srv.URL})
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	for _, want := range []string{"ghcr.io/acme/api@" + api, "ghcr.io/acme/web@" + web, "digest of the set"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, stdout)
+		}
+	}
+}

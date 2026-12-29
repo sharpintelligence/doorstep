@@ -90,7 +90,7 @@ func newSyncWatcher(cfg config.Config, catalog config.Catalog, lookupEnv LookupE
 		if err != nil {
 			return nil, fmt.Errorf("pod diagnostics: %w", err)
 		}
-		opts.Pods = func(digest core.Digest) argocd.VersionPods { return reader.Version(digest) }
+		opts.Pods = func(digests []core.Digest) argocd.VersionPods { return reader.Version(digests...) }
 	}
 	return argocd.New(opts)
 }

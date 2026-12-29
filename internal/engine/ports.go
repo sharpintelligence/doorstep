@@ -116,7 +116,7 @@ type PinWriter interface {
 type SyncRequest struct {
 	Target   core.Target
 	Revision string
-	Digest   core.Digest
+	Digests  []core.Digest
 	Since    time.Time
 }
 

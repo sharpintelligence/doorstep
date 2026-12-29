@@ -36,6 +36,7 @@ type deployment struct {
 	Commit             commit                `json:"commit"`
 	Change             *change               `json:"change,omitempty"`
 	Image              image                 `json:"image"`
+	Images             []core.DeployedImage  `json:"images,omitempty"`
 	ContentVersion     string                `json:"content_version,omitempty"`
 	GitOps             gitops                `json:"gitops"`
 	ArgoCD             argocd                `json:"argocd"`
@@ -83,6 +84,14 @@ type image struct {
 	Tag            string      `json:"tag"`
 	Digest         core.Digest `json:"digest,omitempty"`
 	PreviousDigest core.Digest `json:"previous_digest,omitempty"`
+}
+
+func newImage(d core.Deployment) image {
+	i := image{Repository: d.Image.Repository, Tag: d.Image.Tag, Digest: d.Digest, PreviousDigest: d.PreviousDigest}
+	if len(d.Images) > 0 {
+		i.Repository, i.Tag = "", ""
+	}
+	return i
 }
 
 type gitops struct {
@@ -179,7 +188,8 @@ func newDeployment(d core.Deployment) deployment {
 		Trigger:            trigger{Source: d.Source, RequestedBy: d.RequestedBy},
 		Commit:             commit{Repository: d.Commit.Repository, SHA: d.Commit.SHA},
 		Change:             newChange(d.Change),
-		Image:              image{Repository: d.Image.Repository, Tag: d.Image.Tag, Digest: d.Digest, PreviousDigest: d.PreviousDigest},
+		Image:              newImage(d),
+		Images:             d.Images,
 		ContentVersion:     d.ContentVersion,
 		GitOps:             gitops{Repository: d.GitOpsRepository, CommitSHA: d.PinCommitSHA},
 		ArgoCD:             argocd{Revision: d.ArgoCDRevision},

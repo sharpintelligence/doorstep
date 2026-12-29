@@ -47,6 +47,8 @@ A `POST` with headers `X-Doorstep-Event`, `X-Doorstep-Delivery` (the same on ret
 }
 ```
 
+A deployment of several images has `images` (each with `repository`, `digest`, `previous_digest` and `tag`, the commit it was built from) instead of `image`, and its `digest` and `previous_digest` identify the whole set.
+
 `number` is the deployment's number in its app, shown as `#7` in messages; `id` is unique across apps ([api.md](api.md#deployment-numbers)). A rollback also has `rollback_of_id` and `rollback_of_number`. Lock events carry `lock` (`owner`, `reason`, `change`, `expires_at`) instead of `deployment`, and `merge.misplaced` carries `merge` (`pull_request`, `commit`, `expected_branch`, `actual_branch` unless it is not known, and `expected_base_sha` and `actual_base_sha` if it is on the right branch but onto another commit). New fields may appear within version 1. Verify the signature over the raw body before parsing; the scheme matches GitHub's, so tools that verify GitHub webhooks verify these. Answer `2xx`. Each delivery gets up to 4 attempts; `4xx` other than `408` and `429` are not retried.
 
 ```python

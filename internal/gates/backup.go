@@ -164,6 +164,7 @@ type backupDeployment struct {
 	Kind            core.Kind             `json:"kind"`
 	Commit          backupCommit          `json:"commit"`
 	Image           backupImage           `json:"image"`
+	Images          []core.DeployedImage  `json:"images,omitempty"`
 	Migration       bool                  `json:"migration"`
 	MigrationReason string                `json:"migration_reason,omitempty"`
 }
@@ -177,6 +178,13 @@ type backupImage struct {
 	Repository string      `json:"repository"`
 	Tag        string      `json:"tag"`
 	Digest     core.Digest `json:"digest,omitempty"`
+}
+
+func newBackupImage(d core.Deployment) backupImage {
+	if len(d.Images) > 0 {
+		return backupImage{Digest: d.Digest}
+	}
+	return backupImage{Repository: d.Image.Repository, Tag: d.Image.Tag, Digest: d.Digest}
 }
 
 type backupResponse struct {
@@ -216,7 +224,8 @@ func (g backupGate) Evaluate(ctx context.Context, req Request) (Evaluation, erro
 			Environment:     d.Target.Environment,
 			Kind:            d.Kind,
 			Commit:          backupCommit{Repository: d.Commit.Repository, SHA: d.Commit.SHA},
-			Image:           backupImage{Repository: d.Image.Repository, Tag: d.Image.Tag, Digest: d.Digest},
+			Image:           newBackupImage(d),
+			Images:          d.Images,
 			Migration:       d.Migration,
 			MigrationReason: d.MigrationReason,
 		},

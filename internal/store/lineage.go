@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 )
 
-const lineagePatchSQL = `image_digest = COALESCE(NULLIF($2::text, ''), image_digest),
+const lineagePatchSQL = `image_digest = CASE WHEN $8::jsonb IS NULL THEN COALESCE(NULLIF($2::text, ''), image_digest) END,
+    images_digest = CASE WHEN $8::jsonb IS NULL THEN images_digest ELSE $2::text END,
+    images = COALESCE($8::jsonb, images),
     previous_digest = COALESCE(NULLIF($3::text, ''), previous_digest),
     gitops_repository = COALESCE(NULLIF($4::text, ''), gitops_repository),
     pin_commit_sha = COALESCE(NULLIF($5::text, ''), pin_commit_sha),
@@ -21,7 +22,7 @@ const lineagePatchSQL = `image_digest = COALESCE(NULLIF($2::text, ''), image_dig
 const setLineageSQL = `
 UPDATE deployments
 SET ` + lineagePatchSQL + `
-WHERE id = $1 AND state <> ALL($8::text[])
+WHERE id = $1 AND state <> ALL($9::text[])
 RETURNING app_id`
 
 const lineageRecordedMessage = "lineage recorded"
@@ -47,7 +48,7 @@ func (s *Store) SetLineage(ctx context.Context, id core.DeploymentID, l core.Lin
 		}
 		var appID AppID
 		err := tx.db.QueryRow(ctx, setLineageSQL,
-			id, l.Digest, l.PreviousDigest, l.GitOpsRepository, l.PinCommitSHA, l.ArgoCDRevision, l.ContentVersion, core.TerminalStates(),
+			id, l.Digest, l.PreviousDigest, l.GitOpsRepository, l.PinCommitSHA, l.ArgoCDRevision, l.ContentVersion, imagesJSON(l.Images), core.TerminalStates(),
 		).Scan(&appID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return tx.missedUpdate(ctx, id, func(current core.State) error {
@@ -84,19 +85,33 @@ const (
 	keyPinCommitSHA     = "pin_commit_sha"
 	keyArgoCDRevision   = "argocd_revision"
 	keyContentVersion   = "content_version"
+	keyImagesDigest     = "images_digest"
+	keyImages           = "images"
 )
 
-var lineageKeys = []string{keyArgoCDRevision, keyContentVersion, keyGitOpsRepository, keyImageDigest, keyPinCommitSHA, keyPreviousDigest}
+var lineageKeys = []string{keyArgoCDRevision, keyContentVersion, keyGitOpsRepository, keyImageDigest, keyImages, keyImagesDigest, keyPinCommitSHA, keyPreviousDigest}
 
-func lineageFields(l core.Lineage) map[string]string {
-	fields := map[string]string{
-		keyImageDigest:      l.Digest.String(),
+func lineageFields(l core.Lineage) map[string]any {
+	digestKey := keyImageDigest
+	if len(l.Images) > 0 {
+		digestKey = keyImagesDigest
+	}
+	texts := map[string]string{
+		digestKey:           l.Digest.String(),
 		keyPreviousDigest:   l.PreviousDigest.String(),
 		keyGitOpsRepository: l.GitOpsRepository,
 		keyPinCommitSHA:     l.PinCommitSHA,
 		keyArgoCDRevision:   l.ArgoCDRevision,
 		keyContentVersion:   l.ContentVersion,
 	}
-	maps.DeleteFunc(fields, func(_, value string) bool { return value == "" })
+	fields := make(map[string]any, len(texts)+1)
+	for key, value := range texts {
+		if value != "" {
+			fields[key] = value
+		}
+	}
+	if len(l.Images) > 0 {
+		fields[keyImages] = l.Images
+	}
 	return fields
 }

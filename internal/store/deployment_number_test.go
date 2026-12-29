@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"errors"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -152,6 +153,9 @@ func TestDeploymentNumbersBackfillExistingRows(t *testing.T) {
 	}
 	if err := store.MigrateTo(ctx, st, 26); err != nil {
 		t.Fatalf("MigrateTo(26): %v", err)
+	}
+	if _, err := st.Migrate(ctx, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("Migrate: %v", err)
 	}
 
 	want := []core.DeploymentNumber{1, 1, 2, 3, 2}

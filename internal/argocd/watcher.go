@@ -60,7 +60,7 @@ type Options struct {
 	Client         API
 	Applications   map[core.Target]Application
 	Ancestry       Ancestry
-	Pods           func(core.Digest) VersionPods
+	Pods           func([]core.Digest) VersionPods
 	ResyncInterval time.Duration
 	DegradedGrace  time.Duration
 	Wait           func(ctx context.Context, d time.Duration) error
@@ -72,7 +72,7 @@ type Watcher struct {
 	client   API
 	apps     map[core.Target]Application
 	ancestry Ancestry
-	pods     func(core.Digest) VersionPods
+	pods     func([]core.Digest) VersionPods
 	resync   time.Duration
 	grace    time.Duration
 	wait     func(ctx context.Context, d time.Duration) error
@@ -193,7 +193,7 @@ func (w *Watcher) read(ctx context.Context, t core.Target, pin string) (core.Syn
 	return contains.explain(assessFor(obj, app, pin, contains.check(ctx), w.now())), nil
 }
 
-func (w *Watcher) WaitSynced(ctx context.Context, t core.Target, revision string, digest core.Digest, observe func(core.SyncStatus)) (core.SyncStatus, error) {
+func (w *Watcher) WaitSynced(ctx context.Context, t core.Target, revision string, digests []core.Digest, observe func(core.SyncStatus)) (core.SyncStatus, error) {
 	if err := core.ValidateCommitSHA(revision); err != nil {
 		return core.SyncStatus{}, fmt.Errorf("argocd: %w", err)
 	}
@@ -206,8 +206,8 @@ func (w *Watcher) WaitSynced(ctx context.Context, t core.Target, revision string
 	run := &waitRun{watcher: w, app: app, target: t, pin: revision, contains: newContainment(w, app, revision), observer: observe}
 	loopCtx, stop := context.WithCancelCause(waitCtx)
 	var polling sync.WaitGroup
-	if w.pods != nil && digest != "" {
-		pods := w.pods(digest)
+	if w.pods != nil && len(digests) > 0 {
+		pods := w.pods(digests)
 		polling.Go(func() { run.pollPods(loopCtx, pods, stop) })
 	}
 	status, err := run.loop(loopCtx)

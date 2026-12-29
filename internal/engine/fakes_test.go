@@ -527,7 +527,10 @@ type fakeSync struct {
 }
 
 func (s *fakeSync) WaitSynced(ctx context.Context, req engine.SyncRequest, observe func(core.SyncStatus)) (core.SyncStatus, error) {
-	revision, digest := req.Revision, req.Digest
+	revision, digest := req.Revision, core.Digest("")
+	if len(req.Digests) > 0 {
+		digest = req.Digests[0]
+	}
 	call := waitCall{revision: revision, digest: digest, since: req.Since}
 	if deadline, ok := ctx.Deadline(); ok {
 		call.timeout = time.Until(deadline)

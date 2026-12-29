@@ -113,7 +113,7 @@ func (e *Engine) resolve(ctx context.Context, d core.Deployment) (core.Deploymen
 			return e.refuseBlocked(ctx, d, block)
 		}
 	}
-	resolved, lineage := "resolved "+d.Image.String()+" to "+string(digest), core.Lineage{Digest: digest}
+	resolved, lineage := "resolved "+d.Image.String()+" to "+string(digest), core.Lineage{Digest: digest, Images: d.Images}
 	if d.Kind == core.KindDeploy && e.stagingFor(d.Target).Enabled {
 		return e.startStaging(ctx, d, resolved, lineage)
 	}
@@ -321,7 +321,7 @@ func (e *Engine) awaitSync(ctx context.Context, d core.Deployment, revision stri
 func (e *Engine) syncRequest(ctx context.Context, d core.Deployment, revision string) (SyncRequest, error) {
 	req := SyncRequest{Target: d.Target, Revision: revision}
 	if d.Kind == core.KindDeploy {
-		req.Digest = d.Digest
+		req.Digests = d.NewDigests()
 	}
 	pinning, err := e.store.TimeInState(ctx, d.ID, core.StatePinning)
 	if err != nil {
