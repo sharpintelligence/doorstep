@@ -369,7 +369,7 @@ func (s *Service) selectTarget(ctx context.Context, tx Repository, req Request, 
 			App:         req.Target.App,
 			Environment: req.Target.Environment,
 			States:      []core.State{core.StateSucceeded},
-			Digest:      req.ToDigest,
+			Version:     req.ToDigest,
 			Limit:       1,
 		})
 		if err != nil {

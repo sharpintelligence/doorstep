@@ -287,7 +287,8 @@ func (f *fakeRepo) ListDeployments(_ context.Context, filter store.DeploymentFil
 			len(filter.States) > 0 && !slices.Contains(filter.States, d.State),
 			len(filter.Kinds) > 0 && !slices.Contains(filter.Kinds, d.Kind),
 			filter.CommitSHA != "" && d.Commit.SHA != filter.CommitSHA,
-			filter.Digest != "" && d.Digest != filter.Digest:
+			filter.Digest != "" && !slices.Contains(d.Digests(), filter.Digest),
+			filter.Version != "" && d.Digest != filter.Version:
 			continue
 		}
 		page.Items = append(page.Items, d)

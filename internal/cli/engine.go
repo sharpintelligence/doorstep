@@ -370,6 +370,9 @@ func (p pinWriter) Current(ctx context.Context, d core.Deployment) (core.Digest,
 	if !ok {
 		return "", fmt.Errorf("%w: no GitOps target is configured for %s", engine.ErrPermanent, d.Target)
 	}
+	if len(d.Images) > 0 {
+		return "", severalImagesError(d)
+	}
 	pinned, err := p.writer.Current(ctx, target)
 	if err != nil {
 		return "", classifyPinError(err)
@@ -404,7 +407,7 @@ func (p pinWriter) request(req engine.PinRequest) (gitops.Request, error) {
 		return gitops.Request{}, fmt.Errorf("%w: no GitOps target is configured for %s", engine.ErrPermanent, d.Target)
 	}
 	if len(d.Images) > 0 {
-		return gitops.Request{}, fmt.Errorf("%w: the deployment pins %s, but %s is configured with one image", engine.ErrPermanent, strings.Join(d.Images.Repositories(), " and "), d.Target.App)
+		return gitops.Request{}, severalImagesError(d)
 	}
 	return gitops.Request{
 		Target:           target,
@@ -421,6 +424,10 @@ func (p pinWriter) request(req engine.PinRequest) (gitops.Request, error) {
 		PullRequest:      req.PullRequest,
 		MergeRequested:   req.MergeRequested,
 	}, nil
+}
+
+func severalImagesError(d core.Deployment) error {
+	return fmt.Errorf("%w: the deployment pins %s, but %s is configured with one image", engine.ErrPermanent, strings.Join(d.Images.Repositories(), " and "), d.Target.App)
 }
 
 func classifyPinError(err error) error {

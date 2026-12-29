@@ -155,3 +155,28 @@ func TestPostgresAutomaticRollbackOfSeveralImages(t *testing.T) {
 		t.Errorf("Blocked(%s) = %t, %v; an image both sets hold must not be blocked", digestA, found, err)
 	}
 }
+
+func TestRollbackToADigestNamesOneVersion(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeRepo()
+	single := f.add(deployment(blog, core.StateSucceeded, sha1, digestA))
+	f.add(severalImages(sha2, digestA, digestB))
+	f.add(deployment(blog, core.StateSucceeded, sha3, digestC))
+	svc, _ := newService(t, f)
+	result, err := svc.Rollback(t.Context(), rollback.Request{Target: blog, ToDigest: digestA, Actor: alice})
+	if err != nil || result.To.ID != single.ID {
+		t.Errorf("Rollback() to %s = %d, %v; want %d, not the newer set that holds the image", digestA, result.To.ID, err, single.ID)
+	}
+
+	f = newFakeRepo()
+	older := f.add(severalImages(sha1, digestA, digestB))
+	f.add(severalImages(sha2, digestA, digestC))
+	if _, err := imagesService(t, f).Rollback(t.Context(), rollback.Request{Target: blog, ToDigest: digestA, Actor: alice}); !errors.Is(err, core.ErrInvalidRollback) || !strings.Contains(err.Error(), "never deployed") {
+		t.Errorf("Rollback() to one image's digest error = %v, want it refused as no version", err)
+	}
+	result, err = imagesService(t, f).Rollback(t.Context(), rollback.Request{Target: blog, ToDigest: older.Digest, Actor: alice})
+	if err != nil || result.To.ID != older.ID {
+		t.Errorf("Rollback() to the set = %d, %v; want %d", result.To.ID, err, older.ID)
+	}
+}

@@ -27,6 +27,7 @@ type DeploymentFilter struct {
 	Kinds       []core.Kind
 	CommitSHA   string
 	Digest      core.Digest
+	Version     core.Digest
 	Before      core.DeploymentID
 	Limit       int
 }
@@ -58,9 +59,10 @@ WHERE ($1::text = '' OR a.name = $1)
   AND (cardinality($4::text[]) = 0 OR d.kind = ANY($4))
   AND ($5::text = '' OR d.commit_sha = $5)
   AND ($6::text = '' OR d.image_digest = $6 OR d.images_digest = $6 OR d.images @> jsonb_build_array(jsonb_build_object('digest', $6::text)))
-  AND ($7::bigint = 0 OR d.id < $7)
+  AND ($7::text = '' OR COALESCE(d.image_digest, d.images_digest) = $7)
+  AND ($8::bigint = 0 OR d.id < $8)
 ORDER BY d.id DESC
-LIMIT $8`
+LIMIT $9`
 
 const selectEventsSQL = `
 SELECT id, type, COALESCE(from_state, ''), COALESCE(to_state, ''), actor, message, data, occurred_at
@@ -192,6 +194,9 @@ func (f DeploymentFilter) validate() error {
 	if f.Digest != "" {
 		errs = append(errs, f.Digest.Validate())
 	}
+	if f.Version != "" {
+		errs = append(errs, f.Version.Validate())
+	}
 	if f.Before < 0 {
 		errs = append(errs, fmt.Errorf("cursor must not be negative, got %d", f.Before))
 	}
@@ -220,7 +225,7 @@ func (s *Store) ListDeployments(ctx context.Context, f DeploymentFilter) (Deploy
 	}
 
 	items, err := s.queryDeployments(ctx, listDeploymentsSQL,
-		f.App, f.Environment, states, kinds, f.CommitSHA, f.Digest, f.Before, limit+1)
+		f.App, f.Environment, states, kinds, f.CommitSHA, f.Digest, f.Version, f.Before, limit+1)
 	if err != nil {
 		return DeploymentPage{}, fmt.Errorf("list deployments: %w", err)
 	}

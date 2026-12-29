@@ -113,6 +113,10 @@ func TestListDeploymentsByDigestOfOneImage(t *testing.T) {
 		if !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: deployments = %v, want %v", tt.name, got, tt.want)
 		}
+		page, err = st.ListDeployments(t.Context(), store.DeploymentFilter{App: "shop", Version: tt.digest})
+		if wantVersion := tt.name == "the set"; err != nil || (len(page.Items) == 1) != wantVersion {
+			t.Errorf("%s: deployments of version %s = %d, %v; only a set's own digest names a version", tt.name, tt.digest, len(page.Items), err)
+		}
 	}
 }
 

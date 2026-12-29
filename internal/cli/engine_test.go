@@ -748,4 +748,7 @@ func TestPinWriterRefusesSeveralImagesForOneTarget(t *testing.T) {
 	if _, err := p.Pin(t.Context(), engine.PinRequest{Deployment: d}); !errors.Is(err, engine.ErrPermanent) || !strings.Contains(err.Error(), "ghcr.io/acme/api and ghcr.io/acme/web") {
 		t.Errorf("Pin() error = %v, want a permanent error naming the images", err)
 	}
+	if _, err := p.Current(t.Context(), d); !errors.Is(err, engine.ErrPermanent) || !strings.Contains(err.Error(), "configured with one image") {
+		t.Errorf("Current() error = %v, want a permanent error naming the images", err)
+	}
 }
