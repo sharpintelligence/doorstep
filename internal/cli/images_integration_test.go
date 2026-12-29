@@ -303,5 +303,19 @@ func TestEngineLeavesAnUnchangedImageAlone(t *testing.T) {
 	if !d.Migration {
 		t.Error("the release is not flagged as a migration")
 	}
+
+	code, out, errOut := s.cli(s.token(core.RoleDeployer), "rollback", "blog", "--confirm-migration-rollback", "-o", "json")
+	var rolled struct {
+		Deployment struct {
+			ID core.DeploymentID `json:"id"`
+		} `json:"deployment"`
+	}
+	if err := json.Unmarshal([]byte(out), &rolled); code != 0 || err != nil {
+		t.Fatalf("rollback = %d: %s %v", code, errOut, err)
+	}
+	rb = s.awaitState(rolled.Deployment.ID, core.StateSucceeded, core.StateFailed)
+	assertImages("a rollback across the migration", rb, fixed[0], fixed[1])
+	d, after := deploy(core.StateSucceeded, map[string]string{"web/index.html": "5"})
+	assertImages("a web change that ships the rolled back migration again", d, after[0], after[1])
 	s.stop()
 }

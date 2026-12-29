@@ -109,7 +109,7 @@ func newEngine(in engineInput) (engineWiring, error) {
 	e, err := engine.New(engine.Options{
 		Store:     engineStore{store: in.store},
 		Resolver:  resolver,
-		Images:    imageSets{apps: in.apps, resolver: resolver, baselines: in.store, pins: pins, sources: in.writer, logger: in.logger},
+		Images:    imageSets{apps: in.apps, resolver: resolver, versions: in.store, blocks: in.blocks, pins: pins, sources: in.writer, logger: in.logger},
 		Pins:      pins,
 		Promoter:  promotions,
 		Sync:      sync,

@@ -18,17 +18,27 @@ type sourceChanges interface {
 	ChangedPath(ctx context.Context, repository, base, head string, paths []string) (string, error)
 }
 
+type deployedVersions interface {
+	deployable.Baselines
+	MigrationsBetween(ctx context.Context, t core.Target, to, current core.Deployment) ([]core.Deployment, error)
+}
+
+type imageBlocks interface {
+	Blocked(ctx context.Context, t core.Target, commit core.Commit, digest core.Digest) (core.Block, bool, error)
+}
+
 type pinReader interface {
 	Current(ctx context.Context, d core.Deployment) (core.ImageSet, error)
 }
 
 type imageSets struct {
-	apps      catalogApps
-	resolver  engine.DigestResolver
-	baselines deployable.Baselines
-	pins      pinReader
-	sources   sourceChanges
-	logger    *slog.Logger
+	apps     catalogApps
+	resolver engine.DigestResolver
+	versions deployedVersions
+	blocks   imageBlocks
+	pins     pinReader
+	sources  sourceChanges
+	logger   *slog.Logger
 }
 
 func (s imageSets) configured(t core.Target) []config.AppImage {
@@ -85,7 +95,7 @@ func (s imageSets) unchanged(ctx context.Context, d core.Deployment, images []co
 		return nil
 	}
 	log := s.logger.With(slog.Int64("deployment_id", int64(d.ID)), slog.String("app", d.Target.App))
-	baseline, found, err := s.baselines.DeployBaseline(ctx, d.Target)
+	baseline, found, err := s.versions.DeployBaseline(ctx, d.Target)
 	if err != nil {
 		log.WarnContext(ctx, "reading what runs failed; taking every new image", slog.String("error", err.Error()))
 		return nil
@@ -105,15 +115,36 @@ func (s imageSets) unchanged(ctx context.Context, d core.Deployment, images []co
 		if len(img.Paths) == 0 || running.Digest == "" || now.Digest != running.Digest || running.Tag == d.Commit.SHA {
 			continue
 		}
-		changed, err := s.sources.ChangedPath(ctx, d.Commit.Repository, running.Tag, d.Commit.SHA, img.Paths)
+		reason, err := s.replaces(ctx, d, img, running)
 		switch {
 		case err != nil:
-			log.WarnContext(ctx, "comparing the sources of an image failed; taking the new one", slog.String("image", img.Repository), slog.String("built_from", running.Tag), slog.String("error", err.Error()))
-		case changed != "":
-			log.DebugContext(ctx, "image sources changed or are missing", slog.String("image", img.Repository), slog.String("built_from", running.Tag), slog.String("path", changed))
+			log.WarnContext(ctx, "checking whether an image can be kept failed; taking the new one", slog.String("image", img.Repository), slog.String("built_from", running.Tag), slog.String("error", err.Error()))
+		case reason != "":
+			log.InfoContext(ctx, "taking the new image", slog.String("image", img.Repository), slog.String("built_from", running.Tag), slog.String("reason", reason))
 		default:
 			kept = append(kept, core.DeployedImage{Repository: img.Repository, Tag: running.Tag, Digest: running.Digest})
 		}
 	}
 	return kept
+}
+
+func (s imageSets) replaces(ctx context.Context, d core.Deployment, img config.AppImage, running core.DeployedImage) (string, error) {
+	changed, err := s.sources.ChangedPath(ctx, d.Commit.Repository, running.Tag, d.Commit.SHA, img.Paths)
+	if err != nil || changed != "" {
+		return changed + " changed or is missing", err
+	}
+	builtFrom := core.Deployment{Commit: core.Commit{Repository: d.Commit.Repository, SHA: running.Tag}}
+	migrations, err := s.versions.MigrationsBetween(ctx, d.Target, builtFrom, d)
+	if err != nil || len(migrations) > 0 {
+		return "a release flagged as a migration came after it", err
+	}
+	_, blocked, err := s.blocks.Blocked(ctx, d.Target, core.Commit{}, running.Digest)
+	if err != nil || blocked {
+		return "its digest is blocked", err
+	}
+	digest, err := s.resolver.Resolve(ctx, core.ImageRef{Repository: running.Repository, Tag: running.Tag})
+	if err != nil || digest != running.Digest {
+		return "its tag has another digest now", err
+	}
+	return "", nil
 }

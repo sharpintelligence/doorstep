@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +22,16 @@ type fakeSources struct {
 	changed  map[string]string
 	err      error
 	compared []string
+	flagged  []core.Deployment
+	blocked  core.Digest
+}
+
+func (f *fakeSources) MigrationsBetween(_ context.Context, _ core.Target, to, _ core.Deployment) ([]core.Deployment, error) {
+	return slices.DeleteFunc(slices.Clone(f.flagged), func(d core.Deployment) bool { return d.Commit.SHA == to.Commit.SHA }), nil
+}
+
+func (f *fakeSources) Blocked(_ context.Context, _ core.Target, _ core.Commit, digest core.Digest) (core.Block, bool, error) {
+	return core.Block{}, digest == f.blocked, nil
 }
 
 func (f *fakeSources) DeployBaseline(context.Context, core.Target) (core.Deployment, bool, error) {
@@ -38,10 +49,17 @@ func (f *fakeSources) ChangedPath(_ context.Context, _, base, _ string, paths []
 
 type tagResolver struct {
 	missing map[string]bool
+	tags    map[string]core.Digest
 	asked   []string
 }
 
 func (r *tagResolver) Resolve(_ context.Context, ref core.ImageRef) (core.Digest, error) {
+	if digest, ok := r.tags[ref.Repository+":"+ref.Tag]; ok {
+		if digest == "" {
+			return "", engine.ErrImageNotReady
+		}
+		return digest, nil
+	}
 	r.asked = append(r.asked, ref.Repository)
 	if r.missing[ref.Repository] {
 		return "", engine.ErrImageNotReady
@@ -64,6 +82,7 @@ func TestImageSetsKeepWhatDidNotChange(t *testing.T) {
 	tests := []struct {
 		name         string
 		mutate       func(f *fakeSources, images []config.AppImage, d *core.Deployment)
+		tags         map[string]core.Digest
 		kept         []string
 		wantCompared []string
 	}{
@@ -73,6 +92,12 @@ func TestImageSetsKeepWhatDidNotChange(t *testing.T) {
 		}, kept: []string{api}, wantCompared: []string{oldest, older}},
 		{name: "no paths", mutate: func(_ *fakeSources, images []config.AppImage, _ *core.Deployment) { images[0].Paths = nil }, kept: []string{web}, wantCompared: []string{older}},
 		{name: "a migration", mutate: func(_ *fakeSources, _ []config.AppImage, d *core.Deployment) { d.Migration = true }},
+		{name: "a migration after the api image was built, since rolled back", mutate: func(f *fakeSources, _ []config.AppImage, _ *core.Deployment) {
+			f.flagged = []core.Deployment{{Commit: core.Commit{SHA: older}}}
+		}, kept: []string{web}, wantCompared: []string{oldest, older}},
+		{name: "the running api image is blocked", mutate: func(f *fakeSources, _ []config.AppImage, _ *core.Deployment) { f.blocked = setDigest("a") }, kept: []string{web}, wantCompared: []string{oldest, older}},
+		{name: "the running api image is gone from the registry", tags: map[string]core.Digest{api + ":" + oldest: ""}, kept: []string{web}, wantCompared: []string{oldest, older}},
+		{name: "the tag of the running api image moved", tags: map[string]core.Digest{api + ":" + oldest: setDigest("c")}, kept: []string{web}, wantCompared: []string{oldest, older}},
 		{name: "first deploy", mutate: func(f *fakeSources, _ []config.AppImage, _ *core.Deployment) { f.found = false }},
 		{name: "another source repository", mutate: func(f *fakeSources, _ []config.AppImage, _ *core.Deployment) {
 			f.baseline.Commit.Repository = "example-user/old"
@@ -100,8 +125,12 @@ func TestImageSetsKeepWhatDidNotChange(t *testing.T) {
 			if tt.mutate != nil {
 				tt.mutate(f, images, &d)
 			}
-			resolver := &tagResolver{}
-			sets := imageSets{apps: catalogApps{"shop": {app: config.App{Name: "shop", Images: images}}}, resolver: resolver, baselines: f, pins: f, sources: f, logger: slog.New(slog.DiscardHandler)}
+			resolver := &tagResolver{tags: map[string]core.Digest{api + ":" + oldest: setDigest("a"), api + ":" + older: setDigest("a"), web + ":" + older: setDigest("b")}}
+			if d.Commit.SHA == older {
+				delete(resolver.tags, web+":"+older)
+			}
+			maps.Copy(resolver.tags, tt.tags)
+			sets := imageSets{apps: catalogApps{"shop": {app: config.App{Name: "shop", Images: images}}}, resolver: resolver, versions: f, blocks: f, pins: f, sources: f, logger: slog.New(slog.DiscardHandler)}
 			got, err := sets.Resolve(t.Context(), d)
 			if err != nil || len(got) != 2 {
 				t.Fatalf("Resolve() = %+v, %v; want both images", got, err)
