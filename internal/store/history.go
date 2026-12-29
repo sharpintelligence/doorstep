@@ -34,6 +34,7 @@ type DeploymentFilter struct {
 type SuccessFilter struct {
 	Exclude      core.Version
 	CommitBlocks bool
+	Images       []string
 }
 
 type DeploymentPage struct {
@@ -56,7 +57,7 @@ WHERE ($1::text = '' OR a.name = $1)
   AND (cardinality($3::text[]) = 0 OR d.state = ANY($3))
   AND (cardinality($4::text[]) = 0 OR d.kind = ANY($4))
   AND ($5::text = '' OR d.commit_sha = $5)
-  AND ($6::text = '' OR d.image_digest = $6)
+  AND ($6::text = '' OR d.image_digest = $6 OR d.images_digest = $6 OR d.images @> jsonb_build_array(jsonb_build_object('digest', $6::text)))
   AND ($7::bigint = 0 OR d.id < $7)
 ORDER BY d.id DESC
 LIMIT $8`
@@ -84,12 +85,15 @@ WHERE a.name = $1
   AND a.environment = $2
   AND d.state = 'succeeded'
   AND d.finished_at IS NOT NULL
-  AND d.image_digest IS NOT NULL
-  AND ($3::text = '' OR d.image_digest IS DISTINCT FROM $3 OR ($4::text <> '' AND d.commit_sha IS DISTINCT FROM $4))
+  AND COALESCE(d.image_digest, d.images_digest) IS NOT NULL
+  AND ($3::text = '' OR COALESCE(d.image_digest, d.images_digest) IS DISTINCT FROM $3 OR ($4::text <> '' AND d.commit_sha IS DISTINCT FROM $4))
+  AND COALESCE((SELECT array_agg(i->>'repository' ORDER BY i->>'repository' COLLATE "C") FROM jsonb_array_elements(d.images) i), '{}') = $6::text[]
   AND NOT EXISTS (
       SELECT 1 FROM blocks b
       WHERE b.app_id = d.app_id AND b.cleared_at IS NULL
-        AND (b.digest = d.image_digest OR ($5::boolean AND b.commit_sha = d.commit_sha))
+        AND (b.digest = d.image_digest OR b.digest = d.images_digest
+             OR d.images @> jsonb_build_array(jsonb_build_object('digest', b.digest))
+             OR ($5::boolean AND b.commit_sha = d.commit_sha))
   )
 ORDER BY d.finished_at DESC, d.id DESC
 LIMIT 1`
@@ -310,7 +314,7 @@ func (s *Store) LastSuccessfulDeployment(ctx context.Context, t core.Target, f S
 	if err := errors.Join(t.Validate(), f.Exclude.Validate()); err != nil {
 		return core.Deployment{}, fmt.Errorf("last successful deployment: %w", err)
 	}
-	d, err := scanDeployment(s.db.QueryRow(ctx, lastSuccessfulDeploymentSQL, t.App, t.Environment, f.Exclude.Digest, f.Exclude.CommitSHA, f.CommitBlocks))
+	d, err := scanDeployment(s.db.QueryRow(ctx, lastSuccessfulDeploymentSQL, t.App, t.Environment, f.Exclude.Digest, f.Exclude.CommitSHA, f.CommitBlocks, sortedImages(f.Images)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.Deployment{}, fmt.Errorf("last successful deployment of %s: %w", t, core.ErrNotFound)
 	}
@@ -318,6 +322,12 @@ func (s *Store) LastSuccessfulDeployment(ctx context.Context, t core.Target, f S
 		return core.Deployment{}, fmt.Errorf("last successful deployment of %s: %w", t, err)
 	}
 	return d, nil
+}
+
+func sortedImages(repositories []string) []string {
+	sorted := append([]string{}, repositories...)
+	slices.Sort(sorted)
+	return sorted
 }
 
 func (s *Store) LastSuccessfulPromotion(ctx context.Context, t core.Target, exclude core.Deployment) (core.Deployment, error) {
@@ -573,8 +583,8 @@ WHERE cur.id = $1
       e.deployment_id = cur.id
       OR (
           e.deployment_id < cur.id
-          AND d.image_digest IS NOT NULL
-          AND d.image_digest IS DISTINCT FROM cur.image_digest
+          AND COALESCE(d.image_digest, d.images_digest) IS NOT NULL
+          AND COALESCE(d.image_digest, d.images_digest) IS DISTINCT FROM COALESCE(cur.image_digest, cur.images_digest)
           AND e.occurred_at > now() - $2::interval
       )
   )

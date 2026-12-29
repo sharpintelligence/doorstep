@@ -192,11 +192,11 @@ func (f *fakeRepo) LastSuccessfulDeployment(_ context.Context, t core.Target, fi
 	ds := slices.Clone(f.state.deployments)
 	newestFirst(ds)
 	for _, d := range ds {
-		if d.Target != t || d.State != core.StateSucceeded || d.Digest == "" || filter.Exclude.Matches(d) {
+		if d.Target != t || d.State != core.StateSucceeded || d.Digest == "" || filter.Exclude.Matches(d) || !slices.Equal(d.Images.Repositories(), slices.Sorted(slices.Values(filter.Images))) {
 			continue
 		}
 		blocked := slices.ContainsFunc(f.state.blocks, func(b core.Block) bool {
-			return b.Target == t && b.Active() && (b.Digest == d.Digest || filter.CommitBlocks && b.Commit.SHA != "" && b.Commit.SHA == d.Commit.SHA)
+			return b.Target == t && b.Active() && (slices.Contains(d.Digests(), b.Digest) || filter.CommitBlocks && b.Commit.SHA != "" && b.Commit.SHA == d.Commit.SHA)
 		})
 		if !blocked {
 			return d, nil

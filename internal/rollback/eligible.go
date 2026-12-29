@@ -8,8 +8,9 @@ import (
 
 // Eligible reports whether a rollback to the deployment would be accepted
 // while current runs, by the same rules selectTarget and selectPromotedTarget
-// apply. blocks are the target's blocks; cleared ones are ignored.
-func Eligible(pinsSourceRef bool, current *core.Deployment, to core.Deployment, blocks []core.Block) bool {
+// apply. images are the repositories of an app with several images; blocks are
+// the target's blocks; cleared ones are ignored.
+func Eligible(pinsSourceRef bool, images []string, current *core.Deployment, to core.Deployment, blocks []core.Block) bool {
 	if to.State != core.StateSucceeded || (current != nil && (to.ID == current.ID || to.Target != current.Target)) {
 		return false
 	}
@@ -19,28 +20,39 @@ func Eligible(pinsSourceRef bool, current *core.Deployment, to core.Deployment, 
 			return false
 		}
 	}
-	if !promoted && to.Digest == "" {
+	if !promoted && (to.Digest == "" || !deployedImages(to, images)) {
 		return false
 	}
-	ref := blockRef(pinsSourceRef, to)
+	refs := blockRefs(pinsSourceRef, to)
 	return !slices.ContainsFunc(blocks, func(b core.Block) bool {
-		return b.Active() && ((ref.Digest != "" && b.Digest == ref.Digest) || (ref.CommitSHA != "" && b.Commit.SHA == ref.CommitSHA))
+		return b.Active() && slices.ContainsFunc(refs, func(ref core.BlockRef) bool {
+			return (ref.Digest != "" && b.Digest == ref.Digest) || (ref.CommitSHA != "" && b.Commit.SHA == ref.CommitSHA)
+		})
 	})
 }
 
-func (s *Service) Eligible(current *core.Deployment, to core.Deployment, blocks []core.Block) bool {
-	return Eligible(s.pinsSourceRef(to.Target), current, to, blocks)
+func deployedImages(d core.Deployment, repositories []string) bool {
+	want := slices.Clone(repositories)
+	slices.Sort(want)
+	return slices.Equal(d.Images.Repositories(), want)
 }
 
-func blockRef(pinsSourceRef bool, to core.Deployment) core.BlockRef {
+func (s *Service) Eligible(current *core.Deployment, to core.Deployment, blocks []core.Block) bool {
+	return Eligible(s.pinsSourceRef(to.Target), s.images(to.Target), current, to, blocks)
+}
+
+func blockRefs(pinsSourceRef bool, to core.Deployment) []core.BlockRef {
 	if to.Promoted() {
-		return core.BlockRef{CommitSHA: to.Commit.SHA}
+		return []core.BlockRef{{CommitSHA: to.Commit.SHA}}
 	}
-	ref := core.BlockRef{Digest: to.Digest}
+	refs := []core.BlockRef{{Digest: to.Digest}}
 	if pinsSourceRef {
-		ref.CommitSHA = to.Commit.SHA
+		refs[0].CommitSHA = to.Commit.SHA
 	}
-	return ref
+	for _, image := range to.Images {
+		refs = append(refs, core.BlockRef{Digest: image.Digest})
+	}
+	return refs
 }
 
 func sameVersion(pinsSourceRef bool, bad, to core.Deployment) bool {

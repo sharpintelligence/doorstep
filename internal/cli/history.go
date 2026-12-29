@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -57,6 +58,12 @@ type deploymentInfo struct {
 		Digest         string `json:"digest"`
 		PreviousDigest string `json:"previous_digest"`
 	} `json:"image"`
+	Images []struct {
+		Repository     string `json:"repository"`
+		Tag            string `json:"tag"`
+		Digest         string `json:"digest"`
+		PreviousDigest string `json:"previous_digest"`
+	} `json:"images"`
 	ContentVersion string `json:"content_version"`
 	GitOps         struct {
 		Repository string `json:"repository"`
@@ -383,12 +390,20 @@ func lineageFields(d deploymentInfo) [][2]string {
 	if d.Migration {
 		migration = joinNonEmpty(": ", "not safely reversible", printable(d.MigrationReason))
 	}
-	return [][2]string{
+	image := [][2]string{{"image", joinNonEmpty(":", printable(d.Image.Repository), printable(d.Image.Tag))}}
+	digest := "digest"
+	if len(d.Images) > 0 {
+		image, digest = nil, "digest of the set"
+		for _, i := range d.Images {
+			image = append(image, [2]string{"image", atText(printable(i.Repository), printable(i.Digest))})
+		}
+	}
+	return slices.Concat([][2]string{
 		{"trigger", joinNonEmpty(" by ", printable(d.Trigger.Source), printable(d.Trigger.RequestedBy))},
 		{"change", printable(d.change().Summary())},
 		{"commit", atText(printable(d.Commit.Repository), printable(d.Commit.SHA))},
-		{"image", joinNonEmpty(":", printable(d.Image.Repository), printable(d.Image.Tag))},
-		{"digest", printable(d.Image.Digest)},
+	}, image, [][2]string{
+		{digest, printable(d.Image.Digest)},
 		{"previous digest", printable(d.Image.PreviousDigest)},
 		{"content version", printable(d.ContentVersion)},
 		{"gitops", atText(printable(d.GitOps.Repository), printable(d.GitOps.CommitSHA))},
@@ -402,7 +417,7 @@ func lineageFields(d deploymentInfo) [][2]string {
 		{"created", d.CreatedAt.UTC().Format(time.RFC3339)},
 		{"started", optionalTime(d.StartedAt)},
 		{"finished", optionalTime(d.FinishedAt)},
-	}
+	})
 }
 
 func writeDeploymentDetail(out io.Writer, detail deploymentDetail) error {

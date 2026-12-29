@@ -1,6 +1,9 @@
 package core
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type Workload struct {
 	Group     string
@@ -46,6 +49,10 @@ func (p PodStatus) Runs(digest Digest) bool {
 		}
 	}
 	return false
+}
+
+func (p PodStatus) RunsAny(digests []Digest) bool {
+	return slices.ContainsFunc(digests, p.Runs)
 }
 
 func (p PodStatus) Healthy() bool {

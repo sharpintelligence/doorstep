@@ -611,10 +611,10 @@ func newWatchedRun(t *testing.T, pods []core.PodStatus, pollPods bool) *degraded
 	if pollPods {
 		app.Health, app.HealthMessage = "Progressing", ""
 		app.Resources = []argocdtest.Resource{{Group: "apps", Kind: "Deployment", Namespace: "blog", Name: "blog", Status: "Synced", Health: "Progressing"}}
-		watcherOpts.Pods = func(digest core.Digest) argocd.VersionPods {
+		watcherOpts.Pods = func(digests []core.Digest) argocd.VersionPods {
 			r.mu.Lock()
 			defer r.mu.Unlock()
-			r.digests = append(r.digests, digest)
+			r.digests = append(r.digests, digests...)
 			return versionPods(pods)
 		}
 	}
@@ -642,7 +642,7 @@ func newWatchedRun(t *testing.T, pods []core.PodStatus, pollPods bool) *degraded
 		t.Fatalf("retry.New: %v", err)
 	}
 	r.h.sync.waitFn = func(ctx context.Context, revision string, digest core.Digest) (core.SyncStatus, error) {
-		return watcher.WaitSynced(ctx, target, revision, digest, nil)
+		return watcher.WaitSynced(ctx, target, revision, []core.Digest{digest}, nil)
 	}
 	r.h.policy.decide = func(f engine.Failure) engine.Decision {
 		decision, err := policy.Decide(t.Context(), f)

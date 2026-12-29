@@ -71,6 +71,7 @@ type Deployment struct {
 	Image              ImageRef
 	Digest             Digest
 	PreviousDigest     Digest
+	Images             ImageSet
 	PinCommitSHA       string
 	GitOpsRepository   string
 	ArgoCDRevision     string
@@ -110,6 +111,12 @@ func (d Deployment) Validate() error {
 	}
 	if d.PreviousDigest != "" {
 		errs = append(errs, prefixError("previous digest", d.PreviousDigest.Validate()))
+	}
+	if len(d.Images) > 0 {
+		errs = append(errs, d.Images.Validate())
+		if d.Promoted() || d.Digest != d.Images.Digest() {
+			errs = append(errs, errors.New("the digest of a deployment with several images must be the digest of the set"))
+		}
 	}
 	if d.PinCommitSHA != "" {
 		errs = append(errs, prefixError("pin commit", ValidateCommitSHA(d.PinCommitSHA)))

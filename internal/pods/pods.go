@@ -61,13 +61,13 @@ func (r *Reader) Pods(ctx context.Context, workloads []core.Workload) ([]core.Po
 	return out, nil
 }
 
-func (r *Reader) Version(digest core.Digest) *Version {
-	return &Version{reader: r, digest: digest, selections: make(map[string]*selection), forbidden: make(map[string]bool)}
+func (r *Reader) Version(digests ...core.Digest) *Version {
+	return &Version{reader: r, digests: digests, selections: make(map[string]*selection), forbidden: make(map[string]bool)}
 }
 
 type Version struct {
 	reader     *Reader
-	digest     core.Digest
+	digests    []core.Digest
 	selections map[string]*selection
 	forbidden  map[string]bool
 }
@@ -154,7 +154,7 @@ func (v *Version) list(ctx context.Context, namespace string, workloads []core.W
 		if err != nil {
 			return nil, err
 		}
-		if matched := running(found, v.digest); len(matched) > 0 {
+		if matched := running(found, v.digests); len(matched) > 0 {
 			s.selected++
 			return matched, nil
 		}
@@ -163,15 +163,15 @@ func (v *Version) list(ctx context.Context, namespace string, workloads []core.W
 	if err != nil {
 		return nil, err
 	}
-	matched := running(found, v.digest)
+	matched := running(found, v.digests)
 	s.learn(matched)
 	return limit(matched, room), nil
 }
 
-func running(found []core.PodStatus, digest core.Digest) []core.PodStatus {
+func running(found []core.PodStatus, digests []core.Digest) []core.PodStatus {
 	var out []core.PodStatus
 	for _, p := range found {
-		if p.Runs(digest) {
+		if p.RunsAny(digests) {
 			out = append(out, p)
 		}
 	}

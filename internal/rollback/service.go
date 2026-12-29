@@ -28,6 +28,7 @@ type Options struct {
 	Contents      Contents
 	Observer      Observer
 	PinsSourceRef func(core.Target) bool
+	Images        func(core.Target) []string
 	Logger        *slog.Logger
 }
 
@@ -36,6 +37,7 @@ type Service struct {
 	contents      Contents
 	observer      Observer
 	pinsSourceRef func(core.Target) bool
+	images        func(core.Target) []string
 	logger        *slog.Logger
 }
 
@@ -71,12 +73,15 @@ func New(opts Options) (*Service, error) {
 	if opts.Repository == nil {
 		return nil, errors.New("rollback: repository is required")
 	}
-	s := &Service{repo: opts.Repository, contents: opts.Contents, observer: opts.Observer, pinsSourceRef: opts.PinsSourceRef, logger: opts.Logger}
+	s := &Service{repo: opts.Repository, contents: opts.Contents, observer: opts.Observer, pinsSourceRef: opts.PinsSourceRef, images: opts.Images, logger: opts.Logger}
 	if s.observer == nil {
 		s.observer = nopObserver{}
 	}
 	if s.pinsSourceRef == nil {
 		s.pinsSourceRef = func(core.Target) bool { return false }
+	}
+	if s.images == nil {
+		s.images = func(core.Target) []string { return nil }
 	}
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
@@ -266,6 +271,7 @@ func (s *Service) rollbackOnce(ctx context.Context, req Request) (Result, error)
 			Change:          to.Change.Cleaned(),
 			Image:           to.Image,
 			Digest:          to.Digest,
+			Images:          to.Images.Unpinned(),
 			RollbackOfID:    &bad.ID,
 			Migration:       len(crossed) > 0,
 			MigrationReason: crossingReason(crossed),
@@ -335,7 +341,7 @@ func (s *Service) version(d core.Deployment) core.Version {
 }
 
 func (s *Service) successFilter(t core.Target, exclude core.Version) store.SuccessFilter {
-	return store.SuccessFilter{Exclude: exclude, CommitBlocks: s.pinsSourceRef(t)}
+	return store.SuccessFilter{Exclude: exclude, CommitBlocks: s.pinsSourceRef(t), Images: s.images(t)}
 }
 
 func (s *Service) selectTarget(ctx context.Context, tx Repository, req Request, bad core.Deployment) (core.Deployment, error) {
@@ -382,15 +388,19 @@ func (s *Service) selectTarget(ctx context.Context, tx Repository, req Request, 
 		return core.Deployment{}, fmt.Errorf("%w: deployment %s is %s; only a succeeded deployment can be rolled back to", core.ErrInvalidRollback, to.Number.Ref(), to.State)
 	case to.Digest == "":
 		return core.Deployment{}, fmt.Errorf("%w: deployment %s has no digest", core.ErrInvalidRollback, to.Number.Ref())
+	case !deployedImages(to, s.images(req.Target)):
+		return core.Deployment{}, fmt.Errorf("%w: deployment %s pinned %s, not the images the app has now; deploy its commit instead", core.ErrInvalidRollback, to.Number.Ref(), strings.Join(to.Deployed().Repositories(), " and "))
 	case to.ID == bad.ID, running.Matches(to):
 		return core.Deployment{}, fmt.Errorf("%w: %s is what deployment %s runs; pick an earlier version", core.ErrInvalidRollback, s.version(to), bad.Number.Ref())
 	}
-	block, found, err := tx.ActiveBlock(ctx, req.Target, blockRef(s.pinsSourceRef(req.Target), to))
-	if err != nil {
-		return core.Deployment{}, err
-	}
-	if found {
-		return core.Deployment{}, &core.BlockedError{Block: block}
+	for _, ref := range blockRefs(s.pinsSourceRef(req.Target), to) {
+		block, found, err := tx.ActiveBlock(ctx, req.Target, ref)
+		if err != nil {
+			return core.Deployment{}, err
+		}
+		if found {
+			return core.Deployment{}, &core.BlockedError{Block: block}
+		}
 	}
 	return to, nil
 }

@@ -168,7 +168,7 @@ doorstep `POST`s the same JSON on its first call and every poll (at most every 1
 }
 ```
 
-with headers `X-Doorstep-Event: backup`, `X-Doorstep-Signature-256` (as for [webhooks](notifications.md#webhooks)) and `Idempotency-Key`, which stays the same for every poll of one request.
+A rollback of an app with several images also has `images`, and the `digest` in `image` then identifies the whole set. The request has the headers `X-Doorstep-Event: backup`, `X-Doorstep-Signature-256` (as for [webhooks](notifications.md#webhooks)) and `Idempotency-Key`, which stays the same for every poll of one request.
 
 | Answer | Verdict |
 | --- | --- |

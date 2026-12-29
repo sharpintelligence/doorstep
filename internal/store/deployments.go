@@ -14,17 +14,17 @@ const insertDeploymentSQL = `
 INSERT INTO deployments (
     app_id, kind, state, source, requested_by,
     source_repository, commit_sha, image_repository, image_tag,
-    image_digest, previous_digest, pin_commit_sha,
+    image_digest, images_digest, images, previous_digest, pin_commit_sha,
     parent_id, rollback_of_id, failure_reason,
     migration, migration_reason,
     change_subject, change_pull_number, change_pull_title
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
-    NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''),
-    $13, $14, $15,
-    $16, $17,
-    $18, NULLIF($19, 0), $20
+    CASE WHEN $11::jsonb IS NULL THEN NULLIF($10::text, '') END, CASE WHEN $11::jsonb IS NOT NULL THEN $10::text END, $11::jsonb, NULLIF($12, ''), NULLIF($13, ''),
+    $14, $15, $16,
+    $17, $18,
+    $19, NULLIF($20, 0), $21
 )
 RETURNING id`
 
@@ -42,7 +42,7 @@ const deploymentColumns = `
     d.source_repository, d.commit_sha,
     d.change_subject, COALESCE(d.change_pull_number, 0), d.change_pull_title,
     d.image_repository, d.image_tag,
-    COALESCE(d.image_digest, ''), COALESCE(d.previous_digest, ''), COALESCE(d.pin_commit_sha, ''),
+    COALESCE(d.image_digest, d.images_digest, ''), COALESCE(d.previous_digest, ''), COALESCE(d.pin_commit_sha, ''), d.images,
     COALESCE(d.gitops_repository, ''), COALESCE(d.argocd_revision, ''), COALESCE(d.content_version, ''),
     d.parent_id, d.rollback_of_id, d.superseded_by_id,
     COALESCE((SELECT r.number FROM deployments r WHERE r.id = d.parent_id), 0),
@@ -76,7 +76,7 @@ func deploymentFields(d *core.Deployment) []any {
 		&d.Commit.Repository, &d.Commit.SHA,
 		&d.Change.Subject, &d.Change.PullNumber, &d.Change.PullTitle,
 		&d.Image.Repository, &d.Image.Tag,
-		&d.Digest, &d.PreviousDigest, &d.PinCommitSHA,
+		&d.Digest, &d.PreviousDigest, &d.PinCommitSHA, &d.Images,
 		&d.GitOpsRepository, &d.ArgoCDRevision, &d.ContentVersion,
 		&d.ParentID, &d.RollbackOfID, &d.SupersededByID,
 		&d.ParentNumber, &d.RollbackOfNumber, &d.SupersededByNumber,
@@ -85,6 +85,13 @@ func deploymentFields(d *core.Deployment) []any {
 		&d.SkipReason,
 		&d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt,
 	}
+}
+
+func imagesJSON(images core.ImageSet) any {
+	if len(images) == 0 {
+		return nil
+	}
+	return images
 }
 
 type event struct {
@@ -207,7 +214,7 @@ func (s *Store) insertDeployment(ctx context.Context, d core.Deployment) (core.D
 	err = s.db.QueryRow(ctx, insertDeploymentSQL,
 		appID, d.Kind, d.State, d.Source, d.RequestedBy,
 		d.Commit.Repository, d.Commit.SHA, d.Image.Repository, d.Image.Tag,
-		d.Digest, d.PreviousDigest, d.PinCommitSHA,
+		d.Digest, imagesJSON(d.Images), d.PreviousDigest, d.PinCommitSHA,
 		d.ParentID, d.RollbackOfID, d.FailureReason,
 		d.Migration, d.MigrationReason,
 		d.Change.Subject, d.Change.PullNumber, d.Change.PullTitle,

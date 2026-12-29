@@ -738,3 +738,14 @@ func TestPinWriterPassesTheRequestedMerge(t *testing.T) {
 		t.Errorf("request = %+v, %v, want the pull request and the callback", pins.req, err)
 	}
 }
+
+func TestPinWriterRefusesSeveralImagesForOneTarget(t *testing.T) {
+	t.Parallel()
+
+	target := core.AppTarget("blog")
+	p := pinWriter{writer: &fakeGitOps{}, targets: map[core.Target]gitops.Target{target: {App: "blog"}}}
+	d := core.Deployment{Target: target, Images: core.ImageSet{{Repository: "ghcr.io/acme/api"}, {Repository: "ghcr.io/acme/web"}}}
+	if _, err := p.Pin(t.Context(), engine.PinRequest{Deployment: d}); !errors.Is(err, engine.ErrPermanent) || !strings.Contains(err.Error(), "ghcr.io/acme/api and ghcr.io/acme/web") {
+		t.Errorf("Pin() error = %v, want a permanent error naming the images", err)
+	}
+}

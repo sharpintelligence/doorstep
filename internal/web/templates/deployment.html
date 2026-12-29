@@ -147,8 +147,9 @@
 <h2 id="lineage-heading">Lineage</h2>
 <dl class="lineage">
 <div><dt>App commit</dt><dd>{{template "link" (commitLink $d.Commit.Repository $d.Commit.SHA)}} in <code>{{$d.Commit.Repository}}</code></dd></div>
-<div><dt>Image</dt><dd><code>{{$d.Image.Repository}}:{{$d.Image.Tag}}</code></dd></div>
-{{with $d.Digest}}<div><dt>Digest</dt><dd><code>{{.}}</code></dd></div>{{end}}
+{{if $d.Images}}{{range $d.Images}}<div><dt>Image</dt><dd><code>{{.Repository}}@{{.Digest}}</code>{{if ne .Tag $d.Commit.SHA}} <span class="muted">built from <code title="{{.Tag}}">{{shortSHA .Tag}}</code></span>{{end}}</dd></div>
+{{end}}{{else}}<div><dt>Image</dt><dd><code>{{$d.Image.Repository}}:{{$d.Image.Tag}}</code></dd></div>{{end}}
+{{with $d.Digest}}<div><dt>{{if $d.Images}}Digest of the set{{else}}Digest{{end}}</dt><dd><code>{{.}}</code></dd></div>{{end}}
 {{with $d.PreviousDigest}}<div><dt>Replaced digest</dt><dd><code>{{.}}</code></dd></div>{{end}}
 {{with $d.ContentVersion}}<div><dt>Content version</dt><dd><code>{{.}}</code></dd></div>{{end}}
 {{with $d.PinCommitSHA}}<div><dt>Pin commit</dt><dd>{{template "link" (commitLink $d.GitOpsRepository .)}} in <code>{{$d.GitOpsRepository}}</code></dd></div>{{end}}

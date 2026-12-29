@@ -14,10 +14,12 @@ type Lineage struct {
 	PinCommitSHA     string
 	ArgoCDRevision   string
 	ContentVersion   string
+	Images           ImageSet
 }
 
 func (l Lineage) IsZero() bool {
-	return l == Lineage{}
+	return l.Digest == "" && l.PreviousDigest == "" && l.GitOpsRepository == "" && l.PinCommitSHA == "" &&
+		l.ArgoCDRevision == "" && l.ContentVersion == "" && len(l.Images) == 0
 }
 
 func (l Lineage) Validate() error {
@@ -39,6 +41,12 @@ func (l Lineage) Validate() error {
 	}
 	if l.ContentVersion != "" {
 		errs = append(errs, ValidateContentVersion(l.ContentVersion))
+	}
+	if len(l.Images) > 0 {
+		errs = append(errs, l.Images.Validate())
+		if l.Digest != l.Images.Digest() {
+			errs = append(errs, errors.New("the digest recorded with several images must be the digest of the set"))
+		}
 	}
 	return errors.Join(errs...)
 }

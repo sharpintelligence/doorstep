@@ -3,6 +3,7 @@ package deploys_test
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -245,7 +246,7 @@ func TestDeploy(t *testing.T) {
 				Commit: core.Commit{Repository: "acme/blog", SHA: sha}, Image: core.ImageRef{Repository: "ghcr.io/acme/blog", Tag: sha},
 				Migration: tt.migrations.flagged, MigrationReason: tt.migrations.reason,
 			}
-			if d != want {
+			if !reflect.DeepEqual(d, want) {
 				t.Errorf("deployment = %+v, want %+v", d, want)
 			}
 		})

@@ -146,7 +146,14 @@ func newRollbackCommand(lookupEnv LookupEnv) *cobra.Command {
 
 func writeRollback(out io.Writer, app string, r rollbackInfo) error {
 	version := r.Deployment.Image.Repository + "@" + shortDigest(r.Deployment.Image.Digest)
-	if r.Deployment.Image.Repository == "" {
+	switch {
+	case len(r.Deployment.Images) > 0:
+		references := make([]string, 0, len(r.Deployment.Images))
+		for _, image := range r.Deployment.Images {
+			references = append(references, printable(image.Repository)+"@"+shortDigest(printable(image.Digest)))
+		}
+		version = "images " + strings.Join(references, ", ")
+	case r.Deployment.Image.Repository == "":
 		version = "the content of " + printable(r.Deployment.Commit.Repository) + "@" + shortSHA(printable(r.Deployment.Commit.SHA))
 	}
 	if r.To.Number > 0 {

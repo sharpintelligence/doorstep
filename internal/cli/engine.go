@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/argocd"
@@ -401,6 +402,9 @@ func (p pinWriter) request(req engine.PinRequest) (gitops.Request, error) {
 	target, ok := p.targets[d.Target]
 	if !ok {
 		return gitops.Request{}, fmt.Errorf("%w: no GitOps target is configured for %s", engine.ErrPermanent, d.Target)
+	}
+	if len(d.Images) > 0 {
+		return gitops.Request{}, fmt.Errorf("%w: the deployment pins %s, but %s is configured with one image", engine.ErrPermanent, strings.Join(d.Images.Repositories(), " and "), d.Target.App)
 	}
 	return gitops.Request{
 		Target:           target,

@@ -150,23 +150,24 @@ type webhookPayload struct {
 }
 
 type webhookDeployment struct {
-	ID               int64         `json:"id"`
-	Number           int64         `json:"number,omitempty"`
-	Kind             string        `json:"kind"`
-	State            string        `json:"state"`
-	Source           string        `json:"source,omitempty"`
-	RequestedBy      string        `json:"requested_by,omitempty"`
-	Commit           webhookCommit `json:"commit"`
-	Image            string        `json:"image,omitempty"`
-	Digest           string        `json:"digest,omitempty"`
-	PreviousDigest   string        `json:"previous_digest,omitempty"`
-	PinCommitSHA     string        `json:"pin_commit_sha,omitempty"`
-	FailureReason    string        `json:"failure_reason,omitempty"`
-	RollbackOfID     *int64        `json:"rollback_of_id,omitempty"`
-	RollbackOfNumber int64         `json:"rollback_of_number,omitempty"`
-	StartedAt        *time.Time    `json:"started_at,omitempty"`
-	FinishedAt       *time.Time    `json:"finished_at,omitempty"`
-	URL              string        `json:"url,omitempty"`
+	ID               int64                `json:"id"`
+	Number           int64                `json:"number,omitempty"`
+	Kind             string               `json:"kind"`
+	State            string               `json:"state"`
+	Source           string               `json:"source,omitempty"`
+	RequestedBy      string               `json:"requested_by,omitempty"`
+	Commit           webhookCommit        `json:"commit"`
+	Image            string               `json:"image,omitempty"`
+	Digest           string               `json:"digest,omitempty"`
+	Images           []core.DeployedImage `json:"images,omitempty"`
+	PreviousDigest   string               `json:"previous_digest,omitempty"`
+	PinCommitSHA     string               `json:"pin_commit_sha,omitempty"`
+	FailureReason    string               `json:"failure_reason,omitempty"`
+	RollbackOfID     *int64               `json:"rollback_of_id,omitempty"`
+	RollbackOfNumber int64                `json:"rollback_of_number,omitempty"`
+	StartedAt        *time.Time           `json:"started_at,omitempty"`
+	FinishedAt       *time.Time           `json:"finished_at,omitempty"`
+	URL              string               `json:"url,omitempty"`
 }
 
 type webhookCommit struct {
@@ -213,6 +214,7 @@ func webhookPayloadFor(n core.Notification, id string, links Links) webhookPaylo
 			RequestedBy:    d.RequestedBy,
 			Commit:         webhookCommit{Repository: d.Commit.Repository, SHA: d.Commit.SHA},
 			Digest:         string(d.Digest),
+			Images:         d.Images,
 			PreviousDigest: string(d.PreviousDigest),
 			PinCommitSHA:   d.PinCommitSHA,
 			FailureReason:  d.FailureReason,
@@ -220,7 +222,7 @@ func webhookPayloadFor(n core.Notification, id string, links Links) webhookPaylo
 			FinishedAt:     utc(d.FinishedAt),
 			URL:            links.deployment(d),
 		}
-		if d.Image.Repository != "" {
+		if d.Image.Repository != "" && len(d.Images) == 0 {
 			wd.Image = d.Image.String()
 		}
 		if of, ok := rollbackOf(n); ok {
