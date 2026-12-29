@@ -84,7 +84,7 @@ func jobGate(t *testing.T, reader gates.JobReader, g config.Gate) gates.Gate {
 	return jobGateWith(t, reader, syncedApps(), g)
 }
 
-func jobGateWith(t *testing.T, reader gates.JobReader, apps gates.ApplicationReader, g config.Gate) gates.Gate {
+func jobGateWith(t *testing.T, reader gates.JobReader, apps gates.DeployedApplicationReader, g config.Gate) gates.Gate {
 	t.Helper()
 	r := gates.NewRegistry()
 	if err := gates.RegisterJobGate(r, gates.JobGateDeps{Jobs: reader, Applications: apps}); err != nil {
@@ -937,6 +937,68 @@ func TestJobGateSyncedWithoutOperation(t *testing.T) {
 			}
 			if state := evidenceMap(t, ev)["state"]; state != tt.wantState {
 				t.Errorf("evidence state = %v, want %s", state, tt.wantState)
+			}
+		})
+	}
+}
+
+func TestJobGateJudgesTheSyncTheBranchMovedPast(t *testing.T) {
+	t.Parallel()
+
+	const pin = "0123456789abcdef0123456789abcdef01234567"
+	finished := jobCompleted.Add(time.Second)
+	behind := func(phase string, started time.Time) gates.Application {
+		return gates.Application{
+			SyncStatus: gates.SyncSynced, Health: gates.HealthHealthy, Revision: "abc123", Revisions: []string{"abc123"}, LastOperation: []string{pin},
+			OperationBehind: true, OperationPhase: phase, OperationStartedAt: started, OperationFinishedAt: finished,
+		}
+	}
+	complete := func(j *gates.Job) { j.Complete, j.Succeeded = true, 1 }
+	tests := []struct {
+		name        string
+		app         gates.Application
+		job         gates.Job
+		jobErr      error
+		wantStatus  core.GateStatus
+		wantState   string
+		wantMessage string
+	}{
+		{name: "a success of that sync passes", app: behind(gates.OperationSucceeded, syncStarted), job: hookJob(complete), wantStatus: core.GatePassed, wantState: "succeeded", wantMessage: "succeeded"},
+		{
+			name: "a failure of that sync fails", app: behind(gates.OperationFailed, syncStarted),
+			job:        hookJob(func(j *gates.Job) { j.FailedCondition, j.Reason = true, "BackoffLimitExceeded" }),
+			wantStatus: core.GateFailed, wantState: "failed", wantMessage: "BackoffLimitExceeded",
+		},
+		{name: "an older success is stale", app: behind(gates.OperationSucceeded, jobStarted), job: hookJob(complete), wantStatus: core.GatePending, wantState: "stale", wantMessage: "before the latest Argo CD sync"},
+		{name: "a failed sync that ran no hook fails", app: behind(gates.OperationFailed, syncStarted), jobErr: gates.ErrJobNotFound, wantStatus: core.GateFailed, wantState: "sync_failed", wantMessage: "ended Failed"},
+		{
+			name: "a success of a sync that started since is not this deploy's", app: behind(gates.OperationSucceeded, syncStarted),
+			job:        hookJob(func(j *gates.Job) { complete(j); j.CreatedAt = finished.Add(time.Second) }),
+			wantStatus: core.GatePending, wantState: "stale", wantMessage: "after the Argo CD sync of this deploy finished",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			reader := &fakeJobs{}
+			reader.set(tt.job, tt.jobErr)
+			apps := &fakeApplications{}
+			apps.set(tt.app, nil)
+			d := deployment(core.KindDeploy)
+			d.PinCommitSHA = pin
+			ev, err := jobGateWith(t, reader, apps, jobConfig("")).Evaluate(t.Context(), gates.Request{Deployment: d, Phase: core.GatePhaseAfter})
+			if err != nil {
+				t.Fatalf("Evaluate: %v", err)
+			}
+			evidence := evidenceMap(t, ev)
+			if ev.Status != tt.wantStatus || evidence["state"] != tt.wantState || !strings.Contains(ev.Message, tt.wantMessage) {
+				t.Errorf("Evaluate = %s %v %q, want %s %s %q", ev.Status, evidence["state"], ev.Message, tt.wantStatus, tt.wantState, tt.wantMessage)
+			}
+			if evidence["operation_revision"] != pin {
+				t.Errorf("operation_revision = %v, want the pin", evidence["operation_revision"])
+			}
+			if apps.pin != pin || apps.target != d.Target || apps.name != "" {
+				t.Errorf("asked for %v at %q by name %q, want the deployment's target and pin", apps.target, apps.pin, apps.name)
 			}
 		})
 	}

@@ -28,32 +28,54 @@ const (
 	conditionInvalid    = "InvalidSpecError"
 )
 
-func assessFor(app application, target Application, pin string, contains func(revision string) bool, now time.Time) core.SyncStatus {
-	if target.DeployBranch == "" {
-		return assess(app, target.Repository, pin, contains, now)
+func assessFor(app application, target Application, pin string, contains func(revision string) bool, carries func(base, head string) bool, now time.Time) core.SyncStatus {
+	if pin == "" {
+		return inspect(app, currentOperation(app), now)
 	}
-	return assessCandidates(app, pin, branchRevisions(app, target.DeployBranch), nil, now)
+	candidates := candidateRevisions(app, target.Repository)
+	if target.DeployBranch != "" {
+		candidates, contains = branchRevisions(app, target.DeployBranch), nil
+	}
+	reached := slices.ContainsFunc(candidates, func(revision string) bool {
+		if strings.EqualFold(revision, pin) {
+			return true
+		}
+		return contains != nil && core.ValidateCommitSHA(revision) == nil && contains(revision)
+	})
+	op := currentOperation(app)
+	if op == nil && reached {
+		op = earlierOperation(app, target, pin, carries)
+	}
+	status := observed(app, op, now)
+	status.Reached = reached
+	if !status.Ready() {
+		status.Failure = failure(app, op, status, pin, trackable(candidates))
+	}
+	return status
 }
 
-func assess(app application, repository, pin string, contains func(revision string) bool, now time.Time) core.SyncStatus {
-	return assessCandidates(app, pin, candidateRevisions(app, repository), contains, now)
+func inspect(app application, op *operationState, now time.Time) core.SyncStatus {
+	status := observed(app, op, now)
+	status.Failure = unreachableFailure(app, status)
+	return status
 }
 
-func assessCandidates(app application, pin string, candidates []string, contains func(revision string) bool, now time.Time) core.SyncStatus {
+func observed(app application, op *operationState, now time.Time) core.SyncStatus {
 	revisions := app.revisions()
 	status := core.SyncStatus{
 		State:     syncState(app.Status.Sync.Status),
 		Revision:  strings.Join(revisions, ", "),
 		Revisions: slices.Clone(revisions),
-		Health:    appHealth(app, now),
+		Health:    appHealth(app, op, now),
 	}
 	if reconciled, err := time.Parse(time.RFC3339, app.Status.ReconciledAt); err == nil {
 		status.ReconciledAt = reconciled
 	}
-	if op := app.Status.OperationState; op != nil {
-		status.LastOperation = op.revisions(app.multiSource())
+	if last := app.Status.OperationState; last != nil {
+		status.LastOperation = last.revisions(app.multiSource())
 	}
-	if op := currentOperation(app); op != nil {
+	if op != nil {
+		status.OperationBehind = op != currentOperation(app)
 		status.OperationPhase = op.Phase
 		status.OperationMessage = cut(op.Message)
 		if started, err := time.Parse(time.RFC3339, op.StartedAt); err == nil {
@@ -63,19 +85,6 @@ func assessCandidates(app application, pin string, candidates []string, contains
 			status.OperationFinishedAt = finished
 		}
 		status.HealthStale = !status.OperationInProgress() && healthStale(app, op)
-	}
-	if pin == "" {
-		status.Failure = unreachableFailure(app, status)
-		return status
-	}
-	status.Reached = slices.ContainsFunc(candidates, func(revision string) bool {
-		if strings.EqualFold(revision, pin) {
-			return true
-		}
-		return contains != nil && core.ValidateCommitSHA(revision) == nil && contains(revision)
-	})
-	if !status.Ready() {
-		status.Failure = failure(app, status, pin, trackable(candidates))
 	}
 	return status
 }
@@ -136,6 +145,43 @@ func currentOperation(app application) *operationState {
 	return nil
 }
 
+func earlierOperation(app application, target Application, pin string, carries func(base, head string) bool) *operationState {
+	op := app.Status.OperationState
+	if op == nil || app.Status.Sync.Status != argoSynced || (op.Phase != core.OperationSucceeded && op.Phase != core.OperationFailed) {
+		return nil
+	}
+	if _, err := time.Parse(time.RFC3339, op.FinishedAt); err != nil {
+		return nil
+	}
+	at, synced := op.revisions(app.multiSource()), app.revisions()
+	if len(at) != len(synced) {
+		return nil
+	}
+	unchanged := func(base, head string) bool {
+		if strings.EqualFold(base, head) {
+			return true
+		}
+		return target.DeployBranch == "" && carries != nil &&
+			core.ValidateCommitSHA(base) == nil && core.ValidateCommitSHA(head) == nil && carries(base, head)
+	}
+	found := false
+	for i := range synced {
+		if !app.gitOpsSource(target, i) {
+			continue
+		}
+		switch {
+		case unchanged(pin, at[i]) && unchanged(at[i], synced[i]):
+			found = true
+		case !strings.EqualFold(at[i], synced[i]):
+			return nil
+		}
+	}
+	if !found {
+		return nil
+	}
+	return op
+}
+
 func healthStale(app application, op *operationState) bool {
 	finished, err := time.Parse(time.RFC3339, op.FinishedAt)
 	if err != nil {
@@ -145,7 +191,7 @@ func healthStale(app application, op *operationState) bool {
 	return err == nil && reconciled.Before(finished)
 }
 
-func appHealth(app application, now time.Time) core.Health {
+func appHealth(app application, op *operationState, now time.Time) core.Health {
 	observed := now
 	if t, err := time.Parse(time.RFC3339, app.Status.ReconciledAt); err == nil {
 		observed = t
@@ -153,12 +199,12 @@ func appHealth(app application, now time.Time) core.Health {
 	return core.Health{
 		Status:     healthStatus(app.Status.Health.Status),
 		Message:    cut(app.Status.Health.Message),
-		Resources:  resources(app),
+		Resources:  resources(app, op),
 		ObservedAt: observed,
 	}
 }
 
-func resources(app application) []core.ResourceStatus {
+func resources(app application, op *operationState) []core.ResourceStatus {
 	var out []core.ResourceStatus
 	index := make(map[[4]string]int)
 	add := func(r core.ResourceStatus) {
@@ -175,7 +221,7 @@ func resources(app application) []core.ResourceStatus {
 		index[key] = len(out)
 		out = append(out, r)
 	}
-	if op := currentOperation(app); op != nil && op.SyncResult != nil {
+	if op != nil && op.SyncResult != nil {
 		for _, r := range op.SyncResult.Resources {
 			if r.Status != argoSyncFailed && r.HookPhase != argoHookFailed && r.HookPhase != argoHookError {
 				continue
@@ -238,7 +284,7 @@ func trackable(candidates []string) bool {
 	})
 }
 
-func failure(app application, status core.SyncStatus, pin string, trackable bool) *core.SyncFailure {
+func failure(app application, op *operationState, status core.SyncStatus, pin string, trackable bool) *core.SyncFailure {
 	automated := app.automatedSync()
 	errorCondition := firstErrorCondition(app)
 	unreachable := unreachableDetail(errorCondition, status)
@@ -266,7 +312,7 @@ func failure(app application, status core.SyncStatus, pin string, trackable bool
 	}
 	class := reason.Class(automated)
 	if reason == core.SyncReasonFailed {
-		class = operationFailureClass(app, status.OperationMessage)
+		class = operationFailureClass(op, status.OperationMessage)
 	}
 	return &core.SyncFailure{
 		Reason:    reason,
@@ -276,9 +322,9 @@ func failure(app application, status core.SyncStatus, pin string, trackable bool
 	}
 }
 
-func operationFailureClass(app application, message string) core.FailureClass {
+func operationFailureClass(op *operationState, message string) core.FailureClass {
 	messages := []string{message}
-	if op := currentOperation(app); op != nil && op.SyncResult != nil {
+	if op != nil && op.SyncResult != nil {
 		for _, r := range op.SyncResult.Resources {
 			if r.HookPhase == argoHookFailed || r.HookPhase == argoHookError {
 				return core.FailureVersion

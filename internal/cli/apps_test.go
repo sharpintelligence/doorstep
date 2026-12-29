@@ -67,6 +67,7 @@ apps:
 				Namespace:   "argocd",
 				Name:        "blog",
 				Repository:  "example-user/homelab",
+				PinFiles:    []string{"apps/blog/kustomization.yaml", "apps/blog/kustomization.yml", "apps/blog/Kustomization"},
 				SyncTimeout: core.DefaultSyncTimeout,
 			},
 			wantBatch:   config.DefaultMaxBatch,
@@ -124,6 +125,7 @@ apps:
 				Namespace:   "gitops",
 				Name:        "shop-prod",
 				Repository:  "example-user/homelab",
+				PinFiles:    []string{"apps/shop/kustomization.yaml", "apps/shop/kustomization.yml", "apps/shop/Kustomization"},
 				SyncTimeout: 5 * time.Minute,
 			},
 			wantBatch:   3,
@@ -168,6 +170,7 @@ apps:
 				Namespace:   "argocd",
 				Name:        "api",
 				Repository:  "example-user/homelab",
+				PinFiles:    []string{"charts/api/values.yaml"},
 				SyncTimeout: core.DefaultSyncTimeout,
 			},
 			wantBatch:   config.DefaultMaxBatch,
@@ -211,6 +214,7 @@ apps:
 				Namespace:   "argocd",
 				Name:        "api",
 				Repository:  "example-user/homelab",
+				PinFiles:    []string{"charts/api/values.yaml"},
 				SyncTimeout: core.DefaultSyncTimeout,
 			},
 			wantBatch:   config.DefaultMaxBatch,
@@ -238,7 +242,7 @@ apps:
 			if err := got.Validate(); err != nil {
 				t.Errorf("gitops() does not validate: %v", err)
 			}
-			if got := w.argocd(); got != tt.wantArgoCD {
+			if got := w.argocd(); !reflect.DeepEqual(got, tt.wantArgoCD) {
 				t.Errorf("argocd() = %+v, want %+v", got, tt.wantArgoCD)
 			}
 			if got := intakeApps(catalog); !reflect.DeepEqual(got, []intake.App{tt.wantIntake}) {

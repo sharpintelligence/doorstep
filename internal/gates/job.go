@@ -35,7 +35,7 @@ const (
 
 type JobGateDeps struct {
 	Jobs         JobReader
-	Applications ApplicationReader
+	Applications DeployedApplicationReader
 	Now          func() time.Time
 }
 
@@ -71,7 +71,7 @@ type jobGate struct {
 	application  applicationRef
 	logs         config.JobGate
 	reader       JobReader
-	applications ApplicationReader
+	applications DeployedApplicationReader
 	now          func() time.Time
 }
 
@@ -94,6 +94,7 @@ type jobEvidence struct {
 	Application        string `json:"application"`
 	OperationPhase     string `json:"operation_phase,omitempty"`
 	OperationStartedAt string `json:"operation_started_at,omitempty"`
+	OperationRevision  string `json:"operation_revision,omitempty"`
 	LogsURL            string `json:"logs_url,omitempty"`
 }
 
@@ -133,7 +134,7 @@ func (g jobGate) Evaluate(ctx context.Context, req Request) (Evaluation, error) 
 	g = g.forRequest(req)
 	previous := pendingState[jobEvidence](req.Previous)
 	now := g.now()
-	app, err := g.applications.Application(ctx, g.application.namespace, g.application.name)
+	app, err := g.readApplication(ctx, req)
 	if errors.Is(err, ErrApplicationNotFound) {
 		ev := jobEvidence{Job: g.ref.String(), Application: g.application.String(), State: jobStateNoApplication}
 		ev.outageEvidence = previous.observed("", now)
@@ -165,6 +166,13 @@ func (g jobGate) Evaluate(ctx context.Context, req Request) (Evaluation, error) 
 	return result, err
 }
 
+func (g jobGate) readApplication(ctx context.Context, req Request) (Application, error) {
+	if req.Staging == nil && req.Deployment.PinCommitSHA != "" {
+		return g.applications.DeployedApplication(ctx, req.Deployment.Target, req.Deployment.PinCommitSHA)
+	}
+	return g.applications.Application(ctx, g.application.namespace, g.application.name)
+}
+
 func (g jobGate) evaluation(req Request, ev jobEvidence, status core.GateStatus, message string) (Evaluation, error) {
 	ev.LogsURL = g.logsURL(req.Deployment, ev.UID)
 	evidence, err := marshalEvidence(ev)
@@ -183,7 +191,7 @@ func (g jobGate) judge(o jobObservation) (core.GateStatus, string, string) {
 		return core.GatePending, jobStateTerminating, fmt.Sprintf("Job %s is being replaced; waiting for Argo CD to recreate it", ref)
 	case o.found && !isPostSyncHook(job.Annotations):
 		return core.GateFailed, jobStateNotAHook, fmt.Sprintf("Job %s is not an Argo CD PostSync hook, so it does not rerun on each deploy", ref)
-	case !o.found || o.app.OperationStartedAt.IsZero() || job.CreatedAt.Before(o.app.OperationStartedAt):
+	case !o.found || o.app.OperationStartedAt.IsZero() || job.CreatedAt.Before(o.app.OperationStartedAt) || o.createdAfterOperation():
 		return g.judgeMissingRun(o)
 	case job.Complete:
 		message := fmt.Sprintf("Job %s succeeded", ref)
@@ -211,6 +219,9 @@ func (g jobGate) judgeMissingRun(o jobObservation) (core.GateStatus, string, str
 		return core.GateFailed, jobStateSyncFailed, fmt.Sprintf("the latest Argo CD sync of Application %s ended %s before Job %s ran for it", g.application, phase, g.ref)
 	case !o.found:
 		return core.GatePending, jobStateNotFound, fmt.Sprintf("Job %s not found; waiting for Argo CD to create it", g.ref)
+	case o.createdAfterOperation():
+		return core.GatePending, jobStateStale, fmt.Sprintf("Job %s was created at %s, after the Argo CD sync of this deploy finished at %s, so it belongs to a later sync",
+			g.ref, timestamp(o.job.CreatedAt), timestamp(o.app.OperationFinishedAt))
 	default:
 		return core.GatePending, jobStateStale, fmt.Sprintf("Job %s was created at %s, before the latest Argo CD sync started at %s; waiting for Argo CD to rerun it",
 			g.ref, timestamp(o.job.CreatedAt), timestamp(o.app.OperationStartedAt))
@@ -220,6 +231,10 @@ func (g jobGate) judgeMissingRun(o jobObservation) (core.GateStatus, string, str
 func (o jobObservation) syncedWithoutOperation() bool {
 	return o.pin != "" && o.app.OperationPhase == "" && o.app.OperationStartedAt.IsZero() && o.app.SyncStatus == SyncSynced &&
 		containsRevision(o.app.Revisions, o.pin) && !containsRevision(o.app.LastOperation, o.pin)
+}
+
+func (o jobObservation) createdAfterOperation() bool {
+	return o.found && o.app.OperationBehind && o.job.CreatedAt.After(o.app.OperationFinishedAt)
 }
 
 func containsRevision(revisions []string, want string) bool {
@@ -258,6 +273,9 @@ func (g jobGate) evidence(o jobObservation) jobEvidence {
 		Application:        g.application.String(),
 		OperationPhase:     clean(o.app.OperationPhase),
 		OperationStartedAt: optionalTimestamp(o.app.OperationStartedAt),
+	}
+	if o.app.OperationBehind {
+		ev.OperationRevision = clean(strings.Join(o.app.LastOperation, ", "))
 	}
 	if !o.found {
 		return ev

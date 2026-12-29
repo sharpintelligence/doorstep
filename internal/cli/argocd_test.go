@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/pem"
 	"errors"
 	"log/slog"
@@ -18,8 +19,11 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/argocd/argocdtest"
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/deployable"
+	"github.com/sharpintelligence/doorstep/internal/github"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest/apptest"
+	"github.com/sharpintelligence/doorstep/internal/intake"
 	"github.com/sharpintelligence/doorstep/internal/kube"
 )
 
@@ -222,8 +226,8 @@ func TestSyncApplications(t *testing.T) {
 	}
 	got := syncApplications(file.Catalog())
 	want := map[core.Target]argocd.Application{
-		core.AppTarget("blog"): {Namespace: "argocd", Name: "blog", Repository: "example-user/homelab", SyncTimeout: core.DefaultSyncTimeout},
-		core.AppTarget("shop"): {Namespace: "apps", Name: "shop-prod", Repository: "example-user/homelab", SyncTimeout: 20 * time.Minute},
+		core.AppTarget("blog"): {Namespace: "argocd", Name: "blog", Repository: "example-user/homelab", PinFiles: []string{"apps/blog/kustomization.yaml", "apps/blog/kustomization.yml", "apps/blog/Kustomization"}, SyncTimeout: core.DefaultSyncTimeout},
+		core.AppTarget("shop"): {Namespace: "apps", Name: "shop-prod", Repository: "example-user/homelab", PinFiles: []string{"apps/shop/kustomization.yaml", "apps/shop/kustomization.yml", "apps/shop/Kustomization"}, SyncTimeout: 20 * time.Minute},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("syncApplications() = %+v, want %+v", got, want)
@@ -275,6 +279,72 @@ func TestGitHubAncestry(t *testing.T) {
 			}
 			if err != nil || got != tt.want {
 				t.Fatalf("Contains = %v, %v, want %v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestGitHubAncestryUnchanged(t *testing.T) {
+	t.Parallel()
+
+	srv := githubtest.NewServer(t)
+	fake := srv.AddRepo("example-user", "homelab", 5)
+	const pin, unrelated = "apps/blog/kustomization.yaml", "apps/wiki/kustomization.yaml"
+	before := fake.Commit("main", "before", map[string]string{pin: "digest: old\n", unrelated: "a: 1\n"})
+	pinned := fake.Commit("main", "pin", map[string]string{pin: "digest: new\n"})
+	other := fake.Commit("main", "other", map[string]string{unrelated: "a: 2\n"})
+	more := fake.Commit("main", "more", map[string]string{"README.md": "hi\n"})
+	reverted := fake.Commit("main", "revert by hand", map[string]string{pin: "digest: old\n"})
+	restored := fake.Commit("main", "pin again", map[string]string{pin: "digest: new\n"})
+	removed := fake.Remove("main", "remove", pin)
+	client := intake.GitHub{Clients: apptest.New(t, srv)}
+
+	tests := []struct {
+		name       string
+		base, head string
+		compare    deployable.Compare
+		want       bool
+		wantErr    bool
+	}{
+		{name: "one unrelated commit", base: pinned, head: other, want: true},
+		{name: "several unrelated commits", base: pinned, head: more, want: true},
+		{name: "same commit", base: pinned, head: pinned, want: true},
+		{name: "the pin was reverted", base: pinned, head: reverted},
+		{name: "the pin was reverted and restored", base: pinned, head: restored, want: true},
+		{name: "after the revert", base: reverted, head: restored},
+		{name: "the pin was removed", base: pinned, head: removed},
+		{name: "an older commit", base: other, head: pinned},
+		{name: "before the pin", base: before, head: pinned},
+		{name: "unknown commit", base: pinned, head: strings.Repeat("e", 40)},
+		{
+			name: "a renamed pin file", base: pinned, head: other,
+			compare: func(context.Context, string, string, string) (github.FileComparison, error) {
+				return github.FileComparison{Status: github.ComparisonAhead, Files: []github.ChangedFile{{Path: "old.yaml", PreviousPath: pin}}}, nil
+			},
+		},
+		{
+			name: "too many files to list", base: pinned, head: other,
+			compare: func(context.Context, string, string, string) (github.FileComparison, error) {
+				return github.FileComparison{Status: github.ComparisonAhead, Truncated: true}, nil
+			},
+		},
+		{
+			name: "github failed", base: pinned, head: other, wantErr: true,
+			compare: func(context.Context, string, string, string) (github.FileComparison, error) {
+				return github.FileComparison{}, errors.New("github down")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			compare := tt.compare
+			if compare == nil {
+				compare = client.CompareFiles
+			}
+			got, err := githubAncestry{compare: compare}.Unchanged(t.Context(), "example-user/homelab", tt.base, tt.head, []string{pin})
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("Unchanged = %t, %v, want %t", got, err, tt.want)
 			}
 		})
 	}

@@ -18,6 +18,7 @@ const (
 	pinSHA     = "1111111111111111111111111111111111111111"
 	laterSHA   = "2222222222222222222222222222222222222222"
 	otherSHA   = "3333333333333333333333333333333333333333"
+	pinFile    = "apps/blog/kustomization.yaml"
 	chartURL   = "https://charts.example.com"
 )
 
@@ -692,7 +693,7 @@ func TestAssess(t *testing.T) {
 				}
 				return contained
 			}
-			got := assess(app, repository, pin, contains, now)
+			got := assessFor(app, Application{Repository: repository}, pin, contains, nil, now)
 
 			if got.Ready() != tt.wantReady || got.Reached != tt.wantReached {
 				t.Errorf("Ready = %v, Reached = %v, want %v, %v", got.Ready(), got.Reached, tt.wantReady, tt.wantReached)
@@ -729,7 +730,7 @@ func TestAssess(t *testing.T) {
 func TestAssessWithoutAncestryUsesEquality(t *testing.T) {
 	t.Parallel()
 
-	got := assess(decode(t, synced(laterSHA)), repository, pinSHA, nil, time.Now())
+	got := assessFor(decode(t, synced(laterSHA)), Application{Repository: repository}, pinSHA, nil, nil, time.Now())
 	if got.Reached || got.Failure == nil || got.Failure.Reason != core.SyncReasonNotObserved {
 		t.Fatalf("assess = %+v", got)
 	}
@@ -772,7 +773,7 @@ func TestAssessReportsTheLastOperationWhetherCurrentOrNot(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := assess(decode(t, tt.app), repository, pinSHA, nil, time.Now())
+			got := assessFor(decode(t, tt.app), Application{Repository: repository}, pinSHA, nil, nil, time.Now())
 			if !slices.Equal(got.LastOperation, tt.wantLast) || got.OperationPhase != tt.wantOperation {
 				t.Errorf("LastOperation = %v, OperationPhase = %q, want %v, %q", got.LastOperation, got.OperationPhase, tt.wantLast, tt.wantOperation)
 			}

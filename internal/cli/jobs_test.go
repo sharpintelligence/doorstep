@@ -136,6 +136,10 @@ type syncedApplication struct {
 	startedAt time.Time
 }
 
+func (a syncedApplication) DeployedApplication(ctx context.Context, _ core.Target, _ string) (gates.Application, error) {
+	return a.Application(ctx, "", "")
+}
+
 func (a syncedApplication) Application(context.Context, string, string) (gates.Application, error) {
 	return gates.Application{
 		SyncStatus: gates.SyncSynced, Health: gates.HealthHealthy,

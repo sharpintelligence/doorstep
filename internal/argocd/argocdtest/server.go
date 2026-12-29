@@ -59,6 +59,7 @@ type Server struct {
 	counts   map[RequestKind]int
 	queries  []url.Values
 	token    string
+	jobs     map[string]map[string]any
 }
 
 func NewServer(tb testing.TB) *Server {
@@ -70,10 +71,12 @@ func NewServer(tb testing.TB) *Server {
 		watchers: make(map[*watcher]struct{}),
 		failures: make(map[RequestKind]*failure),
 		counts:   make(map[RequestKind]int),
+		jobs:     make(map[string]map[string]any),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /apis/argoproj.io/v1alpha1/namespaces/{namespace}/applications/{name}", s.handleGet)
 	mux.HandleFunc("GET /apis/argoproj.io/v1alpha1/namespaces/{namespace}/applications", s.handleWatch)
+	mux.HandleFunc("GET /apis/batch/v1/namespaces/{namespace}/jobs/{name}", s.handleJob)
 	srv := httptest.NewServer(mux)
 	tb.Cleanup(func() {
 		s.CloseWatches()
@@ -217,6 +220,33 @@ func (s *Server) AwaitWatch(tb testing.TB, total int) {
 		time.Sleep(time.Millisecond)
 	}
 	tb.Fatalf("argocdtest: no open watch after %d watch requests within %s", total, awaitLimit)
+}
+
+func (s *Server) SetHookJob(namespace, name string, created time.Time, jobStatus map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.jobs[appKey(namespace, name)] = map[string]any{
+		"apiVersion": "batch/v1",
+		"kind":       "Job",
+		"metadata": map[string]any{
+			"name": name, "namespace": namespace, "uid": "job-" + strconv.FormatInt(created.Unix(), 10),
+			"creationTimestamp": created.UTC().Format(time.RFC3339),
+			"annotations":       map[string]string{"argocd.argoproj.io/hook": "PostSync"},
+		},
+		"spec":   map[string]any{"backoffLimit": 0},
+		"status": jobStatus,
+	}
+}
+
+func (s *Server) handleJob(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	job, exists := s.jobs[appKey(r.PathValue("namespace"), r.PathValue("name"))]
+	s.mu.Unlock()
+	if !exists {
+		writeStatus(w, http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
 }
 
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
