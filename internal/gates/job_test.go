@@ -976,6 +976,11 @@ func TestJobGateJudgesTheSyncTheBranchMovedPast(t *testing.T) {
 			job:        hookJob(func(j *gates.Job) { complete(j); j.CreatedAt = finished.Add(time.Second) }),
 			wantStatus: core.GatePending, wantState: "stale", wantMessage: "after the Argo CD sync of this deploy finished",
 		},
+		{
+			name: "a Job of a later sync says nothing about this deploy's failed sync", app: behind(gates.OperationFailed, syncStarted),
+			job:        hookJob(func(j *gates.Job) { complete(j); j.CreatedAt = finished.Add(time.Second) }),
+			wantStatus: core.GatePending, wantState: "stale", wantMessage: "after the Argo CD sync of this deploy finished",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

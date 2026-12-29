@@ -215,13 +215,13 @@ func (g jobGate) judgeMissingRun(o jobObservation) (core.GateStatus, string, str
 			g.application, o.pin, g.ref)
 	case o.app.OperationStartedAt.IsZero():
 		return core.GatePending, jobStateNoOperation, fmt.Sprintf("Argo CD reports no sync operation for Application %s, so Job %s cannot be tied to this deploy", g.application, g.ref)
+	case o.createdAfterOperation():
+		return core.GatePending, jobStateStale, fmt.Sprintf("Job %s was created at %s, after the Argo CD sync of this deploy finished at %s, so it belongs to a later sync",
+			g.ref, timestamp(o.job.CreatedAt), timestamp(o.app.OperationFinishedAt))
 	case phase == OperationFailed || phase == OperationError:
 		return core.GateFailed, jobStateSyncFailed, fmt.Sprintf("the latest Argo CD sync of Application %s ended %s before Job %s ran for it", g.application, phase, g.ref)
 	case !o.found:
 		return core.GatePending, jobStateNotFound, fmt.Sprintf("Job %s not found; waiting for Argo CD to create it", g.ref)
-	case o.createdAfterOperation():
-		return core.GatePending, jobStateStale, fmt.Sprintf("Job %s was created at %s, after the Argo CD sync of this deploy finished at %s, so it belongs to a later sync",
-			g.ref, timestamp(o.job.CreatedAt), timestamp(o.app.OperationFinishedAt))
 	default:
 		return core.GatePending, jobStateStale, fmt.Sprintf("Job %s was created at %s, before the latest Argo CD sync started at %s; waiting for Argo CD to rerun it",
 			g.ref, timestamp(o.job.CreatedAt), timestamp(o.app.OperationStartedAt))
