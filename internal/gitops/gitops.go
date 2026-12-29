@@ -3,6 +3,7 @@ package gitops
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -66,7 +67,7 @@ func New(repos RepoOpener, opts Options) *Writer {
 }
 
 func (w *Writer) Pin(ctx context.Context, req Request) (Result, error) {
-	if err := req.Validate(); err != nil {
+	if err := errors.Join(req.Validate(), req.validateImages()); err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 	repo, err := w.repos.Repo(ctx, req.Target.Owner, req.Target.Repo, github.WriteGitOps)
@@ -169,7 +170,7 @@ func (w *Writer) alreadyPinned(ctx context.Context, repo *github.Repo, req Reque
 	var result Result
 	for _, c := range commits {
 		if c.trailers.Deployment == req.Deployment {
-			return Result{Commit: core.Commit{Repository: repo.FullName(), SHA: c.sha}, Previous: c.trailers.PreviousDigest, Carried: c.trailers.blockTrailers()}, nil
+			return Result{Commit: core.Commit{Repository: repo.FullName(), SHA: c.sha}, Previous: c.trailers.PreviousDigest, Images: c.trailers.replacedBy(req.Images), Carried: c.trailers.blockTrailers()}, nil
 		}
 		if result.Commit.SHA == "" {
 			result.Commit = core.Commit{Repository: repo.FullName(), SHA: c.sha}

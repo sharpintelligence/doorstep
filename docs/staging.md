@@ -164,7 +164,7 @@ spec:
 
 ### Apps with several images
 
-The file of an app with [`images`](configuration.md#several-images-from-one-commit) lists them all under `images` and has no `image`. The template above cannot render it, and one file it cannot render stops the controller from creating or deleting any Application of that ApplicationSet. These apps therefore default to a staging branch of their own, `doorstep-staging-images`. Copy the ApplicationSet under another name, set its `revision` to that branch, drop the `exclude` entry and the `images` under `kustomize`, and add the images with a patch:
+The file of an app with [`images`](configuration.md#several-images-from-one-commit) lists them all under `images` and has no `image`. The template above cannot render it, and one file it cannot render stops the controller from creating or deleting any Application of that ApplicationSet. These apps therefore default to a staging branch of their own, `doorstep-staging-images`. An app that names a `staging.branch` keeps it, so change it when you move the app to `images`. Copy the ApplicationSet under another name, set its `revision` to that branch, drop the `exclude` entry and the `images` under `kustomize`, and add the images with a patch:
 
 ```yaml
   templatePatch: |

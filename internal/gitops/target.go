@@ -213,9 +213,6 @@ func (r Request) Validate() error {
 	if _, err := core.ParseDigest(string(r.Digest)); err != nil {
 		errs = append(errs, err)
 	}
-	if len(r.Target.Others) > 0 || len(r.Images) > 0 {
-		errs = append(errs, r.validateImages())
-	}
 	if r.Deployment <= 0 {
 		errs = append(errs, fmt.Errorf("deployment id %d must be positive", r.Deployment))
 	}
@@ -247,6 +244,9 @@ func (r Request) Validate() error {
 }
 
 func (r Request) validateImages() error {
+	if len(r.Target.Others) == 0 && len(r.Images) == 0 {
+		return nil
+	}
 	var configured []string
 	for _, pin := range r.Target.pins() {
 		configured = append(configured, pin.ImageRepository)

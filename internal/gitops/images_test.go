@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
 )
 
 const (
@@ -84,8 +85,8 @@ func TestPinWritesEveryImageInOneCommit(t *testing.T) {
 				t.Errorf("Pin() images = %+v, previous %s; want what each one replaced", got.Images, got.Previous)
 			}
 			again, err := f.writer.Pin(t.Context(), tt.req)
-			if err != nil || again.Changed || again.Commit != got.Commit || again.Previous != got.Previous {
-				t.Errorf("second Pin() = %+v, %v; want the first commit", again, err)
+			if err != nil || again.Changed || again.Commit != got.Commit || again.Previous != got.Previous || !reflect.DeepEqual(again.Images, got.Images) {
+				t.Errorf("second Pin() = %+v, %v; want the first commit and what each image replaced", again, err)
 			}
 			pinned, err := f.writer.Current(t.Context(), tt.req.Target)
 			if api, _ := pinned.Images.Of(shopAPI); err != nil || pinned.Digest != tt.req.Digest || api.Digest != digestB {
@@ -251,5 +252,22 @@ func TestStageListsEveryImage(t *testing.T) {
 		if _, err := f.writer.Stage(t.Context(), bad.target, run, bad.candidate); !errors.Is(err, ErrInvalidStagingRequest) {
 			t.Errorf("%s: Stage() error = %v, want ErrInvalidStagingRequest", name, err)
 		}
+	}
+}
+
+func TestAbandonClosesThePullRequestAfterTheImagesWereReconfigured(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, Options{})
+	f.repo.Seed("main", kustomizationPath, kustomization(digestA))
+	f.repo.CreateBranch("doorstep/blog-42", "main")
+	f.repo.AddPull(githubtest.PullRequest{Title: "pin", Head: "doorstep/blog-42", Base: "main"})
+	req := pullRequestRequest()
+	req.Target.Others = []ImagePin{{ImageRepository: shopWeb, Kustomize: &KustomizeImage{Name: shopWeb}}}
+	if err := f.writer.Abandon(t.Context(), req); err != nil {
+		t.Fatalf("Abandon() error = %v", err)
+	}
+	if pulls := f.repo.Pulls(); pulls[0].State != "closed" || pulls[0].Merged {
+		t.Errorf("pull request = %+v, want it closed", pulls[0])
 	}
 }
