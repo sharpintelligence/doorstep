@@ -56,7 +56,7 @@ With `paths`, an image keeps its running digest when nothing it is built from ch
 
 ### Staging
 
-A staging file has no `image` for such an app and lists all of them under `images`, as it does for a promoted app with `promote.images` ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)). An image that is left alone is listed too, so staging runs the set production will run.
+A staging file has no `image` for such an app and lists all of them under `images`, as it does for a promoted app with `promote.images` ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)). An image that is left alone is listed too, so staging runs the set production will run. A template written for `image` cannot render such a file, and one file it cannot render stops every Application of its ApplicationSet, so these apps default to a staging branch of their own, `doorstep-staging-images`.
 
 ## Options considered
 

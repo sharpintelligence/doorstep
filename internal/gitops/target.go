@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -45,6 +46,12 @@ type SourceRef struct {
 	Repository string
 }
 
+type ImagePin struct {
+	ImageRepository string
+	Kustomize       *KustomizeImage
+	YAML            *YAMLValue
+}
+
 type Target struct {
 	App             string
 	Owner           string
@@ -54,6 +61,7 @@ type Target struct {
 	ImageRepository string
 	Kustomize       *KustomizeImage
 	YAML            *YAMLValue
+	Others          []ImagePin
 	SourceRef       *SourceRef
 	Mode            Mode
 }
@@ -61,6 +69,7 @@ type Target struct {
 type Request struct {
 	Target           Target
 	Digest           core.Digest
+	Images           core.ImageSet
 	Deployment       core.DeploymentID
 	Number           core.DeploymentNumber
 	Kind             core.Kind
@@ -77,6 +86,7 @@ type Request struct {
 type Result struct {
 	Commit      core.Commit
 	Previous    core.Digest
+	Images      core.ImageSet
 	Changed     bool
 	Carried     core.BlockTrailers
 	PullRequest int
@@ -84,8 +94,42 @@ type Result struct {
 
 type Pinned struct {
 	Digest core.Digest
+	Images core.ImageSet
 	Value  string
 	File   string
+}
+
+func (t Target) pins() []Target {
+	first := t
+	first.Others, first.SourceRef = nil, nil
+	pins := []Target{first}
+	for _, o := range t.Others {
+		pin := first
+		pin.ImageRepository, pin.Kustomize, pin.YAML = o.ImageRepository, o.Kustomize, o.YAML
+		pins = append(pins, pin)
+	}
+	return pins
+}
+
+func (t Target) validateOthers() error {
+	pins := t.pins()
+	seen := make(map[string]bool, len(pins))
+	var errs []error
+	for i, pin := range pins {
+		if seen[pin.ImageRepository] {
+			errs = append(errs, fmt.Errorf("image repository %q is pinned twice", pin.ImageRepository))
+		}
+		seen[pin.ImageRepository] = true
+		if i == 0 {
+			continue
+		}
+		if err := pin.Validate(); err != nil {
+			errs = append(errs, err)
+		} else if !slices.Equal(pin.candidateFiles(), pins[0].candidateFiles()) {
+			errs = append(errs, fmt.Errorf("image %s is pinned in %s, not in the file of the other images", pin.ImageRepository, pin.candidateFiles()[0]))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (t Target) Validate() error {
@@ -123,7 +167,10 @@ func (t Target) Validate() error {
 	if t.Mode != ModeCommit && t.Mode != ModePullRequest {
 		errs = append(errs, fmt.Errorf("unknown mode %q", t.Mode))
 	}
-	return errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	return t.validateOthers()
 }
 
 func (y YAMLValue) validate() error {
@@ -166,6 +213,9 @@ func (r Request) Validate() error {
 	if _, err := core.ParseDigest(string(r.Digest)); err != nil {
 		errs = append(errs, err)
 	}
+	if len(r.Target.Others) > 0 || len(r.Images) > 0 {
+		errs = append(errs, r.validateImages())
+	}
 	if r.Deployment <= 0 {
 		errs = append(errs, fmt.Errorf("deployment id %d must be positive", r.Deployment))
 	}
@@ -196,8 +246,66 @@ func (r Request) Validate() error {
 	return errors.Join(errs...)
 }
 
+func (r Request) validateImages() error {
+	var configured []string
+	for _, pin := range r.Target.pins() {
+		configured = append(configured, pin.ImageRepository)
+	}
+	slices.Sort(configured)
+	if got := r.Images.Repositories(); !slices.Equal(got, configured) {
+		pinned := strings.Join(got, " and ")
+		if len(got) == 0 {
+			pinned = "one image"
+		}
+		return fmt.Errorf("the deployment holds %s, but %s is configured with %s", pinned, r.Target.App, strings.Join(configured, " and "))
+	}
+	if r.Digest != r.Images.Digest() {
+		return fmt.Errorf("digest %s is not the digest of the images", r.Digest)
+	}
+	return r.Images.Validate()
+}
+
+func (r Request) digestOf(repository string) core.Digest {
+	if image, ok := r.Images.Of(repository); ok {
+		return image.Digest
+	}
+	return r.Digest
+}
+
+func (r Request) replacing(current pinState) (Request, core.Digest) {
+	pins := r.Target.pins()
+	if len(r.Images) == 0 {
+		return r, pins[0].digestOf(current.values[0])
+	}
+	r.Images = slices.Clone(r.Images)
+	for i, pin := range pins {
+		for j := range r.Images {
+			if r.Images[j].Repository == pin.ImageRepository {
+				r.Images[j].PreviousDigest = pin.digestOf(current.values[i])
+			}
+		}
+	}
+	return r, r.Images.PreviousDigest()
+}
+
+func (t Target) pinned(current pinState, file string) Pinned {
+	pins := t.pins()
+	p := Pinned{Value: strings.Join(current.values, ", "), File: file}
+	for i, pin := range pins {
+		p.Images = append(p.Images, core.DeployedImage{Repository: pin.ImageRepository, Digest: pin.digestOf(current.values[i])})
+	}
+	p.Digest = p.Images[0].Digest
+	if len(pins) > 1 {
+		p.Digest = p.Images.Digest()
+	}
+	return p
+}
+
 func (r Request) desired() pinState {
-	p := pinState{value: r.Target.desiredValue(r.Digest)}
+	var p pinState
+	for _, pin := range r.Target.pins() {
+		p.values = append(p.values, pin.desiredValue(r.digestOf(pin.ImageRepository)))
+	}
 	if r.Target.SourceRef != nil {
 		p.ref = r.AppCommit.SHA
 	}

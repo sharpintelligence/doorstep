@@ -106,7 +106,7 @@ func (w *Writer) Current(ctx context.Context, t Target) (Pinned, error) {
 	if err != nil {
 		return Pinned{}, fmt.Errorf("read pin of %s: %w", t.App, err)
 	}
-	return Pinned{Digest: t.digestOf(current.value), Value: current.value, File: file.Path}, nil
+	return t.pinned(current, file.Path), nil
 }
 
 func (w *Writer) SourceRef(ctx context.Context, t Target, revision string) (string, error) {

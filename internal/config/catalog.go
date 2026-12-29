@@ -100,6 +100,7 @@ type App struct {
 	Name         string      `yaml:"name"`
 	Source       Source      `yaml:"source"`
 	Image        Image       `yaml:"image"`
+	Images       []AppImage  `yaml:"images"`
 	GitOps       GitOps      `yaml:"gitops"`
 	Pin          Pin         `yaml:"pin"`
 	Promote      *Promote    `yaml:"promote"`
@@ -177,10 +178,7 @@ func (p PromotePin) File() (string, bool) {
 }
 
 func (i PromoteImage) ResolveTimeoutOrDefault() time.Duration {
-	if i.ResolveTimeout == nil {
-		return DefaultImageResolveTimeout
-	}
-	return i.ResolveTimeout.Std()
+	return resolveTimeoutOrDefault(i.ResolveTimeout)
 }
 
 func (p Promote) VersionPaths() []string {
@@ -343,6 +341,53 @@ type Image struct {
 	Repository string `yaml:"repository"`
 }
 
+type AppImage struct {
+	Repository     string    `yaml:"repository"`
+	Pin            Pin       `yaml:"pin"`
+	ResolveTimeout *Duration `yaml:"resolve_timeout"`
+}
+
+func (i AppImage) ResolveTimeoutOrDefault() time.Duration {
+	return resolveTimeoutOrDefault(i.ResolveTimeout)
+}
+
+func (i AppImage) withDefaults() AppImage {
+	i.Pin = i.Pin.withDefaults(i.Repository)
+	i.ResolveTimeout = new(Duration(i.ResolveTimeoutOrDefault()))
+	return i
+}
+
+func resolveTimeoutOrDefault(d *Duration) time.Duration {
+	if d == nil {
+		return DefaultImageResolveTimeout
+	}
+	return d.Std()
+}
+
+func (a App) ImageList() []AppImage {
+	switch {
+	case a.Promoted():
+		return nil
+	case len(a.Images) > 0:
+		return a.Images
+	}
+	return []AppImage{{Repository: a.Image.Repository, Pin: a.Pin}}
+}
+
+func (a App) ImageRepository() string {
+	if images := a.ImageList(); len(images) > 0 {
+		return images[0].Repository
+	}
+	return ""
+}
+
+func (a App) firstPin() Pin {
+	if images := a.ImageList(); len(images) > 0 {
+		return images[0].Pin
+	}
+	return a.Pin
+}
+
 type GitOps struct {
 	Repo         RepoName `yaml:"repo"`
 	Branch       string   `yaml:"branch"`
@@ -432,6 +477,7 @@ func (a ArgoCD) Timeout() time.Duration {
 const (
 	DefaultStagingBranch  = "doorstep-staging"
 	PromotedStagingBranch = "doorstep-staging-promoted"
+	ImagesStagingBranch   = "doorstep-staging-images"
 	DefaultStagingTimeout = 30 * time.Minute
 	StagingHealthGate     = "staging-health"
 	StagingLockGate       = core.StagingLockGate
@@ -720,7 +766,15 @@ func (a App) withDefaults() App {
 	} else {
 		a.GitOps.Branch = orDefault(a.GitOps.Branch, DefaultBranch)
 		a.GitOps.Path = cleanRelative(a.GitOps.Path)
-		a.Pin = a.Pin.withDefaults(a.Image.Repository)
+		if len(a.Images) > 0 {
+			images := make([]AppImage, 0, len(a.Images))
+			for _, img := range a.Images {
+				images = append(images, img.withDefaults())
+			}
+			a.Images = images
+		} else {
+			a.Pin = a.Pin.withDefaults(a.Image.Repository)
+		}
 		a.Deploy.Mode = orDefault(a.Deploy.Mode, DeployCommit)
 	}
 	maxBatch := a.Deploy.BatchLimit()
@@ -731,7 +785,7 @@ func (a App) withDefaults() App {
 		a.ArgoCD.SyncTimeout = new(Duration(a.ArgoCD.Timeout()))
 	}
 	a.Gates = a.Gates.withDefaults(a.Staging.Enabled, a.CheckSynced())
-	a.Staging = a.Staging.withDefaults(a.Promoted())
+	a.Staging = a.Staging.withDefaults(a.stagingBranch())
 	a.Notify = slices.Clone(a.Notify)
 	if a.Migrations != nil {
 		m := Migrations{Labels: slices.Clone(a.Migrations.Labels), Trailer: new(a.Migrations.TrailerEnabled()), Paths: slices.Clone(a.Migrations.Paths)}
@@ -797,11 +851,17 @@ func (p Pin) withDefaults(repository string) Pin {
 	return out
 }
 
-func (s Staging) withDefaults(promoted bool) Staging {
-	branch := DefaultStagingBranch
-	if promoted {
-		branch = PromotedStagingBranch
+func (a App) stagingBranch() string {
+	switch {
+	case a.Promoted():
+		return PromotedStagingBranch
+	case len(a.Images) > 0:
+		return ImagesStagingBranch
 	}
+	return DefaultStagingBranch
+}
+
+func (s Staging) withDefaults(branch string) Staging {
 	s.Branch = orDefault(s.Branch, branch)
 	s.Path = cleanRelative(s.Path)
 	s.Timeout = new(Duration(s.TimeoutOrDefault()))
@@ -914,11 +974,11 @@ func (p Pin) target(gitops GitOps) (string, bool) {
 }
 
 func (a App) pinFile() (string, bool) {
-	switch a.Pin.Strategy() {
+	switch a.firstPin().Strategy() {
 	case PinKustomize:
 		return path.Join(a.GitOps.Path, "kustomization.yaml"), true
 	case PinYAML:
-		return path.Join(a.GitOps.Path, a.Pin.YAML.File), true
+		return path.Join(a.GitOps.Path, a.firstPin().YAML.File), true
 	default:
 		return "", false
 	}
@@ -926,11 +986,11 @@ func (a App) pinFile() (string, bool) {
 
 func (a App) kustomizationDir() (string, bool) {
 	var dir string
-	switch a.Pin.Strategy() {
+	switch a.firstPin().Strategy() {
 	case PinKustomize:
 		dir = path.Clean(a.GitOps.Path)
 	case PinYAML:
-		file := path.Join(a.GitOps.Path, a.Pin.YAML.File)
+		file := path.Join(a.GitOps.Path, a.firstPin().YAML.File)
 		if base := path.Base(file); base != "kustomization.yaml" && base != "kustomization.yml" {
 			return "", false
 		}

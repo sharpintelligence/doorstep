@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -22,8 +23,12 @@ func editorFor(t Target) editor {
 }
 
 type pinState struct {
-	value string
-	ref   string
+	values []string
+	ref    string
+}
+
+func (p pinState) equal(o pinState) bool {
+	return p.ref == o.ref && slices.Equal(p.values, o.values)
 }
 
 func (t Target) sourceRefEditor() sourceRefEditor {
@@ -31,30 +36,49 @@ func (t Target) sourceRefEditor() sourceRefEditor {
 }
 
 func readPin(t Target, src []byte) (pinState, error) {
-	value, err := readValue(editorFor(t), src)
-	if err != nil || t.SourceRef == nil {
-		return pinState{value: value}, err
+	var state pinState
+	for _, pin := range t.pins() {
+		value, err := readValue(editorFor(pin), src)
+		if err != nil {
+			return pinState{}, err
+		}
+		state.values = append(state.values, value)
+	}
+	if t.SourceRef == nil {
+		return state, nil
 	}
 	ref, err := readValue(t.sourceRefEditor(), src)
 	if err != nil {
 		return pinState{}, err
 	}
-	return pinState{value: value, ref: ref}, nil
+	state.ref = ref
+	return state, nil
 }
 
 func writePin(t Target, src []byte, want pinState) ([]byte, error) {
-	out, err := writeValue(editorFor(t), src, want.value)
-	if err != nil || t.SourceRef == nil {
-		return out, err
-	}
-	if out, err = writeValue(t.sourceRefEditor(), out, want.ref); err != nil {
+	current, err := readPin(t, src)
+	if err != nil {
 		return nil, err
+	}
+	out := src
+	for i, pin := range t.pins() {
+		if len(t.Others) > 0 && current.values[i] == want.values[i] {
+			continue
+		}
+		if out, err = writeValue(editorFor(pin), out, want.values[i]); err != nil {
+			return nil, err
+		}
+	}
+	if t.SourceRef != nil {
+		if out, err = writeValue(t.sourceRefEditor(), out, want.ref); err != nil {
+			return nil, err
+		}
 	}
 	got, err := readPin(t, out)
 	if err != nil {
 		return nil, fmt.Errorf("%w: edited file: %w", ErrUnsupportedYAML, err)
 	}
-	if got != want {
+	if !got.equal(want) {
 		return nil, fmt.Errorf("%w: edited file holds %+v instead of %+v", ErrUnsupportedYAML, got, want)
 	}
 	return out, nil

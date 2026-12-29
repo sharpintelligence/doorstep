@@ -88,40 +88,65 @@ func (e *Engine) resolve(ctx context.Context, d core.Deployment) (core.Deploymen
 	if d.Promoted() {
 		return e.withPromoter(ctx, d, e.resolvePromotion)
 	}
-	digest := d.Digest
 	if d.Kind == core.KindRollback {
-		if digest == "" {
+		if d.Digest == "" {
 			return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "rollback has no digest to pin"})
 		}
-	} else {
-		resolved, err := e.resolver.Resolve(ctx, d.Image)
-		switch {
-		case err == nil:
-			digest = resolved
-		case errors.Is(err, ErrPermanent):
-			return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "resolve " + d.Image.String() + ": " + err.Error()})
-		case errors.Is(err, ErrImageNotReady):
-			return e.awaitImage(ctx, d, err)
-		default:
-			return e.retryUntilDeadline(ctx, d, e.resolveTimeout, err, "resolve "+d.Image.String())
-		}
-		block, found, err := e.blocks.Blocked(ctx, d.Target, d.Commit, digest)
-		if err != nil {
-			return e.retryUntilDeadline(ctx, d, e.resolveTimeout, err, "check blocks")
-		}
-		if found {
-			return e.refuseBlocked(ctx, d, block)
-		}
+		return e.startPinning(ctx, d, resolvedMessage(d), core.Lineage{Digest: d.Digest, Images: d.Images})
 	}
-	resolved, lineage := "resolved "+d.Image.String()+" to "+string(digest), core.Lineage{Digest: digest, Images: d.Images}
-	if d.Kind == core.KindDeploy && e.stagingFor(d.Target).Enabled {
+	candidate, limit, name := d, e.resolveTimeout, d.Image.String()
+	var err error
+	if e.images != nil && e.images.Several(d.Target) {
+		limit, name = max(limit, e.images.Timeout(d.Target)), "the images of "+commitName(d.Commit)
+		candidate.Images, err = e.images.Resolve(ctx, d)
+		candidate.Digest = candidate.Images.Digest()
+	} else {
+		candidate.Digest, err = e.resolver.Resolve(ctx, d.Image)
+	}
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrPermanent):
+		return e.fail(ctx, d, Failure{Class: core.FailureConfiguration, Reason: "resolve " + name + ": " + err.Error()})
+	case errors.Is(err, ErrImageNotReady):
+		return e.awaitImage(ctx, d, err)
+	default:
+		return e.retryUntilDeadline(ctx, d, limit, err, "resolve "+name)
+	}
+	block, found, err := e.versionBlock(ctx, candidate)
+	if err != nil {
+		return e.retryUntilDeadline(ctx, d, limit, err, "check blocks")
+	}
+	if found {
+		return e.refuseBlocked(ctx, d, block)
+	}
+	resolved, lineage := resolvedMessage(candidate), core.Lineage{Digest: candidate.Digest, Images: candidate.Images}
+	if e.stagingFor(d.Target).Enabled {
 		return e.startStaging(ctx, d, resolved, lineage)
 	}
-	pinning, err := e.transition(ctx, d, core.StatePinning, resolved, lineage)
-	if err != nil {
-		return d, Result{}, err
+	return e.startPinning(ctx, d, resolved, lineage)
+}
+
+func (e *Engine) versionBlock(ctx context.Context, d core.Deployment) (core.Block, bool, error) {
+	commit := d.Commit
+	for _, digest := range d.Digests() {
+		block, found, err := e.blocks.Blocked(ctx, d.Target, commit, digest)
+		if err != nil || found {
+			return block, found, err
+		}
+		commit = core.Commit{}
 	}
-	return pinning, Result{}, nil
+	return core.Block{}, false, nil
+}
+
+func resolvedMessage(d core.Deployment) string {
+	if len(d.Images) == 0 {
+		return "resolved " + d.Image.String() + " to " + string(d.Digest)
+	}
+	pins := make([]ImagePin, 0, len(d.Images))
+	for _, i := range d.Images {
+		pins = append(pins, ImagePin{Repository: i.Repository, Tag: i.Tag, Digest: i.Digest})
+	}
+	return "resolved " + commitName(d.Commit) + pinsNote(pins)
 }
 
 func (e *Engine) awaitImage(ctx context.Context, d core.Deployment, cause error) (core.Deployment, Result, error) {
@@ -184,7 +209,7 @@ func (e *Engine) pin(ctx context.Context, d core.Deployment) (core.Deployment, R
 		PreviousDigest:   res.Previous,
 		GitOpsRepository: res.Commit.Repository,
 		PinCommitSHA:     res.Commit.SHA,
-	})
+	}.WithImages(res.Images))
 	if err != nil {
 		return d, Result{}, err
 	}
@@ -472,8 +497,8 @@ func (e *Engine) confirmStillPinned(ctx context.Context, d core.Deployment) (cor
 	if err != nil {
 		return e.readPinFailed(ctx, d, err, "read the current pin")
 	}
-	if current != d.Digest {
-		return e.pinReplaced(ctx, d, string(d.Digest), string(current), "no digest")
+	if want, got := replacedPins(d, current); want != "" {
+		return e.pinReplaced(ctx, d, want, got, "no digest")
 	}
 	ref, pinsRef, err := e.pins.SourceRef(ctx, d, "")
 	if err != nil {
@@ -490,6 +515,29 @@ func (e *Engine) confirmStillPinned(ctx context.Context, d core.Deployment) (cor
 		return e.succeed(ctx, d)
 	}
 	return e.pinReplaced(ctx, d, "source ref "+d.Commit.SHA, ref, "no single source ref")
+}
+
+func replacedPins(d core.Deployment, current core.ImageSet) (string, string) {
+	var want, got []string
+	for _, i := range d.Deployed() {
+		now, found := current.Of(i.Repository)
+		if !found && len(current) == 1 {
+			now = current[0]
+		}
+		if now.Digest == i.Digest {
+			continue
+		}
+		if len(d.Images) == 0 {
+			return string(i.Digest), string(now.Digest)
+		}
+		want = append(want, i.Reference())
+		if now.Digest == "" {
+			got = append(got, "no digest of "+i.Repository)
+		} else {
+			got = append(got, now.Reference())
+		}
+	}
+	return strings.Join(want, ", "), strings.Join(got, ", ")
 }
 
 func (e *Engine) readPinFailed(ctx context.Context, d core.Deployment, err error, action string) (core.Deployment, Result, error) {

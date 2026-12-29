@@ -317,7 +317,7 @@ func testNotification(catalog config.Catalog, target string, now time.Time) core
 			Source:      core.SourceCLI,
 			RequestedBy: testNotificationActor,
 			Commit:      core.Commit{Repository: string(app.Source.Repo), SHA: testNotificationSHA},
-			Image:       core.ImageRef{Repository: app.Image.Repository, Tag: testNotificationSHA},
+			Image:       core.ImageRef{Repository: app.ImageRepository(), Tag: testNotificationSHA},
 			Digest:      core.Digest("sha256:" + strings.Repeat("0", 64)),
 			CreatedAt:   started,
 			UpdatedAt:   now,

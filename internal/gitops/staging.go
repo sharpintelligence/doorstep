@@ -53,6 +53,7 @@ type StagingTarget struct {
 	GitOpsBranch    string
 	Overlay         string
 	ImageRepository string
+	Images          []string
 	PinSourceRef    bool
 	Paths           []string
 }
@@ -77,8 +78,16 @@ func (t StagingTarget) Validate() error {
 		errs = append(errs, fmt.Errorf("staging overlay %q must be a relative path", t.Overlay))
 	}
 	if !t.Promoted() {
-		if err := validateImageRepository(t.ImageRepository); err != nil {
-			errs = append(errs, err)
+		repositories := t.Images
+		if len(repositories) == 0 {
+			repositories = []string{t.ImageRepository}
+		} else if t.ImageRepository != "" {
+			errs = append(errs, errors.New("a staging target has one image or several, not both"))
+		}
+		for _, repository := range repositories {
+			if err := validateImageRepository(repository); err != nil {
+				errs = append(errs, err)
+			}
 		}
 		return errors.Join(errs...)
 	}
@@ -112,17 +121,30 @@ type StagingCandidate struct {
 }
 
 func (c StagingCandidate) validateFor(t StagingTarget) error {
-	if !t.Promoted() {
+	if !t.Promoted() && len(t.Images) == 0 {
+		if len(c.Images) > 0 {
+			return errors.New("the candidate holds several images, but the app is configured with one")
+		}
 		return errors.Join(c.Digest.Validate(), c.Commit.Validate())
 	}
 	errs := []error{c.Commit.Validate()}
 	if c.Digest != "" {
-		errs = append(errs, errors.New("a promoted app's candidate is a commit, not a digest"))
+		errs = append(errs, errors.New("a candidate with a list of images, or of a promoted app, has no digest of its own"))
 	}
 	for _, img := range c.Images {
 		if err := core.Digest(img.Digest).Validate(); err != nil || img.Repository == "" || img.Reference != img.Repository+"@"+img.Digest {
 			errs = append(errs, fmt.Errorf("staged image %q is not repository@digest", img.Reference))
 		}
+	}
+	if !t.Promoted() {
+		staged := make([]string, 0, len(c.Images))
+		for _, img := range c.Images {
+			staged = append(staged, img.Repository)
+		}
+		if !slices.Equal(slices.Sorted(slices.Values(staged)), slices.Sorted(slices.Values(t.Images))) {
+			errs = append(errs, fmt.Errorf("the candidate holds images %v, but the app is configured with %v", staged, t.Images))
+		}
+		return errors.Join(errs...)
 	}
 	if !strings.EqualFold(c.Commit.Repository, t.repository()) {
 		errs = append(errs, fmt.Errorf("a promoted app's candidate commit must be in %s, not %s", t.repository(), c.Commit.Repository))
@@ -303,7 +325,7 @@ func stagingFile(t StagingTarget, run core.StagingRun, candidate StagingCandidat
 		Overlay:     StagingOverlay{Repository: t.repository(), Path: t.Overlay, Revision: revision},
 		Source:      StagingSource{Repository: candidate.Commit.Repository, Commit: candidate.Commit.SHA, PinRef: t.PinSourceRef, Paths: t.Paths},
 	}
-	if t.Promoted() {
+	if t.Promoted() || len(t.Images) > 0 {
 		f.Images = candidate.Images
 	} else {
 		f.Image = StagingImage{
@@ -392,7 +414,7 @@ func unstageMessage(filePath string, content []byte) (string, error) {
 	if digest, err := core.ParseDigest(f.Image.Digest); err == nil && validateImageRepository(f.Image.Repository) == nil {
 		return stagingMessage("unstage", "Tear down", run, environment, f.Image.Repository, StagingCandidate{Digest: digest})
 	}
-	if commit := (core.Commit{Repository: f.Source.Repository, SHA: f.Source.Commit}); f.Image == (StagingImage{}) && len(f.Source.Paths) > 0 && commit.Validate() == nil {
+	if commit := (core.Commit{Repository: f.Source.Repository, SHA: f.Source.Commit}); f.Image == (StagingImage{}) && (len(f.Source.Paths) > 0 || len(f.Images) > 0) && commit.Validate() == nil {
 		return stagingMessage("unstage", "Tear down", run, environment, "", StagingCandidate{Commit: commit})
 	}
 	return stagingMessage("unstage", "Tear down", run, environment, "", StagingCandidate{})

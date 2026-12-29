@@ -26,6 +26,7 @@ const (
 type Options struct {
 	Store       DeploymentStore
 	Resolver    DigestResolver
+	Images      ImageResolver
 	Pins        PinWriter
 	Promoter    Promoter
 	Sync        SyncWatcher
@@ -58,6 +59,7 @@ type Options struct {
 type Engine struct {
 	store       DeploymentStore
 	resolver    DigestResolver
+	images      ImageResolver
 	pins        PinWriter
 	promoter    Promoter
 	sync        SyncWatcher
@@ -117,6 +119,7 @@ func New(opts Options) (*Engine, error) {
 	e := &Engine{
 		store:          opts.Store,
 		resolver:       opts.Resolver,
+		images:         opts.Images,
 		pins:           opts.Pins,
 		promoter:       opts.Promoter,
 		sync:           opts.Sync,

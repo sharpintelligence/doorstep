@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
@@ -84,7 +85,7 @@ func TestCurrent(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Current() error = %v, want %v", err, tt.wantErr)
 			}
-			if got != tt.want {
+			if got.Images = nil; !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("Current() = %+v, want %+v", got, tt.want)
 			}
 		})

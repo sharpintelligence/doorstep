@@ -50,6 +50,7 @@ type PinRequest struct {
 type PinResult struct {
 	Commit   core.Commit
 	Previous core.Digest
+	Images   core.ImageSet
 	Changed  bool
 	Carried  core.BlockTrailers
 }
@@ -106,10 +107,16 @@ type DigestResolver interface {
 	Resolve(ctx context.Context, ref core.ImageRef) (core.Digest, error)
 }
 
+type ImageResolver interface {
+	Several(t core.Target) bool
+	Resolve(ctx context.Context, d core.Deployment) (core.ImageSet, error)
+	Timeout(t core.Target) time.Duration
+}
+
 type PinWriter interface {
 	Pin(ctx context.Context, req PinRequest) (PinResult, error)
 	Abandon(ctx context.Context, req PinRequest) error
-	Current(ctx context.Context, d core.Deployment) (core.Digest, error)
+	Current(ctx context.Context, d core.Deployment) (core.ImageSet, error)
 	SourceRef(ctx context.Context, d core.Deployment, revision string) (string, bool, error)
 }
 

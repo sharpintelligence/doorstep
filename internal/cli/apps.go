@@ -27,7 +27,7 @@ func (w appWiring) intake() intake.App {
 		Repository:      string(w.app.Source.Repo),
 		Branch:          w.app.Source.Branch,
 		RequiredChecks:  w.app.Source.RequiredChecks,
-		ImageRepository: w.app.Image.Repository,
+		ImageRepository: w.app.ImageRepository(),
 		Migrations:      migrationPolicy(w.app.Migrations),
 		IgnorePaths:     w.app.Source.IgnorePatterns(),
 		Promoted:        w.app.Promoted(),
@@ -92,7 +92,7 @@ func (w appWiring) gitops(githubHost string) gitops.Target {
 		Repo:            a.GitOps.Repo.Name(),
 		Branch:          a.GitOps.Branch,
 		Dir:             a.GitOps.Path,
-		ImageRepository: a.Image.Repository,
+		ImageRepository: a.ImageRepository(),
 		Mode:            gitops.ModeCommit,
 	}
 	if a.Deploy.Mode == config.DeployPullRequest {
@@ -101,8 +101,24 @@ func (w appWiring) gitops(githubHost string) gitops.Target {
 	if a.GitOps.PinSourceRef {
 		t.SourceRef = &gitops.SourceRef{Host: githubHost, Repository: string(a.Source.Repo)}
 	}
-	setPinStrategy(&t, a.Pin, a.Image.Repository)
+	for i, img := range a.ImageList() {
+		pin := gitops.Target{}
+		setPinStrategy(&pin, img.Pin, img.Repository)
+		if i == 0 {
+			t.Kustomize, t.YAML = pin.Kustomize, pin.YAML
+		} else {
+			t.Others = append(t.Others, gitops.ImagePin{ImageRepository: img.Repository, Kustomize: pin.Kustomize, YAML: pin.YAML})
+		}
+	}
 	return t
+}
+
+func (w appWiring) images() []string {
+	var repositories []string
+	for _, img := range w.app.Images {
+		repositories = append(repositories, img.Repository)
+	}
+	return repositories
 }
 
 func setPinStrategy(t *gitops.Target, pin config.Pin, repository string) {
@@ -194,6 +210,14 @@ func (c catalogApps) byTarget(t core.Target) (appWiring, bool) {
 		return appWiring{}, false
 	}
 	return a, true
+}
+
+func (c catalogApps) Images(t core.Target) []string {
+	a, ok := c.byTarget(t)
+	if !ok {
+		return nil
+	}
+	return a.images()
 }
 
 func (c catalogApps) PinsSourceRef(t core.Target) bool {

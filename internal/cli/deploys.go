@@ -26,7 +26,7 @@ func deployApps(catalog config.Catalog) []deploys.App {
 			Target:          core.AppTarget(a.Name),
 			Repository:      string(a.Source.Repo),
 			Branch:          a.Source.Branch,
-			ImageRepository: a.Image.Repository,
+			ImageRepository: a.ImageRepository(),
 			Promoted:        a.Promoted(),
 		})
 	}

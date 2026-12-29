@@ -82,6 +82,12 @@ A rollback is a new deployment that re-pins an earlier digest, ahead of everythi
 
 Only one rollback per app runs at a time. Rolling back twice in a row skips blocked digests (with `gitops.pin_source_ref`, also deployments of blocked commits), so it lands on the version before both. `--to` refuses a blocked target the same way.
 
+### Apps with several images
+
+An app with [`images`](configuration.md#several-images-from-one-commit) rolls back to an earlier set: every image gets the digest it had then, in one commit. The target must have the same images as the app has now, or the rollback is refused with `not the images the app has now`; deploy the earlier commit instead.
+
+Before you revert doorstep to a release that does not support `images`, let the app's unfinished deployments finish or cancel them, and take the app out of the configuration or give it one `image`. That release does not start with a key it does not know, and would deploy only the first image of a deployment that has not resolved its images yet.
+
 ### A rollback that Argo CD does not apply
 
 An app with a [`job` gate](gates.md#job) has a PostSync hook, and Argo CD keeps a sync operation `Running` until every resource it synced is `Healthy` and the hook has finished. A resource that never becomes healthy without turning `Degraded`, such as a DaemonSet whose rollout never completes, leaves the operation running with no end. While it runs, Argo CD's auto-sync skips the Application, so it does not apply the rollback commit doorstep writes.
@@ -242,7 +248,7 @@ Watch `doorstep_github_rate_limit_remaining` ([metrics.md](metrics.md)). If it r
 | `waiting for database` at startup, then `open database: ... gave up after` | Postgres was unreachable or still starting for 60 seconds. Check that it is running and that its Service and NetworkPolicy let doorstep reach it; the pod restarts and tries again. |
 | A merge does not deploy | Check its CI against `required_checks`; a red head blocks everything until a green commit follows. Check for a freeze, a block, or a `skipped` deployment in the app's history, whose reason says what changed. To deploy it anyway, `doorstep deploy <app> <sha>`. |
 | Deploy waits in `resolving`, then fails after 15 minutes | The image `<repository>:<full sha>` is not in the registry yet, or credentials are wrong. Try `doorstep image resolve`. |
-| `ErrPinNotFound` | No `images` entry named `pin.kustomize.image`, or nothing at `pin.yaml.path`. Add it, even as `digest: ""`. With `gitops.pin_source_ref`, also no remote entry of `source.repo` with a `?ref=` in `resources` or `components`. |
+| `ErrPinNotFound` | No `images` entry named `pin.kustomize.image` (for an app with several images, of any of them), or nothing at `pin.yaml.path`. Add it, even as `digest: ""`. With `gitops.pin_source_ref`, also no remote entry of `source.repo` with a `?ref=` in `resources` or `components`. |
 | `ErrUnsupportedYAML` | The pinned value is a block scalar, anchor, null or multi-line. Make it a single-line string. |
 | `ErrBranchProtected` | Add the GitHub App to the GitOps branch's bypass list, or use `deploy.mode: pull_request`. |
 | `ErrMergeTimeout` | The pin pull request was not mergeable in 30 minutes: check required checks and reviews on the GitOps repository. A merge already sent when the 30 minutes run out is waited for, so a pin that landed is never reported as this error. |

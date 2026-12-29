@@ -3,6 +3,7 @@ package gitops
 import (
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -358,7 +359,7 @@ func TestCurrentReadsOnlyTheDigest(t *testing.T) {
 				t.Fatalf("Current() error = %v", err)
 			}
 			want := Pinned{Digest: digestA, Value: string(digestA), File: kustomizationPath}
-			if got != want {
+			if got.Images = nil; !reflect.DeepEqual(got, want) {
 				t.Fatalf("Current() = %+v, want %+v", got, want)
 			}
 		})

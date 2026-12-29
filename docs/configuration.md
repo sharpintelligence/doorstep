@@ -242,7 +242,7 @@ apps:
 
 ### `apps[]`
 
-One app is one image, one place in a GitOps repository and one Argo CD Application. Model environments as separate apps (`blog-staging`, `blog-prod`). Several apps may share an Application, such as the images of one Helm chart ([below](#apps-that-share-an-application)).
+One app is one image, or [several images built from the same commit](#several-images-from-one-commit), one place in a GitOps repository and one Argo CD Application. Model environments as separate apps (`blog-staging`, `blog-prod`). Several apps may share an Application, such as the images of one Helm chart ([below](#apps-that-share-an-application)).
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -256,6 +256,10 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `source.statuses` | `true` | Mirror gate results as commit statuses `doorstep/<app>/<phase>/<gate>`; for a promoted app, also post `doorstep/<app>/blocked` on pull requests ([promoted-apps.md](promoted-apps.md#pull-requests-and-blocks)). |
 | `source.status_messages` | `false` | Use gate messages as status descriptions; anyone who can read the repository sees them. |
 | `image.repository` | required | Lowercase, fully qualified, no tag (`ghcr.io/example-user/blog`). Images are tagged with the full commit SHA. |
+| `images[]` | none | Instead of `image` and `pin`: 2 to 10 images built from the same commit, deployed and rolled back together ([below](#several-images-from-one-commit)). |
+| `images[].repository` | required | As `image.repository`. |
+| `images[].pin.kustomize.image`, `images[].pin.yaml.file`, `images[].pin.yaml.path`, `images[].pin.yaml.format` | as `pin` | Where the image's digest goes, under `gitops.path`. All images of an app are pinned in one file. |
+| `images[].resolve_timeout` | `15m` | How long a deploy waits for the image's tag to appear in the registry, at most `6h`. |
 | `gitops.repo` | required | Repository Argo CD syncs from. |
 | `gitops.branch` | `main` | Branch for pins. |
 | `gitops.path` | repository root | Directory of the app's manifests. |
@@ -285,7 +289,7 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `gates.staging` | `[{name: staging-health, type: health}]` with staging enabled | Gates run against the staging environment ([gates.md](gates.md#staging-gates)). Needs `staging.enabled`. |
 | `staging.enabled` | `false` | Run each deploy in a temporary namespace before the pin ([staging.md](staging.md)). Rollbacks never stage. The app name must be at most 37 characters. For a promoted app, staging runs the merged `main` commit before the promotion ([staging.md](staging.md#promoted-apps)). |
 | `staging.path` | required with staging | Staging overlay in `gitops.repo` (`source.repo` for a promoted app); must differ from `gitops.path`, and must not be or lie under any of `promote.paths`. |
-| `staging.branch` | `doorstep-staging`; `doorstep-staging-promoted` for a promoted app | Branch of `gitops.repo` (`source.repo` for a promoted app) that holds the staging parameter files, used by this doorstep installation only. Must not be the `gitops.branch` of any app in that repository or the `source.branch` of a promoted app in it, nor under `deploy/` or `doorstep/`. |
+| `staging.branch` | `doorstep-staging`; `doorstep-staging-images` for an app with `images`; `doorstep-staging-promoted` for a promoted app | Branch of `gitops.repo` (`source.repo` for a promoted app) that holds the staging parameter files, used by this doorstep installation only. Must not be the `gitops.branch` of any app in that repository or the `source.branch` of a promoted app in it, nor under `deploy/` or `doorstep/`. |
 | `staging.timeout` | `30m` | Limit for the Application to appear, sync and pass its staging gates. |
 | `retry.enabled` | `true` | Retry a deploy that does not become healthy on the same pin. |
 | `retry.max_attempts` | `3` | 1 to 10, including the first. |
@@ -298,6 +302,50 @@ One app is one image, one place in a GitOps repository and one Argo CD Applicati
 | `notify` | none | Names from `notifications[]`. |
 
 A pin target must already exist: an `images` entry with that name, or a string at the YAML path (`digest: ""` is enough). Only that value changes, plus the source refs with [`gitops.pin_source_ref`](#pinning-the-source-ref); the rest of the file is kept byte for byte. Two apps must not write the same pin. Pin commits carry `Doorstep-App`, `Doorstep-Deployment`, `Doorstep-Digest` and `Doorstep-Previous-Digest` trailers. On a protected GitOps branch, add the App to the bypass list or use `pull_request` mode; required reviews there would stall it.
+
+#### Several images from one commit
+
+When one repository builds several images that belong together, such as an API and a web frontend, list them under `images`:
+
+```yaml
+apps:
+  - name: shop
+    source:
+      repo: example-user/shop
+      required_checks: [test, images]
+    images:
+      - repository: ghcr.io/example-user/shop-api
+      - repository: ghcr.io/example-user/shop-web
+        resolve_timeout: 30m
+    gitops:
+      repo: example-user/homelab
+      path: apps/shop
+    migrations:
+      paths: [api/migrations/**]
+```
+
+CI must build every image for every commit and tag each with the full commit SHA. A deploy resolves all of them first; if one does not appear within its `resolve_timeout`, the deploy fails and nothing is pinned. All digests are then written in one commit, or one pull request, so Argo CD never sees one without the other. The kustomization of `gitops.path` needs an `images` entry for each. With `yaml` pins, every image must name the same `file`:
+
+```yaml
+apps:
+  - name: shop
+    source:
+      repo: example-user/shop
+    images:
+      - repository: ghcr.io/example-user/shop-api
+        pin:
+          yaml: {file: values.yaml, path: api.image.digest}
+      - repository: ghcr.io/example-user/shop-web
+        pin:
+          yaml: {file: values.yaml, path: web.image.digest}
+    gitops:
+      repo: example-user/homelab
+      path: charts/shop
+```
+
+The version of a deployment is the set of its images, shown as one digest computed from all of them. No registry holds that digest; the deployment page, `doorstep deployment` and the API list the real ones. A rollback restores every image and blocks the set it replaced. You can also block the digest of one image, which stops every set that contains it.
+
+To move an app from `image` to `images`, first pin the new image by hand in the GitOps repository so the entry exists, then change the configuration while no deploy of the app is unfinished. A rollback never crosses that change, or any later change to the list: an earlier deployment does not say what every image should be. Deploy an earlier commit instead. Add `images` only once every replica runs a release that supports it, and see [going back a release](operating.md#apps-with-several-images) before you revert doorstep itself. The design is [ADR 0030](decisions/0030-image-apps-deploy-several-images-as-one-version.md).
 
 #### Pinning the source ref
 
