@@ -924,6 +924,21 @@ func (a App) pinFile() (string, bool) {
 	}
 }
 
+func (a App) PinFiles() []string {
+	file, ok := a.pinFile()
+	if !ok {
+		return nil
+	}
+	names := []string{"kustomization.yaml", "kustomization.yml", "Kustomization"}
+	if !slices.Contains(names, path.Base(file)) {
+		return []string{file}
+	}
+	for i, name := range names {
+		names[i] = path.Join(path.Dir(file), name)
+	}
+	return names
+}
+
 func (a App) kustomizationDir() (string, bool) {
 	var dir string
 	switch a.Pin.Strategy() {

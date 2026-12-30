@@ -73,7 +73,7 @@ func TestAssessDeployBranchNeedsTheExactRevision(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			status := assessFor(decode(t, tt.app), target, pinSHA, everything, time.Now())
+			status := assessFor(decode(t, tt.app), target, pinSHA, everything, nil, time.Now())
 			if status.Ready() != tt.ready {
 				t.Errorf("Ready() = %v, want %v (status %+v)", status.Ready(), tt.ready, status)
 			}

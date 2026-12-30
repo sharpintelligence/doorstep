@@ -70,12 +70,21 @@ type fakeApplications struct {
 	err       error
 	namespace string
 	name      string
+	target    core.Target
+	pin       string
 }
 
 func (f *fakeApplications) Application(_ context.Context, namespace, name string) (gates.Application, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.namespace, f.name = namespace, name
+	return f.app, f.err
+}
+
+func (f *fakeApplications) DeployedApplication(_ context.Context, target core.Target, pin string) (gates.Application, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.target, f.pin = target, pin
 	return f.app, f.err
 }
 

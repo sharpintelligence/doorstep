@@ -122,16 +122,28 @@ type applicationInspector interface {
 	Inspect(ctx context.Context, namespace, name string) (core.SyncStatus, error)
 }
 
-type argoApplications struct {
-	watcher applicationInspector
+type deployedInspector interface {
+	applicationInspector
+	InspectDeployed(ctx context.Context, t core.Target, pin string) (core.SyncStatus, error)
 }
 
-func newArgoApplications(watcher applicationInspector) argoApplications {
+type argoApplications struct {
+	watcher deployedInspector
+}
+
+func newArgoApplications(watcher deployedInspector) argoApplications {
 	return argoApplications{watcher: watcher}
 }
 
 func (a argoApplications) Application(ctx context.Context, namespace, name string) (gates.Application, error) {
-	status, err := a.watcher.Inspect(ctx, namespace, name)
+	return gatesApplication(a.watcher.Inspect(ctx, namespace, name))
+}
+
+func (a argoApplications) DeployedApplication(ctx context.Context, t core.Target, pin string) (gates.Application, error) {
+	return gatesApplication(a.watcher.InspectDeployed(ctx, t, pin))
+}
+
+func gatesApplication(status core.SyncStatus, err error) (gates.Application, error) {
 	if errors.Is(err, core.ErrSyncTargetNotFound) {
 		return gates.Application{}, fmt.Errorf("%w: %w", gates.ErrApplicationNotFound, err)
 	}
@@ -144,8 +156,10 @@ func (a argoApplications) Application(ctx context.Context, namespace, name strin
 		Revisions:             status.Revisions,
 		Health:                gateHealth(status.Health.Status),
 		HealthMessage:         status.Health.Message,
+		OperationBehind:       status.OperationBehind,
 		OperationPhase:        status.OperationPhase,
 		OperationStartedAt:    status.OperationStartedAt,
+		OperationFinishedAt:   status.OperationFinishedAt,
 		LastOperation:         status.LastOperation,
 		RepositoryUnreachable: repositoryUnreachable(status.Failure),
 	}, nil

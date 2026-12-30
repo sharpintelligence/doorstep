@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,10 @@ type fakeAncestry struct {
 	answer map[string]bool
 	errs   []error
 	calls  map[string]int
+
+	unchanged    map[[2]string]bool
+	unchangedErr error
+	compared     int
 }
 
 func (f *fakeAncestry) Contains(_ context.Context, repo, ancestor, descendant string) (bool, error) {
@@ -48,6 +53,16 @@ func (f *fakeAncestry) Contains(_ context.Context, repo, ancestor, descendant st
 		return false, err
 	}
 	return f.answer[descendant], nil
+}
+
+func (f *fakeAncestry) Unchanged(_ context.Context, repo, base, head string, files []string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if repo != repository || !slices.Equal(files, []string{pinFile}) {
+		return false, errors.New("unexpected question about unchanged files")
+	}
+	f.compared++
+	return f.unchanged[[2]string{base, head}], f.unchangedErr
 }
 
 func (f *fakeAncestry) callsFor(revision string) int {
@@ -74,7 +89,7 @@ func newFixture(t *testing.T, configure func(*Options)) *fixture {
 	opts := Options{
 		Client: client,
 		Applications: map[core.Target]Application{
-			blogTarget: {Namespace: "argocd", Name: "blog", Repository: repository, SyncTimeout: 10 * time.Second},
+			blogTarget: {Namespace: "argocd", Name: "blog", Repository: repository, PinFiles: []string{pinFile}, SyncTimeout: 10 * time.Second},
 			shopTarget: {Namespace: "apps", Name: "shop", Repository: repository, SyncTimeout: 10 * time.Second},
 		},
 		Ancestry:       ancestry,

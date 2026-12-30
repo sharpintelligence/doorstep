@@ -87,6 +87,7 @@ type SyncStatus struct {
 	Revision            string
 	Revisions           []string
 	Reached             bool
+	OperationBehind     bool
 	OperationPhase      string
 	OperationMessage    string
 	OperationStartedAt  time.Time
