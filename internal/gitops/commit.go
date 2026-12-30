@@ -19,7 +19,7 @@ func (w *Writer) pinCommit(ctx context.Context, repo *github.Repo, req Request) 
 		if err != nil {
 			return err
 		}
-		if current == desired {
+		if current.equal(desired) {
 			result, err = w.alreadyPinned(ctx, repo, req, file.Path)
 			return err
 		}
@@ -28,12 +28,12 @@ func (w *Writer) pinCommit(ctx context.Context, repo *github.Repo, req Request) 
 				return err
 			}
 		}
-		previous := t.digestOf(current.value)
+		replacing, previous := req.replacing(current)
 		edited, err := writePin(t, file.Content, desired)
 		if err != nil {
 			return err
 		}
-		subject, body, err := w.message(req, previous)
+		subject, body, err := w.message(replacing, previous)
 		if err != nil {
 			return err
 		}
@@ -49,7 +49,7 @@ func (w *Writer) pinCommit(ctx context.Context, repo *github.Repo, req Request) 
 		if err != nil {
 			return err
 		}
-		result = Result{Commit: core.Commit{Repository: repo.FullName(), SHA: sha}, Previous: previous, Changed: true}
+		result = Result{Commit: core.Commit{Repository: repo.FullName(), SHA: sha}, Previous: previous, Images: replacing.Images, Changed: true}
 		return nil
 	})
 	return result, err

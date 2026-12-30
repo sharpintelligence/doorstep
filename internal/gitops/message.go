@@ -18,6 +18,7 @@ const (
 	TrailerImage          = "Doorstep-Image"
 	TrailerDigest         = "Doorstep-Digest"
 	TrailerPreviousDigest = "Doorstep-Previous-Digest"
+	TrailerPreviousImage  = "Doorstep-Previous-Image"
 	TrailerRollbackOf     = "Doorstep-Rollback-Of"
 	TrailerBlock          = "Doorstep-Block"
 	TrailerUnblock        = "Doorstep-Unblock"
@@ -32,8 +33,10 @@ type Trailers struct {
 	Kind           core.Kind
 	AppCommit      core.Commit
 	Image          string
+	Images         []string
 	Digest         core.Digest
 	PreviousDigest core.Digest
+	PreviousImages []string
 	RollbackOf     core.DeploymentID
 	Blocks         []core.Digest
 	Unblocks       []core.Digest
@@ -60,6 +63,15 @@ func FormatMessage(req Request, previous core.Digest, url string) (string, strin
 		Unblocks:       req.Unblocks,
 		URL:            url,
 	}
+	if len(req.Images) > 0 {
+		t.Image = ""
+		for _, i := range req.Images {
+			t.Images = append(t.Images, i.Reference())
+			if i.PreviousDigest != "" {
+				t.PreviousImages = append(t.PreviousImages, i.Repository+"@"+string(i.PreviousDigest))
+			}
+		}
+	}
 	if req.RollbackOf != nil {
 		t.RollbackOf = *req.RollbackOf
 	}
@@ -76,7 +88,29 @@ func FormatMessage(req Request, previous core.Digest, url string) (string, strin
 		explanation = "Roll " + req.Target.App + " back to " + pinned + asDeployment(req.Number) + ", reverting " +
 			deploymentName(req.RollbackOfNumber, t.RollbackOf) + "."
 	}
+	if len(req.Images) > 0 {
+		subject, explanation = severalImagesMessage(req, t.RollbackOf)
+	}
 	return subject, explanation + "\n\n" + trailers, nil
+}
+
+func severalImagesMessage(req Request, rollbackOf core.DeploymentID) (string, string) {
+	app, count := req.Target.App, strconv.Itoa(len(req.Images))+" images"
+	subject := "deploy(" + app + "): pin " + count + " of " + shortCommit(req.AppCommit)
+	explanation := "Deploy " + count + " to " + app + asDeployment(req.Number) + ", for " + formatAppCommit(req.AppCommit) + ":"
+	if req.Kind == core.KindRollback {
+		subject = "rollback(" + app + "): pin " + count + " of " + shortCommit(req.AppCommit)
+		explanation = "Roll " + app + " back to " + count + asDeployment(req.Number) + ", reverting " + deploymentName(req.RollbackOfNumber, rollbackOf) + ":"
+	}
+	lines := make([]string, 0, len(req.Images))
+	for _, i := range req.Images {
+		line := "- " + i.Reference()
+		if i.Digest == i.PreviousDigest {
+			line += " (unchanged)"
+		}
+		lines = append(lines, line)
+	}
+	return subject, explanation + "\n\n" + strings.Join(lines, "\n")
 }
 
 func asDeployment(number core.DeploymentNumber) string {
@@ -109,8 +143,14 @@ func (t Trailers) Format() (string, error) {
 		add(TrailerAppCommit, formatAppCommit(t.AppCommit))
 	}
 	add(TrailerImage, t.Image)
+	for _, image := range t.Images {
+		add(TrailerImage, image)
+	}
 	add(TrailerDigest, string(t.Digest))
 	add(TrailerPreviousDigest, string(t.PreviousDigest))
+	for _, image := range t.PreviousImages {
+		add(TrailerPreviousImage, image)
+	}
 	if t.RollbackOf != 0 {
 		add(TrailerRollbackOf, strconv.FormatInt(int64(t.RollbackOf), 10))
 	}
@@ -138,6 +178,18 @@ func (t Trailers) Format() (string, error) {
 		lines = append(lines, tr.key+": "+tr.value)
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+func (t Trailers) replacedBy(images core.ImageSet) core.ImageSet {
+	images = images.Unpinned()
+	for i := range images {
+		for _, reference := range t.PreviousImages {
+			if digest, ok := strings.CutPrefix(reference, images[i].Repository+"@"); ok {
+				images[i].PreviousDigest = parseDigest(digest)
+			}
+		}
+	}
+	return images
 }
 
 func (t Trailers) blockTrailers() core.BlockTrailers {
@@ -168,11 +220,17 @@ func ParseMessage(message string) Trailers {
 		case TrailerAppCommit:
 			t.AppCommit = parseAppCommit(value)
 		case TrailerImage:
-			t.Image = value
+			if strings.Contains(value, "@") {
+				t.Images = append(t.Images, value)
+			} else {
+				t.Image = value
+			}
 		case TrailerDigest:
 			t.Digest = parseDigest(value)
 		case TrailerPreviousDigest:
 			t.PreviousDigest = parseDigest(value)
+		case TrailerPreviousImage:
+			t.PreviousImages = append(t.PreviousImages, value)
 		case TrailerRollbackOf:
 			t.RollbackOf = parseDeploymentID(value)
 		case TrailerBlock:

@@ -206,7 +206,7 @@ func TestPinWriterCurrent(t *testing.T) {
 		wantPermanent bool
 		wantCalls     int
 	}{
-		{name: "pinned digest", app: "blog", pinned: gitops.Pinned{Digest: adapterDigest, Value: string(adapterDigest)}, want: adapterDigest, wantCalls: 1},
+		{name: "pinned digest", app: "blog", pinned: gitops.Pinned{Digest: adapterDigest, Images: core.ImageSet{{Repository: "ghcr.io/example-user/blog", Digest: adapterDigest}}}, want: adapterDigest, wantCalls: 1},
 		{name: "not a digest", app: "blog", pinned: gitops.Pinned{Value: "v1.2.3"}, wantCalls: 1},
 		{name: "pin file gone", app: "blog", err: gitops.ErrPinNotFound, wantPermanent: true, wantCalls: 1},
 		{name: "transient", app: "blog", err: &github.APIError{StatusCode: 502}, wantCalls: 1},
@@ -224,8 +224,8 @@ func TestPinWriterCurrent(t *testing.T) {
 			if errors.Is(err, engine.ErrPermanent) != tt.wantPermanent {
 				t.Errorf("Current() error = %v, want permanent %v", err, tt.wantPermanent)
 			}
-			if got != tt.want {
-				t.Errorf("Current() = %q, want %q", got, tt.want)
+			if image, _ := got.Of("ghcr.io/example-user/blog"); image.Digest != tt.want {
+				t.Errorf("Current() = %+v, want %q", got, tt.want)
 			}
 			if len(fake.current) != tt.wantCalls || (tt.wantCalls > 0 && !reflect.DeepEqual(fake.current[0], target)) {
 				t.Errorf("gitops Current calls = %+v", fake.current)
@@ -770,16 +770,14 @@ func TestPinWriterPassesTheRequestedMerge(t *testing.T) {
 	}
 }
 
-func TestPinWriterRefusesSeveralImagesForOneTarget(t *testing.T) {
+func TestPinWriterRefusesADeploymentOfOtherImages(t *testing.T) {
 	t.Parallel()
 
 	target := core.AppTarget("blog")
-	p := pinWriter{writer: &fakeGitOps{}, targets: map[core.Target]gitops.Target{target: {App: "blog"}}}
+	fake := &fakeGitOps{pinned: gitops.Pinned{Images: core.ImageSet{{Repository: "ghcr.io/acme/api"}}}}
+	p := pinWriter{writer: fake, targets: map[core.Target]gitops.Target{target: {App: "blog"}}}
 	d := core.Deployment{Target: target, Images: core.ImageSet{{Repository: "ghcr.io/acme/api"}, {Repository: "ghcr.io/acme/web"}}}
-	if _, err := p.Pin(t.Context(), engine.PinRequest{Deployment: d}); !errors.Is(err, engine.ErrPermanent) || !strings.Contains(err.Error(), "ghcr.io/acme/api and ghcr.io/acme/web") {
-		t.Errorf("Pin() error = %v, want a permanent error naming the images", err)
-	}
-	if _, err := p.Current(t.Context(), d); !errors.Is(err, engine.ErrPermanent) || !strings.Contains(err.Error(), "configured with one image") {
-		t.Errorf("Current() error = %v, want a permanent error naming the images", err)
+	if _, err := p.Current(t.Context(), d); !errors.Is(err, engine.ErrPermanent) || !strings.Contains(err.Error(), "ghcr.io/acme/web, which blog is no longer configured with") {
+		t.Errorf("Current() error = %v, want a permanent error naming the web image", err)
 	}
 }

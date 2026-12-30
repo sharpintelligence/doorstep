@@ -41,7 +41,7 @@ A rollback goes only to a deployment with the same repositories as the app has c
 
 `resolving` resolves every image before anything is written. While a tag is missing the deployment waits, each image up to its own `resolve_timeout`; when one runs out, the deployment fails and nothing is pinned. The pin then sets every digest, and the source ref with `gitops.pin_source_ref`, in one edit of the one file: one commit, or one pull request that brings exactly that file. The after-gates check reads all pins again and fails the deployment when any of them, or the source ref, was changed by someone else.
 
-The commit names the application commit in its subject and carries one `Doorstep-Image: <repository>@<digest>` trailer per image, with `Doorstep-Digest` and `Doorstep-Previous-Digest` holding the digests of the sets, so a `Doorstep-Block` in git can be matched to the pin it refers to.
+The commit names the application commit in its subject and carries one `Doorstep-Image: <repository>@<digest>` trailer per image and a `Doorstep-Previous-Image` for what it replaced, with `Doorstep-Digest` and `Doorstep-Previous-Digest` holding the digests of the sets, so a `Doorstep-Block` in git can be matched to the pin it refers to.
 
 ### An image nothing changed for is left alone
 
@@ -56,7 +56,7 @@ With `paths`, an image keeps its running digest when nothing it is built from ch
 
 ### Staging
 
-A staging file has no `image` for such an app and lists all of them under `images`, as it does for a promoted app with `promote.images` ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)). An image that is left alone is listed too, so staging runs the set production will run.
+A staging file has no `image` for such an app and lists all of them under `images`, as it does for a promoted app with `promote.images` ([ADR 0027](0027-ephemeral-staging-before-the-prod-pin.md)). An image that is left alone is listed too, so staging runs the set production will run. A template written for `image` cannot render such a file, and one file it cannot render stops every Application of its ApplicationSet, so these apps default to a staging branch of their own, `doorstep-staging-images`.
 
 ## Options considered
 

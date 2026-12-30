@@ -33,7 +33,7 @@ func (w *Writer) PinnedAt(ctx context.Context, t Target, ref string) (Pinned, er
 	if err != nil {
 		return Pinned{}, fmt.Errorf("read pin of %s at %s: %w", t.App, ref, err)
 	}
-	return Pinned{Digest: t.digestOf(current.value), Value: current.value, File: file.Path}, nil
+	return t.pinned(current, file.Path), nil
 }
 
 type PinEdit struct {
@@ -70,8 +70,8 @@ func (w *Writer) PinFilesAt(ctx context.Context, ref string, edits []PinEdit) ([
 		if err != nil {
 			return nil, fmt.Errorf("pin %s in %s at %s: %w", t.App, file.Path, ref, err)
 		}
-		desired := pinState{value: t.desiredValue(e.Digest)}
-		if current == desired {
+		desired := pinState{values: []string{t.desiredValue(e.Digest)}}
+		if current.equal(desired) {
 			continue
 		}
 		edited, err := writePin(t, files[i].Content, desired)
@@ -97,7 +97,7 @@ func UnpinnedID(content []byte, targets ...Target) (string, bool) {
 		if err != nil {
 			return "", false
 		}
-		if placeholder := (pinState{value: t.desiredValue(unpinnedDigest)}); current.value != "" && current != placeholder {
+		if placeholder := (pinState{values: []string{t.desiredValue(unpinnedDigest)}}); current.values[0] != "" && !current.equal(placeholder) {
 			if unpinned, err = writePin(t, unpinned, placeholder); err != nil {
 				return "", false
 			}

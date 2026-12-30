@@ -22,6 +22,13 @@ func (l Lineage) IsZero() bool {
 		l.ArgoCDRevision == "" && l.ContentVersion == "" && len(l.Images) == 0
 }
 
+func (l Lineage) WithImages(images ImageSet) Lineage {
+	if len(images) > 0 {
+		l.Digest, l.Images = images.Digest(), images
+	}
+	return l
+}
+
 func (l Lineage) Validate() error {
 	var errs []error
 	if l.Digest != "" {

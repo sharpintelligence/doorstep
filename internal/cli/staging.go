@@ -40,6 +40,7 @@ func (w appWiring) stagingTarget() gitops.StagingTarget {
 		GitOpsBranch:    a.GitOps.Branch,
 		Overlay:         a.Staging.Path,
 		ImageRepository: a.Image.Repository,
+		Images:          w.images(),
 		PinSourceRef:    a.GitOps.PinSourceRef,
 	}
 }
@@ -106,6 +107,12 @@ func (s stager) Stage(ctx context.Context, d core.Deployment, run core.StagingRu
 		return err
 	}
 	candidate := gitops.StagingCandidate{Digest: d.Digest, Commit: d.Commit}
+	if len(d.Images) > 0 {
+		candidate.Digest = ""
+		for _, i := range d.Images {
+			candidate.Images = append(candidate.Images, stagingImage(i.Repository, i.Digest))
+		}
+	}
 	if a.app.Promoted() && len(a.app.Promote.Images) > 0 {
 		if s.promoter == nil {
 			return fmt.Errorf("%w: %s pins images but no promoter is configured", engine.ErrPermanent, d.Target)
@@ -115,11 +122,15 @@ func (s stager) Stage(ctx context.Context, d core.Deployment, run core.StagingRu
 			return err
 		}
 		for _, p := range pins {
-			candidate.Images = append(candidate.Images, gitops.StagingImage{Repository: p.Repository, Digest: string(p.Digest), Reference: p.Repository + "@" + string(p.Digest)})
+			candidate.Images = append(candidate.Images, stagingImage(p.Repository, p.Digest))
 		}
 	}
 	_, err = s.writer.Stage(ctx, a.stagingTarget(), run, candidate)
 	return classifyStagingError(err)
+}
+
+func stagingImage(repository string, digest core.Digest) gitops.StagingImage {
+	return gitops.StagingImage{Repository: repository, Digest: string(digest), Reference: repository + "@" + string(digest)}
 }
 
 func (s stager) Unstage(ctx context.Context, d core.Deployment, run core.StagingRun) error {

@@ -98,7 +98,7 @@ func (c Catalog) Validate() error {
 
 	kustomizePins := make(map[string]int, len(c.Apps))
 	for i, a := range c.Apps {
-		if dir, ok := a.kustomizationDir(); ok && a.Pin.Strategy() == PinKustomize {
+		if dir, ok := a.kustomizationDir(); ok && a.firstPin().Strategy() == PinKustomize {
 			if _, seen := kustomizePins[dir]; !seen {
 				kustomizePins[dir] = i
 			}
@@ -116,15 +116,23 @@ func (c Catalog) Validate() error {
 			firstApp[a.Name] = i
 		}
 		validateApp(r, a, notifications, servers)
-		if target, ok := a.Pin.target(a.GitOps); ok {
+		for k, img := range a.ImageList() {
+			target, ok := img.Pin.target(a.GitOps)
+			if !ok {
+				continue
+			}
+			field := "pin"
+			if len(a.Images) > 0 {
+				field = fmt.Sprintf("images[%d].pin", k)
+			}
 			if first, dup := pinOwners[target]; dup {
 				other := c.Apps[first]
-				r.addf("pin", "writes the same image pin as apps[%d] (%s) in %s on branch %s", first, other.Name, a.GitOps.Repo, a.GitOps.Branch)
+				r.addf(field, "writes the same image pin as apps[%d] (%s) in %s on branch %s", first, other.Name, a.GitOps.Repo, a.GitOps.Branch)
 			} else {
 				pinOwners[target] = i
 			}
 		}
-		if dir, ok := a.kustomizationDir(); ok && a.GitOps.PinSourceRef && a.Pin.Strategy() == PinKustomize {
+		if dir, ok := a.kustomizationDir(); ok && a.GitOps.PinSourceRef && a.firstPin().Strategy() == PinKustomize {
 			if first, dup := sourceRefOwners[dir]; dup {
 				r.addf("gitops.pin_source_ref", "apps[%d] (%s) already pins the source ref in this kustomization", first, c.Apps[first].Name)
 			} else {
@@ -158,7 +166,7 @@ func (c Catalog) Validate() error {
 				}
 			}
 		}
-		if dir, ok := a.kustomizationDir(); ok && a.Pin.Strategy() == PinYAML {
+		if dir, ok := a.kustomizationDir(); ok && a.firstPin().Strategy() == PinYAML {
 			if owner, found := kustomizePins[dir]; found {
 				r.addf("pin.yaml.file", "writes the kustomization that apps[%d] (%s) pins with kustomize; use pin.kustomize instead", owner, c.Apps[owner].Name)
 			}
@@ -325,14 +333,18 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 	if a.Promoted() {
 		validatePromote(r, a)
 	} else {
-		r.check("image.repository", validateImageRepository(a.Image.Repository))
+		if len(a.Images) > 0 {
+			validateImages(r, a)
+		} else {
+			r.check("image.repository", validateImageRepository(a.Image.Repository))
+			validatePin(r, a.Pin)
+		}
 
 		r.check("gitops.repo", validateRepo(a.GitOps.Repo))
 		r.check("gitops.branch", validateBranch(a.GitOps.Branch))
 		r.check("gitops.path", validateRelativePath(a.GitOps.Path))
 
-		validatePin(r, a.Pin)
-		if a.GitOps.PinSourceRef && a.Pin.Strategy() == PinYAML {
+		if a.GitOps.PinSourceRef && a.firstPin().Strategy() == PinYAML {
 			r.addf("gitops.pin_source_ref", "needs a kustomize pin; a yaml pin cannot rewrite remote resources")
 		}
 
@@ -378,6 +390,39 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 	}
 }
 
+func validateImages(r reporter, a App) {
+	if a.Image.Repository != "" {
+		r.addf("image", "set either image or images, not both")
+	}
+	if a.Pin.Kustomize != nil || a.Pin.YAML != nil {
+		r.addf("pin", "not allowed with images; give each image its own pin")
+	}
+	if n := len(a.Images); n < core.MinImages || n > core.MaxImages {
+		r.addf("images", "has %d images (want %d to %d; use image for one)", n, core.MinImages, core.MaxImages)
+	}
+	seen := make(map[string]int, len(a.Images))
+	for i, img := range a.Images {
+		ir := reporter{prefix: fmt.Sprintf("%s: images[%d]", r.prefix, i), errs: r.errs}
+		ir.check("repository", validateImageRepository(img.Repository))
+		if first, dup := seen[img.Repository]; dup {
+			ir.addf("repository", "duplicate of images[%d]", first)
+		} else {
+			seen[img.Repository] = i
+		}
+		validatePin(ir, img.Pin)
+		if first := a.Images[0].Pin; img.Pin.Strategy() != first.Strategy() || img.Pin.YAML != nil && first.YAML != nil && img.Pin.YAML.File != first.YAML.File {
+			ir.addf("pin", "is not in the file images[0] is pinned in; all images of an app are pinned in one file, so that one commit changes them together")
+		}
+		validateResolveTimeout(ir, img.ResolveTimeout)
+	}
+}
+
+func validateResolveTimeout(r reporter, t *Duration) {
+	if t != nil && (*t <= 0 || t.Std() > MaxImageResolveTimeout) {
+		r.addf("resolve_timeout", "must be positive and at most %s", MaxImageResolveTimeout)
+	}
+}
+
 func validatePromote(r reporter, a App) {
 	for _, f := range []field{
 		{"image.repository", a.Image.Repository},
@@ -389,6 +434,9 @@ func validatePromote(r reporter, a App) {
 		if f.value != "" {
 			r.addf(f.name, "not allowed with promote; a promoted app deploys from source.repo")
 		}
+	}
+	if len(a.Images) > 0 {
+		r.addf("images", "not allowed with promote; list the images the repository builds under promote.images")
 	}
 	if a.GitOps.PinSourceRef {
 		r.addf("gitops.pin_source_ref", "not allowed with promote; a promoted app deploys from source.repo")
@@ -489,9 +537,7 @@ func validatePromoteImages(r reporter, a App) {
 				pins[key] = i
 			}
 		}
-		if t := img.ResolveTimeout; t != nil && (*t <= 0 || t.Std() > MaxImageResolveTimeout) {
-			ir.addf("resolve_timeout", "must be positive and at most %s", MaxImageResolveTimeout)
-		}
+		validateResolveTimeout(ir, img.ResolveTimeout)
 	}
 }
 

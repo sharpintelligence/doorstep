@@ -42,9 +42,9 @@ The file is data for your template, nothing else. Its fields:
 | `source.commit` | `89ab…` | Full SHA of the app commit being deployed. |
 | `source.pin_ref` | `false` | `gitops.pin_source_ref` of the app. When `true`, render the manifests from `source.repository` at `source.commit` ([below](#apps-that-pin-the-source-ref)). |
 | `source.paths` | `["kubernetes/apps/ntfy"]` | `promote.paths` of a promoted app; absent for image apps. |
-| `images` | `[{"repository": "registry.example.com/private/worker", "digest": "sha256:…", "reference": "…@sha256:…"}]` | A promoted app's `promote.images` with the digests the promotion will pin; absent when it has none. |
+| `images` | `[{"repository": "registry.example.com/private/worker", "digest": "sha256:…", "reference": "…@sha256:…"}]` | All images of an app with [`images`](configuration.md#several-images-from-one-commit), or a promoted app's `promote.images`, with the digests that will be pinned; absent otherwise. |
 
-For a [promoted app](#promoted-apps) the file has no `image`; `source.repository` is the GitOps repository, `source.commit` is the merged `main` commit the promotion will carry, and `overlay.revision` is that same commit.
+For an [app with several images](#apps-with-several-images) the file has no `image`. For a [promoted app](#promoted-apps) it has none either; `source.repository` is the GitOps repository, `source.commit` is the merged `main` commit the promotion will carry, and `overlay.revision` is that same commit.
 
 `overlay.repository` and `source.repository` are `owner/name`, not clone URLs: the template supplies the host and scheme (`https://github.com/{{.overlay.repository}}.git`, or your GitHub Enterprise host). `namespace` always equals `environment`; both stay in the file so templates can use either.
 
@@ -161,6 +161,23 @@ spec:
 - For a Helm overlay, pass `{{.image.reference}}` or `{{.image.digest}}` as a Helm parameter and set the release namespace to `{{.namespace}}` instead of the `kustomize` block.
 - The `exclude` entry leaves the files of an app with its own ApplicationSet ([below](#apps-that-pin-the-source-ref)) to that one; it must come after the path it narrows. Without it, both ApplicationSets render an Application of the same name from the same file and fight over it. Drop it if no app has its own.
 - The generator polls git every three minutes by default. Point the GitOps repository's webhook at the ApplicationSet controller too, or every staged deploy waits up to that long before the Application appears.
+
+### Apps with several images
+
+The file of an app with [`images`](configuration.md#several-images-from-one-commit) lists them all under `images` and has no `image`. The template above cannot render it, and one file it cannot render stops the controller from creating or deleting any Application of that ApplicationSet. These apps therefore default to a staging branch of their own, `doorstep-staging-images`. An app that names a `staging.branch` keeps it, so change it when you move the app to `images`. Copy the ApplicationSet under another name, set its `revision` to that branch, drop the `exclude` entry and the `images` under `kustomize`, and add the images with a patch:
+
+```yaml
+  templatePatch: |
+    spec:
+      source:
+        kustomize:
+          images:
+          {{- range .images }}
+            - "{{ .reference }}"
+          {{- end }}
+```
+
+For an app that also sets `gitops.pin_source_ref`, put the same `range` in each source of [its template](#apps-that-pin-the-source-ref).
 
 ### The staging overlay
 

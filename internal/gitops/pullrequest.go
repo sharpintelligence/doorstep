@@ -85,7 +85,7 @@ func (r *pullRun) once(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if current == r.desired {
+	if current.equal(r.desired) {
 		return r.alreadyPinned(ctx, existing)
 	}
 	if existing != nil && existing.Merged {
@@ -95,12 +95,12 @@ func (r *pullRun) once(ctx context.Context) (Result, error) {
 		}
 		existing = nil
 	}
-	previous := t.digestOf(current.value)
+	replacing, previous := r.req.replacing(current)
 	expected, err := writePin(t, base.Content, r.desired)
 	if err != nil {
 		return Result{}, err
 	}
-	subject, body, err := r.w.message(r.req, previous)
+	subject, body, err := r.w.message(replacing, previous)
 	if err != nil {
 		return Result{}, err
 	}
@@ -333,7 +333,7 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 	if err != nil {
 		return Result{}, false, err
 	}
-	if current == r.desired {
+	if current.equal(r.desired) {
 		return Result{}, false, fmt.Errorf("%s already holds the pin: %w", t.Branch, errRestart)
 	}
 	if err := r.checkOnlyPin(ctx, pr); err != nil {
@@ -343,8 +343,8 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 	if err != nil {
 		return Result{}, false, err
 	}
-	previous := t.digestOf(current.value)
-	subject, body, err := r.w.message(r.req, previous)
+	replacing, previous := r.req.replacing(current)
+	subject, body, err := r.w.message(replacing, previous)
 	if err != nil {
 		return Result{}, false, err
 	}
@@ -397,6 +397,7 @@ func (r *pullRun) tryMerge(ctx context.Context, pr github.PullRequest) (Result, 
 	return Result{
 		Commit:      core.Commit{Repository: r.repo.FullName(), SHA: sha},
 		Previous:    previous,
+		Images:      replacing.Images,
 		Changed:     true,
 		PullRequest: pr.Number,
 	}, true, nil

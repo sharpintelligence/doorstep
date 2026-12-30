@@ -414,6 +414,9 @@ func applyLineage(d *core.Deployment, l core.Lineage) {
 	if l.PreviousDigest != "" {
 		d.PreviousDigest = l.PreviousDigest
 	}
+	if len(l.Images) > 0 {
+		d.Images = l.Images
+	}
 	set(&d.GitOpsRepository, l.GitOpsRepository)
 	set(&d.PinCommitSHA, l.PinCommitSHA)
 	set(&d.ArgoCDRevision, l.ArgoCDRevision)
@@ -453,6 +456,7 @@ type fakePins struct {
 	abandonErr error
 	pinFn      func(ctx context.Context, n int, req engine.PinRequest) (engine.PinResult, error)
 	current    func(d core.Deployment) (core.Digest, error)
+	images     core.ImageSet
 	refs       func(d core.Deployment, revision string) (string, bool, error)
 }
 
@@ -475,14 +479,18 @@ func (p *fakePins) Abandon(_ context.Context, req engine.PinRequest) error {
 	return p.abandonErr
 }
 
-func (p *fakePins) Current(_ context.Context, d core.Deployment) (core.Digest, error) {
+func (p *fakePins) Current(_ context.Context, d core.Deployment) (core.ImageSet, error) {
 	p.mu.Lock()
 	fn := p.current
 	p.mu.Unlock()
 	if fn != nil {
-		return fn(d)
+		digest, err := fn(d)
+		return core.ImageSet{{Repository: d.Image.Repository, Digest: digest}}, err
 	}
-	return d.Digest, nil
+	if p.images != nil {
+		return p.images, nil
+	}
+	return d.Deployed(), nil
 }
 
 func (p *fakePins) SourceRef(_ context.Context, d core.Deployment, revision string) (string, bool, error) {
@@ -693,6 +701,8 @@ type fakeBlocks struct {
 	mu         sync.Mutex
 	blocked    *core.Block
 	blockedErr error
+	digest     core.Digest
+	refs       []core.BlockRef
 	content    []core.Block
 	checked    int
 	trailers   core.BlockTrailers
@@ -702,10 +712,14 @@ type fakeBlocks struct {
 	held       []core.BlockID
 }
 
-func (b *fakeBlocks) Blocked(context.Context, core.Target, core.Commit, core.Digest) (core.Block, bool, error) {
+func (b *fakeBlocks) Blocked(_ context.Context, _ core.Target, commit core.Commit, digest core.Digest) (core.Block, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.checked++
+	b.refs = append(b.refs, core.BlockRef{Digest: digest, CommitSHA: commit.SHA})
+	if b.digest != "" {
+		return core.Block{Target: target, Digest: b.digest, CreatedBy: "user:bob"}, digest == b.digest, nil
+	}
 	if b.blockedErr != nil {
 		return core.Block{}, false, b.blockedErr
 	}

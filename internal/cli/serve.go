@@ -327,6 +327,7 @@ func (d *serveDeps) buildRollbacks(promotions *promote.Service) (*rollback.Servi
 		Repository:    rollback.NewRepository(d.store),
 		Observer:      rollbackMetrics{recorder: d.recorder},
 		PinsSourceRef: d.apps.PinsSourceRef,
+		Images:        d.apps.Images,
 		Logger:        d.logger,
 	}
 	if promotions != nil {
