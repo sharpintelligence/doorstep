@@ -1,6 +1,9 @@
 package argocd
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 type application struct {
 	Metadata objectMeta `json:"metadata"`
@@ -126,6 +129,26 @@ func (a application) revisions() []string {
 		return nil
 	}
 	return []string{a.Status.Sync.Revision}
+}
+
+func (a application) gitOpsSource(target Application, index int) bool {
+	specs := a.Spec.Sources
+	if !a.multiSource() {
+		if target.DeployBranch == "" {
+			return index == 0
+		}
+		if a.Spec.Source == nil {
+			return false
+		}
+		specs = []appSource{*a.Spec.Source}
+	}
+	if index >= len(specs) {
+		return false
+	}
+	if target.DeployBranch != "" {
+		return specs[index].TargetRevision == target.DeployBranch
+	}
+	return normaliseRepo(specs[index].RepoURL) == strings.ToLower(target.Repository)
 }
 
 func (a application) automatedSync() bool {

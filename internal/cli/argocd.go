@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -15,7 +16,9 @@ import (
 	"github.com/sharpintelligence/doorstep/internal/argocd"
 	"github.com/sharpintelligence/doorstep/internal/config"
 	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/deployable"
 	"github.com/sharpintelligence/doorstep/internal/github"
+	"github.com/sharpintelligence/doorstep/internal/intake"
 	"github.com/sharpintelligence/doorstep/internal/kube"
 	"github.com/sharpintelligence/doorstep/internal/logging"
 	"github.com/sharpintelligence/doorstep/internal/pods"
@@ -26,8 +29,25 @@ type repoOpener interface {
 }
 
 type githubAncestry struct {
-	repos  repoOpener
-	logger *slog.Logger
+	repos   repoOpener
+	compare deployable.Compare
+	logger  *slog.Logger
+}
+
+func (a githubAncestry) Unchanged(ctx context.Context, repository, base, head string, files []string) (bool, error) {
+	comparison, err := a.compare(ctx, repository, base, head)
+	if errors.Is(err, github.ErrCommitNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !comparison.Status.HeadContainsBase() || comparison.Truncated {
+		return false, nil
+	}
+	return !slices.ContainsFunc(comparison.Files, func(f github.ChangedFile) bool {
+		return slices.Contains(files, f.Path) || slices.Contains(files, f.PreviousPath)
+	}), nil
 }
 
 func (a githubAncestry) Contains(ctx context.Context, repository, ancestor, descendant string) (bool, error) {
@@ -83,7 +103,11 @@ func newSyncWatcher(cfg config.Config, catalog config.Catalog, lookupEnv LookupE
 	}
 	opts := argocd.Options{Client: client, Applications: syncApplications(catalog), Logger: logger}
 	if githubApp != nil {
-		opts.Ancestry = githubAncestry{repos: githubApp, logger: logger}
+		opts.Ancestry = githubAncestry{
+			repos:   githubApp,
+			compare: deployable.Memoize(intake.GitHub{Clients: githubApp}.CompareFiles, compareMemoSize),
+			logger:  logger,
+		}
 	}
 	if cfg.Kubernetes.PodDiagnostics {
 		reader, err := pods.New(client, logger)

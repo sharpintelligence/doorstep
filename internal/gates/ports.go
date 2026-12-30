@@ -59,14 +59,21 @@ type ApplicationReader interface {
 	Application(ctx context.Context, namespace, name string) (Application, error)
 }
 
+type DeployedApplicationReader interface {
+	ApplicationReader
+	DeployedApplication(ctx context.Context, t core.Target, pin string) (Application, error)
+}
+
 type Application struct {
 	SyncStatus            string
 	Revision              string
 	Revisions             []string
 	Health                string
 	HealthMessage         string
+	OperationBehind       bool
 	OperationPhase        string
 	OperationStartedAt    time.Time
+	OperationFinishedAt   time.Time
 	LastOperation         []string
 	RepositoryUnreachable string
 }

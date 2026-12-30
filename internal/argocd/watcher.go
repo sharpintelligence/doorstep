@@ -36,6 +36,7 @@ type Application struct {
 	Name         string
 	Repository   string
 	DeployBranch string
+	PinFiles     []string
 	SyncTimeout  time.Duration
 }
 
@@ -45,6 +46,7 @@ func (a Application) String() string {
 
 type Ancestry interface {
 	Contains(ctx context.Context, repository, ancestor, descendant string) (bool, error)
+	Unchanged(ctx context.Context, repository, base, head string, files []string) (bool, error)
 }
 
 type API interface {
@@ -157,7 +159,41 @@ func (w *Watcher) Inspect(ctx context.Context, namespace, name string) (core.Syn
 	if err := w.client.Get(ctx, applicationPath(app), nil, &obj); err != nil {
 		return apiFailure(app, err)
 	}
-	return assess(obj, "", "", nil, w.now()), nil
+	return inspect(obj, currentOperation(obj), w.now()), nil
+}
+
+func (w *Watcher) InspectDeployed(ctx context.Context, t core.Target, pin string) (core.SyncStatus, error) {
+	if err := core.ValidateCommitSHA(pin); err != nil {
+		return core.SyncStatus{}, fmt.Errorf("argocd: %w", err)
+	}
+	app, ok := w.apps[t]
+	if !ok {
+		return core.SyncStatus{}, unknownTarget(t)
+	}
+	var obj application
+	if err := w.client.Get(ctx, applicationPath(app), nil, &obj); err != nil {
+		return apiFailure(app, err)
+	}
+	op := currentOperation(obj)
+	if op != nil {
+		return inspect(obj, op, w.now()), nil
+	}
+	proof := newContainment(w, app, pin)
+	op = earlierOperation(obj, app, pin, proof.carries(ctx))
+	status := inspect(obj, op, w.now())
+	switch {
+	case op != nil || proof.unproven == nil || status.Failure != nil:
+		return status, nil
+	case networkFailure(proof.unproven):
+		status.Failure = &core.SyncFailure{
+			Reason:  core.SyncReasonRepoUnreachable,
+			Class:   core.SyncReasonRepoUnreachable.Class(true),
+			Message: cut("doorstep cannot reach GitHub to check whether the last sync deployed " + pin + ": " + proof.unproven.Error()),
+		}
+		return status, nil
+	default:
+		return core.SyncStatus{}, fmt.Errorf("argocd: check whether the last sync of %s deployed %s: %w", app, pin, proof.unproven)
+	}
 }
 
 func (w *Watcher) Workloads(ctx context.Context, t core.Target) ([]core.Workload, error) {
@@ -190,7 +226,7 @@ func (w *Watcher) read(ctx context.Context, t core.Target, pin string) (core.Syn
 		return apiFailure(app, err)
 	}
 	contains := newContainment(w, app, pin)
-	return contains.explain(assessFor(obj, app, pin, contains.check(ctx), w.now())), nil
+	return contains.explain(assessFor(obj, app, pin, contains.check(ctx), contains.carries(ctx), w.now())), nil
 }
 
 func (w *Watcher) WaitSynced(ctx context.Context, t core.Target, revision string, digests []core.Digest, observe func(core.SyncStatus)) (core.SyncStatus, error) {
@@ -281,7 +317,7 @@ func (r *waitRun) loop(ctx context.Context) (core.SyncStatus, error) {
 
 func (r *waitRun) observe(ctx context.Context, obj application) (core.SyncStatus, bool, error) {
 	now := r.watcher.now()
-	status := r.contains.explain(assessFor(obj, r.app, r.pin, r.contains.check(ctx), now))
+	status := r.contains.explain(assessFor(obj, r.app, r.pin, r.contains.check(ctx), r.contains.carries(ctx), now))
 	r.last, r.observed = status, true
 	r.mu.Lock()
 	r.workloads, r.atPin = workloads(obj), status.Reached
@@ -579,11 +615,13 @@ type containment struct {
 	app         Application
 	pin         string
 	known       map[string]bool
+	carried     map[[2]string]bool
 	unreachable error
+	unproven    error
 }
 
 func newContainment(w *Watcher, app Application, pin string) *containment {
-	return &containment{watcher: w, app: app, pin: pin, known: make(map[string]bool)}
+	return &containment{watcher: w, app: app, pin: pin, known: make(map[string]bool), carried: make(map[[2]string]bool)}
 }
 
 func (c *containment) check(ctx context.Context) func(string) bool {
@@ -613,6 +651,36 @@ func (c *containment) check(ctx context.Context) func(string) bool {
 		}
 		c.known[revision] = contained
 		return contained
+	}
+}
+
+func (c *containment) carries(ctx context.Context) func(base, head string) bool {
+	if c.watcher.ancestry == nil || c.app.Repository == "" || len(c.app.PinFiles) == 0 {
+		return nil
+	}
+	c.unproven = nil
+	return func(base, head string) bool {
+		key := [2]string{base, head}
+		if carried, ok := c.carried[key]; ok {
+			return carried
+		}
+		carried, err := c.watcher.ancestry.Unchanged(ctx, c.app.Repository, base, head, c.app.PinFiles)
+		if err != nil {
+			c.unproven = err
+			if ctx.Err() == nil {
+				c.watcher.logger.WarnContext(ctx, "argocd sync operation could not be tied to the pin",
+					slog.String("namespace", c.app.Namespace),
+					slog.String("application", c.app.Name),
+					slog.String("revision", c.pin),
+					slog.String("base", base),
+					slog.String("head", head),
+					slog.String("error", err.Error()),
+				)
+			}
+			return false
+		}
+		c.carried[key] = carried
+		return carried
 	}
 }
 

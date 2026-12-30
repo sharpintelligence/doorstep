@@ -141,6 +141,7 @@ func (w appWiring) argocd() argocd.Application {
 		Namespace:   w.app.ArgoCD.Namespace,
 		Name:        w.app.ArgoCD.Application,
 		Repository:  string(w.app.GitOpsRepo()),
+		PinFiles:    w.app.PinFiles(),
 		SyncTimeout: w.syncTimeout(),
 	}
 	if w.app.Promoted() {

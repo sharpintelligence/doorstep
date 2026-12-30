@@ -8,6 +8,7 @@ import (
 	"maps"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -483,6 +484,11 @@ type fakeStatusReader struct {
 	asked  []string
 }
 
+func (f *fakeStatusReader) InspectDeployed(_ context.Context, t core.Target, pin string) (core.SyncStatus, error) {
+	f.asked = append(f.asked, t.App+"@"+pin)
+	return f.status, f.err
+}
+
 func (f *fakeStatusReader) Inspect(_ context.Context, namespace, name string) (core.SyncStatus, error) {
 	f.asked = append(f.asked, namespace+"/"+name)
 	return f.status, f.err
@@ -595,6 +601,31 @@ func TestArgoApplications(t *testing.T) {
 				t.Errorf("asked for %v, want %s/%s", reader.asked[0], tt.namespace, tt.app)
 			}
 		})
+	}
+}
+
+func TestArgoApplicationsReadsTheDeployedApplication(t *testing.T) {
+	t.Parallel()
+
+	started := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	pin := strings.Repeat("a", 40)
+	reader := &fakeStatusReader{status: core.SyncStatus{
+		State: core.SyncSynced, Health: core.Health{Status: core.HealthHealthy}, LastOperation: []string{pin},
+		OperationBehind: true, OperationPhase: core.OperationSucceeded, OperationStartedAt: started, OperationFinishedAt: started.Add(time.Minute),
+	}}
+	got, err := newArgoApplications(reader).DeployedApplication(t.Context(), core.AppTarget("blog"), pin)
+	want := gates.Application{
+		SyncStatus: gates.SyncSynced, Health: gates.HealthHealthy, LastOperation: []string{pin},
+		OperationBehind: true, OperationPhase: gates.OperationSucceeded, OperationStartedAt: started, OperationFinishedAt: started.Add(time.Minute),
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("DeployedApplication() = %+v, %v, want %+v", got, err, want)
+	}
+	if !slices.Equal(reader.asked, []string{"blog@" + pin}) {
+		t.Errorf("asked for %v", reader.asked)
+	}
+	if _, err := newArgoApplications(&fakeStatusReader{err: core.ErrSyncTargetNotFound}).DeployedApplication(t.Context(), core.AppTarget("blog"), pin); !errors.Is(err, gates.ErrApplicationNotFound) {
+		t.Errorf("DeployedApplication() error = %v, want ErrApplicationNotFound", err)
 	}
 }
 

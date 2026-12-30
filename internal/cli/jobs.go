@@ -57,7 +57,7 @@ func gatesJob(job jobs.Job) gates.Job {
 	return out
 }
 
-func registerJobGate(registry *gates.Registry, client *kube.Client, applications gates.ApplicationReader) error {
+func registerJobGate(registry *gates.Registry, client *kube.Client, applications gates.DeployedApplicationReader) error {
 	if client == nil {
 		return errors.New("register job gate: no kubernetes client")
 	}
