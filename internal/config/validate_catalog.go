@@ -409,11 +409,38 @@ func validateImages(r reporter, a App) {
 		} else {
 			seen[img.Repository] = i
 		}
+		validateImagePaths(ir, img.Paths)
 		validatePin(ir, img.Pin)
 		if first := a.Images[0].Pin; img.Pin.Strategy() != first.Strategy() || img.Pin.YAML != nil && first.YAML != nil && img.Pin.YAML.File != first.YAML.File {
 			ir.addf("pin", "is not in the file images[0] is pinned in; all images of an app are pinned in one file, so that one commit changes them together")
 		}
 		validateResolveTimeout(ir, img.ResolveTimeout)
+	}
+}
+
+func validateImagePaths(r reporter, paths []string) {
+	if len(paths) > MaxPromotePaths {
+		r.addf("paths", "has %d paths, more than the limit of %d", len(paths), MaxPromotePaths)
+	}
+	seen := make(map[string]int, len(paths))
+	for i, p := range paths {
+		field := fmt.Sprintf("paths[%d]", i)
+		first, dup := seen[p]
+		switch {
+		case p == "":
+			r.addf(field, "must name a directory or file below the repository root; leave paths out to always take the new image")
+		case strings.ContainsAny(p, "*?[\\"):
+			r.addf(field, "%q must name a directory or file, not a pattern", p)
+		case strings.ContainsFunc(p, unicode.IsControl):
+			r.addf(field, "must not contain control characters")
+		case dup:
+			r.addf(field, "duplicate of paths[%d]", first)
+		default:
+			r.check(field, validateRelativePath(p))
+		}
+		if !dup {
+			seen[p] = i
+		}
 	}
 }
 

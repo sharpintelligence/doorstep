@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -224,5 +225,97 @@ func TestEngineStagesSeveralImagesBeforeThePin(t *testing.T) {
 	if want := "stage(blog): example-user/shop@" + sha[:12]; !slices.Contains(subjects, want) || slices.Contains(f.homelab.Branches(), "doorstep-staging") {
 		t.Errorf("staging subjects = %q on branches %v, want %q on a branch of its own", subjects, f.homelab.Branches(), want)
 	}
+	s.stop()
+}
+
+const imagePathsEngineConfig = imagesEngineConfig + `    migrations:
+      paths: [migrations]
+`
+
+func imagePathsConfig() string {
+	c := strings.Replace(imagePathsEngineConfig, "shop-api\n", "shop-api\n        paths: [api, go.mod]\n", 1)
+	return strings.Replace(c, "shop-web\n", "shop-web\n        paths: [web]\n", 1)
+}
+
+func TestEngineLeavesAnUnchangedImageAlone(t *testing.T) {
+	t.Parallel()
+
+	f := newShopFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var fail atomic.Bool
+	f.followGitOps(ctx, func(sha string) argocdtest.Application {
+		if fail.CompareAndSwap(true, false) {
+			return syncFailedAt(sha)
+		}
+		return syncedTo(sha)
+	})
+	s := startEngineServeWith(t, f.engineFixture, imagePathsConfig())
+
+	deploy := func(want core.State, files map[string]string) (core.Deployment, core.ImageSet) {
+		t.Helper()
+		id, _, set := s.pushShop(f, files)
+		d := s.awaitState(id, core.StateSucceeded, core.StateFailed, core.StateSkipped)
+		if d.State != want {
+			t.Fatalf("deployment %d = %s (%s), want %s\n%s", id, d.State, d.FailureReason, want, s.stderr.String())
+		}
+		return d, set
+	}
+	assertImages := func(what string, d core.Deployment, api, web core.DeployedImage) {
+		t.Helper()
+		if want := (core.ImageSet{api, web}); !slices.Equal(d.Images.Unpinned(), want) {
+			t.Errorf("%s: images = %+v, want %+v", what, d.Images.Unpinned(), want)
+		}
+		f.assertPins(t, d.Images)
+	}
+
+	_, first := deploy(core.StateSucceeded, map[string]string{"api/main.go": "1", "go.mod": "1", "web/index.html": "1"})
+	d, webOnly := deploy(core.StateSucceeded, map[string]string{"web/index.html": "2"})
+	assertImages("web only", d, first[0], webOnly[1])
+	if msg := f.homelab.Commits("main")[0].Message; !strings.Contains(msg, first[0].Reference()+" (unchanged)") {
+		t.Errorf("pin commit does not say the API is unchanged: %q", msg)
+	}
+
+	deploy(core.StateSkipped, map[string]string{"api/README.md": "docs"})
+	d, afterSkip := deploy(core.StateSucceeded, map[string]string{"web/index.html": "3"})
+	assertImages("after a skipped commit that touched the api directory", d, afterSkip[0], afterSkip[1])
+
+	d, shared := deploy(core.StateSucceeded, map[string]string{"go.mod": "2"})
+	assertImages("a file shared with the api", d, shared[0], afterSkip[1])
+
+	fail.Store(true)
+	bad, _ := deploy(core.StateFailed, map[string]string{"api/main.go": "broken"})
+	page, err := s.store.ListDeployments(t.Context(), store.DeploymentFilter{App: "blog", Kinds: []core.Kind{core.KindRollback}})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("rollbacks = %+v, %v, want one of deployment %d", page.Items, err, bad.ID)
+	}
+	rb := s.awaitState(page.Items[0].ID, core.StateSucceeded, core.StateFailed)
+	assertImages("the automatic rollback", rb, shared[0], afterSkip[1])
+
+	d, fixed := deploy(core.StateSucceeded, map[string]string{"web/index.html": "4"})
+	assertImages("a web change on top of the rolled back api change", d, fixed[0], fixed[1])
+
+	d, _ = deploy(core.StateSucceeded, map[string]string{"Makefile": "1"})
+	assertImages("a file no image is built from", d, fixed[0], fixed[1])
+
+	d, migration := deploy(core.StateSucceeded, map[string]string{"migrations/1.sql": "1"})
+	assertImages("a migration outside every path", d, migration[0], migration[1])
+	if !d.Migration {
+		t.Error("the release is not flagged as a migration")
+	}
+
+	code, out, errOut := s.cli(s.token(core.RoleDeployer), "rollback", "blog", "--confirm-migration-rollback", "-o", "json")
+	var rolled struct {
+		Deployment struct {
+			ID core.DeploymentID `json:"id"`
+		} `json:"deployment"`
+	}
+	if err := json.Unmarshal([]byte(out), &rolled); code != 0 || err != nil {
+		t.Fatalf("rollback = %d: %s %v", code, errOut, err)
+	}
+	rb = s.awaitState(rolled.Deployment.ID, core.StateSucceeded, core.StateFailed)
+	assertImages("a rollback across the migration", rb, fixed[0], fixed[1])
+	d, after := deploy(core.StateSucceeded, map[string]string{"web/index.html": "5"})
+	assertImages("a web change that ships the rolled back migration again", d, after[0], after[1])
 	s.stop()
 }

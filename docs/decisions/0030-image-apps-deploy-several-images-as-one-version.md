@@ -49,7 +49,8 @@ With `paths`, an image keeps its running digest when nothing it is built from ch
 
 - The digest pinned now is the one the newest succeeded deployment recorded for that repository. After a failed or cancelled deployment, or a hand edit, what is pinned is not known to work and the image is replaced.
 - Every path exists and is identical, by git object, in the commit that image was built from and in the commit being deployed. The commit the image was built from is stored with it and travels with it when it is kept and when it is rolled back to, so commits that were skipped, failed or rolled back in between need no special case.
-- The deployment is not flagged as a migration ([ADR 0015](0015-migration-aware-releases.md)), so the image that carries a migration always ships with it, whether or not `paths` name the migration files.
+- Neither the deployment nor any deploy since the commit the image was built from is flagged as a migration ([ADR 0015](0015-migration-aware-releases.md)), including one that was rolled back, so the image that carries a migration always ships with it, whether or not `paths` name the migration files.
+- The running digest is not blocked, and the tag it was resolved from still has it in the registry.
 - The commit differs from the one the image was built from. Deploying the same commit again resolves its tags again, which picks up an image that was built again.
 
 `source.ignore_paths` does not apply to `paths`: it decides whether a commit deploys at all, and a changed file under `paths` may be in the image. Files shared by several images are listed in each of them.

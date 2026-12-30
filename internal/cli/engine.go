@@ -105,14 +105,12 @@ func newEngine(in engineInput) (engineWiring, error) {
 	}
 	resolver := digestResolver{resolver: registry.New(resolverOpts), logger: in.logger}
 	promotions := enginePromoter(in.writer, in.promotions, resolver, in.logger)
+	pins := pinWriter{writer: in.writer, targets: targets}
 	e, err := engine.New(engine.Options{
-		Store:    engineStore{store: in.store},
-		Resolver: resolver,
-		Images:   imageSets{apps: in.apps, resolver: resolver},
-		Pins: pinWriter{
-			writer:  in.writer,
-			targets: targets,
-		},
+		Store:     engineStore{store: in.store},
+		Resolver:  resolver,
+		Images:    imageSets{apps: in.apps, resolver: resolver, versions: in.store, blocks: in.blocks, pins: pins, sources: in.writer, logger: in.logger},
+		Pins:      pins,
 		Promoter:  promotions,
 		Sync:      sync,
 		Shared:    sharedApplications{apps: in.apps, failures: in.store},
