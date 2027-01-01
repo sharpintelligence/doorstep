@@ -306,7 +306,7 @@ func (s *Service) merge(ctx context.Context, v verification, approved approval) 
 		result := mergeOutcome(err)
 		mergedSHA, merged := writer.MergedAt(ctx, req.PullRequest, req.HeadSHA, s.waitToSettle(result))
 		if !merged {
-			return Result{}, s.finish(ctx, req, accepted, result, mergeRefusal(err))
+			return Result{}, s.finish(ctx, req, accepted, result, mergeRefusal(err, current.MergeableState))
 		}
 		sha = mergedSHA
 	}
@@ -464,7 +464,9 @@ func mergeOutcome(err error) outcome {
 	return outcomeUnknown
 }
 
-func mergeRefusal(err error) error {
+// mergeRefusal says why GitHub did not merge. mergeableState is what GitHub reported before: doorstep tries a branch that is
+// behind all the same, because its App may be allowed to bypass that rule.
+func mergeRefusal(err error, mergeableState string) error {
 	switch {
 	case mergeOutcome(err) == outcomeUnknown:
 		return &Refusal{Code: CodeUnavailable, Message: "GitHub did not say whether the pull request was merged; send the same request again", Cause: err}
@@ -472,10 +474,17 @@ func mergeRefusal(err error) error {
 		return &Refusal{Code: CodeHeadMoved, Message: "the pull request's head changed during the merge", Cause: err}
 	case lacksWorkflows(err):
 		return &Refusal{Code: CodeWorkflowsNotAllowed, Message: "GitHub refused the merge because it writes a file under .github/workflows and doorstep's GitHub App does not have the Workflows permission", Cause: err}
+	case mergeableState == github.MergeableBehind && refusesTheMerge(err):
+		return &Refusal{Code: CodeNotMergeable, Message: "GitHub refused the merge while the pull request's branch is behind its base branch, which requires up-to-date branches; update the branch", Cause: err}
 	case refusedForGood(err):
 		return &Refusal{Code: CodeMergeRejected, Message: "GitHub refused the merge, for example because of branch protection or a disabled squash merge", Cause: err}
 	}
 	return &Refusal{Code: CodeUnavailable, Message: "GitHub did not merge the pull request, for example because its base branch changed; send the same request again", Cause: err}
+}
+
+func refusesTheMerge(err error) bool {
+	answer, ok := errors.AsType[*github.APIError](err)
+	return ok && (answer.StatusCode == http.StatusMethodNotAllowed || answer.StatusCode == http.StatusUnprocessableEntity)
 }
 
 func lacksWorkflows(err error) bool {
@@ -653,8 +662,6 @@ func (v verification) effectOnBase(ctx context.Context, pr github.PullRequest, b
 		return nil, unavailable("GitHub is still working out whether the pull request can be merged")
 	case !*pr.Mergeable:
 		return nil, refuse(CodeNotMergeable, "the pull request conflicts with its base branch")
-	case pr.MergeableState == github.MergeableBehind:
-		return nil, refuse(CodeNotMergeable, "the base branch requires up-to-date branches and the pull request's branch is behind it; update the branch")
 	case pr.MergeCommitSHA == "":
 		return nil, unavailable("GitHub has not prepared the pull request's test merge yet")
 	}

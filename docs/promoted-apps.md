@@ -217,7 +217,7 @@ Branch protection can close this gap: with "Require branches to be up to date be
 
 - The setting is part of GitHub's required status checks and does nothing until at least one check is required there. `source.required_checks` in doorstep does not count.
 - It works only if doorstep's App cannot bypass the rule.
-- Every merge makes all other open pull requests out of date. doorstep answers `not_mergeable` for such a pull request until its branch is updated. Let the update bot keep its branches up to date.
+- Every merge makes all other open pull requests out of date. GitHub refuses such a pull request, and doorstep answers `not_mergeable`, until its branch is updated. Let the update bot keep its branches up to date.
 
 A merge queue does not close it, because it merges onto whatever is newest when its turn comes.
 
