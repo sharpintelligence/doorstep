@@ -666,6 +666,14 @@ func stagedCatalog(c config.Catalog) config.Catalog {
 	for i := range c.Apps {
 		c.Apps[i].Notify = nil
 	}
+	if c.DelegatedMerge != nil {
+		merges := *c.DelegatedMerge
+		merges.Repositories = slices.Clone(merges.Repositories)
+		for i := range merges.Repositories {
+			merges.Repositories[i].Notify = nil
+		}
+		c.DelegatedMerge = &merges
+	}
 	return c
 }
 

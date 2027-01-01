@@ -191,13 +191,19 @@ delegated_merge:
 4. Give at least one of the repository's promoted apps a [notification target](notifications.md) that receives `merge.misplaced`.
 5. If doorstep's own configuration is in this repository under a path that does not contain `doorstep`, add it to `never_merge_paths`.
 
+To let it merge in other repositories too, or files of this one that no promoted app covers, list them under [`delegated_merge.repositories`](configuration.md#delegated_mergerepositories). The same checks apply there, with three differences:
+
+- The subject of the merge commit names the repository, such as `Update shop (#42)`.
+- A change flagged as a migration is merged only if an app that doorstep deploys from that branch reads the trailer, which for an image app means a `migrations` block. Otherwise a person has to merge it.
+- After the merge, an image app's source repository goes through that app's queue and gates as after any merge. Files that no app covers have neither.
+
 The approver then calls the [API](api.md#delegated-merge) with the pull request, the exact head commit it reviewed, the exact commit of `source.branch` it reviewed against, its reason, its policy version and a link to its evidence. doorstep merges only when:
 
 - the pull request is open, not a draft, from the same repository, into `source.branch`, and still at that commit;
 - `source.branch` is still at the commit the approver named. Every merge moves it, so approvals of other open pull requests have to be renewed against the new commit;
 - a listed author opened it, made and signed every commit, and nobody else has pushed to its branch;
-- every file it changes is under some promoted app's `promote.paths`, outside `.github`, outside paths that name doorstep and outside `never_merge_paths`;
-- the `required_checks` of every app it changes are green on that commit.
+- every file it changes is under some promoted app's `promote.paths`, outside `.github`, outside paths that name doorstep and outside `never_merge_paths`, or is allowed by an entry in `repositories`;
+- the `required_checks` of every app and entry it changes are green on that commit.
 
 Anything else is refused and left for a person to merge. A branch you pushed a fix to is one example; merge it yourself. The merge commit carries who approved, why, the policy version and the evidence link as `Doorstep-Approv*` trailers under a subject doorstep writes, such as `Update ntfy (#42)`, and the audit log has every request, refusals included.
 

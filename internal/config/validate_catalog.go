@@ -176,7 +176,7 @@ func (c Catalog) Validate() error {
 	validateStagingBranches(&errs, c.Apps)
 	validatePromotedApplications(&errs, c.Apps)
 	validatePromoteOrder(&errs, c.Apps)
-	validateDelegatedMerge(&errs, c)
+	validateDelegatedMerge(&errs, c, notifications)
 	errs = append(errs, c.Auth.validate()...)
 	return errors.Join(errs...)
 }
@@ -315,19 +315,7 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 
 	r.check("source.repo", validateRepo(a.Source.Repo))
 	r.check("source.branch", validateBranch(a.Source.Branch))
-	checks := make(map[string]bool, len(a.Source.RequiredChecks))
-	for i, check := range a.Source.RequiredChecks {
-		field := fmt.Sprintf("source.required_checks[%d]", i)
-		switch {
-		case strings.TrimSpace(check) == "":
-			r.addf(field, "must not be empty")
-		case checks[check]:
-			r.addf(field, "duplicate check %q", check)
-		case core.IsDoorstepStatusContext(check):
-			r.addf(field, "%q uses the %s prefix that doorstep reserves for its own commit statuses", check, core.StatusContextPrefix)
-		}
-		checks[check] = true
-	}
+	validateRequiredChecks(r, "source.required_checks", a.Source.RequiredChecks)
 	validatePatterns(r, "source.ignore_paths", a.Source.IgnorePaths, MaxIgnorePaths)
 
 	if a.Promoted() {
@@ -377,8 +365,28 @@ func validateApp(r reporter, a App, notifications map[string]bool, servers []str
 	validateMigrations(r, a.Migrations)
 	validateRetry(r, a.RetryPolicy())
 
-	seen := make(map[string]bool, len(a.Notify))
-	for i, name := range a.Notify {
+	validateNotify(r, a.Notify, notifications)
+}
+
+func validateRequiredChecks(r reporter, name string, required []string) {
+	checks := make(map[string]bool, len(required))
+	for i, check := range required {
+		field := fmt.Sprintf("%s[%d]", name, i)
+		switch {
+		case strings.TrimSpace(check) == "":
+			r.addf(field, "must not be empty")
+		case checks[check]:
+			r.addf(field, "duplicate check %q", check)
+		case core.IsDoorstepStatusContext(check):
+			r.addf(field, "%q uses the %s prefix that doorstep reserves for its own commit statuses", check, core.StatusContextPrefix)
+		}
+		checks[check] = true
+	}
+}
+
+func validateNotify(r reporter, names []string, notifications map[string]bool) {
+	seen := make(map[string]bool, len(names))
+	for i, name := range names {
 		field := fmt.Sprintf("notify[%d]", i)
 		switch {
 		case !notifications[name]:

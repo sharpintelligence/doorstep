@@ -85,6 +85,11 @@ func buildNotifier(in notifierInput) (*notify.Dispatcher, *notify.GitHub, error)
 		}
 		deployments[a.Name] = a.Source.DeploymentsEnabled()
 	}
+	for _, entry := range delegatedRepositories(in.catalog) {
+		if len(entry.Notify) > 0 {
+			routes[string(entry.Repo)] = append(routes[string(entry.Repo)], entry.Notify...)
+		}
+	}
 	var (
 		global       []notify.Sink
 		deployMirror *notify.GitHub

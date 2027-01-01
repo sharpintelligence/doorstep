@@ -122,10 +122,10 @@ func (r Request) cleaned() Request {
 	return r
 }
 
-func (r Request) squashTitle(apps []string) string {
-	named := apps
-	if len(apps) > maxTitleApps {
-		named = append(slices.Clone(apps[:maxTitleApps]), strconv.Itoa(len(apps)-maxTitleApps)+" more")
+func (r Request) squashTitle(names []string) string {
+	named := names
+	if len(names) > maxTitleApps {
+		named = append(slices.Clone(names[:maxTitleApps]), strconv.Itoa(len(names)-maxTitleApps)+" more")
 	}
 	return "Update " + strings.Join(named, ", ") + " (#" + strconv.Itoa(r.PullRequest) + ")"
 }

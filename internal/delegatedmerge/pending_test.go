@@ -256,6 +256,9 @@ func TestMergeSortsGitHubsRefusals(t *testing.T) {
 		{"squash merging off", http.StatusMethodNotAllowed, "Squash merges are not allowed on this repository.", delegatedmerge.CodeMergeRejected},
 		{"review missing", http.StatusMethodNotAllowed, "At least 1 approving review is required by reviewers with write access.", delegatedmerge.CodeMergeRejected},
 		{"ruleset", http.StatusMethodNotAllowed, "Repository rule violations found", delegatedmerge.CodeMergeRejected},
+		{"workflow file", http.StatusForbidden, "refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission", delegatedmerge.CodeWorkflowsNotAllowed},
+		{"permission missing", http.StatusForbidden, "Resource not accessible by integration", delegatedmerge.CodeMergeRejected},
+		{"unfamiliar prohibition", http.StatusForbidden, "Forbidden", delegatedmerge.CodeUnavailable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

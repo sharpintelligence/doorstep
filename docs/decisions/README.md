@@ -6,7 +6,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 
 | ADR | Title | Status | Date |
 | --- | --- | --- | --- |
-| [0001](0001-go-and-core-design.md) | Go, and doorstep's core design | Accepted | 2026-12-17 |
+| [0001](0001-go-and-core-design.md) | Go, and doorstep's core design | Accepted | 2026-12-31 |
 | [0002](0002-rollback-is-a-new-deployment.md) | A rollback is a new deployment | Accepted | 2026-12-05 |
 | [0003](0003-queue-batching-and-urgent.md) | Queue batching and urgent deploys | Accepted | 2026-12-11 |
 | [0004](0004-freeze-locks.md) | Freeze locks stop new deploys, not recovery | Accepted | 2026-12-05 |
@@ -34,7 +34,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0026](0026-promoted-app-versions-and-blocks.md) | A promoted app's version is the content of its paths | Accepted | 2026-12-06 |
 | [0027](0027-ephemeral-staging-before-the-prod-pin.md) | Ephemeral staging before the prod pin | Accepted | 2026-12-28 |
 | [0028](0028-promoted-compose-stacks-converge-from-their-deploy-branch.md) | Promoted Compose stacks converge from their deploy branch | Accepted | 2026-12-11 |
-| [0029](0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md) | An allowlisted approver can merge into a promoted app's source branch | Accepted | 2026-12-17 |
+| [0029](0029-an-allowlisted-approver-can-merge-into-a-promoted-app-s-source-branch.md) | An allowlisted approver can merge a listed author's pull request | Accepted | 2026-12-31 |
 | [0030](0030-image-apps-deploy-several-images-as-one-version.md) | Image apps deploy several images as one version | Accepted | 2026-12-28 |
 
 ## When to write one

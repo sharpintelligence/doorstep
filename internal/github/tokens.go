@@ -25,6 +25,7 @@ type Permissions struct {
 	Metadata     Access `json:"metadata,omitempty"`
 	PullRequests Access `json:"pull_requests,omitempty"`
 	Statuses     Access `json:"statuses,omitempty"`
+	Workflows    Access `json:"workflows,omitempty"`
 }
 
 var (
@@ -32,6 +33,7 @@ var (
 	WriteStatuses    = Permissions{Metadata: AccessRead, Statuses: AccessWrite}
 	WriteDeployments = Permissions{Deployments: AccessWrite, Metadata: AccessRead}
 	WriteGitOps      = Permissions{Contents: AccessWrite, Metadata: AccessRead, PullRequests: AccessWrite}
+	WriteWorkflows   = Permissions{Contents: AccessWrite, Metadata: AccessRead, PullRequests: AccessWrite, Workflows: AccessWrite}
 )
 
 func (p Permissions) within(granted Permissions) Permissions {
@@ -45,6 +47,7 @@ func (p Permissions) within(granted Permissions) Permissions {
 		Metadata:     p.Metadata.within(granted.Metadata),
 		PullRequests: p.PullRequests.within(granted.PullRequests),
 		Statuses:     p.Statuses.within(granted.Statuses),
+		Workflows:    p.Workflows.within(granted.Workflows),
 	}
 }
 

@@ -15,7 +15,7 @@ doorstep reports to Slack, signed webhooks (including ntfy) and GitHub deploymen
 | `deploy.cancelled`, `deploy.superseded` | cancelled, or replaced by a newer deploy | no |
 | `deploy.skipped` | not deployed because the commit changes nothing deployable, with the reason | no |
 | `lock.changed`, `lock.reminder` | a freeze was taken, released or expired; still held | yes |
-| `merge.misplaced` | a [delegated merge](promoted-apps.md#a-merge-into-the-wrong-branch) landed on the wrong branch, or [onto another commit](promoted-apps.md#a-base-branch-that-moves-during-the-merge) than the reviewed one without the approver being told, or could not be confirmed for 15 minutes, and needs a person; sent once to each target of the repository's promoted apps | yes |
+| `merge.misplaced` | a [delegated merge](promoted-apps.md#a-merge-into-the-wrong-branch) landed on the wrong branch, or [onto another commit](promoted-apps.md#a-base-branch-that-moves-during-the-merge) than the reviewed one without the approver being told, or could not be confirmed for 15 minutes, and needs a person; sent once to each target of the repository's promoted apps and, for a repository in [`delegated_merge.repositories`](configuration.md#delegated_mergerepositories), of its image apps and the entry's `notify`. Where no app has such a target, `app` in the message is the repository | yes |
 
 Set `server.public_url` so messages link to the deployment. Releases before `deploy.skipped` or `merge.misplaced` existed reject them in `events`, so naming one rules out rolling doorstep back to such a release without removing it first. A target that lists `events` gets `merge.misplaced` only if the list names it.
 
