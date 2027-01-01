@@ -301,6 +301,10 @@ func TestMergeRefusesPullRequests(t *testing.T) {
 		{name: "conflict with the base", want: delegatedmerge.CodeNotMergeable, setUp: func(f *fixture) {
 			f.repo.Commit("main", "other bump", map[string]string{ntfyFile: "image: ntfy:1.5\n"})
 		}},
+		{name: "behind a base that requires up-to-date branches", want: delegatedmerge.CodeNotMergeable, setUp: func(f *fixture) {
+			f.repo.RequireUpToDate(true)
+			f.repo.Commit("main", "unrelated", map[string]string{"README": "hello\n"})
+		}},
 		{name: "mergeability not known yet", want: delegatedmerge.CodeUnavailable, setUp: func(f *fixture) { f.repo.HoldTestMerge(1, false) }},
 		{name: "test merge of an older base", want: delegatedmerge.CodeUnavailable, setUp: func(f *fixture) {
 			f.repo.HoldTestMerge(1, true)

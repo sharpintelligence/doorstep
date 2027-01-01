@@ -653,6 +653,8 @@ func (v verification) effectOnBase(ctx context.Context, pr github.PullRequest, b
 		return nil, unavailable("GitHub is still working out whether the pull request can be merged")
 	case !*pr.Mergeable:
 		return nil, refuse(CodeNotMergeable, "the pull request conflicts with its base branch")
+	case pr.MergeableState == github.MergeableBehind:
+		return nil, refuse(CodeNotMergeable, "the base branch requires up-to-date branches and the pull request's branch is behind it; update the branch")
 	case pr.MergeCommitSHA == "":
 		return nil, unavailable("GitHub has not prepared the pull request's test merge yet")
 	}
