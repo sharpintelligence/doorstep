@@ -549,14 +549,15 @@ Use one of `oidc` or `github`; both need `server.public_url`. Setup notes are in
 
 ### `delegated_merge`
 
-Lets an external reviewer have doorstep merge pull requests into a promoted app's `source.branch` ([promoted-apps.md](promoted-apps.md#merge-through-an-approver), [api.md](api.md#delegated-merge)). Leave the section out to keep it off.
+Lets an external reviewer have doorstep merge pull requests into a promoted app's `source.branch`, and into the repositories and paths you list ([promoted-apps.md](promoted-apps.md#merge-through-an-approver), [api.md](api.md#delegated-merge)). Leave the section out to keep it off.
 
 | Key | Default | Description |
 | --- | --- | --- |
 | `approvers` | required | API tokens that may ask for a merge, as `token:<name>`, at most 10. Each must have the role `viewer`. |
 | `authors` | required | Accounts whose pull requests may be merged, as GitHub `id:<numeric id>`, at most 10. |
 | `never_merge_paths` | none | Extra [patterns](#commits-that-change-nothing-deployable) of files an approver can never have merged, at most 50. |
-| `default_never_merge_paths` | `true` | `false` drops the built-in patterns `.github/**` and `**/*[Dd]oorstep*/**`. |
+| `default_never_merge_paths` | `true` | `false` drops the built-in patterns `.github/**` and `**/*[Dd]oorstep*/**` for files of promoted apps. Entries in `repositories` have a setting of their own. |
+| `repositories` | none | [Other repositories and paths](#delegated_mergerepositories) an approver may have merged, at most 50. |
 
 ```yaml
 delegated_merge:
@@ -570,6 +571,59 @@ apps:
     promote:
       paths: [kubernetes/apps/ntfy]
 ```
+
+#### `delegated_merge.repositories`
+
+Each entry allows merges of some files on one branch of a repository that is not, or not only, a promoted app's: the source repository of an image app, a repository doorstep does not deploy, or files of the GitOps repository outside every promoted app. Without an entry nothing there can be merged.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `repo` | required | `owner/name`. The [GitHub App](github-app.md) must be installed on it. |
+| `branch` | `main` | The branch pull requests merge into. Not a branch that doorstep writes itself, such as `deploy/<app>`. |
+| `paths` | required | [Patterns](#commits-that-change-nothing-deployable) of the files that may be merged, at most 100. `**` is every file. |
+| `required_checks` | required | Checks that must be green on the pull request's head. At least one. |
+| `authors` | `delegated_merge.authors` | Accounts for this entry, in place of the global list. |
+| `never_merge_paths` | none | More patterns that are never merged on this branch, also for promoted apps. `delegated_merge.never_merge_paths` applies here too. |
+| `default_never_merge_paths` | `true` | `false` lets this entry's `paths` include files that the built-in patterns `.github/**` and `**/*[Dd]oorstep*/**` protect. It applies to this entry only, and the global setting does not change it. |
+| `notify` | none | [Notification targets](notifications.md) for `merge.misplaced`, in addition to those of the apps with this `source.repo`. |
+
+```yaml
+delegated_merge:
+  approvers: ["token:update-reviewer"]
+  authors: ["id:29139614"]
+  repositories:
+    - repo: acme/shop
+      paths: [go.mod, go.sum, Dockerfile]
+      required_checks: [test]
+      authors: ["id:29139614", "id:49699333"]
+    - repo: example-user/homelab
+      paths: [mise.toml, mise.lock]
+      required_checks: [lint]
+apps:
+  - name: shop
+    source:
+      repo: acme/shop
+      required_checks: [test, image]
+    image:
+      repository: ghcr.io/acme/shop
+    gitops:
+      repo: example-user/homelab
+      path: apps/shop
+    pin:
+      kustomize:
+        image: ghcr.io/acme/shop
+  - name: ntfy
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+    promote:
+      paths: [kubernetes/apps/ntfy]
+```
+
+- Every file a pull request changes must be covered by a promoted app or an entry. When several cover it, all their rules apply: each one's checks must be green, each one must allow the author, and a path that one of them protects stays protected.
+- Several entries may name the same repository and branch, for example because a check runs only for some paths.
+- **A file that no promoted app covers has no queue and no gates.** In a GitOps repository, leave out what Argo CD deploys straight from the branch, such as the manifests in an image app's `gitops.path`. The file doorstep writes an image app's pin to is always protected.
+- The merge commit contains the name of the approver's token, its reason, its policy version and its evidence link. In a public repository everyone can read them.
 
 ### Secrets in the file
 

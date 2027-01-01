@@ -207,6 +207,34 @@ func TestBuildNotifierRoutesAndFilters(t *testing.T) {
 	}
 }
 
+func TestBuildNotifierReachesTheTargetsOfListedRepositories(t *testing.T) {
+	t.Parallel()
+
+	slack := newEndpoint(t)
+	env := &mutableEnv{vars: map[string]string{"SLACK_URL": slack.URL + slackPath}}
+	catalog := config.File{
+		Notifications: []config.Notification{{Name: "ops", Type: config.NotifySlack, WebhookURLEnv: "SLACK_URL"}},
+		DelegatedMerge: &config.DelegatedMerge{Repositories: []config.DelegatedRepository{
+			{Repo: "acme/shop", Paths: []string{"go.mod"}}, {Repo: "acme/shop", Paths: []string{"web"}, Notify: []string{"ops"}},
+		}},
+	}.Catalog()
+	d, _, err := buildNotifier(notifierInput{
+		catalog:    catalog,
+		config:     config.Default(),
+		secrets:    secretSource{lookupEnv: env.lookup},
+		httpClient: notify.NewHTTPClient(),
+	})
+	if err != nil {
+		t.Fatalf("buildNotifier: %v", err)
+	}
+	merge := core.MisplacedMerge{PullRequest: 7, Commit: core.Commit{Repository: "acme/shop", SHA: notifyTestSHA}, ExpectedBranch: "main", ActualBranch: "next"}
+	mergeAlerter{notifier: d, catalog: catalog, now: time.Now}.MergeMisplaced(t.Context(), merge, core.Actor{Kind: core.ActorToken, ID: "reviewer"})
+	closeNotifier(t, d)
+	if got := slack.got(); len(got) != 1 || !strings.Contains(string(got[0].body), "acme/shop") {
+		t.Errorf("slack received %+v, want one message naming acme/shop", got)
+	}
+}
+
 func TestBuildNotifierRereadsSecrets(t *testing.T) {
 	t.Parallel()
 

@@ -52,12 +52,12 @@ func (s *Service) settlePending(ctx context.Context, entry core.AuditEntry) {
 	req := detail.request(entry)
 	readCtx, cancel := context.WithTimeout(ctx, verifyTimeout)
 	defer cancel()
-	repo, apps, err := s.open(readCtx, req)
+	repo, reach, err := s.open(readCtx, req)
 	if err != nil {
 		s.stillPending(ctx, req, detail, entry.OccurredAt, err)
 		return
 	}
-	v := verification{service: s, repository: repo, request: req, apps: apps}
+	v := verification{service: s, repository: repo, request: req, scope: reach}
 	pr, err := v.pullRequest(readCtx)
 	if err != nil {
 		s.stillPending(ctx, req, detail, entry.OccurredAt, err)

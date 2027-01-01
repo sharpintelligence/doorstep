@@ -1,5 +1,5 @@
-// Package delegatedmerge merges a pull request into a promoted app's source branch on the word of an allowlisted
-// approver, after verifying at GitHub everything the approver's word does not cover.
+// Package delegatedmerge merges a pull request into a promoted app's source branch, or into a repository the configuration
+// lists for it, on the word of an allowlisted approver, after verifying at GitHub everything the approver's word does not cover.
 package delegatedmerge
 
 import (
@@ -153,11 +153,11 @@ func (s *Service) Merge(ctx context.Context, req Request) (Result, error) {
 	}
 	verifyCtx, cancel := context.WithTimeout(ctx, verifyTimeout)
 	defer cancel()
-	repo, apps, err := s.open(verifyCtx, req)
+	repo, reach, err := s.open(verifyCtx, req)
 	if err != nil {
 		return Result{}, s.refused(ctx, req, err)
 	}
-	v := verification{service: s, repository: repo, request: req, apps: apps}
+	v := verification{service: s, repository: repo, request: req, scope: reach}
 	approved, err := v.run(verifyCtx)
 	if err != nil {
 		return Result{}, s.refused(ctx, req, err)
@@ -175,21 +175,31 @@ type repository struct {
 	client *github.Client
 }
 
-func (s *Service) open(ctx context.Context, req Request) (repository, []config.App, error) {
-	apps := s.policy.appsOf(req.Repository)
-	if len(apps) == 0 {
-		return repository{}, nil, refuse(CodeNotFound, "no promoted app has the source repository %s", req.Repository)
+func (s *Service) open(ctx context.Context, req Request) (repository, scope, error) {
+	reach := s.policy.scopeOf(req.Repository)
+	if reach.empty() {
+		return repository{}, scope{}, refuse(CodeNotFound, "%s is neither the source repository of a promoted app nor in delegated_merge.repositories", req.Repository)
 	}
-	source := apps[0].Source.Repo
+	source := reach.repository()
 	r := repository{owner: source.Owner(), name: source.Name()}
 	var err error
 	if r.repo, err = s.github.Repo(ctx, r.owner, r.name, github.ReadRepository); err != nil {
-		return repository{}, nil, unreadable("the repository", err)
+		return repository{}, scope{}, notOpened(source, err)
 	}
 	if r.client, err = s.github.RepoClient(ctx, r.owner, r.name, github.ReadRepository); err != nil {
-		return repository{}, nil, unreadable("the repository", err)
+		return repository{}, scope{}, notOpened(source, err)
 	}
-	return r, apps, nil
+	return r, reach, nil
+}
+
+func notOpened(repository config.RepoName, err error) error {
+	switch {
+	case errors.Is(err, github.ErrNotInstalled):
+		return &Refusal{Code: CodeNotInstalled, Message: fmt.Sprintf("doorstep's GitHub App is not installed on %s", repository), Cause: err}
+	case errors.Is(err, github.ErrInstallationSuspended):
+		return &Refusal{Code: CodeNotInstalled, Message: fmt.Sprintf("the installation of doorstep's GitHub App on %s is suspended", repository), Cause: err}
+	}
+	return unreadable("the repository", err)
 }
 
 func (s *Service) refused(ctx context.Context, req Request, err error) error {
@@ -219,7 +229,7 @@ func (s *Service) alreadyMerged(ctx context.Context, v verification, approved ap
 	if delegated && base != pr.BaseRef {
 		return Result{}, s.refused(ctx, req, wrongBranch(commit.SHA, pr.BaseRef, base))
 	}
-	if len(approved.following) == 0 {
+	if approved.following.empty() {
 		return Result{}, s.refused(ctx, req, wrongBase(pr.BaseRef))
 	}
 	parentSHA := firstParent(commit)
@@ -258,13 +268,17 @@ func movedBase(mergeCommitSHA, parentSHA, baseSHA string) error {
 func (s *Service) merge(ctx context.Context, v verification, approved approval) (Result, error) {
 	v.request.Migration = approved.migration
 	req, baseBranch := v.request, approved.pull.BaseRef
-	writer, err := s.github.Repo(ctx, v.repository.owner, v.repository.name, github.WriteGitOps)
+	permissions := github.WriteGitOps
+	if approved.workflows {
+		permissions = github.WriteWorkflows
+	}
+	writer, err := s.github.Repo(ctx, v.repository.owner, v.repository.name, permissions)
 	if err != nil {
-		return Result{}, s.refused(ctx, req, unreadable("the repository", err))
+		return Result{}, s.refused(ctx, req, notOpened(config.RepoName(v.repository.repo.FullName()), err))
 	}
 	accepted := req.auditDetail(outcomeAccepted)
 	accepted.Attempt = rand.Text()
-	accepted.Apps, accepted.BaseBranch = approved.appNames(), baseBranch
+	accepted.Apps, accepted.BaseBranch = approved.changed.appNames(), baseBranch
 	if err := s.record(ctx, core.AuditMergeRequest, req, accepted); err != nil {
 		return Result{}, fmt.Errorf("record accepted merge, so nothing was merged: %w", err)
 	}
@@ -283,7 +297,7 @@ func (s *Service) merge(ctx context.Context, v verification, approved approval) 
 	defer cancel()
 	sha, err := writer.MergePullRequest(mergeCtx, req.PullRequest, github.MergeRequest{
 		SHA:     req.HeadSHA,
-		Title:   req.squashTitle(approved.appNames()),
+		Title:   req.squashTitle(approved.changed.titleNames()),
 		Message: req.squashMessage(baseBranch),
 		Method:  github.MergeMethodSquash,
 	})
@@ -456,15 +470,26 @@ func mergeRefusal(err error) error {
 		return &Refusal{Code: CodeUnavailable, Message: "GitHub did not say whether the pull request was merged; send the same request again", Cause: err}
 	case github.HasMessage(err, http.StatusConflict, "head branch was modified"):
 		return &Refusal{Code: CodeHeadMoved, Message: "the pull request's head changed during the merge", Cause: err}
+	case lacksWorkflows(err):
+		return &Refusal{Code: CodeWorkflowsNotAllowed, Message: "GitHub refused the merge because it writes a file under .github/workflows and doorstep's GitHub App does not have the Workflows permission", Cause: err}
 	case refusedForGood(err):
 		return &Refusal{Code: CodeMergeRejected, Message: "GitHub refused the merge, for example because of branch protection or a disabled squash merge", Cause: err}
 	}
 	return &Refusal{Code: CodeUnavailable, Message: "GitHub did not merge the pull request, for example because its base branch changed; send the same request again", Cause: err}
 }
 
+func lacksWorkflows(err error) bool {
+	return slices.ContainsFunc([]int{http.StatusForbidden, http.StatusMethodNotAllowed, http.StatusUnprocessableEntity}, func(status int) bool {
+		return github.HasMessage(err, status, "without `workflows` permission")
+	})
+}
+
 // refusedForGood recognises the refusals that repeating the request cannot change. GitHub documents only the status, and
 // uses it for passing conditions too, so anything unfamiliar counts as worth another try.
 func refusedForGood(err error) bool {
+	if github.HasMessage(err, http.StatusForbidden, "not accessible by integration") {
+		return true
+	}
 	for _, status := range []int{http.StatusMethodNotAllowed, http.StatusUnprocessableEntity} {
 		if github.HasMessage(err, status, "try the merge again") {
 			return false
@@ -480,24 +505,17 @@ func refusedForGood(err error) bool {
 
 type approval struct {
 	pull      github.PullRequest
-	following []config.App
-	apps      []config.App
+	following scope
+	changed   scope
+	workflows bool
 	migration bool
-}
-
-func (a approval) appNames() []string {
-	names := make([]string, 0, len(a.apps))
-	for _, app := range a.apps {
-		names = append(names, app.Name)
-	}
-	return names
 }
 
 type verification struct {
 	service    *Service
 	repository repository
 	request    Request
-	apps       []config.App
+	scope      scope
 }
 
 func (v verification) run(ctx context.Context) (approval, error) {
@@ -505,15 +523,15 @@ func (v verification) run(ctx context.Context) (approval, error) {
 	if err != nil {
 		return approval{}, err
 	}
-	following := appsFollowing(v.apps, pr.BaseRef)
+	following := v.scope.following(pr.BaseRef)
 	if err := v.checkState(pr, following); err != nil {
 		return approval{}, err
 	}
 	if pr.Merged {
 		return approval{pull: pr, following: following}, nil
 	}
-	if !slices.Contains(v.service.policy.authors, pr.AuthorID) {
-		return approval{}, refuse(CodeAuthorNotAllowed, "the pull request's author (id:%d) is not in delegated_merge.authors", pr.AuthorID)
+	if err := v.service.policy.checkAuthorKnown(following, pr.AuthorID); err != nil {
+		return approval{}, err
 	}
 	if err := v.checkBase(ctx, pr.BaseRef); err != nil {
 		merged, err := v.mergedMeanwhile(ctx, err)
@@ -526,8 +544,11 @@ func (v verification) run(ctx context.Context) (approval, error) {
 	if err != nil {
 		return approval{}, err
 	}
-	changed, err := v.service.policy.appsChanged(following, files)
+	changed, err := v.service.policy.changed(following, files)
 	if err != nil {
+		return approval{}, err
+	}
+	if err := v.service.policy.checkAuthorOfChange(changed, pr.AuthorID); err != nil {
 		return approval{}, err
 	}
 	migration := v.request.Migration || flaggedByAuthor(pr, commits)
@@ -542,7 +563,7 @@ func (v verification) run(ctx context.Context) (approval, error) {
 	if err := v.checkRequiredChecks(ctx, changed); err != nil {
 		return approval{}, err
 	}
-	return approval{pull: pr, following: following, apps: changed, migration: migration}, nil
+	return approval{pull: pr, following: following, changed: changed, workflows: changesWorkflows(files), migration: migration}, nil
 }
 
 func flaggedByAuthor(pr github.PullRequest, commits []github.CommitInfo) bool {
@@ -564,9 +585,9 @@ func (v verification) pullRequest(ctx context.Context) (github.PullRequest, erro
 	return pr, nil
 }
 
-func (v verification) checkState(pr github.PullRequest, following []config.App) error {
+func (v verification) checkState(pr github.PullRequest, following scope) error {
 	switch {
-	case len(following) == 0 && !pr.Merged:
+	case following.empty() && !pr.Merged:
 		return wrongBase(pr.BaseRef)
 	case pr.HeadSHA != v.request.HeadSHA:
 		return refuse(CodeHeadMoved, "the pull request's head is %s, not the approved %s", pr.HeadSHA, v.request.HeadSHA)
@@ -585,7 +606,7 @@ func (v verification) checkState(pr github.PullRequest, following []config.App) 
 }
 
 func wrongBase(branch string) error {
-	return refuse(CodeWrongBase, "the pull request merges into %q, which is not the source.branch of a promoted app", branch)
+	return refuse(CodeWrongBase, "the pull request merges into %q, which is neither the source.branch of a promoted app nor the branch of a delegated_merge.repositories entry", branch)
 }
 
 func (v verification) checkBase(ctx context.Context, branch string) error {
@@ -667,8 +688,8 @@ func (v verification) checkPushes(ctx context.Context, pr github.PullRequest) er
 	return checkBranchUpdates(updates, pr.HeadSHA, pr.AuthorID)
 }
 
-func (v verification) checkRequiredChecks(ctx context.Context, apps []config.App) error {
-	required, err := requiredChecks(apps)
+func (v verification) checkRequiredChecks(ctx context.Context, changed scope) error {
+	required, err := requiredChecks(changed)
 	if err != nil {
 		return err
 	}

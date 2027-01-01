@@ -31,6 +31,8 @@ const (
 	CodeMigrationNotTracked Code = "migration_not_tracked"
 	CodeNotMergeable        Code = "not_mergeable"
 	CodeMergeRejected       Code = "merge_rejected"
+	CodeNotInstalled        Code = "app_not_installed"
+	CodeWorkflowsNotAllowed Code = "workflows_not_permitted"
 	CodeMergedWrongBase     Code = "merged_into_wrong_base"
 	CodeMergedMovedBase     Code = "merged_onto_moved_base"
 )

@@ -28,7 +28,7 @@ func (d *serveDeps) buildDelegatedMerges(ctx context.Context) (*delegatedmerge.S
 		Checks:  intake.LiveChecks{Source: intake.GitHub{Clients: d.githubApp}},
 		Audit:   d.store,
 		Tokens:  d.store,
-		Alerts:  mergeAlerter{notifier: d.notifier, apps: d.catalog.Apps, now: time.Now},
+		Alerts:  mergeAlerter{notifier: d.notifier, catalog: d.catalog, now: time.Now},
 		Logger:  d.logger,
 	})
 }
@@ -39,18 +39,43 @@ type targetNotifier interface {
 
 type mergeAlerter struct {
 	notifier targetNotifier
-	apps     []config.App
+	catalog  config.Catalog
 	now      func() time.Time
+}
+
+type mergeAlertRoute struct {
+	name    string
+	targets []string
+}
+
+func delegatedRepositories(catalog config.Catalog) []config.DelegatedRepository {
+	if catalog.DelegatedMerge == nil {
+		return nil
+	}
+	return catalog.DelegatedMerge.Repositories
+}
+
+func mergeAlertRoutes(catalog config.Catalog, repository string) []mergeAlertRoute {
+	var entries []mergeAlertRoute
+	for _, entry := range delegatedRepositories(catalog) {
+		if strings.EqualFold(string(entry.Repo), repository) {
+			entries = append(entries, mergeAlertRoute{name: string(entry.Repo), targets: entry.Notify})
+		}
+	}
+	var routes []mergeAlertRoute
+	for _, app := range catalog.Apps {
+		if strings.EqualFold(string(app.Source.Repo), repository) && (app.Promoted() || len(entries) > 0) {
+			routes = append(routes, mergeAlertRoute{name: app.Name, targets: app.Notify})
+		}
+	}
+	return append(routes, entries...)
 }
 
 func (a mergeAlerter) MergeMisplaced(ctx context.Context, merge core.MisplacedMerge, actor core.Actor) {
 	covered := map[string]bool{}
-	for _, app := range a.apps {
-		if !app.Promoted() || !strings.EqualFold(string(app.Source.Repo), merge.Commit.Repository) {
-			continue
-		}
+	for _, route := range mergeAlertRoutes(a.catalog, merge.Commit.Repository) {
 		var targets []string
-		for _, name := range app.Notify {
+		for _, name := range route.targets {
 			if !covered[name] {
 				covered[name] = true
 				targets = append(targets, name)
@@ -61,7 +86,7 @@ func (a mergeAlerter) MergeMisplaced(ctx context.Context, merge core.MisplacedMe
 		}
 		a.notifier.NotifyTargets(ctx, core.Notification{
 			Kind:       core.NotificationMergeMisplaced,
-			Target:     core.AppTarget(app.Name),
+			Target:     core.AppTarget(route.name),
 			Merge:      &merge,
 			Actor:      actor.String(),
 			OccurredAt: a.now(),
@@ -84,23 +109,22 @@ func misplacedMessage(merge core.MisplacedMerge) string {
 }
 
 func repositoriesWithoutMergeAlerts(catalog config.Catalog) []string {
-	alerted := map[string]bool{}
+	var repositories []string
 	for _, app := range catalog.Apps {
-		if !app.Promoted() {
-			continue
+		if app.Promoted() {
+			repositories = append(repositories, strings.ToLower(string(app.Source.Repo)))
 		}
-		repository := strings.ToLower(string(app.Source.Repo))
-		alerted[repository] = alerted[repository] || slices.ContainsFunc(app.Notify, func(name string) bool {
-			target, ok := catalog.Notification(name)
-			return ok && slices.Contains(target.EventNames(), string(core.NotificationMergeMisplaced))
+	}
+	for _, entry := range delegatedRepositories(catalog) {
+		repositories = append(repositories, strings.ToLower(string(entry.Repo)))
+	}
+	slices.Sort(repositories)
+	return slices.DeleteFunc(slices.Compact(repositories), func(repository string) bool {
+		return slices.ContainsFunc(mergeAlertRoutes(catalog, repository), func(route mergeAlertRoute) bool {
+			return slices.ContainsFunc(route.targets, func(name string) bool {
+				target, ok := catalog.Notification(name)
+				return ok && slices.Contains(target.EventNames(), string(core.NotificationMergeMisplaced))
+			})
 		})
-	}
-	var silent []string
-	for repository, ok := range alerted {
-		if !ok {
-			silent = append(silent, repository)
-		}
-	}
-	slices.Sort(silent)
-	return silent
+	})
 }

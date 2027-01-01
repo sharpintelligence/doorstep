@@ -1,11 +1,13 @@
-# 0029: An allowlisted approver can merge into a promoted app's source branch
+# 0029: An allowlisted approver can merge a listed author's pull request
 
 - Status: Accepted
-- Date: 2026-12-17
+- Date: 2026-12-31
 
 ## Context
 
 A merge to a [promoted app](../promoted-apps.md)'s `source.branch` approves the change, and doorstep then decides when it reaches the cluster ([ADR 0001](0001-go-and-core-design.md), [ADR 0025](0025-promoted-apps-deploy-through-forward-only-branches.md)). Most of those merges are dependency updates that a bot proposes, each waiting for a person. An external reviewer can judge many of them, but it has no safe way to merge. GitHub's auto-merge and branch protection are not available for private repositories on a free plan, and a credential with write access to the repository could change anything in it.
+
+The same updates arrive where there is no promoted app: in the source repository of an image app, in repositories doorstep does not deploy, and in files of the GitOps repository outside every promoted app, such as tool versions.
 
 doorstep already holds what a merge needs: its GitHub App has *Contents* and *Pull requests* write on the repository, it knows which paths each app covers and which checks are required, and it authenticates and audits callers.
 
@@ -33,15 +35,15 @@ Revoking the token takes effect at once on every replica: each request looks the
 
 doorstep refuses unless all of these hold, read from GitHub during the request:
 
-- The pull request is open, not a draft, from a branch of the same repository, and merges into the `source.branch` of a promoted app.
+- The pull request is open, not a draft, from a branch of the same repository, and merges into the `source.branch` of a promoted app or the `branch` of a listed repository (decision 8).
 - Its head is the approved commit.
 - The base branch is at the commit the approver reviewed against. What a merge does depends on both: an old version pinned elsewhere, or a line next to the changed one, can have arrived on the base branch since the review. Otherwise the answer is `base_moved`, and the approver has to look again. The base also moves when this very pull request is merged, so doorstep reads the pull request once more before it says so, and answers `503` if it cannot tell.
-- Its author is in `delegated_merge.authors`, by numeric account ID.
+- Its author is in `delegated_merge.authors`, or in the `authors` a listed repository has instead, by numeric account ID.
 - Every commit on it, and every push to its branch, is the author's (decision 4).
-- Every file it changes is under the `promote.paths` of a promoted app and matches no never-merge path. Both names of a renamed file count. The never-merge paths are the built-in `.github/**` and `**/*[Dd]oorstep*/**`, which cover a configuration of doorstep kept under a path that names it, plus `never_merge_paths`.
+- Every file it changes is under the `promote.paths` of a promoted app or the `paths` of a listed repository, and matches no never-merge path. Both names of a renamed file count. The never-merge paths are the built-in `.github/**` and `**/*[Dd]oorstep*/**`, which cover a configuration of doorstep kept under a path that names it, plus `never_merge_paths`. The global `default_never_merge_paths` lifts the built-in ones for files of promoted apps, and an entry's own setting lifts them for that entry's paths.
 - The same holds for what the merge would change on the base branch, read from the test merge GitHub prepares. Git follows renames when it merges, so a change to a file that the base branch has since moved lands at the new path.
-- Every app it changes names `source.required_checks`, and all of them are green on the approved commit. An empty list, which elsewhere means every check, is refused because a commit nothing has tested yet would satisfy it.
-- With the migration flag, every app it changes reads the `Doorstep-Migration` trailer ([ADR 0015](0015-migration-aware-releases.md)), so the flag is never silently ignored. The flag is on when the approver asks for it or when the pull request's title, description or any of its commits carries the trailer. The approver can raise it and never lower it.
+- Every app and listed repository it changes names required checks, and all of them are green on the approved commit. An empty list, which elsewhere means every check, is refused because a commit nothing has tested yet would satisfy it.
+- With the migration flag, every app it changes reads the `Doorstep-Migration` trailer ([ADR 0015](0015-migration-aware-releases.md)), so the flag is never silently ignored. For a listed repository that means the image apps deployed from its branch, and where no app deploys anything the pull request changes, the flag is a refusal. The flag is on when the approver asks for it or when the pull request's title, description or any of its commits carries the trailer. The approver can raise it and never lower it.
 
 Incomplete data is a refusal. GitHub lists at most 300 files in a comparison, so 300 or more are refused, as are more than 100 commits and an empty list. Data GitHub has not computed yet, such as a file count that still belongs to an earlier base, or cannot return, answers `503` and the caller tries again.
 
@@ -78,13 +80,23 @@ Retargeting needs write access to the repository. Without branch protection that
 
 ### 6. The record
 
-doorstep writes the whole squash message. The subject names the apps and the pull request's number, such as `Update ntfy (#42)`, and the body is trailers: `Doorstep-Approved-By`, `Doorstep-Approved-Head`, `Doorstep-Approved-Base`, `Doorstep-Approved-Base-Commit`, `Doorstep-Approval-Reason`, `Doorstep-Approval-Policy`, `Doorstep-Approval-Evidence` and, when asked for, `Doorstep-Migration: true`. The pull request's title and description are left out, because anyone who can edit them could write trailers, skip CI on the source branch or close issues. The approver's values are refused rather than cleaned when they are not one line of printable text, contain square brackets, which every directive that skips CI needs, or name an issue together with a word GitHub reads as closing it.
+doorstep writes the whole squash message. The subject names the apps, or the listed repository, and the pull request's number, such as `Update ntfy (#42)`, and the body is trailers: `Doorstep-Approved-By`, `Doorstep-Approved-Head`, `Doorstep-Approved-Base`, `Doorstep-Approved-Base-Commit`, `Doorstep-Approval-Reason`, `Doorstep-Approval-Policy`, `Doorstep-Approval-Evidence` and, when asked for, `Doorstep-Migration: true`. The pull request's title and description are left out, because anyone who can edit them could write trailers, skip CI on the source branch or close issues. The approver's values are refused rather than cleaned when they are not one line of printable text, contain square brackets, which every directive that skips CI needs, or name an issue together with a word GitHub reads as closing it.
 
 Every authenticated request writes a `merge.request` audit row with its outcome, refusals and unreadable requests included. The row for an accepted request is written before the merge, and without it nothing is merged; a `merge.result` row follows with what happened. Once a merge was attempted, a failing audit log no longer changes the answer, so the caller always learns that something was merged. Alerts are recorded as `merge.alert`, which is what keeps them from repeating. The reason, policy version and evidence are the approver's claims and are recorded as such.
 
 ### 7. A repeated request succeeds
 
-A pull request already merged into the source branch at the approved commit is a success, whoever merged it, and the answer says so, which commit it was merged onto, and whether the merge commit carries the migration trailer. If doorstep merged it onto another commit than the one the request names, the answer is `merged_onto_moved_base` again; a request that names the commit it was merged onto succeeds, because then that is what was reviewed. Somebody else's merge onto another commit is their decision and not a refusal. When someone else merges while a request is being handled, the trailers on the merge commit show that it was not doorstep, and the audit log records `already_merged` instead of crediting the approver. When GitHub's answer to the merge is lost, doorstep reads the pull request until it knows; if it still does not, or cannot read which branch received the merge, it answers `503` and the same request can be sent again. GitHub refuses a merge with the same status for lasting reasons and for passing ones, such as a base branch that has just moved, and documents no way to tell them apart. Only messages known to be lasting are answered with `merge_rejected`; everything else is `503`, and a repeated request goes through every check again.
+A pull request already merged into the source branch at the approved commit is a success, whoever merged it, and the answer says so, which commit it was merged onto, and whether the merge commit carries the migration trailer. If doorstep merged it onto another commit than the one the request names, the answer is `merged_onto_moved_base` again; a request that names the commit it was merged onto succeeds, because then that is what was reviewed. Somebody else's merge onto another commit is their decision and not a refusal. When someone else merges while a request is being handled, the trailers on the merge commit show that it was not doorstep, and the audit log records `already_merged` instead of crediting the approver. When GitHub's answer to the merge is lost, doorstep reads the pull request until it knows; if it still does not, or cannot read which branch received the merge, it answers `503` and the same request can be sent again. GitHub refuses a merge with the same status for lasting reasons and for passing ones, such as a base branch that has just moved, and documents no way to tell them apart. Only messages known to be lasting are answered with `merge_rejected`; everything else is `503`, and a repeated request goes through every check again. A missing *Workflows* permission and a GitHub App that is not installed on the repository are lasting too, and have codes of their own, because an operator can change them.
+
+### 8. Repositories and paths without a promoted app
+
+`delegated_merge.repositories` lists them, each entry with a repository, a branch, the paths that may be merged and the checks that must be green. Nothing is allowed by default: paths and checks are required. Every check above applies unchanged.
+
+- A pull request can change files of promoted apps and of entries together. Each file needs at least one that covers it, and the rules of all that cover it apply: checks, authors and protected paths add up.
+- `default_never_merge_paths: false` on an entry lifts the built-in never-merge paths for that entry's paths only. It is separate from the global setting, so neither changes the other by accident. Explicit `never_merge_paths`, global and the entry's own, are never lifted.
+- An entry cannot name a branch doorstep writes itself, such as `deploy/<app>`, because a merge there would skip the queue and gates. For the same reason an entry never covers the file doorstep writes an image app's pin to.
+- An entry can name notification targets for `merge.misplaced`, since a repository without an app has none.
+- GitHub refuses a merge that writes a workflow file by an App without *Workflows*. doorstep's App does not need that permission otherwise. If an operator grants it, only the token for merging such a change asks for it.
 
 ## Options considered
 
@@ -124,6 +136,40 @@ Pros:
 Cons:
 
 - A second authorisation model, with a column, CLI flags and an answer for sessions, which [ADR 0014](0014-external-gates-and-commit-status-mirror.md) already weighed and rejected.
+
+### Where an approver may merge besides promoted apps
+
+#### Listed repositories with their own paths and checks (chosen)
+
+Pros:
+
+- One endpoint, one approver and one set of checks for every kind of repository.
+- Each repository opens only the files named for it, and lifting the built-in protection is visible in the configuration.
+
+Cons:
+
+- Every repository needs an entry and an installation of the GitHub App, whose write permissions then reach it.
+- Paths and checks of an image app's repository are written down apart from the app.
+
+#### A flag on each app
+
+Pros:
+
+- Settings sit next to the app they concern, and its checks are reused.
+
+Cons:
+
+- Does not cover repositories doorstep does not deploy, or GitOps files that belong to no app.
+
+#### Only promoted apps
+
+Pros:
+
+- Everything an approver merges passes a queue and gates.
+
+Cons:
+
+- Most dependency updates outside the GitOps repository still wait for a person, or need a second merging service with credentials of its own.
 
 ### The text of the squash commit
 
@@ -319,9 +365,10 @@ The allowlist, doorstep as the merging party and the combined proof of authorshi
 
 ## Consequences
 
-- Routine updates of promoted apps can be approved without a person and without giving the reviewer access to GitHub. Every other change still needs a person's merge.
+- Routine updates of promoted apps and listed repositories can be approved without a person and without giving the reviewer access to GitHub. Every other change still needs a person's merge.
 - A merge is no longer always a person's decision. `git log` shows which merges were delegated, to whom, why and under which policy.
-- An approver that is wrong can merge a bad version from a listed author. The queue, gates, freezes and rollback apply to it as to any merge.
+- An approver that is wrong can merge a bad version from a listed author. The queue, gates, freezes and rollback apply to it as to any merge, but only where doorstep deploys the change. A merge of files no app covers takes effect however that repository works, which in a GitOps repository can be at once.
+- An entry that lifts the built-in never-merge paths can let an approver merge doorstep's own configuration, or workflows that read the repository's secrets. That is the operator's decision for each entry.
 - The accounts in `authors` become as powerful as the approver allows: whoever controls one of them can propose a change that passes every check here. A shared account that any workflow can use, such as `github-actions[bot]`, proves nothing about who made a change and does not belong on the list.
 - A check passes by name, as everywhere in doorstep. Anyone with write access to the repository can post a commit status with the name of a required check. Without branch protection they could also merge by themselves. Where the source branch is protected and the App may bypass that protection, a person with write access but no right to merge can have doorstep's merge carry a change whose checks they reported themselves, provided a listed author made it and the approver accepts it. Leaving the App off the bypass list keeps GitHub's own rules in force for these merges, as `merge_rejected`.
 - Never-merge paths cover doorstep's configuration only where its path names doorstep. An install that keeps it elsewhere lists that path.

@@ -89,6 +89,8 @@ func TestMergePullRequestErrors(t *testing.T) {
 		{"not found", refusal(delegatedmerge.CodeNotFound), http.StatusNotFound, "not_found", ""},
 		{"unavailable", refusal(delegatedmerge.CodeUnavailable), http.StatusServiceUnavailable, "unavailable", unavailableRetryAfter},
 		{"refused", refusal(delegatedmerge.CodeHeadMoved), http.StatusConflict, "head_moved", ""},
+		{"app not installed", refusal(delegatedmerge.CodeNotInstalled), http.StatusConflict, "app_not_installed", ""},
+		{"workflows not permitted", refusal(delegatedmerge.CodeWorkflowsNotAllowed), http.StatusConflict, "workflows_not_permitted", ""},
 		{"base moved", refusal(delegatedmerge.CodeBaseMoved), http.StatusConflict, "base_moved", ""},
 		{"merged onto a moved base", refusal(delegatedmerge.CodeMergedMovedBase), http.StatusConflict, "merged_onto_moved_base", ""},
 		{"not recorded", errBoom, http.StatusInternalServerError, "internal", ""},

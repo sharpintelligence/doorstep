@@ -192,13 +192,14 @@ type fixture struct {
 	tokens *tokenRoles
 	alerts *recordedAlerts
 	age    time.Duration
+	config string
 	base   string
 	head   string
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	f := &fixture{t: t, server: githubtest.NewServer(t), audit: &recordedAudit{}, tokens: &tokenRoles{role: core.RoleViewer}, alerts: &recordedAlerts{}}
+	f := &fixture{t: t, server: githubtest.NewServer(t), audit: &recordedAudit{}, tokens: &tokenRoles{role: core.RoleViewer}, alerts: &recordedAlerts{}, config: delegatedConfig}
 	f.repo = f.server.AddRepo(owner, repoName, 1)
 	f.base = f.repo.Commit("main", "seed", map[string]string{
 		ntfyFile:                                 "image: ntfy:1\n",
@@ -271,7 +272,7 @@ func (f *fixture) updateFromAnotherBase(identity githubtest.CommitIdentity) {
 
 func (f *fixture) serviceVia(transport http.RoundTripper) *delegatedmerge.Service {
 	f.t.Helper()
-	file, err := config.Parse(strings.NewReader(delegatedConfig))
+	file, err := config.Parse(strings.NewReader(f.config))
 	if err != nil {
 		f.t.Fatalf("parse configuration: %v", err)
 	}
