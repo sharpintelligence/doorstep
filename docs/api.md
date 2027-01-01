@@ -110,7 +110,7 @@ A refusal has one of these codes. Nothing was merged, with three exceptions: `me
 | 409 | `author_not_allowed` | its author is not in `delegated_merge.authors`, or not in the `authors` of every entry that covers a file it changes |
 | 409 | `commit_author_mismatch`, `commit_not_verified` | a commit is not by the author, or has no signature GitHub verified |
 | 409 | `pushed_by_other` | someone other than the author updated its branch |
-| 409 | `path_not_promoted`, `path_protected` | a changed file, or a renamed file's old name, is outside every `promote.paths` and every entry's `paths`, or matches a never-merge path |
+| 409 | `path_not_promoted`, `path_protected` | a changed file, or a renamed file's old name, is outside every `promote.paths` and every entry's `paths`, or matches a never-merge path, or is the file an image app is pinned in |
 | 409 | `incomplete_change` | the change cannot be read in full: 300 or more files, more than 100 commits, no change, or no complete push history |
 | 409 | `checks_pending`, `checks_failed` | a required check is missing or running, or failed, on `head_sha` |
 | 409 | `checks_not_configured` | an app it changes has no `source.required_checks` |

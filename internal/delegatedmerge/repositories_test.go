@@ -37,6 +37,14 @@ apps:
     gitops: {repo: example-user/deployments, path: apps/blog}
     pin: {kustomize: {image: ghcr.io/example-user/blog}}
 `
+	pinnedBlog = `
+apps:
+  - name: blog
+    source: {repo: example-user/blog}
+    image: {repository: ghcr.io/example-user/blog}
+    gitops: {repo: Example-User/homelab, path: apps/blog}
+    pin: {kustomize: {image: ghcr.io/example-user/blog}}
+`
 	goModules = `    - {repo: Example-User/homelab, paths: [go.mod, go.sum], required_checks: [lint]}
 `
 )
@@ -77,6 +85,8 @@ func TestMergeIntoListedRepositories(t *testing.T) {
 		{name: "repository doorstep does not deploy", entries: goModules, files: []string{"go.mod", "go.sum"}, title: "Update homelab (#1)"},
 		{name: "source repository of an image app", entries: goModules, apps: blogApp, files: []string{"go.mod"}, title: "Update homelab (#1)"},
 		{name: "files outside every promoted app", entries: "    - {repo: example-user/homelab, paths: [mise.toml], required_checks: [lint]}\n", apps: promotedNtfy, files: []string{"mise.toml"}, title: "Update homelab (#1)"},
+		{name: "file next to an image app's pin", entries: "    - {repo: example-user/homelab, paths: [apps/**], required_checks: [lint]}\n", apps: pinnedBlog, files: []string{"apps/blog/deployment.yaml"}, title: "Update homelab (#1)"},
+		{name: "pin file on another branch", entries: "    - {repo: example-user/homelab, paths: [apps/**], required_checks: [lint]}\n", apps: strings.Replace(pinnedBlog, "homelab,", "homelab, branch: next,", 1), files: []string{"apps/blog/kustomization.yaml"}, title: "Update homelab (#1)"},
 		{name: "files of an app and of an entry", entries: goModules, apps: promotedNtfy, files: []string{ntfyFile, "go.mod"}, title: "Update ntfy, homelab (#1)", audited: []string{"ntfy"}},
 		{name: "files of an app only", entries: goModules, apps: promotedNtfy, files: []string{ntfyFile}, title: "Update ntfy (#1)", audited: []string{"ntfy"}},
 		{
@@ -156,6 +166,7 @@ apps:
 			name: "push by someone else", entries: goModules, files: []string{"go.mod"},
 			setUp: func(f *fixture) { f.push(map[string]string{"go.mod": "version: 3\n"}, byBot, intruder) }, want: delegatedmerge.CodePushedByOther,
 		},
+		{name: "pin file of an image app", entries: lifted, apps: pinnedBlog, files: []string{"apps/blog/kustomization.yaml"}, want: delegatedmerge.CodePathProtected},
 		{name: "app not installed", entries: goModules, files: []string{"go.mod"}, setUp: func(f *fixture) { f.server.Uninstall(1) }, want: delegatedmerge.CodeNotInstalled},
 		{name: "installation suspended", entries: goModules, files: []string{"go.mod"}, setUp: func(f *fixture) { f.server.Suspend(1) }, want: delegatedmerge.CodeNotInstalled},
 	}

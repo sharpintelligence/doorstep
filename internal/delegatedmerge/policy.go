@@ -22,11 +22,12 @@ type policy struct {
 }
 
 // scope is what a pull request can touch, or does touch: promoted apps, entries of delegated_merge.repositories, and the
-// image apps that doorstep builds deployments of from the same branch.
+// image apps that doorstep builds deployments of from the same branch. pinned are the image apps whose pins are on it.
 type scope struct {
 	promoted     []config.App
 	repositories []config.DelegatedRepository
 	imageApps    []config.App
+	pinned       []config.App
 }
 
 func newPolicy(catalog config.Catalog) policy {
@@ -61,6 +62,9 @@ func (p policy) scopeOf(repository string) scope {
 		default:
 			s.imageApps = append(s.imageApps, app)
 		}
+		if !app.Promoted() && strings.EqualFold(string(app.GitOps.Repo), repository) {
+			s.pinned = append(s.pinned, app)
+		}
 	}
 	for _, entry := range p.repositories {
 		if strings.EqualFold(string(entry.Repo), repository) {
@@ -87,6 +91,7 @@ func (s scope) following(branch string) scope {
 		promoted:     filter(s.promoted, follows),
 		repositories: filter(s.repositories, func(entry config.DelegatedRepository) bool { return entry.Branch == branch }),
 		imageApps:    filter(s.imageApps, follows),
+		pinned:       filter(s.pinned, func(app config.App) bool { return app.GitOps.Branch == branch }),
 	}
 }
 
@@ -179,7 +184,8 @@ func (p policy) changed(s scope, files []github.ChangedFile) (scope, error) {
 	return out, nil
 }
 
-// protected applies the listed never-merge paths to every file. The built-in ones are lifted only by all that cover it.
+// protected applies the listed never-merge paths to every file, and keeps entries off the files doorstep writes pins to.
+// The built-in ones are lifted only by all that cover it.
 func (p policy) protected(s scope, path string) bool {
 	if pathglob.MatchAny(p.neverMerge, path) {
 		return true
@@ -188,6 +194,9 @@ func (p policy) protected(s scope, path string) bool {
 	builtin := pathglob.MatchAny(config.BuiltinNeverMergePaths, path)
 	for _, entry := range s.repositories {
 		if pathglob.MatchAny(entry.NeverMergePaths, path) {
+			return true
+		}
+		if entry.PathCovered(path) && slices.ContainsFunc(s.pinned, func(app config.App) bool { return slices.Contains(app.PinFiles(), path) }) {
 			return true
 		}
 		if builtin && entry.PathCovered(path) {

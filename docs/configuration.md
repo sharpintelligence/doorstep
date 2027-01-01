@@ -622,7 +622,8 @@ apps:
 
 - Every file a pull request changes must be covered by a promoted app or an entry. When several cover it, all their rules apply: each one's checks must be green, each one must allow the author, and a path that one of them protects stays protected.
 - Several entries may name the same repository and branch, for example because a check runs only for some paths.
-- **A file that no promoted app covers has no queue and no gates.** In a GitOps repository, leave out what Argo CD deploys straight from the branch and what doorstep writes, such as an image app's `gitops.path`.
+- **A file that no promoted app covers has no queue and no gates.** In a GitOps repository, leave out what Argo CD deploys straight from the branch, such as the manifests in an image app's `gitops.path`. The file doorstep writes an image app's pin to is always protected.
+- The merge commit contains the name of the approver's token, its reason, its policy version and its evidence link. In a public repository everyone can read them.
 
 ### Secrets in the file
 
