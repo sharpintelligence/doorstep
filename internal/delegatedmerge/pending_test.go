@@ -8,6 +8,7 @@ import (
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/delegatedmerge"
+	"github.com/sharpintelligence/doorstep/internal/github"
 )
 
 func (f *fixture) lastOutcome() string {
@@ -268,4 +269,38 @@ func TestMergeSortsGitHubsRefusals(t *testing.T) {
 			f.assertStopped(err, tt.want, "not_merged")
 		})
 	}
+}
+
+func TestMergeOfABranchBehindItsBase(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		status  int
+		message string
+		want    delegatedmerge.Code
+	}{
+		{"ruleset", http.StatusMethodNotAllowed, "Repository rule violations found", delegatedmerge.CodeNotMergeable},
+		{"branch protection", http.StatusMethodNotAllowed, "Head branch is not up to date with the base branch.", delegatedmerge.CodeNotMergeable},
+		{"head moved", http.StatusConflict, "Head branch was modified. Review and try the merge again.", delegatedmerge.CodeHeadMoved},
+		{"workflow file", http.StatusForbidden, "refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission", delegatedmerge.CodeWorkflowsNotAllowed},
+		{"permission missing", http.StatusForbidden, "Resource not accessible by integration", delegatedmerge.CodeMergeRejected},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.repo.SetMergeableState(github.MergeableBehind)
+			_, err := f.serviceVia(answerMerge(tt.status, tt.message)).Merge(t.Context(), f.request())
+			f.assertStopped(err, tt.want, "not_merged")
+		})
+	}
+	t.Run("the App may bypass the rule", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.repo.SetMergeableState(github.MergeableBehind)
+		if _, err := f.service().Merge(t.Context(), f.request()); err != nil {
+			t.Errorf("error = %v, want a merge", err)
+		}
+	})
 }

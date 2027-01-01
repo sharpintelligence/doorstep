@@ -115,7 +115,7 @@ A refusal has one of these codes. Nothing was merged, with three exceptions: `me
 | 409 | `checks_pending`, `checks_failed` | a required check is missing or running, or failed, on `head_sha` |
 | 409 | `checks_not_configured` | an app it changes has no `source.required_checks` |
 | 409 | `migration_not_tracked` | the change is flagged as a migration, by the request or the pull request, and an app it changes does not read the trailer (`migrations`), or no app deploys what it changes |
-| 409 | `not_mergeable` | it conflicts with the base branch |
+| 409 | `not_mergeable` | it conflicts with the base branch, or GitHub refused it while its branch is behind, where it requires up-to-date branches |
 | 409 | `merge_rejected` | GitHub refused the merge for a reason that repeating does not change, for example branch protection or squash merging turned off |
 | 409 | `app_not_installed` | doorstep's GitHub App is not installed on the repository, or its installation is suspended |
 | 409 | `workflows_not_permitted` | GitHub refused the merge because it writes a file under `.github/workflows` and the GitHub App lacks the [*Workflows* permission](github-app.md#workflow-files). A person has to merge it |
